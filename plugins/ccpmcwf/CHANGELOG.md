@@ -14,23 +14,39 @@ and the PR shows them.
   `coverage_lock`, `uv_sources`, `uv_index`, `coverage_entry_point`, `coverage_path`,
   `sitecustomize`, `usercustomize`, `pth`, `venv`, `pyvenv_cfg`). The evidence rule and checks 1
   and 7 are unchanged: with evidence, a signature is still a `code` finding.
-- The engine checks each entry in script code: at most 20; `path` repo-relative, at most 255
-  characters, no `..`, no control, format or bidi character and no backtick; `hunk` an
-  `@@ -a,b +c,d @@` header or `added path`, at most 120 characters; `signature` in the enum. A bad
-  entry is contract drift: the judge gets one retry, then the run stops (the existing contract
-  stop; no new halt site). An entry whose path is not in the change (the same changed-path list as
-  the obligations gate) is dropped, with a gate line.
-- The advisories of the committed approve go to the PR step as a script fact; a later committed
-  approve (a review-fix round) replaces them. The script-written test block
+- Only a missing `advisories` key or a non-array is contract drift (one retry, then the existing
+  contract stop; no new halt site). The engine checks each entry in script code at the commit,
+  never by refusing the verdict (review of 9824547, Max: render or drop):
+
+  - past the first 20 entries, the rest are dropped;
+  - an entry that is not `{path, hunk, signature}` or has a `signature` outside the enum is
+    dropped;
+  - the path is unquoted first (git's C-style quoting with the default `core.quotePath`, so a
+    non-ASCII name matches), then must be a changed path or a directory that a changed path lies
+    under (a `.venv`, a `coverage` package); the changed-path list is the obligations gate's. Else
+    the entry is dropped;
+  - a kept path shows each character a PR body cannot show as `?` (control, format, surrogate, line
+    and paragraph separators, a space other than U+0020, a backtick, `<` and `>`, so a coder-chosen
+    file name cannot form the test or stats block markers), and at most 255 characters;
+  - a kept hunk shows only its `@@ -a,b +c,d @@` range, `added path`, or `?` when it is neither.
+
+  Each drop or change writes a gate line. The role tells the judge to use
+  `git -c core.quotePath=false diff --name-only` and the directory path for a directory.
+
+- The kept advisories of the committed approve go to the PR step as a script fact; a later
+  committed approve (a review-fix round) replaces them. The script-written test block
   (`pr_test_block.py`) holds an "Advisory flags" section with one line per entry,
-  `` `<path>` <@@ range or added path> — <id> ``, rendered by the engine (the text after the `@@`
-  range is never written, and `<` and `>` in a path become `?`, so a coder-chosen file name cannot
-  form the test or stats block markers). No entry, no section. The block is rewritten after every pr-opener
-  call, so a body that drops the section gets it back; a block the program does not find gets the
-  existing one regeneration, then the `stats` stop.
+  `` `<path>` <@@ range, added path or ?> — <id> ``. No entry, no section. The block is rewritten
+  after every pr-opener call, so a body that drops the section gets it back; a block the program
+  does not find gets the existing one regeneration, then the `stats` stop.
 - The run-state keeps the list as `advisories` (absent when empty, and in a run-state before
-  8.9.17); a resume restores it, and a present but bad or empty list is a run-state mismatch. The
-  run result carries the list when it is not empty.
+  8.9.17); a resume restores it, and a present list that is empty or not as the engine writes it is
+  a run-state mismatch. The run result carries the kept list as `advisories`, and every code-judge
+  round's list as returned (at most 20 each) as `judge_advisories`, also for a run that stops
+  before the commit (run result only, never the PR).
+- The pr-review role names the "Advisory flags" lines: code-judge facts about the diff written by
+  a program, not claims of the PR body. The reviewer judges them against the diff and never raises
+  a body-category finding on them.
 - These are judge facts about the diff with enum ids, not review findings: review findings still
   never go into the PR body, and no routing reads this text.
 

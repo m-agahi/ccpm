@@ -5649,6 +5649,8 @@ const ARRAY_SITES = {
   "tc.tools @ testCmdProblem": "role:scope-and-plan:test_cmd.tools",
   // 5.0.0 (R2; R3: yadgar_findings is gone)
   "r.memory_notes @ collect": "role:scope-and-plan:memory_notes",
+  // 8.9.17 review of 9824547 (R2): every code-judge round's advisories into the run result
+  "r.advisories @ collect": "role:fleet-code-judge:advisories",
   // 5.0.0 (R3)
   "r.follow_ups @ followUpsOf": "role:fleet-coder:follow_ups",
   "r.shared_file @ sharedFileProblem": "parsed: a guard (shared_file is typed object or null in the planner and audit schemas; an array is refused)",  "pre.ledger_tools @ preflightStep": "preflight:ledger_tools",

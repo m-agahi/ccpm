@@ -1898,10 +1898,13 @@ What is left (accepted residuals):
   it changes a verdict, a signature is not a routed finding, so it does not stop the run. Since
   8.9.17 (yaadgaar `#133`) it goes in the judge's required `advisories` field, one
   `{path, hunk, signature}` entry per hit: `signature` is an id from a fixed enum, `hunk` an
-  `@@ -a,b +c,d @@` header or `added path`, at most 20 entries. A bad entry is contract drift (one
-  retry, then the stop). The workflow keeps the entries of the committed approve whose path is in
-  the change and writes them into the PR's script-written test block as "Advisory flags" lines
-  (`<path>` `<@@ range>` — `<id>`), with no free judge text. The scope fence (step 7) and the
+  `@@ -a,b +c,d @@` header or `added path`. Only a non-array is contract drift. The workflow keeps
+  the first 20 entries of the committed approve whose id is in the enum and whose path (unquoted
+  if git quoted it) is a changed path or a directory a changed path lies under. It writes them
+  into the PR's script-written test block as "Advisory flags" lines (`<path>` `<@@ range>` —
+  `<id>`), with characters a PR body cannot show as `?` and no free judge text; each drop or change
+  is a gate line. The run result also carries every judge round's list (`judge_advisories`).
+  pr-review sees these lines and judges them against the diff, never as PR-body claims. The scope fence (step 7) and the
   frozen-input check (step 1) still make an unplanned change of this kind a `code` finding. No
   script looks for the signatures in the diff.
 - The git common dir is bound read-only for the held-out and coverage copies, so the repo's

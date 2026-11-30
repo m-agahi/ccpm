@@ -190,14 +190,21 @@ const READS = {
     "n integer": "parsed: a suite_result count, checked as an integer >= 0 here",
     "testCmd.env object": PARSED_REF,
   },
-  // 8.9.17 (#133): the code judge's advisories (also a resumed run-state's copy, checked the same way)
-  advisoriesBad: {
-    "a array": CJ + "advisories",
+  // 8.9.17 (#133): the code judge's advisories; review of 9824547: only the array is drift, each entry is checked
+  // at the commit (advisoriesIn), and a resumed run-state's copy as advisoriesIn wrote it (advisoriesStored)
+  advisoriesBad: { "a array": CJ + "advisories" },
+  advisoriesIn: {
     "x object": CJ + "advisories[]",
     "x array": "!" + CJ + "advisories[]",
     "x.path string": CJ + "advisories[].path",
     "x.hunk string": CJ + "advisories[].hunk",
-    "x.hunk string-re": CJ + "advisories[].hunk",
+  },
+  advisoriesStored: {
+    "a array": "parsed: JSON.parse of the run-state message (digest-checked read_state), advisories",
+    "x object": "parsed: JSON.parse of the run-state message (digest-checked read_state), advisories[]",
+    "x array": "parsed: JSON.parse of the run-state message (digest-checked read_state), advisories[] (refused)",
+    "x.path string": "parsed: JSON.parse of the run-state message (digest-checked read_state), advisories[].path",
+    "x.hunk string": "parsed: JSON.parse of the run-state message (digest-checked read_state), advisories[].hunk",
   },
   suppliedTexts: { "o object": "parsed: a review note or intent deviation, filtered to its string fields here", "x string": ["parsed: the strings the workflow supplies to the pr-opener, filtered here", 2] },
   prTestsStep: { "x string": "prog:pr_test_block:claims[]", "r.claims array": "prog:pr_test_block:claims", "r.claims_truncated boolean": "prog:pr_test_block:claims_truncated", "r.edited boolean": "prog:pr_test_block:edited" },
@@ -393,7 +400,8 @@ const READS = {
   },
   pathCheck: { "t.shim boolean": "prog:path_check:tools.*.shim" },
   // 5.0.0 (R2, R3): memory_notes only (yadgar_findings is gone)
-  collect: { "r.memory_notes array": SP + "memory_notes" },
+  // review of 9824547 (R2): + every code-judge round's advisories into the run result
+  collect: { "r.memory_notes array": SP + "memory_notes", "r.advisories array": CJ + "advisories" },
   // 5.0.0 (R3): the coder's optional follow_ups
   followUpsOf: {
     "r.follow_ups array": "role:fleet-coder:follow_ups",

@@ -340,20 +340,66 @@ const MUTANT_TARGETS = ["tests", "code", "equivalent"];
 // 8.9.17 (#133): the code judge's advisory tamper signature ids (step 9 of its role), at most 20 entries
 const ADVISORY_IDS = "os_exit coverage_api settrace setprofile monitoring self_hash atexit_status coverage_lock uv_sources uv_index coverage_entry_point coverage_path sitecustomize usercustomize pth venv pyvenv_cfg".split(" ");
 const HUNK_RE = /^@@ -\d{1,9}(?:,\d{1,9})? \+\d{1,9}(?:,\d{1,9})? @@/;
-// null, or why the list is refused: a repo-relative path with no control, format or bidi character and no backtick,
-// an "@@ -a,b +c,d @@" header (the text after it is never rendered) or "added path", and an id of the enum
+// review of 9824547 (R1, R3): a path character the PR body never shows: control, format, surrogate, line and
+// paragraph separators, a space other than U+0020, a backtick, < and > (no block marker can form); each becomes ?
+const ADV_CHAR_RE = /(?! )[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Zs}\x60<>]/gu;
+// 8.9.17 review of 9824547 (R1): only a missing field or a non-array is drift; an entry is dropped or rendered
 function advisoriesBad(a) {
-  if (!Array.isArray(a)) return "not an array";
-  if (a.length > 20) return a.length + " entries (at most 20)";
-  for (let i = 0; i < a.length; i++) {
-    const x = a[i];
-    const why = !x || typeof x !== "object" || Array.isArray(x) ? "not an object"
-      : typeof x.path !== "string" || !x.path || x.path.length > 255 || x.path[0] === "/" || normPath(x.path) !== x.path || x.path.split("/").indexOf("..") >= 0 || /[\x00-\x1f\x60\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/.test(x.path) ? "path"
-      : typeof x.hunk !== "string" || x.hunk.length > 120 || (x.hunk !== "added path" && !HUNK_RE.test(x.hunk)) ? "hunk"
-      : ADVISORY_IDS.indexOf(x.signature) < 0 ? "signature" : null;
-    if (why) return "entry " + i + " " + why;
+  return Array.isArray(a) ? null : "not an array";
+}
+// (B2) a C-style quoted path, as git prints it with core.quotePath on, back to its UTF-8 text (else as given)
+function gitUnquote(p) {
+  if (p.length < 2 || p[0] !== '"' || p[p.length - 1] !== '"') return p;
+  const esc = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 };
+  const pct = (n) => "%" + (n < 16 ? "0" : "") + n.toString(16);
+  let out = "";
+  try {
+    for (let i = 1; i < p.length - 1; i++) {
+      if (p[i] !== "\\") out += encodeURIComponent(p[i]);
+      else if (/^[0-3][0-7]{2}$/.test(p.slice(i + 1, i + 4))) {
+        out += pct(parseInt(p.slice(i + 1, i + 4), 8));
+        i += 3;
+      }
+      else if (esc[p[i + 1]] !== undefined) out += pct(esc[p[++i]]);
+      else return p;
+    }
+    return decodeURIComponent(out);
+  } catch (e) {
+    return p;
   }
-  return null;
+}
+// the entries kept for the PR: the first 20; an id of the enum; a path (unquoted, raw) that a changed path is, or
+// lies under (a directory); then the path with ADV_CHAR_RE characters as ? (255 at most) and the hunk's @@ range,
+// "added path" or ?. Every drop or change is a gate line.
+function advisoriesIn(list, changed, m) {
+  const say = (msg) => gate("code-judge r" + m + ": advisory " + msg);
+  if (list.length > 20) say((list.length - 20) + " entries past the first 20 dropped");
+  const chg = (changed || []).map((p) => normPath(String(p)));
+  const out = [];
+  for (const x of list.slice(0, 20)) {
+    const ok = x && typeof x === "object" && !Array.isArray(x) && typeof x.path === "string";
+    if (!ok || ADVISORY_IDS.indexOf(x.signature) < 0) {
+      say((ok ? "on " + capPath(x.path) + " with a signature outside the enum" : "entry that is not {path, hunk, signature}") + " dropped");
+      continue;
+    }
+    const raw = normPath(gitUnquote(x.path));
+    if (!raw || !chg.some((p) => p === raw || p.startsWith(raw + "/"))) {
+      say(x.signature + " on " + capPath(raw) + " dropped: the change has no such path");
+      continue;
+    }
+    const path = Array.from(raw.replace(ADV_CHAR_RE, "?")).slice(0, 255).join("");
+    const h = typeof x.hunk === "string" ? x.hunk : "";
+    const hunk = h === "added path" ? h : (HUNK_RE.exec(h) || ["?"])[0];
+    if (path !== raw) say(x.signature + " on " + capPath(raw) + ": the path is shown with ? for characters the PR body does not show" + (Array.from(raw).length > 255 ? ", cut to 255" : ""));
+    if (hunk === "?") say(x.signature + " on " + capPath(raw) + ": the hunk " + JSON.stringify(h.slice(0, 120)) + " is no @@ header; shown as ?");
+    out.push({ path, hunk, signature: x.signature });
+  }
+  return out;
+}
+// a resumed run-state's list: 1 to 20 entries as advisoriesIn writes them
+function advisoriesStored(a) {
+  return Array.isArray(a) && a.length > 0 && a.length <= 20 && a.every((x) => x && typeof x === "object" && !Array.isArray(x) && typeof x.path === "string" && x.path !== "" && Array.from(x.path).length <= 255 && x.path.replace(ADV_CHAR_RE, "?") === x.path &&
+    typeof x.hunk === "string" && (x.hunk === "added path" || x.hunk === "?" || (HUNK_RE.exec(x.hunk) || [])[0] === x.hunk) && ADVISORY_IDS.indexOf(x.signature) >= 0);
 }
 // 8.0.0 (G1, ADR-1315): the security-scan image, pinned by its index digest (G7: skopeo inspect of :latest,
 // 2026-11-18; revision e3c3ec2, audit-lab 6.0.1: semgrep 1.175.0, gitleaks 8.30.1). A new digest is a fleet release.
@@ -1829,7 +1875,7 @@ function programTable() {
 // ROLE_SHA256_BEGIN
 const ROLE_SHA256 = {
   "fleet-ci-classifier": "362eec412ce0ee49a76a24c39053a5114f66ab94853cfa37d54a5510fbd24a1a",
-  "fleet-code-judge": "65395337c2fc82903ea1ff15920b55ffaefe21b656b97755c33b8623c3653bd4",
+  "fleet-code-judge": "004e7cd139ae2fd9a6d1f9d0c972402a399cf661229b6939229d54b477ef207f",
   "fleet-coder": "261e3695ca23b6341a3af07a3789b587e195cdb3403393f6c0221248768af2f3",
   "fleet-held-out-runner": "ad20c17b87e8fc9842c4f4e0ae355c1e84cd4c475409288a18000a1317f0da69",
   "fleet-intent-judge": "8359606da781c47ef9e21866c4a5cc7e833857ea68d6f15d71220638dcea65ca",
@@ -1838,7 +1884,7 @@ const ROLE_SHA256 = {
   "fleet-test-writer": "7e613148a3a73a0e7ee057f48231be1d7b15c36b9045b30aaf5e523ef8eada99",
   "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
   "plan-audit": "c0f127b29b246a6274c73a404d4aa484dbafde43c7b8bb385bfbaa7d7ac6c07c",
-  "pr-review": "b71da9560bc673164385e5d72a6e4a2bc074e6fe9c323c5dd5350141b1aecb8b",
+  "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
   "scope-and-plan": "5e6ac229b3c7bb1ebbf870569e2fb7279818c3a1abec9f937994ae0bfcba1bf3"
 };
 // ROLE_SHA256_END
@@ -3859,8 +3905,9 @@ const state = {
   branch: null,
   pr: null,
   gatesNotRun: null,
-  // 8.9.17 (#133): the shipped approve's advisory tamper signatures
+  // 8.9.17 (#133): the shipped approve's advisory tamper signatures; every round's, as returned (R2)
   advisories: null,
+  judgeAdvisories: [],
   // 8.0.0 (G1): {<gate>: {status, reason, findings, round}} from runGate; the census, or null (no gate tool available)
   gates: {},
   gateTools: null,
@@ -4154,6 +4201,8 @@ async function roleAgent(role, label, prompt, opts) {
 function collect(role, r) {
   if (!r) return;
   if (Array.isArray(r.memory_notes) && r.memory_notes.length) state.findings.push({ role, notes: stripHeldOut(r.memory_notes) });
+  // 8.9.17 review of 9824547 (R2): every code-judge round's advisories, as returned (the run result only, never the PR)
+  if (role === "fleet-code-judge" && Array.isArray(r.advisories) && r.advisories.length) (state.judgeAdvisories = state.judgeAdvisories || []).push(r.advisories.slice(0, 20));
 }
 function followUpsOf(r) {
   const list = r && Array.isArray(r.follow_ups) ? r.follow_ups : [];
@@ -4224,7 +4273,7 @@ function driftOf(role, r) {
   }
   if (VERDICTS[role] && VERDICTS[role].indexOf(r.verdict) < 0)
     return { msg: "contract drift: " + role + " verdict " + r.verdict, detail: "verdict " + r.verdict };
-  // 8.9.17 (#133): the entries, not only the array (refused: one retry, then the contract stop)
+  // 8.9.17 (#133): a non-array is refused (one retry, then the contract stop); its entries are checked at the commit
   const ab = role === "fleet-code-judge" ? advisoriesBad(r.advisories) : null;
   if (ab) return { msg: "contract drift: " + role + " advisories " + ab, detail: "advisories " + ab };
   return null;
@@ -4484,6 +4533,7 @@ function finish(status, reason) {
     agents: state.agents,
     gates_not_run: state.gatesNotRun,
     ...(state.advisories && state.advisories.length ? { advisories: state.advisories } : {}),
+    ...(state.judgeAdvisories && state.judgeAdvisories.length ? { judge_advisories: state.judgeAdvisories } : {}),
     stop_gate: status === "ok" || status === "awaiting_confirmation" ? null : state.stopGate,
     stop_class: status === "ok" || status === "awaiting_confirmation" ? null : state.stopClass || "safety",
     review: state.review,
@@ -7468,9 +7518,8 @@ function testsBlock(suite, testCmd, warn) {
   const toks = String((testCmd && testCmd.command) || "").split(" ").filter((t) => t && t !== PATHS_TOKEN);
   if (toks[toks.length - 1] === "--") toks.pop();
   const env = testCmd && testCmd.env && typeof testCmd.env === "object" ? Object.keys(testCmd.env).sort().map((k) => k + "=" + testCmd.env[k]) : [];
-  // 8.9.17 (#133): the code judge's advisory tamper signatures, one line each (the hunk's range only); a path
-  // is the coder's text, so < and > become ? (no PR-body marker can form inside the block)
-  const adv = (state.advisories || []).map((x) => "- `" + x.path.replace(/[<>]/g, "?") + "` " + (x.hunk === "added path" ? x.hunk : HUNK_RE.exec(x.hunk)[0]) + " — " + x.signature + "\n");
+  // 8.9.17 (#133): the code judge's advisory tamper signatures, one line each, as advisoriesIn rendered them
+  const adv = (state.advisories || []).map((x) => "- `" + x.path + "` " + x.hunk + " — " + x.signature + "\n");
   return TESTS_START + "\n**Tests (measured by ccpmcwf):** " + counts + "\nCommand: `" + env.concat(toks).join(" ") + "`\n" + (warn ? warn + "\n" : "") +
     (adv.length ? "\n**Advisory flags** (code judge tamper signatures without verdict evidence; not findings):\n" + adv.join("") : "") + TESTS_END;
 }
@@ -8007,7 +8056,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       // 8.9.15 review of d9ae4c6 (B1): all of the body-route keys or none (none before 8.9.15)
       const bk = BODY_KEYS.filter(([k]) => st[k] !== undefined);
       // 8.9.17 (#133): one key, absent or a non-empty list the code judge's check accepts
-      if (st.advisories !== undefined && (advisoriesBad(st.advisories) || !st.advisories.length)) mis("advisories");
+      if (st.advisories !== undefined && !advisoriesStored(st.advisories)) mis("advisories");
       if (bk.length && (bk.length !== BODY_KEYS.length || BODY_KEYS.some(([k]) => bodyKeyBad(k, st[k])))) mis("body route state");
       const hr = await hasher("hasher:resume", mainWt, hashedFiles, "Verify");
       if (mapsDigest(hr.hashes) !== st.maps_digest) mis("frozen maps changed since " + st.last_gate);
@@ -9974,9 +10023,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       shipDigest = mapsDigest(jc.state.hashes);
       suiteResult = cj.suite_result || null;
       state.gatesNotRun = gatesNotRun(cj.gates_not_run).concat(rulesetGaps(buildRs));
-      // 8.9.17 (#133): the advisories of this committed approve (a later one replaces them); a path the change lacks is dropped
-      const chg = new Set((obChanged || []).map((p) => normPath(String(p))));
-      state.advisories = cj.advisories.filter((x) => chg.has(x.path) || void gate("code-judge r" + m + ": advisory " + x.signature + " on " + logPath(x.path) + " dropped: the change has no such path"));
+      // 8.9.17 (#133): the advisories of this committed approve (a later one replaces them), checked and rendered
+      state.advisories = advisoriesIn(cj.advisories, obChanged, m);
       if (state.gatesNotRun.length && String(cj.reason || "").indexOf(GATES_PREFIX) !== 0)
         gate("warning: code-judge approve reason does not start with '" + GATES_PREFIX + "' although gates did not run");
       gate("committed tree " + codeTree + " as " + approvedSha + " (" + JSON.stringify(subject) + ")" + (prParent ? " on the open PR's head " + prParent : ""));
