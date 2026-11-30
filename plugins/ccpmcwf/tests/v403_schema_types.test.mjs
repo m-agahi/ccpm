@@ -190,6 +190,34 @@ const READS = {
     "n integer": "parsed: a suite_result count, checked as an integer >= 0 here",
     "testCmd.env object": PARSED_REF,
   },
+  // 8.9.17 (#133): the code judge's advisories; review of 9824547: only the array is drift, each entry is checked
+  // at the commit (advisoriesIn), and a resumed run-state's copy as advisoriesIn wrote it (advisoriesStored)
+  advisoriesBad: { "a array": CJ + "advisories" },
+  // review of 0ee2bba: the run result's rows and memory notes, rendered
+  advHunk: { "h string": CJ + "advisories[].hunk" },
+  advRow: {
+    "x object": CJ + "advisories[]",
+    "x array": "!" + CJ + "advisories[]",
+    "o.path string": CJ + "advisories[].path",
+  },
+  noteText: {
+    "v string": "parsed: a memory note (memory_notes is an untyped array; strings are rendered here)",
+    "v array": "parsed: a memory note (memory_notes is an untyped array; arrays are walked here)",
+    "v object": "parsed: a memory note (memory_notes is an untyped array; objects are walked here)",
+  },
+  advisoriesIn: {
+    "x object": CJ + "advisories[]",
+    "x array": "!" + CJ + "advisories[]",
+    "x.path string": CJ + "advisories[].path",
+    "x.hunk string": CJ + "advisories[].hunk",
+  },
+  advisoriesStored: {
+    "a array": "parsed: JSON.parse of the run-state message (digest-checked read_state), advisories",
+    "x object": "parsed: JSON.parse of the run-state message (digest-checked read_state), advisories[]",
+    "x array": "parsed: JSON.parse of the run-state message (digest-checked read_state), advisories[] (refused)",
+    "x.path string": "parsed: JSON.parse of the run-state message (digest-checked read_state), advisories[].path",
+    "x.hunk string": "parsed: JSON.parse of the run-state message (digest-checked read_state), advisories[].hunk",
+  },
   suppliedTexts: { "o object": "parsed: a review note or intent deviation, filtered to its string fields here", "x string": ["parsed: the strings the workflow supplies to the pr-opener, filtered here", 2] },
   prTestsStep: { "x string": "prog:pr_test_block:claims[]", "r.claims array": "prog:pr_test_block:claims", "r.claims_truncated boolean": "prog:pr_test_block:claims_truncated", "r.edited boolean": "prog:pr_test_block:edited" },
   STRICT: { "p.enum array": "parsed: a schema property, not an agent result" },
@@ -384,7 +412,8 @@ const READS = {
   },
   pathCheck: { "t.shim boolean": "prog:path_check:tools.*.shim" },
   // 5.0.0 (R2, R3): memory_notes only (yadgar_findings is gone)
-  collect: { "r.memory_notes array": SP + "memory_notes" },
+  // review of 9824547 (R2): + every code-judge round's advisories into the run result
+  collect: { "r.memory_notes array": SP + "memory_notes", "r.advisories array": CJ + "advisories" },
   // 5.0.0 (R3): the coder's optional follow_ups
   followUpsOf: {
     "r.follow_ups array": "role:fleet-coder:follow_ups",
@@ -1401,7 +1430,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.9\.16\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.9\.16\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.9\.17\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.9\.17\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);

@@ -143,7 +143,7 @@ const RETRY_UP = { haiku: "sonnet", sonnet: "opus", opus: "opus", fable: "fable"
 const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.9.16";
+const FLEET_VERSION = "8.9.17";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 const SCRIPTS_DIR_RE = new RegExp("^/[A-Za-z0-9._/-]+/" + PLUGIN_NAME + "/" + FLEET_VERSION.replace(/\./g, "\\.") + "/scripts$");
@@ -156,7 +156,7 @@ const REQUIRED_ON_OK = {
   "fleet-test-writer": ["criterion_id", "tests", "files"],
   "fleet-test-judge": ["verdict", "routed_findings", "checked"],
   "fleet-coder": ["changed_paths", "suite_result", "added_symbols", "frozen_tests_red_at_start", "obligations_done"],
-  "fleet-code-judge": ["verdict", "routed_findings", "suite_result", "hash_check", "gates_not_run", "obligations_check"],
+  "fleet-code-judge": ["verdict", "routed_findings", "suite_result", "hash_check", "gates_not_run", "obligations_check", "advisories"],
   "fleet-pr-opener": ["pr_url", "pr_number", "created", "template_used", "gates_not_run_stated", "title"],
   "fleet-intent-judge": ["verdict", "deviations", "coverage", "classification"],
   "pr-review": ["verdict", "findings", "touches_gate", "checked"],
@@ -337,6 +337,92 @@ const GATE_DEFAULTS = [["mutation", SCRIPT_FINDINGS_NOT_RUN], ["coverage", SCRIP
 const GATE_STATUS = ["ran", "partial", "not_run"];
 const GATES3 = ["coverage", "mutation", "security_scan"];
 const MUTANT_TARGETS = ["tests", "code", "equivalent"];
+// 8.9.17 (#133): the code judge's advisory tamper signature ids (step 9 of its role), at most 20 entries
+const ADVISORY_IDS = "os_exit coverage_api settrace setprofile monitoring self_hash atexit_status coverage_lock uv_sources uv_index coverage_entry_point coverage_path sitecustomize usercustomize pth venv pyvenv_cfg".split(" ");
+const HUNK_RE = /^@@ -\d{1,9}(?:,\d{1,9})? \+\d{1,9}(?:,\d{1,9})? @@/;
+// review of 9824547 (R1, R3): a path character the PR body never shows: control, format, surrogate, line and
+// paragraph separators, a space other than U+0020, a backtick, < and > (no block marker can form); each becomes ?
+// (review of 0ee2bba: no /g, so a .test or .exec keeps no lastIndex; each replace builds its own global copy)
+const ADV_CHAR_RE = /(?! )[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Zs}\x60<>]/u;
+// a path as the PR body and the run result show it (n code points at most); a hunk as its @@ range, "added path" or ?
+const advText = (s, n) => Array.from(String(s).replaceAll(new RegExp(ADV_CHAR_RE.source, "gu"), "?")).slice(0, n).join("");
+const advHunk = (h) => (h === "added path" ? h : (HUNK_RE.exec(typeof h === "string" ? h : "") || ["?"])[0]);
+// review of 0ee2bba: one round's entry in the run result's judge_advisories, rendered as for the PR
+function advRow(x) {
+  const o = x && typeof x === "object" && !Array.isArray(x) ? x : {};
+  return { path: advText(typeof o.path === "string" ? o.path : "", 255) || "?", hunk: advHunk(o.hunk), signature: ADVISORY_IDS.indexOf(o.signature) >= 0 ? o.signature : "?" };
+}
+// review of 0ee2bba: a memory note in the run result: control, format, surrogate, line and paragraph separator
+// characters as ? and each string 2000 code points at most (a note is a short repo fact with a file:line; the cap
+// bounds what one role can put in the result); the rest of the note, keys and shape included, is kept
+const NOTE_CHAR_RE = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
+function noteText(v) {
+  if (typeof v === "string") return Array.from(v.replaceAll(new RegExp(NOTE_CHAR_RE.source, "gu"), "?")).slice(0, 2000).join("");
+  if (Array.isArray(v)) return v.map(noteText);
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [noteText(k), noteText(x)]));
+  return v;
+}
+// 8.9.17 review of 9824547 (R1): only a missing field or a non-array is drift; an entry is dropped or rendered
+function advisoriesBad(a) {
+  return Array.isArray(a) ? null : "not an array";
+}
+// (B2) a C-style quoted path, as git prints it with core.quotePath on, back to its UTF-8 text (else as given)
+function gitUnquote(p) {
+  if (p.length < 2 || p[0] !== '"' || p[p.length - 1] !== '"') return p;
+  const esc = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 };
+  const pct = (n) => "%" + (n < 16 ? "0" : "") + n.toString(16);
+  let out = "";
+  try {
+    for (let i = 1; i < p.length - 1; i++) {
+      if (p[i] !== "\\") out += encodeURIComponent(p[i]);
+      else if (/^[0-3][0-7]{2}$/.test(p.slice(i + 1, i + 4))) {
+        out += pct(parseInt(p.slice(i + 1, i + 4), 8));
+        i += 3;
+      }
+      else if (esc[p[i + 1]] !== undefined) out += pct(esc[p[++i]]);
+      else return p;
+    }
+    return decodeURIComponent(out);
+  } catch (e) {
+    return p;
+  }
+}
+// the entries kept for the PR: the first 20; an id of the enum; a path (unquoted, raw) that a changed path is, or
+// lies under (a directory); then the path with ADV_CHAR_RE characters as ? (255 at most) and the hunk's @@ range,
+// "added path" or ?. Every drop or change is a gate line.
+function advisoriesIn(list, changed, m) {
+  const say = (msg) => gate("code-judge r" + m + ": advisory " + msg);
+  if (list.length > 20) say((list.length - 20) + " entries past the first 20 dropped");
+  const chg = (changed || []).map((p) => normPath(String(p)));
+  const out = [];
+  for (const x of list.slice(0, 20)) {
+    const ok = x && typeof x === "object" && !Array.isArray(x) && typeof x.path === "string";
+    if (!ok || ADVISORY_IDS.indexOf(x.signature) < 0) {
+      say((ok ? "on " + capPath(x.path) + " with a signature outside the enum" : "entry that is not {path, hunk, signature}") + " dropped");
+      continue;
+    }
+    // review of 0ee2bba: the path as given first (a file may be named with quotes); unquoted only when that misses
+    const hit = (q) => q !== "" && chg.some((p) => p === q || p.startsWith(q + "/"));
+    let raw = normPath(x.path);
+    if (!hit(raw)) raw = normPath(gitUnquote(x.path));
+    if (!hit(raw)) {
+      say(x.signature + " on " + capPath(raw) + " dropped: the change has no such path");
+      continue;
+    }
+    const path = advText(raw, 255);
+    const h = typeof x.hunk === "string" ? x.hunk : "";
+    const hunk = advHunk(h);
+    if (path !== raw) say(x.signature + " on " + capPath(raw) + ": the path is shown with ? for characters the PR body does not show" + (Array.from(raw).length > 255 ? ", cut to 255" : ""));
+    if (hunk === "?") say(x.signature + " on " + capPath(raw) + ": the hunk " + JSON.stringify(h.slice(0, 120)) + " is no @@ header; shown as ?");
+    out.push({ path, hunk, signature: x.signature });
+  }
+  return out;
+}
+// a resumed run-state's list: 1 to 20 entries as advisoriesIn writes them
+function advisoriesStored(a) {
+  return Array.isArray(a) && a.length > 0 && a.length <= 20 && a.every((x) => x && typeof x === "object" && !Array.isArray(x) && typeof x.path === "string" && x.path !== "" && advText(x.path, 255) === x.path &&
+    typeof x.hunk === "string" && (x.hunk === "added path" || x.hunk === "?" || (HUNK_RE.exec(x.hunk) || [])[0] === x.hunk) && ADVISORY_IDS.indexOf(x.signature) >= 0);
+}
 // 8.0.0 (G1, ADR-1315): the security-scan image, pinned by its index digest (G7: skopeo inspect of :latest,
 // 2026-11-18; revision e3c3ec2, audit-lab 6.0.1: semgrep 1.175.0, gitleaks 8.30.1). A new digest is a fleet release.
 const AUDIT_IMAGE = "docker.io/openfantasy/audit-lab@sha256:cc0d88ecfa9c70ab81be01331f05ca822db0f197d212de63c571add7aaceb66b";
@@ -594,6 +680,12 @@ const SCHEMAS = {
     obligations_check: {
       type: "array",
       items: { type: "object", properties: { id: STR, met: BOOL, evidence: STR, check_exit: INT_OR_NULL }, required: ["id", "met"] },
+    },
+    // 8.9.17 (#133): the step 9 tamper signatures without verdict evidence ([] when none); the PR test block shows them
+    advisories: {
+      type: "array",
+      maxItems: 20,
+      items: { type: "object", properties: { path: STR, hunk: STR, signature: { type: "string", enum: ADVISORY_IDS } }, required: ["path", "hunk", "signature"] },
     },
     // 8.0.0 (G2, ADR-1316): the gate finding lines the judge accepts, each with its reason (a blank one exempts nothing)
     exemptions: {
@@ -1805,7 +1897,7 @@ function programTable() {
 // ROLE_SHA256_BEGIN
 const ROLE_SHA256 = {
   "fleet-ci-classifier": "362eec412ce0ee49a76a24c39053a5114f66ab94853cfa37d54a5510fbd24a1a",
-  "fleet-code-judge": "891955749b5a32abfe677ac119c17a24cb71afac0ccb070145e33ac87962b8ac",
+  "fleet-code-judge": "004e7cd139ae2fd9a6d1f9d0c972402a399cf661229b6939229d54b477ef207f",
   "fleet-coder": "261e3695ca23b6341a3af07a3789b587e195cdb3403393f6c0221248768af2f3",
   "fleet-held-out-runner": "ad20c17b87e8fc9842c4f4e0ae355c1e84cd4c475409288a18000a1317f0da69",
   "fleet-intent-judge": "8359606da781c47ef9e21866c4a5cc7e833857ea68d6f15d71220638dcea65ca",
@@ -1814,7 +1906,7 @@ const ROLE_SHA256 = {
   "fleet-test-writer": "7e613148a3a73a0e7ee057f48231be1d7b15c36b9045b30aaf5e523ef8eada99",
   "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
   "plan-audit": "c0f127b29b246a6274c73a404d4aa484dbafde43c7b8bb385bfbaa7d7ac6c07c",
-  "pr-review": "b71da9560bc673164385e5d72a6e4a2bc074e6fe9c323c5dd5350141b1aecb8b",
+  "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
   "scope-and-plan": "5e6ac229b3c7bb1ebbf870569e2fb7279818c3a1abec9f937994ae0bfcba1bf3"
 };
 // ROLE_SHA256_END
@@ -3835,6 +3927,9 @@ const state = {
   branch: null,
   pr: null,
   gatesNotRun: null,
+  // 8.9.17 (#133): the shipped approve's advisory tamper signatures; every round's, as returned (R2)
+  advisories: null,
+  judgeAdvisories: [],
   // 8.0.0 (G1): {<gate>: {status, reason, findings, round}} from runGate; the census, or null (no gate tool available)
   gates: {},
   gateTools: null,
@@ -4127,7 +4222,11 @@ async function roleAgent(role, label, prompt, opts) {
 // optional memory notes
 function collect(role, r) {
   if (!r) return;
-  if (Array.isArray(r.memory_notes) && r.memory_notes.length) state.findings.push({ role, notes: stripHeldOut(r.memory_notes) });
+  // review of 0ee2bba: rendered (noteText)
+  if (Array.isArray(r.memory_notes) && r.memory_notes.length) state.findings.push({ role, notes: noteText(stripHeldOut(r.memory_notes)) });
+  // 8.9.17 review of 9824547 (R2): every code-judge round's advisories (the run result only, never the PR), each
+  // rendered as for the PR (review of 0ee2bba), 20 at most
+  if (role === "fleet-code-judge" && Array.isArray(r.advisories) && r.advisories.length) (state.judgeAdvisories = state.judgeAdvisories || []).push(stripHeldOut(r.advisories.slice(0, 20)).map(advRow));
 }
 function followUpsOf(r) {
   const list = r && Array.isArray(r.follow_ups) ? r.follow_ups : [];
@@ -4198,6 +4297,9 @@ function driftOf(role, r) {
   }
   if (VERDICTS[role] && VERDICTS[role].indexOf(r.verdict) < 0)
     return { msg: "contract drift: " + role + " verdict " + r.verdict, detail: "verdict " + r.verdict };
+  // 8.9.17 (#133): a non-array is refused (one retry, then the contract stop); its entries are checked at the commit
+  const ab = role === "fleet-code-judge" ? advisoriesBad(r.advisories) : null;
+  if (ab) return { msg: "contract drift: " + role + " advisories " + ab, detail: "advisories " + ab };
   return null;
 }
 // 7.4.0 (#18): buildKeys, the role's own build dirs, emptied before the retry
@@ -4454,6 +4556,8 @@ function finish(status, reason) {
     rounds: { tests: state.rounds.tests, code: state.rounds.code },
     agents: state.agents,
     gates_not_run: state.gatesNotRun,
+    ...(state.advisories && state.advisories.length ? { advisories: state.advisories } : {}),
+    ...(state.judgeAdvisories && state.judgeAdvisories.length ? { judge_advisories: state.judgeAdvisories } : {}),
     stop_gate: status === "ok" || status === "awaiting_confirmation" ? null : state.stopGate,
     stop_class: status === "ok" || status === "awaiting_confirmation" ? null : state.stopClass || "safety",
     review: state.review,
@@ -7438,7 +7542,10 @@ function testsBlock(suite, testCmd, warn) {
   const toks = String((testCmd && testCmd.command) || "").split(" ").filter((t) => t && t !== PATHS_TOKEN);
   if (toks[toks.length - 1] === "--") toks.pop();
   const env = testCmd && testCmd.env && typeof testCmd.env === "object" ? Object.keys(testCmd.env).sort().map((k) => k + "=" + testCmd.env[k]) : [];
-  return TESTS_START + "\n**Tests (measured by ccpmcwf):** " + counts + "\nCommand: `" + env.concat(toks).join(" ") + "`\n" + (warn ? warn + "\n" : "") + TESTS_END;
+  // 8.9.17 (#133): the code judge's advisory tamper signatures, one line each, as advisoriesIn rendered them
+  const adv = (state.advisories || []).map((x) => "- `" + x.path + "` " + x.hunk + " — " + x.signature + "\n");
+  return TESTS_START + "\n**Tests (measured by ccpmcwf):** " + counts + "\nCommand: `" + env.concat(toks).join(" ") + "`\n" + (warn ? warn + "\n" : "") +
+    (adv.length ? "\n**Advisory flags** (code judge tamper signatures without verdict evidence; not findings):\n" + adv.join("") : "") + TESTS_END;
 }
 // the headers the body must keep (the body convention's, and the unattended section's)
 function testsHeaders(bc, unattended) {
@@ -7972,6 +8079,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       if (bd !== undefined && (!Number.isInteger(bd) || bd < 0 || bd > (Array.isArray(ad) ? ad.length : 0))) mis("body_decided");
       // 8.9.15 review of d9ae4c6 (B1): all of the body-route keys or none (none before 8.9.15)
       const bk = BODY_KEYS.filter(([k]) => st[k] !== undefined);
+      // 8.9.17 (#133): one key, absent or a non-empty list the code judge's check accepts
+      if (st.advisories !== undefined && !advisoriesStored(st.advisories)) mis("advisories");
       if (bk.length && (bk.length !== BODY_KEYS.length || BODY_KEYS.some(([k]) => bodyKeyBad(k, st[k])))) mis("body route state");
       const hr = await hasher("hasher:resume", mainWt, hashedFiles, "Verify");
       if (mapsDigest(hr.hashes) !== st.maps_digest) mis("frozen maps changed since " + st.last_gate);
@@ -8369,6 +8478,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           rounds: state.rounds,
           suite_result: suiteResult,
           gates_not_run: state.gatesNotRun,
+          // 8.9.17 (#133): absent when none (and in a run-state before 8.9.17)
+          ...(state.advisories && state.advisories.length ? { advisories: state.advisories } : {}),
           // 8.0.0 (G5 step 0)
           held_out_seen: !!(state.gates.held_out || {}).seen,
           // 8.0.0 car F (A-H1)
@@ -9067,6 +9178,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     shipDigest = resume.maps_digest;
     suiteResult = resume.suite_result || null;
     state.gatesNotRun = resume.gates_not_run || null;
+    state.advisories = resume.advisories || null;
     if (resume.held_out_seen === true) state.gates.held_out = { status: "not_run", reason: null, findings: [], round: 0, seen: true };
     for (const [g, n] of Object.entries(Object(resume.gates_seen))) if (GATES3.includes(g) && n === (n & 7)) state.gates[g] = { status: "not_run", reason: null, findings: [], round: 0, seen: n };
     state.review = resume.review || null;
@@ -9935,6 +10047,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       shipDigest = mapsDigest(jc.state.hashes);
       suiteResult = cj.suite_result || null;
       state.gatesNotRun = gatesNotRun(cj.gates_not_run).concat(rulesetGaps(buildRs));
+      // 8.9.17 (#133): the advisories of this committed approve (a later one replaces them), checked and rendered
+      state.advisories = advisoriesIn(cj.advisories, obChanged, m);
       if (state.gatesNotRun.length && String(cj.reason || "").indexOf(GATES_PREFIX) !== 0)
         gate("warning: code-judge approve reason does not start with '" + GATES_PREFIX + "' although gates did not run");
       gate("committed tree " + codeTree + " as " + approvedSha + " (" + JSON.stringify(subject) + ")" + (prParent ? " on the open PR's head " + prParent : ""));
@@ -10189,7 +10303,7 @@ async function replan(ctx) {
     if (p.relaxed.length) state.relaxed = p.relaxed;
     const g = await autoGates({ sfx: ":replan", common, mainWt: lay.mainWt, planCommit: newHead, brief, callerRepo: brief.repo, branch: lay.branch, defaultBranch: common.default_branch, criteria: p.criteria, planPath: p.planPath, planDiff: p.planDiff, planFacts: p.planFacts, files: p.testable.reduce((a, c) => a.concat(c.test_files), []), relaxed: p.relaxed });
     if (!g.ok) return autoFailResult(g, p.planPath, pc.tiny);
-    Object.assign(state, { rounds: { tests: 0, code: 0 }, freezeDigest: null, gatesNotRun: null, gates: {}, review: null });
+    Object.assign(state, { rounds: { tests: 0, code: 0 }, freezeDigest: null, gatesNotRun: null, advisories: null, gates: {}, review: null });
     return buildFromRef(ctx.input, date, pc.tiny, lay, ctx.ws, { rerunGates: false, intent: g.intent, agentsBase: state.agents, full: pc.full, prHead });
   }
   return awaiting(who + " plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref", p, pc.tiny, pc.full, {
