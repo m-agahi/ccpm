@@ -261,7 +261,20 @@ const GATES3=["coverage","mutation","security_scan"];
 const MUTANT_TARGETS=["tests","code","equivalent"];
 const ADVISORY_IDS="os_exit coverage_api settrace setprofile monitoring self_hash atexit_status coverage_lock uv_sources uv_index coverage_entry_point coverage_path sitecustomize usercustomize pth venv pyvenv_cfg".split(" ");
 const HUNK_RE=/^@@ -\d{1,9}(?:,\d{1,9})? \+\d{1,9}(?:,\d{1,9})? @@/;
-const ADV_CHAR_RE=/(?! )[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Zs}\x60<>]/gu;
+const ADV_CHAR_RE=/(?! )[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Zs}\x60<>]/u;
+const advText=(s,n)=>Array.from(String(s).replaceAll(new RegExp(ADV_CHAR_RE.source,"gu"),"?")).slice(0,n).join("");
+const advHunk=(h)=>(h==="added path"?h:(HUNK_RE.exec(typeof h==="string"?h:"")||["?"])[0]);
+function advRow(x){
+const o=x&&typeof x==="object"&&!Array.isArray(x)?x:{};
+return{path:advText(typeof o.path==="string"?o.path:"",255)||"?",hunk:advHunk(o.hunk),signature:ADVISORY_IDS.indexOf(o.signature)>=0?o.signature:"?"};
+}
+const NOTE_CHAR_RE=/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
+function noteText(v){
+if(typeof v==="string")return Array.from(v.replaceAll(new RegExp(NOTE_CHAR_RE.source,"gu"),"?")).slice(0,2000).join("");
+if(Array.isArray(v))return v.map(noteText);
+if(v&&typeof v==="object")return Object.fromEntries(Object.entries(v).map(([k,x])=>[noteText(k),noteText(x)]));
+return v;
+}
 function advisoriesBad(a){
 return Array.isArray(a)?null:"not an array";
 }
@@ -296,14 +309,16 @@ if(!ok||ADVISORY_IDS.indexOf(x.signature)<0){
 say((ok?"on "+capPath(x.path)+" with a signature outside the enum":"entry that is not {path, hunk, signature}")+" dropped");
 continue;
 }
-const raw=normPath(gitUnquote(x.path));
-if(!raw||!chg.some((p)=>p===raw||p.startsWith(raw+"/"))){
+const hit=(q)=>q!==""&&chg.some((p)=>p===q||p.startsWith(q+"/"));
+let raw=normPath(x.path);
+if(!hit(raw))raw=normPath(gitUnquote(x.path));
+if(!hit(raw)){
 say(x.signature+" on "+capPath(raw)+" dropped: the change has no such path");
 continue;
 }
-const path=Array.from(raw.replace(ADV_CHAR_RE,"?")).slice(0,255).join("");
+const path=advText(raw,255);
 const h=typeof x.hunk==="string"?x.hunk:"";
-const hunk=h==="added path"?h:(HUNK_RE.exec(h)||["?"])[0];
+const hunk=advHunk(h);
 if(path!==raw)say(x.signature+" on "+capPath(raw)+": the path is shown with ? for characters the PR body does not show"+(Array.from(raw).length>255?", cut to 255":""));
 if(hunk==="?")say(x.signature+" on "+capPath(raw)+": the hunk "+JSON.stringify(h.slice(0,120))+" is no @@ header; shown as ?");
 out.push({path,hunk,signature:x.signature});
@@ -311,7 +326,7 @@ out.push({path,hunk,signature:x.signature});
 return out;
 }
 function advisoriesStored(a){
-return Array.isArray(a)&&a.length>0&&a.length<=20&&a.every((x)=>x&&typeof x==="object"&&!Array.isArray(x)&&typeof x.path==="string"&&x.path!==""&&Array.from(x.path).length<=255&&x.path.replace(ADV_CHAR_RE,"?")===x.path&&
+return Array.isArray(a)&&a.length>0&&a.length<=20&&a.every((x)=>x&&typeof x==="object"&&!Array.isArray(x)&&typeof x.path==="string"&&x.path!==""&&advText(x.path,255)===x.path&&
 typeof x.hunk==="string"&&(x.hunk==="added path"||x.hunk==="?"||(HUNK_RE.exec(x.hunk)||[])[0]===x.hunk)&&ADVISORY_IDS.indexOf(x.signature)>=0);
 }
 const AUDIT_IMAGE="docker.io/openfantasy/audit-lab@sha256:cc0d88ecfa9c70ab81be01331f05ca822db0f197d212de63c571add7aaceb66b";
@@ -3715,8 +3730,8 @@ return agentT(prompt,Object.assign({},opts,{label:label+":fallback",model:tier.f
 }
 function collect(role,r){
 if(!r)return;
-if(Array.isArray(r.memory_notes)&&r.memory_notes.length)state.findings.push({role,notes:stripHeldOut(r.memory_notes)});
-if(role==="fleet-code-judge"&&Array.isArray(r.advisories)&&r.advisories.length)(state.judgeAdvisories=state.judgeAdvisories||[]).push(r.advisories.slice(0,20));
+if(Array.isArray(r.memory_notes)&&r.memory_notes.length)state.findings.push({role,notes:noteText(stripHeldOut(r.memory_notes))});
+if(role==="fleet-code-judge"&&Array.isArray(r.advisories)&&r.advisories.length)(state.judgeAdvisories=state.judgeAdvisories||[]).push(stripHeldOut(r.advisories.slice(0,20)).map(advRow));
 }
 function followUpsOf(r){
 const list=r&&Array.isArray(r.follow_ups)?r.follow_ups:[];

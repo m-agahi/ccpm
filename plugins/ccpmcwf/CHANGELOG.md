@@ -21,10 +21,11 @@ and the PR shows them.
   - past the first 20 entries, the rest are dropped;
   - an entry that is not `{path, hunk, signature}` or has a `signature` outside the enum is
     dropped;
-  - the path is unquoted first (git's C-style quoting with the default `core.quotePath`, so a
-    non-ASCII name matches), then must be a changed path or a directory that a changed path lies
-    under (a `.venv`, a `coverage` package); the changed-path list is the obligations gate's. Else
-    the entry is dropped;
+  - the path must be a changed path or a directory that a changed path lies under (a `.venv`, a
+    `coverage` package); the changed-path list is the obligations gate's. The path as given is
+    matched first (a file may be named with quotes); only when it misses is it unquoted (git's
+    C-style quoting with the default `core.quotePath`, so a non-ASCII name matches) and matched
+    again. Else the entry is dropped;
   - a kept path shows each character a PR body cannot show as `?` (control, format, surrogate, line
     and paragraph separators, a space other than U+0020, a backtick, `<` and `>`, so a coder-chosen
     file name cannot form the test or stats block markers), and at most 255 characters;
@@ -42,8 +43,17 @@ and the PR shows them.
 - The run-state keeps the list as `advisories` (absent when empty, and in a run-state before
   8.9.17); a resume restores it, and a present list that is empty or not as the engine writes it is
   a run-state mismatch. The run result carries the kept list as `advisories`, and every code-judge
-  round's list as returned (at most 20 each) as `judge_advisories`, also for a run that stops
-  before the commit (run result only, never the PR).
+  round's list (at most 20 each) as `judge_advisories`, also for a run that stops before the
+  commit (run result only, never the PR). Each `judge_advisories` entry is rendered as for the PR:
+  the path with the same `?` characters and 255 at most, the hunk as its `@@` range, `added path`
+  or `?`, and a signature outside the enum as `?`.
+- The run result's `memory_notes` (every role) show control, format, surrogate, line and paragraph
+  separator characters as `?` (C1 controls such as U+009B and bidi controls such as U+202E
+  included), and each note string is cut to 2,000 code points. A note is a short repo fact with a
+  `file:line`, so 2,000 keeps every real note whole and bounds what one role can put in the result.
+  The rest of a note, its keys and shape included, is unchanged.
+- The shared character class (`ADV_CHAR_RE`) has no `/g` flag, so a `.test` or `.exec` keeps no
+  `lastIndex` between calls; each replace builds its own global copy.
 - The pr-review role names the "Advisory flags" lines: code-judge facts about the diff written by
   a program, not claims of the PR body. The reviewer judges them against the diff and never raises
   a body-category finding on them.

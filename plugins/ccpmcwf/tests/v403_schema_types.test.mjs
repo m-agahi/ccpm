@@ -193,6 +193,18 @@ const READS = {
   // 8.9.17 (#133): the code judge's advisories; review of 9824547: only the array is drift, each entry is checked
   // at the commit (advisoriesIn), and a resumed run-state's copy as advisoriesIn wrote it (advisoriesStored)
   advisoriesBad: { "a array": CJ + "advisories" },
+  // review of 0ee2bba: the run result's rows and memory notes, rendered
+  advHunk: { "h string": CJ + "advisories[].hunk" },
+  advRow: {
+    "x object": CJ + "advisories[]",
+    "x array": "!" + CJ + "advisories[]",
+    "o.path string": CJ + "advisories[].path",
+  },
+  noteText: {
+    "v string": "parsed: a memory note (memory_notes is an untyped array; strings are rendered here)",
+    "v array": "parsed: a memory note (memory_notes is an untyped array; arrays are walked here)",
+    "v object": "parsed: a memory note (memory_notes is an untyped array; objects are walked here)",
+  },
   advisoriesIn: {
     "x object": CJ + "advisories[]",
     "x array": "!" + CJ + "advisories[]",

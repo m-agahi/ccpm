@@ -342,7 +342,26 @@ const ADVISORY_IDS = "os_exit coverage_api settrace setprofile monitoring self_h
 const HUNK_RE = /^@@ -\d{1,9}(?:,\d{1,9})? \+\d{1,9}(?:,\d{1,9})? @@/;
 // review of 9824547 (R1, R3): a path character the PR body never shows: control, format, surrogate, line and
 // paragraph separators, a space other than U+0020, a backtick, < and > (no block marker can form); each becomes ?
-const ADV_CHAR_RE = /(?! )[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Zs}\x60<>]/gu;
+// (review of 0ee2bba: no /g, so a .test or .exec keeps no lastIndex; each replace builds its own global copy)
+const ADV_CHAR_RE = /(?! )[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Zs}\x60<>]/u;
+// a path as the PR body and the run result show it (n code points at most); a hunk as its @@ range, "added path" or ?
+const advText = (s, n) => Array.from(String(s).replaceAll(new RegExp(ADV_CHAR_RE.source, "gu"), "?")).slice(0, n).join("");
+const advHunk = (h) => (h === "added path" ? h : (HUNK_RE.exec(typeof h === "string" ? h : "") || ["?"])[0]);
+// review of 0ee2bba: one round's entry in the run result's judge_advisories, rendered as for the PR
+function advRow(x) {
+  const o = x && typeof x === "object" && !Array.isArray(x) ? x : {};
+  return { path: advText(typeof o.path === "string" ? o.path : "", 255) || "?", hunk: advHunk(o.hunk), signature: ADVISORY_IDS.indexOf(o.signature) >= 0 ? o.signature : "?" };
+}
+// review of 0ee2bba: a memory note in the run result: control, format, surrogate, line and paragraph separator
+// characters as ? and each string 2000 code points at most (a note is a short repo fact with a file:line; the cap
+// bounds what one role can put in the result); the rest of the note, keys and shape included, is kept
+const NOTE_CHAR_RE = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
+function noteText(v) {
+  if (typeof v === "string") return Array.from(v.replaceAll(new RegExp(NOTE_CHAR_RE.source, "gu"), "?")).slice(0, 2000).join("");
+  if (Array.isArray(v)) return v.map(noteText);
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [noteText(k), noteText(x)]));
+  return v;
+}
 // 8.9.17 review of 9824547 (R1): only a missing field or a non-array is drift; an entry is dropped or rendered
 function advisoriesBad(a) {
   return Array.isArray(a) ? null : "not an array";
@@ -382,14 +401,17 @@ function advisoriesIn(list, changed, m) {
       say((ok ? "on " + capPath(x.path) + " with a signature outside the enum" : "entry that is not {path, hunk, signature}") + " dropped");
       continue;
     }
-    const raw = normPath(gitUnquote(x.path));
-    if (!raw || !chg.some((p) => p === raw || p.startsWith(raw + "/"))) {
+    // review of 0ee2bba: the path as given first (a file may be named with quotes); unquoted only when that misses
+    const hit = (q) => q !== "" && chg.some((p) => p === q || p.startsWith(q + "/"));
+    let raw = normPath(x.path);
+    if (!hit(raw)) raw = normPath(gitUnquote(x.path));
+    if (!hit(raw)) {
       say(x.signature + " on " + capPath(raw) + " dropped: the change has no such path");
       continue;
     }
-    const path = Array.from(raw.replace(ADV_CHAR_RE, "?")).slice(0, 255).join("");
+    const path = advText(raw, 255);
     const h = typeof x.hunk === "string" ? x.hunk : "";
-    const hunk = h === "added path" ? h : (HUNK_RE.exec(h) || ["?"])[0];
+    const hunk = advHunk(h);
     if (path !== raw) say(x.signature + " on " + capPath(raw) + ": the path is shown with ? for characters the PR body does not show" + (Array.from(raw).length > 255 ? ", cut to 255" : ""));
     if (hunk === "?") say(x.signature + " on " + capPath(raw) + ": the hunk " + JSON.stringify(h.slice(0, 120)) + " is no @@ header; shown as ?");
     out.push({ path, hunk, signature: x.signature });
@@ -398,7 +420,7 @@ function advisoriesIn(list, changed, m) {
 }
 // a resumed run-state's list: 1 to 20 entries as advisoriesIn writes them
 function advisoriesStored(a) {
-  return Array.isArray(a) && a.length > 0 && a.length <= 20 && a.every((x) => x && typeof x === "object" && !Array.isArray(x) && typeof x.path === "string" && x.path !== "" && Array.from(x.path).length <= 255 && x.path.replace(ADV_CHAR_RE, "?") === x.path &&
+  return Array.isArray(a) && a.length > 0 && a.length <= 20 && a.every((x) => x && typeof x === "object" && !Array.isArray(x) && typeof x.path === "string" && x.path !== "" && advText(x.path, 255) === x.path &&
     typeof x.hunk === "string" && (x.hunk === "added path" || x.hunk === "?" || (HUNK_RE.exec(x.hunk) || [])[0] === x.hunk) && ADVISORY_IDS.indexOf(x.signature) >= 0);
 }
 // 8.0.0 (G1, ADR-1315): the security-scan image, pinned by its index digest (G7: skopeo inspect of :latest,
@@ -4200,9 +4222,11 @@ async function roleAgent(role, label, prompt, opts) {
 // optional memory notes
 function collect(role, r) {
   if (!r) return;
-  if (Array.isArray(r.memory_notes) && r.memory_notes.length) state.findings.push({ role, notes: stripHeldOut(r.memory_notes) });
-  // 8.9.17 review of 9824547 (R2): every code-judge round's advisories, as returned (the run result only, never the PR)
-  if (role === "fleet-code-judge" && Array.isArray(r.advisories) && r.advisories.length) (state.judgeAdvisories = state.judgeAdvisories || []).push(r.advisories.slice(0, 20));
+  // review of 0ee2bba: rendered (noteText)
+  if (Array.isArray(r.memory_notes) && r.memory_notes.length) state.findings.push({ role, notes: noteText(stripHeldOut(r.memory_notes)) });
+  // 8.9.17 review of 9824547 (R2): every code-judge round's advisories (the run result only, never the PR), each
+  // rendered as for the PR (review of 0ee2bba), 20 at most
+  if (role === "fleet-code-judge" && Array.isArray(r.advisories) && r.advisories.length) (state.judgeAdvisories = state.judgeAdvisories || []).push(stripHeldOut(r.advisories.slice(0, 20)).map(advRow));
 }
 function followUpsOf(r) {
   const list = r && Array.isArray(r.follow_ups) ? r.follow_ups : [];

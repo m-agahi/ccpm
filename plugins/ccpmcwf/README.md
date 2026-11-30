@@ -1899,11 +1899,13 @@ What is left (accepted residuals):
   8.9.17 (yaadgaar `#133`) it goes in the judge's required `advisories` field, one
   `{path, hunk, signature}` entry per hit: `signature` is an id from a fixed enum, `hunk` an
   `@@ -a,b +c,d @@` header or `added path`. Only a non-array is contract drift. The workflow keeps
-  the first 20 entries of the committed approve whose id is in the enum and whose path (unquoted
-  if git quoted it) is a changed path or a directory a changed path lies under. It writes them
+  the first 20 entries of the committed approve whose id is in the enum and whose path (as given,
+  else unquoted if git quoted it) is a changed path or a directory a changed path lies under. It writes them
   into the PR's script-written test block as "Advisory flags" lines (`<path>` `<@@ range>` —
   `<id>`), with characters a PR body cannot show as `?` and no free judge text; each drop or change
-  is a gate line. The run result also carries every judge round's list (`judge_advisories`).
+  is a gate line. The run result also carries every judge round's list (`judge_advisories`,
+  rendered the same way), and its `memory_notes` show control, format and bidi characters as `?`
+  (2,000 code points per note at most).
   pr-review sees these lines and judges them against the diff, never as PR-body claims. The scope fence (step 7) and the
   frozen-input check (step 1) still make an unplanned change of this kind a `code` finding. No
   script looks for the signatures in the diff.

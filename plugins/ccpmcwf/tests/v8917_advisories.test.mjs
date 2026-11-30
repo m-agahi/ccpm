@@ -168,9 +168,10 @@ test("8.9.17 review of 9824547 (R2): a run that stops before the commit still sh
   const out = await run(s, ARGS);
   assert.notEqual(out.result.status, "ok");
   assert.ok(!("advisories" in out.result), "nothing was committed");
-  assert.deepEqual(out.result.judge_advisories, [ADV]);
+  // review of 0ee2bba: rendered as for the PR (the hunk cut to its @@ range)
+  assert.deepEqual(out.result.judge_advisories, [KEPT]);
   const ok = await run(withAdv(ADV), ARGS);
-  assert.deepEqual(ok.result.judge_advisories, [ADV]);
+  assert.deepEqual(ok.result.judge_advisories, [KEPT]);
   assert.ok(!("judge_advisories" in (await run(withAdv([]), ARGS)).result));
 });
 
@@ -258,4 +259,47 @@ test("8.9.17 (#133): step 9 sends the signatures to advisories; its id list is t
   const engine = /\nconst ADVISORY_IDS = "([^"]*)"\.split/.exec(SOURCE)[1].split(" ");
   assert.deepEqual(ids, engine);
   assert.ok(/`advisories` \(array, `\[\]` when none; see check 9\)/.test(role), "Required on ok names advisories");
+});
+
+// review of 0ee2bba (1): the path as the judge gave it is matched first; gitUnquote only when it misses
+test("8.9.17 review of 0ee2bba (1): a file named with quotes matches as itself, before any unquoting", async () => {
+  const q = '"x.pth"';
+  for (const changed of [[q], [q, "x.pth"]]) {
+    const s = withAdv([{ path: q, hunk: "added path", signature: "pth" }]);
+    s["hasher:post-coder:r1"] = Object.assign({}, s["hasher:post-coder:r1"], { changed: CHANGED.concat(changed) });
+    const out = await run(s, ARGS);
+    assert.equal(out.result.status, "ok", out.result.reason);
+    assert.deepEqual(out.result.advisories, [{ path: q, hunk: "added path", signature: "pth" }], JSON.stringify(changed));
+  }
+});
+
+// review of 0ee2bba (2): judge_advisories and memory_notes in the run result are rendered too
+test("8.9.17 review of 0ee2bba (2): the run result's judge_advisories and memory_notes show no control, format or bidi character", async () => {
+  const bad = "a" + cp(0x9b) + "b" + cp(0x202e) + ".pth";
+  const s = withAdv([
+    { path: bad, hunk: "@@ -1 +1 @@ ctx", signature: "made_up" },
+    { path: "p".repeat(300), hunk: "## h", signature: "pth" },
+    "not an entry",
+  ]);
+  s["role:fleet-code-judge:r1"] = Object.assign({}, s["role:fleet-code-judge:r1"], { memory_notes: ["n" + cp(0x9b) + "o" + cp(0x202e) + "t\ne", "y".repeat(2500), { k: "z" + cp(0x2066), [cp(0x202e) + "key"]: ["w" + cp(0x85)] }] });
+  const out = await run(s, ARGS);
+  assert.equal(out.result.status, "ok", out.result.reason);
+  assert.deepEqual(out.result.judge_advisories, [[
+    { path: "a?b?.pth", hunk: "@@ -1 +1 @@", signature: "?" },
+    { path: "p".repeat(255), hunk: "?", signature: "pth" },
+    { path: "?", hunk: "?", signature: "?" },
+  ]]);
+  const notes = out.result.memory_notes.find((x) => x.role === "fleet-code-judge").notes;
+  assert.deepEqual(notes, ["n?o?t?e", "y".repeat(2000), { k: "z?", "?key": ["w?"] }]);
+});
+
+// review of 0ee2bba (3): the shared character class has no /g, so it keeps no lastIndex between calls
+test("8.9.17 review of 0ee2bba (3): ADV_CHAR_RE.test is true twice in a row on ESC", () => {
+  const m = /\nconst ADV_CHAR_RE = \/(.*)\/([a-z]*);\n/.exec(SOURCE);
+  const re = new RegExp(m[1], m[2]);
+  assert.ok(!re.flags.includes("g"), re.flags);
+  assert.equal(re.test(cp(0x1b)), true);
+  assert.equal(re.test(cp(0x1b)), true);
+  assert.equal(re.test(cp(0x9b)), true, "C1 is \\p{Cc}");
+  assert.equal(re.test(cp(0x202e)), true, "bidi is \\p{Cf}");
 });
