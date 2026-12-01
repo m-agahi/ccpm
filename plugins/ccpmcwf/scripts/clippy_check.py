@@ -64,6 +64,45 @@ DEADLINE = min(500, int(_dl)) if re.match(r'^[1-9][0-9]{0,3}$', _dl) else 500
 G = ['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.attributesFile=/dev/null']
 LINT = re.compile(r'^(clippy::)?[a-z][a-z0-9_]*$')
 a = sys.argv[1:]
+# (2nd review, Max ruling "Scripted + narrow edit"): mode `lines <worktree> <freeze tree> <cited json>`, run
+# after the clippy fix_tests round and before the re-freeze. <cited>: {path: [line, ...]}, the frozen test
+# files and lines the routed findings name. Each worktree file is compared with its blob in <freeze tree>
+# line by line (difflib): every changed or deleted old line, and every insert point, must lie within WINDOW
+# lines of a cited line, and a hunk may grow by at most WINDOW*2 lines. Prints the check's shape: {status:
+# ran (every change near a cited line) | refused, reason (the refused hunks), findings: [{path, line (the
+# hunk's first old line), lint: "edit"}], args}.
+WINDOW = 2
+if a[:1] == ['lines']:
+    import difflib
+    def done(problems):
+        out = {'status': 'refused' if problems else 'ran', 'reason': '; '.join(x[2] for x in problems[:20]), 'findings': [{'path': x[0], 'line': x[1], 'lint': 'edit'} for x in problems[:20]], 'args': a, 'program': _PROG}
+        out['digest'] = hashlib.sha256(json.dumps(out, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
+        print(json.dumps(out, ensure_ascii=False))
+        sys.exit(0)
+    try:
+        wt, ftree, cited = a[1], a[2], json.loads(a[3])
+    except (IndexError, ValueError):
+        sys.exit('usage: clippy_check.py lines <worktree> <freeze tree> <cited json>')
+    if len(a) != 4 or not os.path.isabs(wt) or not re.match(r'^[0-9a-f]{40}([0-9a-f]{24})?$', ftree) or not isinstance(cited, dict) or not all(isinstance(k, str) and isinstance(v, list) and v and all(isinstance(x, int) and x > 0 for x in v) for k, v in cited.items()):
+        sys.exit('bad worktree, freeze tree or cited map')
+    bad = []
+    for path in sorted(cited):
+        b = subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', wt, 'cat-file', 'blob', ftree + ':' + path], capture_output=True, stdin=subprocess.DEVNULL)
+        f = os.path.join(wt, path)
+        if b.returncode != 0 or os.path.islink(f) or not os.path.isfile(f):
+            bad.append((path, 0, path + ': not a frozen regular file'))
+            continue
+        with open(f, 'rb') as fh:
+            new = fh.read().split(b'\n')
+        old = b.stdout.split(b'\n')
+        near = lambda i: any(abs(i - c) <= WINDOW for c in cited[path])
+        for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+            if op == 'equal':
+                continue
+            span = range(i1 + 1, i2 + 1) if i2 > i1 else [i1, i1 + 1]
+            if not all(near(i) for i in span) or (j2 - j1) > (i2 - i1) + 2 * WINDOW:
+                bad.append((path, i1 + 1, '%s: old lines %d-%d -> new lines %d-%d, outside the cited lines %s +-%d' % (path, i1 + 1, max(i1 + 1, i2), j1 + 1, max(j1 + 1, j2), ','.join(map(str, sorted(cited[path]))), WINDOW)))
+    done(bad)
 def emit(status, reason, findings=()):
     out = {'status': status, 'reason': reason, 'findings': list(findings), 'args': a, 'program': _PROG}
     out['digest'] = hashlib.sha256(json.dumps(out, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
@@ -123,21 +162,42 @@ if ar.wait() != 0 or tx.returncode != 0:
 if not os.path.isfile(os.path.join(src, 'Cargo.toml')):
     emit('not_run', 'no Cargo.toml at the worktree root (hook ' + hooks[0] + ')')
 # security review of #150: no repo cargo config (rustc-wrapper, runner, target dirs) and no path toolchain
-for d, _, fs in os.walk(src):
-    if os.path.basename(d) == '.cargo':
-        for f in fs:
-            if f in ('config', 'config.toml'):
-                os.unlink(os.path.join(d, f))
-for n in ('rust-toolchain', 'rust-toolchain.toml'):
-    p = os.path.join(src, n)
-    if os.path.lexists(p):
-        try:
-            with open(p, 'rb') as fh:
-                t = fh.read(1 << 16).decode('utf-8', 'replace')
-        except OSError:
-            t = '/'
-        if os.path.islink(p) or re.search(r'^\s*path\s*=', t, re.M) or (n == 'rust-toolchain' and '/' in t and '[' not in t):
-            emit('not_run', n + ' names a path toolchain (hook ' + hooks[0] + ')')
+# (2nd review): every .cargo entry at any depth goes (dir, file or symlink; links never followed), and the
+# toolchain is pinned by RUSTUP_TOOLCHAIN from the channel the toolchain file names, parsed with tomllib
+for d, ds, fs in os.walk(src, followlinks=False):
+    for n in [x for x in ds + fs if x == '.cargo']:
+        q = os.path.join(d, n)
+        if os.path.isdir(q) and not os.path.islink(q):
+            shutil.rmtree(q)
+        else:
+            os.unlink(q)
+    ds[:] = [x for x in ds if x != '.cargo']
+CHANNEL = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
+chan = None
+for n in ('rust-toolchain.toml', 'rust-toolchain'):
+    q = os.path.join(src, n)
+    if not os.path.lexists(q):
+        continue
+    why = None
+    try:
+        if os.path.islink(q) or not os.path.isfile(q):
+            raise ValueError('is not a regular file')
+        with open(q, 'rb') as fh:
+            t = fh.read(1 << 16).decode('utf-8')
+        if n == 'rust-toolchain' and CHANNEL.match(t.strip()) and '\n' not in t.strip():
+            c = t.strip()
+        else:
+            import tomllib
+            tc = tomllib.loads(t).get('toolchain')
+            if not isinstance(tc, dict) or 'path' in tc or not isinstance(tc.get('channel'), str) or not CHANNEL.match(tc['channel']):
+                raise ValueError('sets path, or names no plain channel')
+            c = tc['channel']
+    except Exception as e:
+        why = str(e)[:100] or type(e).__name__
+    if why:
+        emit('not_run', n + ' is refused (' + why + '; hook ' + hooks[0] + ')')
+    os.unlink(q)
+    chan = chan or c
 ch, home = os.path.join(work, 'cargo-home'), os.path.join(work, 'home')
 shutil.rmtree(ch, ignore_errors=True)
 os.makedirs(ch)
@@ -149,6 +209,8 @@ env = {'PATH': os.environ['PATH'], 'HOME': home, 'CARGO_HOME': ch, 'CARGO_TARGET
 ru = os.environ.get('RUSTUP_HOME') or os.path.join(host, '.rustup')
 if os.path.isabs(ru) and os.path.isdir(ru):
     env['RUSTUP_HOME'] = ru
+if chan:
+    env['RUSTUP_TOOLCHAIN'] = chan
 try:
     with open(SBX, 'rb') as fh:
         pinned = hashlib.sha256(fh.read()).hexdigest() == SANDBOX_SHA256

@@ -36,7 +36,7 @@ export const WANT_AGENT = [
   [/^infra:push-probe/, "ccpmcwf:judge"],
   [/^(preflight|intake|hasher:)/, "ccpmcwf:judge"],
   [
-    /^infra:(role-read|path-check|branch-scan|verify-plan|read-state|policy|pr-view|pr-body|ci-logs|orch-scan|ci-watch|callers|check-scripts|precommit-ids|review-paths|remote-head|load-parked|fleet-branch|load-ref|tf-gate|hook-surface|ruleset-surface|surfaces|gates|gate-tools|fleet-scan|hash-diff|gh-identity|yaadgaar-read|comments-list)(:|$|-)/,
+    /^infra:(role-read|path-check|branch-scan|verify-plan|read-state|policy|pr-view|pr-body|ci-logs|orch-scan|ci-watch|callers|check-scripts|precommit-ids|review-paths|remote-head|load-parked|fleet-branch|load-ref|tf-gate|hook-surface|ruleset-surface|surfaces|gates|clippy-lines|gate-tools|fleet-scan|hash-diff|gh-identity|yaadgaar-read|comments-list)(:|$|-)/,
     "ccpmcwf:judge",
   ],
   [/^workspace$/, "ccpmcwf:infra-writer"],
@@ -455,6 +455,8 @@ export async function runOne(script, args0) {
     // 8.0.0 (G2): an unscripted gate step finds no coverage tool (not_run)
     // 8.0.0 (G5): and runs no mutant (tool absent: not_run)
     if (!(label in script) && /^infra:gates:/.test(label)) return { status: "ok", reason: "ran", coverage: coverOut(prompt), mutation: mutOut(prompt), security_scan: secOut(prompt) };
+    // 8.9.22 (#150): an unscripted narrow-edit check finds every change on a cited line
+    if (!(label in script) && /^infra:clippy-lines:/.test(label)) return { status: "ok", reason: "checked", lines: clippyOut(prompt, { status: "ran", reason: "" }) };
     // the bytecode purge is mechanical; unscripted purges succeed by default
     if (!(label in script) && /^infra:purge-bytecode:/.test(label)) return { status: "ok", reason: "purged", purged: 0 };
     // 4.0.0 (1986): unscripted parked-run reads find no parked draft
@@ -1523,6 +1525,8 @@ export const PROGRAM_LABELS = [
   [/^infra:format-tests:/, [[null, "format_files", K("format_files")]]],
   // 8.9.22 (#150): format-code also runs the clippy check (read lazily)
   [/^infra:format-code:/, [[null, "format_files", K("format_files")], ["clippy", "clippy_check", PROGRAM_KEYS["clippy_check"] || null]]],
+  // 8.9.22 (#150): the narrow-edit check after a clippy round
+  [/^infra:clippy-lines:/, [["lines", "clippy_check", PROGRAM_KEYS["clippy_check"] || null]]],
   // 5.0.3 (ledger 2010): the DSN precheck after the plan hooks
   [/^infra:format-plan/, [["format", "format_files", K("format_files")], ["dsn_check", "plan_dsn", K("plan_dsn")]]],
   [/^infra:commit-plan/, [[null, "plan_ref_write", K("plan_ref_write")], ["retire", "parked", PROGRAM_KEYS["parked:retire"] || null]]],

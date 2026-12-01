@@ -26,8 +26,10 @@ A lint in a frozen test file is a scripted fix_tests round. The coder never runs
   `.cargo/config` `rustc-wrapper` or `runner`). So cargo runs in `sandbox.py` (pinned; no network;
   HOME, the worktree, its git dir and the fleet root hidden) with a scrubbed env: `PATH`, a private
   `HOME` and `CARGO_HOME` (the host `registry/` read only), the per-run `CARGO_TARGET_DIR` (fresh in
-  each sandbox run), offline. The copy loses every `.cargo/config(.toml)`; a `rust-toolchain` that
-  names a path is `not_run`. No sandbox (no bwrap, a failed self-check, `sandbox.py` off its pin):
+  each sandbox run), offline. Every `.cargo` entry at any depth leaves the copy (dir, file or
+  symlink; links never followed). The toolchain is pinned by `RUSTUP_TOOLCHAIN` from the channel of
+  `rust-toolchain(.toml)` (tomllib); a file that sets `path`, is a symlink, names no plain channel or
+  does not parse is `not_run`. No sandbox (no bwrap, a failed self-check, `sandbox.py` off its pin):
   `not_run "sandbox unavailable: ..."`.
 - A finding counts only on the frozen bytes: the program gets the freeze tree, the file in the copy
   must equal its blob there, and the line must exist in that blob. Others are dropped and counted in
@@ -39,6 +41,13 @@ A lint in a frozen test file is a scripted fix_tests round. The coder never runs
   file, the line and the lint. The test judge then must approve the changed tests against the
   criteria, and the round re-freezes, as the augmentation round does. The detour counts as a code
   round (`MAX_CODE_ROUNDS`, the run budget).
+- Narrow edit (Max ruling "Scripted + narrow edit", 2nd security review): one clippy round per run
+  (a later finding is logged, not routed). Before the re-freeze, `infra:clippy-lines:r<m>` runs
+  `clippy_check.py lines`: each cited file is compared with its old freeze blob line by line; every
+  changed or deleted line, and every insert point, must lie within 2 lines of a cited line, and a
+  hunk may grow by at most 4 lines. Else the run stops (`stop_gate: hash`; a relay with no digest:
+  `contract`). The re-freeze takes only the cited files, each changed (no new file, no other frozen
+  key). So a forged lint costs at most one round and can weaken no other test.
 - No clippy hook, no cargo, no `Cargo.toml`, no sandbox, a timeout (500 s), a compile error or a
   relay with no digest (after the step's one digest retry): `not_run` with the reason in the gate log
   (`clippy r<m>: not_run (...)`). Never a halt. No check after update-branch

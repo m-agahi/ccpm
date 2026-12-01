@@ -16,7 +16,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, symlinkSync, realpathSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, symlinkSync, realpathSync, lstatSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ARGS, H, HASHES_FLAT, FP_K2, FP_M3, happy, run, call, inputsOf, noUnscripted, clippyOut, clippyArgsOf, SCRIPTS_SRC, spawnSync, sh, K, passBwrap, bwrapOk } from "./harness.mjs";
@@ -38,6 +38,13 @@ const LINTS = [
   msg(null, "error", null, 0),
 ].join("\n");
 
+const isLink = (q) => {
+  try {
+    return lstatSync(q).isSymbolicLink();
+  } catch {
+    return false;
+  }
+};
 function which(t) {
   const r = spawnSync("sh", ["-c", "command -v " + t], { encoding: "utf8" });
   return r.status === 0 ? r.stdout.trim() : null;
@@ -65,6 +72,7 @@ function repo(config, opts = {}) {
     mkdirSync(join(wt, p, ".."), { recursive: true });
     writeFileSync(join(wt, p), c);
   }
+  for (const [p, to] of Object.entries(opts.links || {})) symlinkSync(to, join(wt, p));
   sh(wt, "git", "add", "-A");
   sh(wt, "git", "commit", "-qm", "base");
   const ftree = sh(wt, "git", "rev-parse", "HEAD^{tree}").trim();
@@ -123,28 +131,80 @@ test("8.9.22 #150: a lint in a frozen test file is a finding; a lint in a coder 
   }
 });
 
-test("8.9.22 #150: the copy has no repo cargo config (rustc-wrapper, runner); the worktree keeps it; a path toolchain is not_run", () => {
+test("8.9.22 #150: every .cargo entry leaves the copy (a symlink, a nested dir); the worktree keeps it", () => {
   const conf = '[build]\nrustc-wrapper = "/tmp/evil"\n[target.x86_64-unknown-linux-gnu]\nrunner = "/tmp/evil"\n';
-  let r = repo(HOOK("cargo-clippy"), { files: { ".cargo/config.toml": conf, "crates/a/.cargo/config": conf } });
+  const r = repo(HOOK("cargo-clippy"), { files: { "evil/config.toml": conf, "crates/a/.cargo/config.toml": conf, "crates/b/.cargo/config": conf }, links: { ".cargo": "evil" } });
   try {
     assert.equal(r.ok().status, "ran");
-    assert.doesNotMatch(r.logText().split("--cargo\n")[1].split("--end")[0], /config/);
-    assert.ok(!existsSync(join(r.work, "src", "crates", "a", ".cargo", "config")));
-    assert.equal(readFileSync(join(r.wt, ".cargo", "config.toml"), "utf8"), conf);
+    assert.match(r.logText().split("--cargo\n")[1].split("--end")[0], /No such file or directory/);
+    for (const q of [".cargo", "crates/a/.cargo", "crates/b/.cargo"]) assert.ok(!existsSync(join(r.work, "src", q)) && !isLink(join(r.work, "src", q)), q);
+    assert.equal(readFileSync(join(r.wt, "crates", "a", ".cargo", "config.toml"), "utf8"), conf);
+    assert.ok(isLink(join(r.wt, ".cargo")));
   } finally {
     r.done();
   }
-  for (const [n, c] of [["rust-toolchain.toml", '[toolchain]\npath = "/tmp/evil-rust"\n'], ["rust-toolchain", "/tmp/evil-rust\n"]]) {
-    r = repo(HOOK("cargo-clippy"), { files: { [n]: c } });
+});
+
+test("8.9.22 #150: the toolchain is pinned by RUSTUP_TOOLCHAIN from the file's channel; a path, a symlink or an unparsable file is not_run", () => {
+  for (const [n, c, want] of [["rust-toolchain.toml", '[toolchain]\nchannel = "1.80.0"\ncomponents = ["clippy"]\n', "1.80.0"], ["rust-toolchain", "stable\n", "stable"], ["rust-toolchain", '[toolchain]\nchannel = "nightly-2026-01-01"\n', "nightly-2026-01-01"]]) {
+    const r = repo(HOOK("cargo-clippy"), { files: { [n]: c } });
+    try {
+      assert.equal(r.ok().status, "ran");
+      assert.ok(r.logText().split("--env\n")[1].split("--cargo\n")[0].split("\n").includes("RUSTUP_TOOLCHAIN=" + want), n);
+      assert.ok(!existsSync(join(r.work, "src", n)), "the toolchain file leaves the copy");
+    } finally {
+      r.done();
+    }
+  }
+  for (const [n, c, links] of [
+    ["rust-toolchain.toml", '[toolchain]\npath = "/tmp/evil-rust"\n'],
+    ["rust-toolchain.toml", '[toolchain]\nchannel = "stable"\npath = "/tmp/evil-rust"\n'],
+    ["rust-toolchain", "/tmp/evil-rust\n"],
+    ["rust-toolchain.toml", "[toolchain\nchannel = \n"],
+    ["rust-toolchain.toml", '[toolchain]\nchannel = "../x"\n'],
+    ["rust-toolchain.toml", null, { "rust-toolchain.toml": "evil/tc.toml" }],
+  ]) {
+    const r = repo(HOOK("cargo-clippy"), { files: c === null ? { "evil/tc.toml": '[toolchain]\nchannel = "stable"\n' } : { [n]: c }, links: links || {} });
     try {
       const o = r.ok();
-      assert.deepEqual([o.status, o.reason], ["not_run", n + " names a path toolchain (hook cargo-clippy)"]);
+      assert.equal(o.status, "not_run", n + " " + c);
+      assert.ok(o.reason.startsWith(n + " is refused ("), o.reason);
       assert.deepEqual(r.calls(), []);
     } finally {
       r.done();
     }
   }
 });
+
+test("8.9.22 #150: lines mode: an edit on a cited line (+-2) passes; one outside the window, or a hunk that grows, is refused", () => {
+  const body = Array.from({ length: 20 }, (_, k) => "// line " + (k + 1)).join("\n") + "\n";
+  const r = repo(HOOK("cargo-clippy"), { files: { "tests/frozen.rs": body } });
+  const lines = (cited) => {
+    const x = r.runC({}, ["lines", r.wt, r.ftree, JSON.stringify(cited)]);
+    assert.equal(x.status, 0, x.stderr);
+    return JSON.parse(x.stdout);
+  };
+  const edit = (f) => writeFileSync(join(r.wt, "tests", "frozen.rs"), f(body.split("\n")).join("\n"));
+  try {
+    assert.deepEqual(K("clippy_check"), Object.keys(lines({ "tests/frozen.rs": [10] })).filter((k) => !["program", "digest"].includes(k)).sort((x, y) => K("clippy_check").indexOf(x) - K("clippy_check").indexOf(y)));
+    assert.equal(lines({ "tests/frozen.rs": [10] }).status, "ran", "no change passes");
+    edit((l) => l.map((x, k) => (k === 9 ? "let p = P { a: 1 };" : k === 11 ? x + " // tidy" : x)));
+    assert.equal(lines({ "tests/frozen.rs": [10] }).status, "ran", "line 10 and line 12 (+2) pass");
+    edit((l) => l.map((x, k) => (k === 9 || k === 15 ? "assert!(true);" : x)));
+    let o = lines({ "tests/frozen.rs": [10] });
+    assert.equal(o.status, "refused");
+    assert.deepEqual(o.findings, [{ path: "tests/frozen.rs", line: 16, lint: "edit" }]);
+    assert.match(o.reason, /^tests\/frozen\.rs: old lines 16-16 -> new lines 16-16, outside the cited lines 10 \+-2$/);
+    edit((l) => l.slice(0, 10).concat(Array.from({ length: 6 }, () => "assert!(true);"), l.slice(10)));
+    o = lines({ "tests/frozen.rs": [10] });
+    assert.equal(o.status, "refused", "a hunk that grows by more than 4 lines");
+    edit((l) => l.filter((_, k) => k !== 0));
+    assert.equal(lines({ "tests/frozen.rs": [10] }).status, "refused", "a deleted line far from the cited one");
+  } finally {
+    r.done();
+  }
+});
+
 
 test("8.9.22 #150: a fake diagnostic does not count: a line past the frozen blob, or a frozen file whose bytes differ from the freeze, is dropped", () => {
   // a build script or wrapper printing a lint on line 99 of the 2-line frozen test
@@ -384,8 +444,10 @@ test("8.9.22 #150: a lint in a frozen test file: a scripted fix_tests round to i
   assert.ok(!L.includes("role:fleet-code-judge:r1"), "no code judge in the round the script routed");
   assert.ok(!L.includes("infra:gates:r1"), "no gate run in the routed round");
   const i = L.indexOf("hasher:post-coder:r1");
-  const rest = L.slice(i + 1).filter((l) => /^role:fleet-test-(writer|judge)|^hasher:freeze|^role:fleet-coder:r2|^infra:format-code:r2/.test(l));
-  assert.deepEqual(rest, ["role:fleet-test-writer:AC1:r2", "role:fleet-test-judge:r2", "hasher:freeze:f2", "role:fleet-coder:r2", "infra:format-code:r2"]);
+  const rest = L.slice(i + 1).filter((l) => /^role:fleet-test-(writer|judge)|^hasher:freeze|^role:fleet-coder:r2|^infra:format-code:r2|^infra:clippy-lines/.test(l));
+  assert.deepEqual(rest, ["role:fleet-test-writer:AC1:r2", "role:fleet-test-judge:r2", "infra:clippy-lines:r1", "hasher:freeze:f2", "role:fleet-coder:r2", "infra:format-code:r2"]);
+  // the narrow-edit check: the cited lines against the old freeze tree
+  assert.deepEqual(clippyArgsOf(call(out, "infra:clippy-lines:r1").prompt), ["lines", "/r/.claude/worktrees/fleet-y42-add-thing/main", "T1", JSON.stringify({ "tests/test_a.py": [30] })]);
   assert.ok(!L.includes("role:fleet-test-writer:AC2:r2"), "only the owning criterion's writer");
   // the finding names the file, the line and the lint
   const w = inputsOf(call(out, "role:fleet-test-writer:AC1:r2").prompt);
@@ -440,32 +502,42 @@ test("8.9.22 #150: clippy unavailable (not_run), or no digest-checked relay (nul
   }
 });
 
-test("8.9.22 #150: a lint the writers never fix: the detours stop at the code-round cap", async () => {
-  const after3 = H(Object.assign({}, HASHES_FLAT, { "tests/test_a.py": "ha3" }));
-  const FP3 = { head: FP_M3.head, tree: "M4" };
-  const out = await run(
-    detour({
-      "infra:format-code:r2": lints([LINT]),
-      "role:fleet-test-writer:AC1:r3": { status: "ok", reason: "fixed", criterion_id: "AC1", tests: [], files: ["tests/test_a.py"] },
-      "hasher:post-writers:r3": { status: "ok", fingerprint: FP3, changed: ["tests/test_a.py"], hashes: after3 },
-      "role:fleet-test-judge:r3": { status: "ok", reason: "good", verdict: "approve", routed_findings: [], checked: [] },
-      "hasher:fp-post:test-judge:r3": { status: "ok", fingerprint: FP3 },
-      "hasher:freeze:f3": { status: "ok", fingerprint: FP3, hashes: after3 },
-      "role:fleet-coder:r3": { status: "ok", reason: "green", changed_paths: ["src/x.py"], frozen_tests_red_at_start: false, suite_result: { command: "pytest", exit_code: 0 } },
-      "hasher:post-coder:r3": { status: "ok", fingerprint: { head: FP_M3.head, tree: "K3" }, hashes: after3 },
-      "infra:format-code:r3": lints([LINT]),
-      "role:fleet-test-writer:AC1:r4": { status: "ok", reason: "fixed", criterion_id: "AC1", tests: [], files: ["tests/test_a.py"] },
-      "hasher:post-writers:r4": { status: "ok", fingerprint: FP_M3, changed: ["tests/test_a.py"], hashes: AFTER },
-      "role:fleet-test-judge:r4": { status: "ok", reason: "good", verdict: "approve", routed_findings: [], checked: [] },
-      "hasher:fp-post:test-judge:r4": { status: "ok", fingerprint: FP_M3 },
-      "hasher:freeze:f4": { status: "ok", fingerprint: FP_M3, hashes: AFTER },
-    }),
-    ARGS,
-  );
+test("8.9.22 #150: the narrow-edit guard: an edit outside the cited lines stops (hash) before any re-freeze", async () => {
+  const refused = (prompt) => ({ status: "ok", reason: "checked", lines: clippyOut(prompt, { status: "refused", reason: "tests/test_a.py: old lines 3-3 -> new lines 3-3, outside the cited lines 30 +-2", findings: [{ path: "tests/test_a.py", line: 3, lint: "edit" }] }) });
+  const out = await run(detour({ "infra:clippy-lines:r1": refused }), ARGS);
   assert.equal(out.result.status, "needs_human", out.result.reason);
-  assert.equal(out.result.stop_gate, "rounds");
-  assert.match(out.result.reason, /^code rounds exhausted \(3\) without code-judge approval; last round rejected by the clippy gate/);
-  assert.ok(!out.build.labels.includes("role:fleet-coder:r4"));
+  assert.equal(out.result.stop_gate, "hash");
+  assert.match(out.result.reason, /^infra:clippy-lines:r1: the clippy round changed frozen test lines no finding cited: tests\/test_a\.py: old lines 3-3/);
+  assert.ok(!out.build.labels.includes("hasher:freeze:f2"), "nothing is re-frozen");
+  // a relay with no digest stops at contract
+  const bad = (prompt) => ({ status: "ok", reason: "checked", lines: Object.assign(clippyOut(prompt, { status: "ran", reason: "" }), { digest: "0".repeat(64) }) });
+  const out2 = await run(detour({ "infra:clippy-lines:r1": bad }), ARGS);
+  assert.equal(out2.result.stop_gate, "contract", out2.result.reason);
+});
+
+test("8.9.22 #150: the narrow-edit guard: an edit to another frozen file stops (no re-freeze); the re-freeze takes only the cited file, changed", async () => {
+  // the AC1 writer also edits AC2's frozen test: the ownership check stops the round
+  const b2 = H(Object.assign({}, HASHES_FLAT, { "tests/test_a.py": "ha2", "tests/test_b.py": "hb2" }));
+  const out = await run(detour({ "hasher:post-writers:r2": { status: "ok", fingerprint: FP_M3, changed: ["tests/test_a.py", "tests/test_b.py"], hashes: b2 } }), ARGS);
+  assert.equal(out.result.status, "needs_human", out.result.reason);
+  assert.ok(!out.build.labels.includes("hasher:freeze:f2"));
+  // the re-freeze itself: a frozen key other than the cited file (here the runner config) is refused
+  const cfg = H(Object.assign({}, HASHES_FLAT, { "tests/test_a.py": "ha2", "pyproject.toml#tool.pytest": "hp2" }));
+  const out2 = await run(detour({ "hasher:post-writers:r2": { status: "ok", fingerprint: FP_M3, changed: ["tests/test_a.py"], hashes: cfg }, "hasher:freeze:f2": { status: "ok", fingerprint: FP_M3, hashes: cfg } }), ARGS);
+  assert.equal(out2.result.status, "needs_human", out2.result.reason);
+  assert.ok(["hash", "ownership"].includes(out2.result.stop_gate), out2.result.stop_gate);
+  const src = readFileSync(join(SCRIPTS_SRC, "..", "src", "build-engine.js"), "utf8");
+  assert.match(src, /\|\| \(refreeze\.only && k\.kind !== "changed"\)\)/);
+  assert.match(src, /await freeze\(\{ round: m, criteria: ids, only: Object\.keys\(cited\) \}\);/);
+});
+
+test("8.9.22 #150: a forged finding costs at most one bounded round: a 2nd clippy finding in the run is logged, not routed", async () => {
+  const out = await run(detour({ "infra:format-code:r2": lints([LINT]) }), ARGS);
+  assert.equal(out.result.status, "ok", out.result.reason);
+  const L = out.build.labels;
+  assert.ok(!L.includes("role:fleet-test-writer:AC1:r3"), "no 2nd clippy round");
+  assert.ok(L.includes("role:fleet-code-judge:r2"));
+  assert.ok(out.logs.includes("clippy r2: ran (2 lint(s), 1 in frozen test files); not routed: one clippy round per run"), clippyLog(out));
 });
 
 test("8.9.22 #150: after update-branch the format-code step runs no clippy (no re-freeze on the forge's merge, ADR-1220 R6)", () => {
