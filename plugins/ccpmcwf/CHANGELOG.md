@@ -1,5 +1,38 @@
 # Changelog
 
+## [8.9.22] - 2026-12-01
+
+ccpmcwf 8.9.22 (yaadgaar `#150`, ADR-1490): the script runs the repo's clippy after the coder.
+A lint in a frozen test file is a scripted fix_tests round. The coder never runs a whole-tree formatter.
+
+### Fixed
+
+- Run wf_761db1a4-552 (yadgarhq/iam) stopped with `needs_human`: the repo's cargo-clippy hook
+  (`-D warnings`) failed on a frozen test line, `src/service/tests/lookup_user.rs:30`,
+  `clippy::needless_update`. A check before the freeze cannot see that lint: the RED tests did not
+  compile at the freeze (49 errors, 0 lints), and rustc runs no lint pass on a target that fails.
+- New step `infra:clippy:r<m>` in each code round, after the hash check and before the gates and the
+  code judge. Program `clippy_check.py` runs only when `.pre-commit-config.yaml` at HEAD has a hook id
+  that contains `clippy`. It copies the judged tree to the run's scratch dir and runs
+  `cargo clippy --all-targets --all-features --message-format=json -- -D warnings` there, with a
+  per-run `CARGO_TARGET_DIR` (kept across rounds) and the caps lifted for cargo. Nothing is written
+  in the worktree. The command is fixed: the hook's own flags can live in a remote manifest.
+- A lint is a compiler message whose `code.code` is set and is no `E0000` error code, at any level.
+  Only lints whose primary span is in a frozen test file count; lints in coder files stay with the
+  commit hooks.
+- A counted lint sends the owning criteria to the test writers first, with a finding that names the
+  file, the line and the lint. The test judge then rules, and the round re-freezes, as the
+  augmentation round does. The detour counts as a code round (`MAX_CODE_ROUNDS`, the run budget).
+- No clippy hook, no cargo, no `Cargo.toml`, a timeout (500 s), a compile error or a relay with no
+  digest: `not_run` with the reason in the gate log. Never a halt. No check after update-branch
+  (ADR-1220 R6) or when the coder did not return ok or a test conflict.
+- Known limit: a lint in a G6 augmentation file is logged and left to the commit hooks.
+- Role `fleet-coder`: never a whole-tree formatter or fixer (`cargo fmt`, `prettier --write .`,
+  `black .`), never any `--fix`. A hook that fails on a frozen file is reported with `test_conflict`
+  (`test` the file, `findings` its criterion ids, `why` the hook and the failure), never fixed in place.
+- The unknown-hooks and check-timeout stop texts of `formatFiles` now fit a default formatter id
+  too (yaadgaar `#151` N1, part 1).
+
 ## [8.9.21] - 2026-12-01
 
 ccpmcwf 8.9.21 (yaadgaar `#147`): a known check-only formatter hook in the repo's pre-commit config
