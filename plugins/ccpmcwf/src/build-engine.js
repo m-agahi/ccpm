@@ -4699,12 +4699,14 @@ async function preflightStep(repo) {
   // 8.9.18 (yaadgaar #132): each entry the allow list drops is named. Agent text: the raw entries are deduplicated
   // (SameValueZero), the first 5 kept, then each rendered by advText (100 code points; a non-string or empty one as ?)
   // and shown as one JSON array, so no name can pose as a separator (review of #134: N1, N2)
+  // review of 1dc5709 (E1, E2): in both fields ;, U+037E (; under NFC) and U+FF1B (; under NFKC) become ?
+  const semiFree = (s, n) => advText(s, n).replace(/[;;；]/g, "?");
   const drops = census ? [...new Set(pre.ledger_tools.filter((x) => LEDGER_TOOLS.indexOf(x) < 0))] : [];
-  const dropped = drops.slice(0, 5).map((x) => (typeof x === "string" && advText(x, 100)) || "?");
+  const dropped = drops.slice(0, 5).map((x) => (typeof x === "string" && semiFree(x, 100)) || "?");
   // review of #134 (N4) and a319963 (D1, D2): a census that is not a list (a string as is, else its JSON text) is cut to
-  // 200 code points by advText, each ; made ?, then quoted as one JSON string: the last field, after "; advisory"
+  // 200 code points by advText, its semicolons made ?, then quoted as one JSON string: the last field, after "; advisory"
   const odd = census ? "" : typeof pre.ledger_tools === "string" ? pre.ledger_tools : JSON.stringify(pre.ledger_tools === undefined ? null : pre.ledger_tools);
-  gate("ledger tools: " + (state.ledgerTools.length ? state.ledgerTools.join(", ") : "none") + "; advisory" + (drops.length ? "; dropped: " + JSON.stringify(dropped) + (drops.length > 5 ? " (+" + (drops.length - 5) + " more)" : "") : "") + (census ? "" : "; census not a list: " + JSON.stringify(advText(odd, 200).replaceAll(";", "?"))));
+  gate("ledger tools: " + (state.ledgerTools.length ? state.ledgerTools.join(", ") : "none") + "; advisory" + (drops.length ? "; dropped: " + JSON.stringify(dropped) + (drops.length > 5 ? " (+" + (drops.length - 5) + " more)" : "") : "") + (census ? "" : "; census not a list: " + JSON.stringify(semiFree(odd, 200))));
   // only a digest-checked relay names the session project
   const sj = pre.session_project;
   const sjOk = !!sj && typeof sj === "object" && canonical(sj.args) === "[]" && (sj.project === null || typeof sj.project === "string") && relayDigestOk(sj, progKeys("session_project"), "session_project");

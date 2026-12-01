@@ -19,15 +19,17 @@ ccpmcwf 8.9.18 (yaadgaar `#132`): the preflight ledger tool census names what it
   text. The raw entries are deduplicated (SameValueZero), the first 5 are kept, and only those
   are rendered with `advText` (control, format, surrogate and separator characters, other
   spaces, backticks, `<` and `>` as `?`; 100 code points at most); a non-string or empty entry
-  shows as `?`. More than 5 adds `(+N more)`. No suffix when nothing is dropped. Because each
-  name sits inside a JSON string, a name such as `x; dropped: none` cannot pose as a second
-  `; dropped:` separator (review of #134: N1, N2).
+  shows as `?`. More than 5 adds `(+N more)`. No suffix when nothing is dropped. In each name,
+  `;`, U+037E (`;` under NFC) and U+FF1B (`;` under NFKC) become `?`, and each name sits
+  inside a JSON string (review of #134: N1, N2; review of 1dc5709: E1, E2).
 - A census that is not a list was shown as its raw JSON, uncapped, ahead of `; advisory`. It is
   now the last field, after `; advisory` and any `; dropped:`:
   `ledger tools: none; advisory; census not a list: "..."`. The text (a string as is, else its
-  JSON) is cut to 200 code points by `advText`, each `;` becomes `?`, and then it is quoted as
-  one JSON string, so the field is always valid JSON. No agent text, in a list or not, can pose
-  as a `; dropped:` or `; advisory` field (review of #134: N4; review of a319963: D1, D2).
+  JSON) is cut to 200 code points by `advText`, the same three semicolon characters become `?`,
+  and then it is quoted as one JSON string, so the field is always valid JSON (review of #134:
+  N4; review of a319963: D1, D2; review of 1dc5709: E1).
+- So no agent text, in a list or not, holds a semicolon, as written or after NFC or NFKC. It
+  cannot form a `; dropped:`, `; advisory` or `; census not a list:` field.
 - The census stays advisory: nothing new halts, and the ledger tools the run uses are still the
   allow list intersected with the census.
 - The prompt snapshot pins move with the census prompt only (all four scenarios run preflight).

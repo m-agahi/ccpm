@@ -4141,10 +4141,11 @@ pathRecheckEnd(await pathRecheckOne("preflight","infra:path-check:preflight:rela
 }else pathCheck(pre.path_check,repo);
 const census=Array.isArray(pre.ledger_tools)?pre.ledger_tools.filter((x)=>typeof x==="string"):null;
 state.ledgerTools=census?LEDGER_TOOLS.filter((n)=>census.indexOf(n)>=0):[];
+const semiFree=(s,n)=>advText(s,n).replace(/[;;；]/g,"?");
 const drops=census?[...new Set(pre.ledger_tools.filter((x)=>LEDGER_TOOLS.indexOf(x)<0))]:[];
-const dropped=drops.slice(0,5).map((x)=>(typeof x==="string"&&advText(x,100))||"?");
+const dropped=drops.slice(0,5).map((x)=>(typeof x==="string"&&semiFree(x,100))||"?");
 const odd=census?"":typeof pre.ledger_tools==="string"?pre.ledger_tools:JSON.stringify(pre.ledger_tools===undefined?null:pre.ledger_tools);
-gate("ledger tools: "+(state.ledgerTools.length?state.ledgerTools.join(", "):"none")+"; advisory"+(drops.length?"; dropped: "+JSON.stringify(dropped)+(drops.length>5?" (+"+(drops.length-5)+" more)":""):"")+(census?"":"; census not a list: "+JSON.stringify(advText(odd,200).replaceAll(";","?"))));
+gate("ledger tools: "+(state.ledgerTools.length?state.ledgerTools.join(", "):"none")+"; advisory"+(drops.length?"; dropped: "+JSON.stringify(dropped)+(drops.length>5?" (+"+(drops.length-5)+" more)":""):"")+(census?"":"; census not a list: "+JSON.stringify(semiFree(odd,200))));
 const sj=pre.session_project;
 const sjOk=!!sj&&typeof sj==="object"&&canonical(sj.args)==="[]"&&(sj.project===null||typeof sj.project==="string")&&relayDigestOk(sj,progKeys("session_project"),"session_project");
 state.sessionProject=sjOk&&sj.project?sj.project:null;
