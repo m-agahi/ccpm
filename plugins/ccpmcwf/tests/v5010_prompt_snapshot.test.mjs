@@ -154,10 +154,11 @@ const SCENARIOS = {
 // 8.9.20 (yaadgaar #142): the census leaves the preflight agent (its prompt, return list, schema and program slots drop gate_tools) and runs as its own agent, infra:gate-tools:preflight, right after it, with the literal command the script builds: + 1 call per preflight (plan then build 91 -> 93, confirm auto 91 -> 92, short path 90 -> 92, probe 2 -> 3); all four pins move. Checked: with the infra:gate-tools:* calls left out and the preflight call hashed by its label only, the four digests are the same on master f365bc0 (src and harness) and on this commit
 // 8.9.21 (yaadgaar #147): format_files gains the digested keys checked_hooks and default_hooks (the format-plan, format-tests and format-code prompts name them, the program-output schemas type them) and format-tests sends select.default_checks; same call counts: the three plan/build pins move, probe unchanged. Checked: with only those two keys and that select flag stripped from the serialized calls (3 calls per scenario), every pin is 8.9.20's
 // 8.9.22 (yaadgaar #150): infra:format-code:r<m> runs clippy_check.py as its 2nd command (its prompt names the command and returns clippy, its schema gains the clippy slot); the coder role sha and the version move too (masked); same call counts: the three plan/build pins move, probe unchanged. Checked: with the 8.9.21 test file and only the clippy text, the clippy schema property and its required entry stripped from the format-code calls, every pin is 8.9.21's
+// 8.9.23 (yaadgaar #151): format_files gains the digested key check_notes (the format-plan, format-tests and format-code prompts name it, the program-output schema types it); same call counts: the three plan/build pins move, probe unchanged. Checked: with only that key stripped from the src PROGRAM_KEYS and PROGRAM_OUT, every pin is 8.9.22's
 const PINS = {
-  "plan then build (confirm ask)": { calls: 93, sha256: "f6a3b1998d65ada1f3756d76494ef53e051e8c19418cca5180300cf1a01c1424" },
-  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "f602aaa336857b143dca1a1c3d9d1a6a8b4d4f61e5984a67097bf8b006f35e6e" },
-  "short path (one test writer)": { calls: 92, sha256: "7045fd7f707a200dc08d06f2aec36c77c27616342e8616070f150ab98824e816" },
+  "plan then build (confirm ask)": { calls: 93, sha256: "ebbb62fb76cf83f7fd54f162d0eb600c394179570a22168240fddf2a6a642aba" },
+  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "49065dc7fd88e17ca6f64fbb1e26aa36e465a2c0c0b0ebfe19ea5bdc4a5cacbd" },
+  "short path (one test writer)": { calls: 92, sha256: "3cab8b0beea5d5c9adccd97bcce67cc1a3a5abef96291e0512bb8367735f3c09" },
   "probe": { calls: 3, sha256: "f84194e1f563a0ecb547c4b1bd70e4f727f455411f2a7ce442ded6a7f9a370fb" },
 };
 

@@ -329,8 +329,8 @@ test("5.0.4 2013: format_files purges before it compares the hook surface, and b
   const cmp = src.indexOf("\nrefused = sorted(");
   assert.ok(purge > 0 && cmp > purge, "the purge runs before the comparison");
   // 5.0.7 (ledger 2020): frozen_changed after them
-  // 6.2.2 (2107): then the listed pre-freeze hooks' result; 8.2.4 (#85): then base_red; 8.9.21 (#147): checked_hooks, default_hooks
-  assert.deepEqual(K("format_files").slice(-14), ["purged", "purged_paths", "frozen_changed", "frozen_map", "hook_failed", "hook_failures", "hook_head", "hook_sha256", "hook_timeout", "fix_timeout", "unknown_hooks", "base_red", "checked_hooks", "default_hooks"]);
+  // 6.2.2 (2107): then the listed pre-freeze hooks' result; 8.2.4 (#85): then base_red; 8.9.21 (#147): checked_hooks, default_hooks; 8.9.23 (#151): check_notes
+  assert.deepEqual(K("format_files").slice(-15), ["purged", "purged_paths", "frozen_changed", "frozen_map", "hook_failed", "hook_failures", "hook_head", "hook_sha256", "hook_timeout", "fix_timeout", "unknown_hooks", "base_red", "checked_hooks", "default_hooks", "check_notes"]);
 });
 
 // the relay the agent returns: the program output with a forged or missing purge result

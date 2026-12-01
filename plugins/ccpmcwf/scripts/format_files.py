@@ -106,7 +106,7 @@ def done(**k):
     # (no free text to copy), hook_timeout [id], unknown_hooks ['id: why']
     out = {'ran': False, 'note': '', 'runs': 0, 'stable': True, 'files': [], 'changed': [], 'refused': [], 'purged': len(PURGED), 'purged_paths': sorted(PURGED)[:PURGED_CAP],
            'hook_failed': False, 'hook_failures': [], 'hook_head': '', 'hook_sha256': '', 'hook_timeout': [], 'fix_timeout': False, 'unknown_hooks': [], 'base_red': [],
-           'checked_hooks': [], 'default_hooks': []}
+           'checked_hooks': [], 'default_hooks': [], 'check_notes': []}
     out.update(k)
     # 5.0.7: the changed paths that are frozen (the workflow stops on any)
     out['frozen_changed'] = sorted(set(out['changed']) & frozen)
@@ -139,6 +139,8 @@ BASE_RED = []
 # [(file, id)] of the listed hooks that failed (file '': the whole tree), their outputs,
 # [id] that timed out, ['id: why'] not runnable
 FAILED, OUTPUTS, TIMED_OUT, NOT_RUN = [], [], [], []
+# 8.9.23 (#151): the default ids pre-commit reports at no pre-commit stage (skipped), and notes for the gate log
+SKIPPED, NOTES = [], []
 # re-review D-L1: the fixers keep their 5.x budget (3 runs of at most tmo s each); the
 # listed checks get CHECK_BUDGET s of their own, and never run past STEP_CEILING s from
 # the start of this program (under the agent's 600 s Bash call)
@@ -590,7 +592,12 @@ try:
         if res[0] == 0:
             continue
         if NO_STAGE.search(res[1]):
-            NOT_RUN.append(hid + ': pre-commit has no such hook at the pre-commit stage')
+            # 8.9.23 (#151, N1): a default id the repo cannot run is skipped (ADR-1488); a policy id cannot run
+            if hid in DEFAULT_USED:
+                SKIPPED.append(hid)
+                NOTES.append(hid + ': default formatter skipped: pre-commit has no such hook at the pre-commit stage')
+            else:
+                NOT_RUN.append(hid + ': pre-commit has no such hook at the pre-commit stage')
             continue
         OUTPUTS.append(b'[' + hid.encode() + b'] ' + res[1])
         bad = []
@@ -602,6 +609,16 @@ try:
             if one[0] != 0:
                 bad.append(f)
         else:
+            # 8.9.23 (#151, N2): a default id red on every file alone runs once at HEAD alone (--all-files, inside
+            # the check budget); red there too is base_red, a warning, and no file is blamed. No budget left: as before
+            if hid in DEFAULT_USED and bad == files:
+                base = isolated(hid, None)
+                if base is None:
+                    NOTES.append(hid + ': no base check at HEAD alone (the check budget is spent); every file is blamed')
+                elif base[0] != 0:
+                    BASE_RED.append(hid)
+                    OUTPUTS.pop()
+                    continue
             FAILED.extend([(f, hid) for f in bad] if bad else [('', hid)])
     changed = sorted(prev)
     for f in changed:
@@ -630,4 +647,4 @@ done(ran=not NOT_RUN, note=('pre-freeze hook id(s) cannot run: ' + '; '.join(NOT
      runs=runs, stable=stable, files=files, changed=changed,
      hook_failed=bool(FAILED), hook_failures=[[f, h] for f, h in FAILED], hook_head=head_text(allout), hook_sha256=hashlib.sha256(allout).hexdigest() if FAILED else '',
      hook_timeout=sorted(set(TIMED_OUT)), fix_timeout=FIX_TIMEOUT[0], unknown_hooks=NOT_RUN, base_red=BASE_RED,
-     checked_hooks=CHECKED, default_hooks=DEFAULT_USED)
+     checked_hooks=[i for i in CHECKED if i not in SKIPPED], default_hooks=[i for i in DEFAULT_USED if i not in SKIPPED], check_notes=NOTES)

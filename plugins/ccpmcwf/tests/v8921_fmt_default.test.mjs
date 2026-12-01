@@ -223,7 +223,7 @@ test("8.9.21 #147: a default cargo-fmt failing with no policy list sends a fix_t
   const f = inputsOf(call(out, "role:fleet-test-writer:AC1:r2").prompt).routed_findings[0].finding;
   assert.ok(f.includes("pre-commit run cargo-fmt --files tests/test_a.py") && f.includes(HEAD_TEXT), f);
   assert.match(gl(out), /infra:format-tests:r1: pre-freeze check ran cargo-fmt \(default formatter\)/);
-  assert.match(gl(out), /format-tests:r1: pre_freeze_hooks fail on tests\/test_a\.py \(cargo-fmt\); fix_tests round to AC1/);
+  assert.match(gl(out), /format-tests:r1: pre-freeze checks fail on tests\/test_a\.py \(cargo-fmt\); fix_tests round to AC1/);
 });
 
 test("8.9.21 #147: a default cargo-fmt still failing in the last test round stops with stop_gate rounds; nothing is frozen", async () => {
@@ -234,7 +234,7 @@ test("8.9.21 #147: a default cargo-fmt still failing in the last test round stop
   noUnscripted(out);
   assert.equal(out.result.status, "needs_human");
   assert.equal(out.result.stop_gate, "rounds");
-  assert.match(out.result.reason, /pre_freeze_hooks still fail after 3 test round\(s\): tests\/test_a\.py \(cargo-fmt\)/);
+  assert.match(out.result.reason, /pre-freeze checks still fail after 3 test round\(s\): tests\/test_a\.py \(cargo-fmt\)/);
   assert.ok(!out.labels.some((x) => /^hasher:freeze/.test(x)), "no freeze");
 });
 

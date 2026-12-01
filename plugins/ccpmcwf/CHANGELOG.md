@@ -1,5 +1,39 @@
 # Changelog
 
+## [8.9.23] - 2026-12-01
+
+ccpmcwf 8.9.23 (yaadgaar `#151`, ADR-1488): review nits N1-N5 of the default formatter pre-freeze
+check (8.9.21).
+
+### Fixed
+
+- N1: a default formatter id that pre-commit reports as `No hook with id ... in stage` (a remote
+  manifest's stages exclude pre-commit) is skipped. It leaves `checked_hooks` and `default_hooks`,
+  and the new digested key `check_notes` names it. The gate log prints each note. Before, it went
+  into `unknown_hooks` and the run stopped (`needs_human`, gate `policy`). A policy id that pre-commit
+  reports the same way still stops, as before.
+- N1: the texts fit default ids. `unknown_hooks` now holds policy ids only, so its stop says
+  "the policy's pre_freeze_hooks id(s) cannot run". The rounds stop, the writer finding and the
+  fix_tests gate lines say "pre-freeze checks". The writer finding names both sources. The
+  stop-classes row is regenerated.
+- N2: when every writer file fails a default formatter check alone, `format_files.py` runs that
+  hook once at HEAD alone (`pre-commit run <id> --all-files`), inside the 240 s check budget. Red
+  there too is `base_red`: no writer file is blamed for that hook, and the gate log has a warning
+  line. Green there blames every file, as before. No budget left: every file is blamed, as before,
+  and a `check_notes` entry says why. A policy id keeps the 8.9.21 behaviour. The engine stops
+  (contract) on a `base_red` id that is not a default.
+- N3: v8923 contract cases kill M7 (a checked id that is neither a policy id nor a default), M8 (a
+  default id that is also a policy id) and the new `base_red` clause.
+- N4: a check-phase timeout stops before the "pre-freeze check ran" gate line (`halt` throws). A
+  test pins that order. No code change.
+- N5: SKILL.md names "no freeze ref" among the frozen-resume refusals, as the engine does.
+
+### Known limit
+
+- For a file-scoped default formatter, `--all-files` at HEAD is red when any base file is
+  unformatted. Writer files that are also unformatted are then not blamed, and the commit step's
+  hooks fail on them later.
+
 ## [8.9.22] - 2026-12-01
 
 ccpmcwf 8.9.22 (yaadgaar `#150`, ADR-1490): the script runs the repo's clippy after the coder.
