@@ -339,7 +339,7 @@ reject it. A listed id that the config at HEAD does not have, or whose `stages` 
 keep their budget (at most 3 runs of at most 180 s each); the listed checks get their own 240 s,
 and nothing runs past 570 s from the program's start (under the agent's 600 s Bash call). A phase
 that runs out of time stops with `needs_human` (`stop_gate: hooks`) and a reason that names it
-("the fixer hook runs ran out of time" or "the pre_freeze_hooks check phase ran out of time");
+("the fixer hook runs ran out of time" or "the pre-freeze hook check phase ran out of time");
 a check that timed out is never sent to the writers. Every hook still runs at the commit step, unchanged. List only hooks that pass on
 RED tests, such as a formatter check (`cargo-fmt`); a compile or test-suite hook fails until the
 code exists. The
@@ -349,6 +349,27 @@ changed a frozen file (`stop_gate: hash`), a path outside the files it was given
 still rewrites after 3 runs (`commit`). No `.pre-commit-config.yaml`, no file to format or no
 `pre-commit` binary: a gate line, and the commit step behaves as before. The commit step's
 tree-equality check is unchanged.
+
+Clippy after the coder (8.9.22, yaadgaar #150, ADR-1490): RED tests often do not compile before
+the code exists, and rustc runs no lint pass on a target that fails, so clippy is never checked
+before the freeze. In each code round, after the hash check and before the gates and the code
+judge, the engine reads the result of `clippy_check.py`, the 2nd command of
+`infra:format-code:r<m>` (no agent of its own). It runs only when `.pre-commit-config.yaml` at HEAD
+has a hook id that contains `clippy`. It writes the worktree's tree with a temporary index, copies
+it to the run's scratch dir (every `.cargo` entry removed; the toolchain pinned by
+`RUSTUP_TOOLCHAIN` from the `rust-toolchain(.toml)` channel, a `path` toolchain `not_run`) and runs, in `sandbox.py` with a scrubbed env (private `HOME` and `CARGO_HOME`, offline), `cargo clippy --all-targets --all-features --message-format=json -- -D warnings --cap-lints warn`
+there, with a per-run `CARGO_TARGET_DIR`; nothing is written in the worktree. A finding counts only
+when the file equals its blob in the freeze tree and the line exists there.
+`--cap-lints warn` keeps every target building, so a lint in the lib cannot hide the lints of the
+test targets. A lint is a message whose `code.code` is set and is no `E0000` code. A lint whose
+primary span is in a frozen test file sends its criterion's writer a fix_tests round (the finding
+names the file, the line and the lint); the test judge rules and the round re-freezes. The detour
+counts as a code round, and one runs per run. Before the re-freeze, `infra:clippy-lines:r<m>`
+checks that the writers changed only the cited lines (+-2, a hunk grows by at most 4 lines) of the
+cited files; else the run stops (`stop_gate: hash`). The re-freeze takes only the cited files. Lints in coder files stay with the commit hooks. No clippy hook, no cargo,
+no `Cargo.toml`, no sandbox, a timeout (500 s), a compile error or a relay with no digest: `not_run` in the gate
+log, never a stop. No check after update-branch (ADR-1220 R6). A lint in a G6 augmentation file is
+logged only.
 
 Build-time caller check (3.0.0, step 12b): after the code judge approves a tree and before every
 commit step, a read-only step (`infra:changed-defs:r<n>`; 8.0.0: the `changed_defs` slot of
@@ -1533,8 +1554,8 @@ absolute path that the preflight resolved. The rules, with the single quotes exa
 emits them:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.21/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.21/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.22/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.22/scripts/gate_tools.py' *)
 ```
 
 - The rules name the version. They go stale at every plugin update: change the version in both

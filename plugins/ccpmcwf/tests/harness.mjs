@@ -36,7 +36,7 @@ export const WANT_AGENT = [
   [/^infra:push-probe/, "ccpmcwf:judge"],
   [/^(preflight|intake|hasher:)/, "ccpmcwf:judge"],
   [
-    /^infra:(role-read|path-check|branch-scan|verify-plan|read-state|policy|pr-view|pr-body|ci-logs|orch-scan|ci-watch|callers|check-scripts|precommit-ids|review-paths|remote-head|load-parked|fleet-branch|load-ref|tf-gate|hook-surface|ruleset-surface|surfaces|gates|gate-tools|fleet-scan|hash-diff|gh-identity|yaadgaar-read|comments-list)(:|$|-)/,
+    /^infra:(role-read|path-check|branch-scan|verify-plan|read-state|policy|pr-view|pr-body|ci-logs|orch-scan|ci-watch|callers|check-scripts|precommit-ids|review-paths|remote-head|load-parked|fleet-branch|load-ref|tf-gate|hook-surface|ruleset-surface|surfaces|gates|clippy-lines|gate-tools|fleet-scan|hash-diff|gh-identity|yaadgaar-read|comments-list)(:|$|-)/,
     "ccpmcwf:judge",
   ],
   [/^workspace$/, "ccpmcwf:infra-writer"],
@@ -455,6 +455,8 @@ export async function runOne(script, args0) {
     // 8.0.0 (G2): an unscripted gate step finds no coverage tool (not_run)
     // 8.0.0 (G5): and runs no mutant (tool absent: not_run)
     if (!(label in script) && /^infra:gates:/.test(label)) return { status: "ok", reason: "ran", coverage: coverOut(prompt), mutation: mutOut(prompt), security_scan: secOut(prompt) };
+    // 8.9.22 (#150): an unscripted narrow-edit check finds every change on a cited line
+    if (!(label in script) && /^infra:clippy-lines:/.test(label)) return { status: "ok", reason: "checked", lines: clippyOut(prompt, { status: "ran", reason: "" }) };
     // the bytecode purge is mechanical; unscripted purges succeed by default
     if (!(label in script) && /^infra:purge-bytecode:/.test(label)) return { status: "ok", reason: "purged", purged: 0 };
     // 4.0.0 (1986): unscripted parked-run reads find no parked draft
@@ -489,7 +491,7 @@ export async function runOne(script, args0) {
     // unscripted fixer-hook runs change nothing (3.0.0)
     if (!(label in script) && /^infra:format-(tests|code):/.test(label)) {
       const sel = inputsOf(prompt).select;
-      return withRelayDigest(label, { status: "ok", reason: "ran the fixers", note: "ran pre-commit run --files", ran: true, runs: 1, stable: true, files: sel.paths || [], changed: [], refused: [], purged: 0, purged_paths: [], frozen_changed: [], frozen_map: fmHandle(prompt), hook_failed: false, hook_failures: [], hook_head: "", hook_sha256: "", hook_timeout: [], fix_timeout: false, unknown_hooks: [], base_red: [], checked_hooks: sel.check_hooks || [], default_hooks: [] });
+      return withRelayDigest(label, { status: "ok", reason: "ran the fixers", note: "ran pre-commit run --files", ran: true, runs: 1, stable: true, files: sel.paths || [], changed: [], refused: [], purged: 0, purged_paths: [], frozen_changed: [], frozen_map: fmHandle(prompt), hook_failed: false, hook_failures: [], hook_head: "", hook_sha256: "", hook_timeout: [], fix_timeout: false, unknown_hooks: [], base_red: [], checked_hooks: sel.check_hooks || [], default_hooks: [], ...(prompt.includes("/clippy_check.py'") ? { clippy: clippyOut(prompt) } : {}) });
     }
     // 3.1.0: unscripted IaC pre-push gates find no IaC file in the PR diff
     if (!(label in script) && /^infra:tf-gate:/.test(label)) {
@@ -715,6 +717,8 @@ export async function runOne(script, args0) {
       // 8.9.21 (#147): a stub with no checked list checked the policy's ids (select.check_hooks) and no default
       if (!("checked_hooks" in r)) r.checked_hooks = r.ran ? (inputsOf(prompt).select || {}).check_hooks || [] : [];
       if (!("default_hooks" in r)) r.default_hooks = [];
+      // 8.9.22 (#150): a format-code stub with no clippy slot relays the default (no clippy hook: not_run)
+      if (!("clippy" in r) && String(prompt).includes("/clippy_check.py'")) r.clippy = clippyOut(prompt);
       if (legacy) r.digest = sha256(canon(pick(r, K("format_files"))));
     }
     if (!raw) withRelayDigest(label, fillArgs(label, r, prompt));
@@ -1311,7 +1315,7 @@ export function verifyStub(store) {
 // script's own check (its PROGRAM_SHA256 table entry, 4.0.1) meets the file's. A stub that
 // names a program, or a __raw stub, is left alone.
 export const SCRIPTS_SRC = join(HERE, "..", "scripts");
-export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.9.21/scripts";
+export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.9.22/scripts";
 const GEN = await import(join(SCRIPTS_SRC, "gen.mjs"));
 // [[program name, sha256 the workflow's PROGRAM_SHA256 table holds]] (4.0.1)
 export const PROGRAMS = Object.entries(GEN.programs(SOURCE));
@@ -1518,7 +1522,11 @@ export const PROGRAM_LABELS = [
   [/^infra:park-plan/, [["park", "parked", K("parked:park")], ["findings_write", "parked", K("parked:write")]]],
   [/^infra:unpark-plan$/, [[null, "parked", K("parked:unpark")]]],
   [/^infra:stage-plan/, [["plan_hash", "plan_hash", K("plan_hash")]]],
-  [/^infra:format-(tests|code):/, [[null, "format_files", K("format_files")]]],
+  [/^infra:format-tests:/, [[null, "format_files", K("format_files")]]],
+  // 8.9.22 (#150): format-code also runs the clippy check (read lazily)
+  [/^infra:format-code:/, [[null, "format_files", K("format_files")], ["clippy", "clippy_check", PROGRAM_KEYS["clippy_check"] || null]]],
+  // 8.9.22 (#150): the narrow-edit check after a clippy round
+  [/^infra:clippy-lines:/, [["lines", "clippy_check", PROGRAM_KEYS["clippy_check"] || null]]],
   // 5.0.3 (ledger 2010): the DSN precheck after the plan hooks
   [/^infra:format-plan/, [["format", "format_files", K("format_files")], ["dsn_check", "plan_dsn", K("plan_dsn")]]],
   [/^infra:commit-plan/, [[null, "plan_ref_write", K("plan_ref_write")], ["retire", "parked", PROGRAM_KEYS["parked:retire"] || null]]],
@@ -1704,6 +1712,14 @@ export function secOut(prompt, over) {
   const m = /sec_scan\.py'((?: '(?:[^']|'\\'')*')+)/.exec(prompt);
   const args = m ? [...m[1].matchAll(/'((?:[^']|'\\'')*)'/g)].map((x) => x[1].replace(/'\\''/g, "'")) : [];
   return Object.assign({ status: "partial", reason: "container scan not run: no container runtime (podman or docker); always-on checks only", findings: [], args }, over);
+}
+// 8.9.22 (#150): the clippy_check.py slot; default: no clippy hook in the config, not_run
+export function clippyArgsOf(prompt) {
+  const m = /clippy_check\.py'((?: '(?:[^']|'\\'')*')+)/.exec(prompt);
+  return m ? [...m[1].matchAll(/'((?:[^']|'\\'')*)'/g)].map((x) => x[1].replace(/'\\''/g, "'")) : [];
+}
+export function clippyOut(prompt, over) {
+  return Object.assign({ status: "not_run", reason: "no hook id with clippy in .pre-commit-config.yaml at HEAD", findings: [], args: clippyArgsOf(prompt) }, over);
 }
 export function coverOut(prompt, over) {
   return Object.assign({ status: "not_run", reason: "no coverage tool: coverage is not on PATH", findings: [], args: coverArgsOf(prompt) }, over);

@@ -214,7 +214,7 @@ test("6.2.2 2107 / review L1: a listed id the repo cannot run before commit stop
   const out = await run(happy({ script: { "infra:policy": policyWith(["cargo-fmt", "nope"]), "infra:format-tests:r1": (p) => hookResult(p, [], { ran: false, note: "pre-freeze hook id(s) cannot run: nope; no hook was run", unknown_hooks: ["nope: not in .pre-commit-config.yaml"] }) } }), ARGS);
   assert.equal(out.result.status, "needs_human");
   assert.equal(out.result.stop_gate, "policy");
-  assert.match(out.result.reason, /pre_freeze_hooks names hook id\(s\) the repo cannot run at the pre-commit stage: nope: not in \.pre-commit-config\.yaml/);
+  assert.match(out.result.reason, /pre-freeze hook id\(s\) \(the policy's pre_freeze_hooks or a default formatter\) cannot run at the pre-commit stage: nope: not in \.pre-commit-config\.yaml/);
   assert.ok(!out.labels.some((x) => /^hasher:freeze:/.test(x)));
 });
 
@@ -222,7 +222,7 @@ test("6.2.2 review L2: a listed hook that timed out stops for a human with its o
   const out = await run(happy({ script: { "infra:policy": policyWith(["cargo-fmt"]), "infra:format-tests:r1": (p) => hookResult(p, [], { hook_timeout: ["cargo-fmt"] }) } }), ARGS);
   assert.equal(out.result.status, "needs_human");
   assert.equal(out.result.stop_gate, "hooks");
-  assert.match(out.result.reason, /pre_freeze_hooks check phase ran out of time: cargo-fmt/);
+  assert.match(out.result.reason, /pre-freeze hook check phase ran out of time: cargo-fmt/);
   assert.ok(!out.labels.includes("role:fleet-test-writer:AC1:r2"));
   assert.ok(!out.labels.some((x) => /^hasher:freeze:/.test(x)));
 });
@@ -262,7 +262,7 @@ test("6.2.2 re-review D-L1: fixer runs that ran out of time stop with a reason n
   }
   // the check phase names itself
   const out = await run(happy({ script: { "infra:policy": policyWith(["cargo-fmt"]), "infra:format-tests:r1": (p) => hookResult(p, [], { hook_timeout: ["cargo-fmt"] }) } }), ARGS);
-  assert.match(out.result.reason, /the pre_freeze_hooks check phase ran out of time: cargo-fmt/);
+  assert.match(out.result.reason, /the pre-freeze hook check phase ran out of time: cargo-fmt/);
 });
 
 test("6.2.2 2107: listed hooks that could not run (no pre-commit) stop for a human; 6.3.0: a bad sealed list is no list (v630_flow)", async () => {

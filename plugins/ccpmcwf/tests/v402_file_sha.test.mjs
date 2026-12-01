@@ -55,6 +55,9 @@ const SAMPLES = [
   "infra:unpark-plan",
   "infra:stage-plan",
   "infra:format-tests:r1",
+  // 8.9.22 (#150): format-code also places the clippy check
+  "infra:format-code:r1",
+  "infra:clippy-lines:r1",
   // 5.0.3 (ledger 2010)
   "infra:format-plan",
   "infra:commit-plan",

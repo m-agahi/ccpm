@@ -92,6 +92,7 @@ const INFRA_TIER = [
 ["infra:ruleset-surface", "sonnet"],
 ["infra:surfaces:", "sonnet"],
 ["infra:gates:", "sonnet"],
+["infra:clippy-lines:", "sonnet"],
 ["infra:replan-", "sonnet"],
 ["infra:state:", "sonnet"],
 ["infra:fleet-scan", "sonnet"],
@@ -111,7 +112,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.9.21";
+const FLEET_VERSION="8.9.22";
 const PLUGIN_NAME="ccpmcwf";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -1624,6 +1625,7 @@ const PROGRAM_SHA256 = {
 "callers": "8aee44358efd7a7b1de4965c0043d83b37bb7a27712d9e0de89ef1b0ee9ee039",
 "changed_defs": "dea1b316f0294f9db3cb7860148e20a944836e84231cb2a76c5597b4c9ef07fb",
 "ci_watch": "23838fa468ec93a14c1ef094f9ab82388780ca903cab26c826faf4cd5663ac1b",
+"clippy_check": "e872e891539e474433fdd66fd468b4f227aadd49c37cac3bfa08d9db27c65649",
 "cover_diff": "9b03ab47e911b44586a5283a44b34e331f37e2f4289794e862ecaadef3424660",
 "db_down": "ededfa1ee5ca70cdf5e12dae831fb46a4f0b27ee246ff19cb81924f5480d092b",
 "db_sweep": "f557b6d5d55d0139b0340a5d6653847566e6d105ab476e017c7f1bc2213a3f80",
@@ -1679,7 +1681,7 @@ return PROGRAM_SHA256;
 const ROLE_SHA256 = {
 "fleet-ci-classifier": "362eec412ce0ee49a76a24c39053a5114f66ab94853cfa37d54a5510fbd24a1a",
 "fleet-code-judge": "004e7cd139ae2fd9a6d1f9d0c972402a399cf661229b6939229d54b477ef207f",
-"fleet-coder": "261e3695ca23b6341a3af07a3789b587e195cdb3403393f6c0221248768af2f3",
+"fleet-coder": "05062f0228cc93bbf2fa004dfd5fc87d4cdcdb2d574523fdd8a539f98c80b018",
 "fleet-held-out-runner": "ad20c17b87e8fc9842c4f4e0ae355c1e84cd4c475409288a18000a1317f0da69",
 "fleet-intent-judge": "8359606da781c47ef9e21866c4a5cc7e833857ea68d6f15d71220638dcea65ca",
 "fleet-pr-opener": "3d091d4e2093f5b58c511bd4ebcb3806e24a00569e53967a30806d811dcbe054",
@@ -1763,7 +1765,9 @@ const PROGRAM_SLOTS=[
 [/^infra:park-plan/,[["park","parked"],["findings_write","parked"]]],
 [/^infra:unpark-plan$/,[[null,"parked"]]],
 [/^infra:stage-plan/,[["plan_hash","plan_hash"]]],
-[/^infra:format-(tests|code):/,[[null,"format_files"]]],
+[/^infra:format-tests:/,[[null,"format_files"]]],
+[/^infra:format-code:/,[[null,"format_files"],["clippy","clippy_check"]]],
+[/^infra:clippy-lines:/,[["lines","clippy_check"]]],
 [/^infra:format-plan/,[["format","format_files"],["dsn_check","plan_dsn"]]],
 [/^infra:commit-plan/,[[null,"plan_ref_write"],["retire","parked"]]],
 [/^infra:verify-plan-commit/,[["plan_files","plan_files"],["plan_hash","plan_hash"],["plan_ref","plan_ref"]]],
@@ -1806,6 +1810,7 @@ const PROGRAM_KEYS={
 "cover_diff":["status","reason","findings","args"],
 "mutants":["status","reason","killed","survived","not_run","budget_hit","args"],
 "sec_scan":["status","reason","findings","args"],
+"clippy_check":["status","reason","findings","args"],
 "held_out:write":["sha256","count","per_criterion","dropped","args"],
 "held_out:show":["examples","sha256","store_digest","args"],
 "gh_identity":["origin","repos","args"],
@@ -1905,6 +1910,7 @@ digest:STR,
 },
 held_out:{store_digest:STR,sha256:STR_OR_NULL,count:INT,per_criterion:{type:"object",additionalProperties:INT},dropped:{type:"array",items:{type:"object",properties:{criterion:STR_OR_NULL,index:INT,why:STR}}},examples:{type:"array",items:{type:"object",properties:{criterion_id:STR,given:STR,when:STR,then:STR}}},args:STRS,digest:STR},
 cover_diff:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT}}}},args:STRS,digest:STR},
+clippy_check:{status:STR,reason:STR,findings:{type:"array",items:{type:"object",properties:{path:STR,line:INT,lint:STR}}},args:STRS,digest:STR},
 sec_scan:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT},rule:STR,kind:STR}}},args:STRS,digest:STR},
 mutants:{status:STR,reason:STR_OR_NULL,killed:INT,survived:{type:"array",items:{type:"object",properties:{id:STR,path:STR,line:INT,op:STR}}},not_run:INT,budget_hit:BOOL,args:STRS,digest:STR},
 branch_scan:{
@@ -2716,23 +2722,27 @@ relaxed:[],
 gate("parked draft of run "+k.run+" loaded"+(out.priorDraft?" ("+out.priorDraft.plan_path+")":"")+(out.priorRound?", "+out.priorRound.findings.length+" finding(s)":"")+": planner inputs only");
 return out.priorDraft||out.priorRound||out.unreadable?out:null;
 }
-function formatFilesPrompt(inputs){
+function clippyLinesPrompt(la){
+return INFRA_STEP+"check that the clippy fix_tests round changed only the cited frozen test lines. Read only; change no file.\n"+RUN_ONLY+progCmd("clippy_check",la)+"\n"+PRINTS_ONE+printsKeys("clippy_check")+": "+relayAs("lines")+FAIL_STDERR+"Return {status, reason, lines}.";
+}
+function formatFilesPrompt(inputs,ca){
 return(
-INFRA_STEP+"run the repo's pre-commit fixer hooks on the listed build files, so the one commit step has nothing left to rewrite. Run nothing but the one command below. Never edit a file by hand, never stage, commit or push, never bypass, skip or edit a hook or its config.\n"+
+INFRA_STEP+"run the repo's pre-commit fixer hooks on the listed build files, so the one commit step has nothing left to rewrite"+(ca?", then the repo's clippy on a copy of the worktree":"")+". Run nothing but the "+(ca?"two commands":"one command")+" below. Never edit a file by hand, never stage, commit or push, never bypass, skip or edit a hook or its config.\n"+
 inputsLine(inputs)+
 RUN_600S+
 progCmd("format_files",[inputs.worktree,JSON.stringify(inputs.select),typeof inputs.frozen==="string"?inputs.frozen:JSON.stringify(inputs.frozen),inputs.scratch_dir,String(FIX_RUN_TIMEOUT)])+
 "\n"+
-PRINTS_ONE+printsKeys("format_files")+'. Return {status: "ok", reason, '+returnKeys("format_files")+'} with those values copied exactly'+RECOMPUTES+'. '+
-'If the command exits non-zero, return {status: "failed", reason: <its stderr>}.'
+PRINTS_ONE+printsKeys("format_files")+'. Return {status: "ok", reason, '+returnKeys("format_files")+(ca?", clippy":"")+'} with those values copied exactly'+RECOMPUTES+'. '+
+'If the command exits non-zero, return {status: "failed", reason: <its stderr>}.'+
+(ca?"\nThen, as a 2nd Bash call with timeout 600000 ms: "+progCmd("clippy_check",ca)+"\n"+PRINTS_ONE+printsKeys("clippy_check")+": "+relayAs("clippy")+". Non-zero exit -> clippy null and its stderr in reason.":"")
 );
 }
 const FIX_RUN_TIMEOUT=180;
 function strsOf(v){
 return Array.isArray(v)&&v.every((s)=>typeof s==="string");
 }
-async function formatFiles(label,worktree,select,frozenList,allowed,phaseName,scratchDir){
-const r=await infra(label,formatFilesPrompt({worktree,select,frozen:Array.isArray(frozenList)?frozenList:"@"+frozenList.sha.slice(0,12),scratch_dir:scratchDir}),phaseName,INFRA_AGENT,"format_files");
+async function formatFiles(label,worktree,select,frozenList,allowed,phaseName,scratchDir,ca){
+const r=await infra(label,formatFilesPrompt({worktree,select,frozen:Array.isArray(frozenList)?frozenList:"@"+frozenList.sha.slice(0,12),scratch_dir:scratchDir},ca),phaseName,INFRA_AGENT,"format_files");
 if(typeof r.ran!=="boolean"||typeof r.stable!=="boolean"||!Array.isArray(r.files)||!Array.isArray(r.changed)||!Array.isArray(r.refused))
 halt("s","failed",label+" returned no ran/stable/files/changed/refused");
 if(typeof r.hook_failed!=="boolean"||typeof r.hook_head!=="string"||typeof r.hook_sha256!=="string"||!strsOf(r.hook_timeout)||typeof r.fix_timeout!=="boolean"||!strsOf(r.unknown_hooks)||
@@ -2741,11 +2751,11 @@ halt("s","failed",label+" returned no hook_failed/hook_failures/hook_head/hook_s
 requireProgram(r,"format_files",label);
 if(!relayDigestOk(r,progKeys("format_files"),"format_files"))halt("s","failed",label+": the relayed result"+NOT_DIGEST);
 if(r.unknown_hooks.length)
-halt("s","needs_human",label+": the policy's pre_freeze_hooks names hook id(s) the repo cannot run at the pre-commit stage: "+r.unknown_hooks.join("; ")+"; fix the policy file or the config","policy");
+halt("s","needs_human",label+": pre-freeze hook id(s) (the policy's pre_freeze_hooks or a default formatter) cannot run at the pre-commit stage: "+r.unknown_hooks.join("; ")+"; fix the policy file or the config","policy");
 if(r.fix_timeout)
 halt("s","needs_human",label+": the fixer hook runs ran out of time (each run at most "+FIX_RUN_TIMEOUT+" s, at most 3 runs); no hook result is trusted, fix or speed up the hooks","hooks");
 if(r.hook_timeout.length)
-halt("s","needs_human",label+": the pre_freeze_hooks check phase ran out of time: "+r.hook_timeout.join(", ")+" (each run at most "+FIX_RUN_TIMEOUT+" s, the check phase at most 240 s"+(/; the fixer runs took \d+ s/.test(r.note)?r.note.slice(r.note.indexOf("; the fixer runs took")):"")+"); a test file is never frozen unchecked: list a faster hook or none","hooks");
+halt("s","needs_human",label+": the pre-freeze hook check phase ran out of time: "+r.hook_timeout.join(", ")+" (each run at most "+FIX_RUN_TIMEOUT+" s, the check phase at most 240 s"+(/; the fixer runs took \d+ s/.test(r.note)?r.note.slice(r.note.indexOf("; the fixer runs took")):"")+"); a test file is never frozen unchecked: speed up the hook, or drop its id from the policy's pre_freeze_hooks (a default formatter: from the config)","hooks");
 if(!Array.isArray(frozenList)&&r.frozen_map!==frozenList.sha)halt("s","failed",label+": the program read the frozen map "+JSON.stringify(r.frozen_map)+", not "+frozenList.sha,"hash");
 if(!Number.isInteger(r.purged)||r.purged<0||!Array.isArray(r.purged_paths)||r.purged_paths.length>r.purged||r.purged_paths.some((x)=>typeof x!=="string"))
 halt("s","failed",label+" returned no purged/purged_paths","contract");
@@ -8159,6 +8169,7 @@ shipFix.gate==="review"?"review":"resume",
 );
 }
 let aug=null;
+let clipRound=null;
 const augIn=()=>(aug?{surviving_mutants:aug.mut,frozen_tests:aug.orig}:{});
 function writerCriterion(c){
 const o=Object.assign({},c);
@@ -8401,7 +8412,7 @@ code_tree:codeTree,
 writer_outputs:judgeFirst?testable.map((c)=>writerOut[c.id]).filter(Boolean):roundOut,
 script_findings:SCRIPT_FINDINGS_NOT_RUN,
 ...roleEnv("tjudge","tjudge-r"+n),
-},aug?{surviving_mutants:aug.mut}:{});
+},aug?{surviving_mutants:aug.mut}:{},clipRound?{clippy_round:clipRound}:{});
 if(codeFindings)judgeInputs.code_judge_findings=codeFindings;
 await resetBuild("test-judge:r"+n,["tjudge-r"+n],"Tests");
 let tl="role:fleet-test-judge:r"+n;
@@ -8456,13 +8467,13 @@ logPath(h.hashes.suspicious.join(", ")),
 );
 if(refreeze&&frozen){
 const allowed={};
-for(const c of testable)if(refreeze.criteria.indexOf(c.id)>=0)for(const f of c.test_files)allowed[f]=true;
-for(const f of refreeze.files||[])allowed[f]=true;
+for(const c of testable)if(!refreeze.only&&refreeze.criteria.indexOf(c.id)>=0)for(const f of c.test_files)allowed[f]=true;
+for(const f of refreeze.files||refreeze.only||[])allowed[f]=true;
 const changed=[];
 const keys=await expandKeys(changedKeys(frozen,h.hashes,mainWt),frozen,h.hashes,"refreeze:f"+freezes,"Freeze",null,Object.keys(allowed));
 for(const k of keys){
 if(k.more&&k.map!=="ignored")halt("s","needs_human","re-freeze: "+MORE_OUTSIDE+" ("+k.more+" more)","hash");
-if(k.map!=="files"||k.key===MAP_ALL||!allowed[k.key]||(refreeze.files&&k.kind!=="added"))
+if(k.map!=="files"||k.key===MAP_ALL||!allowed[k.key]||(refreeze.files&&k.kind!=="added")||(refreeze.only&&k.kind!=="changed"))
 halt("s","needs_human","re-freeze touched unrouted path "+logPath(k.map==="ignored"&&(k.expanded||k.unavailable)?keyNames(keys.filter((x)=>x.map==="ignored")).join(", "):violationName(k)),"hash");
 changed.push({path:k.name,change:k.kind});
 }
@@ -8533,6 +8544,7 @@ let expectedHead=v.head;
 let commitsMade=v.head!==planBase;
 let updRound=false;
 let augAt=state.augFiles?-1:0;
+let clippyAt=0;
 const m0=state.rounds.code;
 try{
 for(;;){
@@ -8582,7 +8594,8 @@ gate("fleet-coder: "+coderFileOnly+"; asked once more");
 coder=r2;
 }
 await pathRecheck("format-code:r"+m,"Code");
-await formatFiles("infra:format-code:r"+m,mainWt,{dirty:true},{sha:fileHex(configView(frozen).files)},null,"Code",lay.scratch);
+const ca=!updRound&&/^(ok|needs_human)$/.test(coder.status)?[mainWt,freezeTree,JSON.stringify(frozenFiles),buildDirOf("clippy")]:null;
+const fc=await formatFiles("infra:format-code:r"+m,mainWt,{dirty:true},{sha:fileHex(configView(frozen).files)},null,"Code",lay.scratch,ca);
 await purgeBytecode("infra:purge-bytecode:code-r"+m,mainWt,"Code");
 const h=await hasher("hasher:post-coder:r"+m,mainWt,hashedFiles,"Code",updRound?upd.tree:planBase);
 if(h.fingerprint.head!==expectedHead)
@@ -8642,6 +8655,43 @@ freezeTree+
 gate("code round "+m+": hash violation on "+logPath(viol.join(", "))+" -> coder output rejected");
 judgePrior=judgePrior.concat(coderFindings);
 continue;
+}
+if(ca&&(coder.status==="ok"||tc)){
+let x=fc.clippy;
+if(!x||programProblem(x,"clippy_check")||!relayDigestOk(x,progKeys("clippy_check"),"clippy_check")||canonical(x.args)!==canonical(ca))x={status:"not_run",reason:"no digest-checked relay",findings:[]};
+const by={};
+const cited={};
+const seen=[];
+for(const f of x.status==="ran"?x.findings:[]){
+const c=/^(clippy::)?[a-z_]{1,48}$/.test(f.lint)&&Number.isInteger(f.line)&&testable.find((t)=>t.test_files.indexOf(f.path)>=0);
+const t=advText(f.path+":"+f.line+" "+f.lint,300);
+if(!c||seen.length>=5||seen.indexOf(t)>=0)continue;
+seen.push(t);
+(by[c.id]=by[c.id]||[]).push(t);
+(cited[f.path]=cited[f.path]||[]).push(f.line);
+}
+const ids=Object.keys(by);
+gate("clippy r"+m+": "+x.status+" ("+x.reason+")"+(ids.length?(clippyAt?"; not routed: one clippy round per run":"; fix_tests round to "+ids.join(", ")):""));
+if(ids.length&&!clippyAt){
+clippyAt=m;
+lastRoundGate="clippy";
+coderFindings=[];
+judgePrior=[];
+phase("Tests");
+clipRound={findings:[].concat(...ids.map((id)=>by[id])),rule:"narrow lint fix on the cited lines; a weakened or removed assertion means revise"};
+const tl=await testLoop(ids.map((id)=>({criterion:testable.find((t)=>t.id===id),findings:[{target:"tests",criterion:id,finding:"cargo clippy (-D warnings), run by the workflow after the coder, reports lint(s) in your frozen test file(s): "+by[id].join(", ")+". Fix these lines and keep what each test checks. Change only the cited lines (and at most 2 lines around each); the workflow refuses any other edit."}]})),null);
+clipRound=null;
+if(tl)return testJudgeReplan(tl);
+phase("Freeze");
+const la=["lines",mainWt,freezeTree,JSON.stringify(cited)];
+const ll="infra:clippy-lines:r"+m;
+const lr=(await infra(ll,clippyLinesPrompt(la),"Freeze",JUDGE_AGENT)).lines;
+if(!lr||programProblem(lr,"clippy_check")||!relayDigestOk(lr,progKeys("clippy_check"),"clippy_check")||canonical(lr.args)!==canonical(la))halt("s","failed",ll+": no digest-checked lines relay","contract");
+if(lr.status!=="ran")halt("s","needs_human",ll+": the clippy round changed frozen test lines no finding cited: "+logPath(lr.reason),"hash");
+await freeze({round:m,criteria:ids,only:Object.keys(cited)});
+phase("Code");
+continue;
+}
 }
 const judgeObligations=await checkScripts("infra:check-scripts:r"+m,planFacts.repo_obligations,mainWt,"Code");
 await resetBuild("gates:r"+m,["gates-r"+m],"Code");
