@@ -1,5 +1,38 @@
 # Changelog
 
+## [8.9.21] - 2026-12-01
+
+ccpmcwf 8.9.21 (yaadgaar `#147`): a known check-only formatter hook in the repo's pre-commit config
+is checked before the freeze by default, even when the policy's `pre_freeze_hooks` does not list it.
+
+### Fixed
+
+- Run wf_a368c3f7-4c5 (8.9.17, yadgarhq/yadgar) froze test files that `cargo fmt --check` rejected
+  (32 diffs). The coder then stopped with `needs_human` on the cargo-fmt hook; the run cost 44
+  agents and 3.46M tokens. The repo's `cargo-fmt` hook only checks. The fixer runs of
+  `format_files.py` ignore exit codes and count changed bytes only, and the pre-freeze check
+  (ADR-1237) ran only the policy's `pre_freeze_hooks`, which had no entry for the repo.
+- Max ruled (2026-12-01): `infra:format-tests:r<n>` now sends `default_checks: true`. The program
+  adds each id of `DEFAULT_FMT` (`cargo-fmt`, `rustfmt`, `fmt`, `ruff-format`, `black`, `prettier`, `gofmt`, `go-fmt`)
+  that the config at HEAD has at the pre-commit stage, after the policy's ids. It checks them by
+  exit code, exactly as a listed hook. A default id the config lacks, or runs at no pre-commit
+  stage, is skipped and is never an unknown hook.
+- A failing default check is a fix_tests round, then `stop_gate: rounds`, as a listed hook.
+- The default only adds: clippy, lint, type-check and test hooks are never added (ADR-1237). The
+  program prints `checked_hooks` and `default_hooks` (digest keys). The engine stops (`failed`,
+  `stop_gate: contract`) when the checked list drops a policy id, or holds an id that is neither
+  a policy id nor a known formatter.
+- The gate log names each checked hook and its source, for example
+  `infra:format-tests:r1: pre-freeze check ran clippy (policy), cargo-fmt (default formatter)`.
+- `default_checks` is refused with plan mode and with dirty mode: the plan doc and the coder's
+  files are unchanged.
+- Known limit: a whole-crate formatter check (`cargo fmt --check`) on a repo whose base is not
+  formatted fails on every writer file, so the run stops at `rounds`. The commit step would
+  reject that base too.
+- SKILL.md: a frozen resume keeps the coder's edits when every frozen file matches the freeze
+  (since 7.3.0, `#52`); the text said such a resume was refused.
+- README "Pre-freeze hooks" and the `pre_freeze_hooks` policy key describe the default check.
+
 ## [8.9.20] - 2026-12-01
 
 ccpmcwf 8.9.20 (yaadgaar `#142`): the gate census runs as its own step, with a fully literal

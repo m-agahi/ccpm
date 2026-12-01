@@ -105,7 +105,8 @@ def done(**k):
     # hook_failures [[file, id]], a short printable head and the sha256 of their output
     # (no free text to copy), hook_timeout [id], unknown_hooks ['id: why']
     out = {'ran': False, 'note': '', 'runs': 0, 'stable': True, 'files': [], 'changed': [], 'refused': [], 'purged': len(PURGED), 'purged_paths': sorted(PURGED)[:PURGED_CAP],
-           'hook_failed': False, 'hook_failures': [], 'hook_head': '', 'hook_sha256': '', 'hook_timeout': [], 'fix_timeout': False, 'unknown_hooks': [], 'base_red': []}
+           'hook_failed': False, 'hook_failures': [], 'hook_head': '', 'hook_sha256': '', 'hook_timeout': [], 'fix_timeout': False, 'unknown_hooks': [], 'base_red': [],
+           'checked_hooks': [], 'default_hooks': []}
     out.update(k)
     # 5.0.7: the changed paths that are frozen (the workflow stops on any)
     out['frozen_changed'] = sorted(set(out['changed']) & frozen)
@@ -122,6 +123,12 @@ CHECK = sel.get('check_hooks') or []
 PLAN_MODE = sel.get('mode') == 'plan'
 if 'mode' in sel and not PLAN_MODE or PLAN_MODE and CHECK:
     sys.exit('select.mode must be "plan", with no check_hooks')
+# 8.9.21 (#147): select.default_checks (the writers' files only): a known check-only formatter hook id
+# in the config at HEAD is checked too, after the policy's ids; never a clippy, lint or type check (ADR-1237)
+DEFAULT_FMT = ('cargo-fmt', 'rustfmt', 'fmt', 'ruff-format', 'black', 'prettier', 'gofmt', 'go-fmt')
+DEFAULTS_ON = 'default_checks' in sel
+if DEFAULTS_ON and (sel['default_checks'] is not True or PLAN_MODE or sel.get('dirty') is True):
+    sys.exit('select.default_checks must be true, with no mode and no dirty')
 LAST_FIX = []
 if not isinstance(CHECK, list) or any(not isinstance(x, str) or not x or x.startswith('-') for x in CHECK):
     sys.exit('select.check_hooks must be a list of hook ids')
@@ -410,6 +417,10 @@ if CHECK and shutil.which('pre-commit') is not None:
     unknown = [i + ': ' + why_not(i) for i in CHECK if why_not(i)]
     if unknown:
         done(note='pre-freeze hook id(s) cannot run: ' + '; '.join(unknown) + '; no hook was run', unknown_hooks=unknown)
+# 8.9.21 (#147): the default ids only add to the policy's list; one the config lacks, or runs at no
+# pre-commit stage, is skipped (it runs at no commit either), never an unknown hook
+DEFAULT_USED = [i for i in DEFAULT_FMT if DEFAULTS_ON and i not in CHECK and i in HOOK_IDS and not why_not(i)]
+CHECKED = list(CHECK) + DEFAULT_USED
 for v in vals:
     for tok in re.findall(r'[A-Za-z0-9_.][A-Za-z0-9_./-]*', v):
         q = os.path.normpath(tok)
@@ -571,7 +582,7 @@ try:
         elif bad is None or not BASE_RED:
             FAILED.extend([(f, '') for f in files])
             OUTPUTS[:] = [LAST_FIX[1]]
-    for hid in CHECK if stable else []:
+    for hid in CHECKED if stable else []:
         res = check(hid, scratch, files)
         if res is None:
             TIMED_OUT.append(hid)
@@ -618,4 +629,5 @@ allout = b'\n'.join(OUTPUTS) if FAILED else b''
 done(ran=not NOT_RUN, note=('pre-freeze hook id(s) cannot run: ' + '; '.join(NOT_RUN) if NOT_RUN else 'ran pre-commit run --files in a scratch checkout of HEAD') + (TIMING[0] if TIMED_OUT else ''),
      runs=runs, stable=stable, files=files, changed=changed,
      hook_failed=bool(FAILED), hook_failures=[[f, h] for f, h in FAILED], hook_head=head_text(allout), hook_sha256=hashlib.sha256(allout).hexdigest() if FAILED else '',
-     hook_timeout=sorted(set(TIMED_OUT)), fix_timeout=FIX_TIMEOUT[0], unknown_hooks=NOT_RUN, base_red=BASE_RED)
+     hook_timeout=sorted(set(TIMED_OUT)), fix_timeout=FIX_TIMEOUT[0], unknown_hooks=NOT_RUN, base_red=BASE_RED,
+     checked_hooks=CHECKED, default_hooks=DEFAULT_USED)

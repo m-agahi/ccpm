@@ -163,7 +163,8 @@ test("6.2.2 2107 / review L3: a listed hook failing on one writer's file sends a
   const out = await run(s, ARGS);
   noUnscripted(out);
   assert.equal(out.result.status, "ok", out.result.reason);
-  assert.deepEqual(selectOf(out, "infra:format-tests:r1"), { paths: ["tests/test_a.py", "tests/test_b.py"], check_hooks: ["cargo-fmt"] });
+  // 8.9.21 (#147): format-tests also asks for the default formatter checks
+  assert.deepEqual(selectOf(out, "infra:format-tests:r1"), { paths: ["tests/test_a.py", "tests/test_b.py"], check_hooks: ["cargo-fmt"], default_checks: true });
   assert.equal(selectOf(out, "infra:format-code:r1").check_hooks, undefined, "the coder's files are never checked here");
   const l = out.labels;
   assert.ok(!l.includes("role:fleet-test-judge:r1"), "no test judge on a failing hook");
