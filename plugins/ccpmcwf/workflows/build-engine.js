@@ -1625,7 +1625,7 @@ const PROGRAM_SHA256 = {
 "callers": "8aee44358efd7a7b1de4965c0043d83b37bb7a27712d9e0de89ef1b0ee9ee039",
 "changed_defs": "dea1b316f0294f9db3cb7860148e20a944836e84231cb2a76c5597b4c9ef07fb",
 "ci_watch": "23838fa468ec93a14c1ef094f9ab82388780ca903cab26c826faf4cd5663ac1b",
-"clippy_check": "a1c30811c73aac3c24de2389b53571a604f8f4cea00f264e7b06587504485022",
+"clippy_check": "e872e891539e474433fdd66fd468b4f227aadd49c37cac3bfa08d9db27c65649",
 "cover_diff": "9b03ab47e911b44586a5283a44b34e331f37e2f4289794e862ecaadef3424660",
 "db_down": "ededfa1ee5ca70cdf5e12dae831fb46a4f0b27ee246ff19cb81924f5480d092b",
 "db_sweep": "f557b6d5d55d0139b0340a5d6653847566e6d105ab476e017c7f1bc2213a3f80",
@@ -8661,10 +8661,14 @@ let x=fc.clippy;
 if(!x||programProblem(x,"clippy_check")||!relayDigestOk(x,progKeys("clippy_check"),"clippy_check")||canonical(x.args)!==canonical(ca))x={status:"not_run",reason:"no digest-checked relay",findings:[]};
 const by={};
 const cited={};
+const seen=[];
 for(const f of x.status==="ran"?x.findings:[]){
 const c=/^(clippy::)?[a-z_]{1,48}$/.test(f.lint)&&Number.isInteger(f.line)&&testable.find((t)=>t.test_files.indexOf(f.path)>=0);
-if(c)(by[c.id]=by[c.id]||[]).push(advText(f.path+":"+f.line+" "+f.lint,300));
-if(c)(cited[f.path]=cited[f.path]||[]).push(f.line);
+const t=advText(f.path+":"+f.line+" "+f.lint,300);
+if(!c||seen.length>=5||seen.indexOf(t)>=0)continue;
+seen.push(t);
+(by[c.id]=by[c.id]||[]).push(t);
+(cited[f.path]=cited[f.path]||[]).push(f.line);
 }
 const ids=Object.keys(by);
 gate("clippy r"+m+": "+x.status+" ("+x.reason+")"+(ids.length?(clippyAt?"; not routed: one clippy round per run":"; fix_tests round to "+ids.join(", ")):""));

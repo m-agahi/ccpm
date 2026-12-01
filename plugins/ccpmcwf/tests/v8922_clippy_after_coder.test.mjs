@@ -659,3 +659,47 @@ test("8.9.22 #150 B1 (m5): sandbox.py off its pin: not_run, cargo never runs", (
     r.done();
   }
 });
+
+// ---------------------------------------------------------------- review of the B1 push: findings, not lines
+
+test("8.9.22 #150 B1b: one line with 3 distinct lints routes nothing for its file; more than 5 findings in all route nothing", () => {
+  const body = Array.from({ length: 60 }, (_, k) => "// line " + (k + 1)).join("\n") + "\n";
+  const lint = (f, l, c) => msg(c, "warning", f, l);
+  let r = repo(HOOK("cargo-clippy"), { files: { "tests/frozen.rs": body }, out: ["clippy::a_b", "clippy::c_d", "clippy::e_f"].map((c) => lint("tests/frozen.rs", 20, c)).join("\n") });
+  try {
+    const o = r.ok();
+    assert.deepEqual([o.status, o.findings], ["ran", []]);
+    assert.match(o.reason, /; not routed: too many findings \(possible forgery\) in tests\/frozen\.rs$/);
+  } finally {
+    r.done();
+  }
+  // 2 lints on one line: routed
+  r = repo(HOOK("cargo-clippy"), { files: { "tests/frozen.rs": body }, out: ["clippy::a_b", "clippy::c_d"].map((c) => lint("tests/frozen.rs", 20, c)).join("\n") });
+  try {
+    assert.equal(r.ok().findings.length, 2);
+  } finally {
+    r.done();
+  }
+  // 3 files: 2 + 2 + 2 findings on one line each (3 lines in all, 6 findings): nothing is routed
+  const files = { "tests/a.rs": body, "tests/b.rs": body, "tests/c.rs": body };
+  r = repo(HOOK("cargo-clippy"), { files, out: Object.keys(files).flatMap((f) => [lint(f, 30, "clippy::a_b"), lint(f, 30, "clippy::c_d")]).join("\n") });
+  try {
+    const x = r.runC({}, [r.wt, r.ftree, JSON.stringify(Object.keys(files)), r.work]);
+    assert.equal(x.status, 0, x.stderr);
+    const o = JSON.parse(x.stdout);
+    assert.deepEqual(o.findings, []);
+    assert.match(o.reason, /not routed: too many findings \(possible forgery\) in tests\/a\.rs, tests\/b\.rs, tests\/c\.rs$/);
+  } finally {
+    r.done();
+  }
+});
+
+test("8.9.22 #150 B1b: the engine dedupes and caps the routed findings at 5 even when the relay holds more", async () => {
+  const many = [1, 2, 3, 4, 5, 6, 7].map((k) => ({ path: "tests/test_a.py", line: 30, lint: "clippy::lint_" + "abcdefg"[k - 1] }));
+  const out = await run(detour({ "infra:format-code:r1": lints(many.concat([many[0]])) }), ARGS);
+  assert.equal(out.result.status, "ok", out.result.reason);
+  const f = inputsOf(call(out, "role:fleet-test-writer:AC1:r2").prompt).routed_findings[0].finding;
+  assert.equal((f.match(/tests\/test_a\.py:30 clippy::lint_/g) || []).length, 5);
+  const j = inputsOf(call(out, "role:fleet-test-judge:r2").prompt).clippy_round.findings;
+  assert.deepEqual(j, ["a", "b", "c", "d", "e"].map((x) => "tests/test_a.py:30 clippy::lint_" + x));
+});

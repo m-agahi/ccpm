@@ -53,6 +53,10 @@ A lint in a frozen test file is a scripted fix_tests round. The coder never runs
   untouched frozen file. A file with more than 3 cited lines, or whose +-2 windows cover more than
   max(5, 20%) of its lines, routes nothing; more than 5 cited lines in all route nothing. The reason
   says `not routed: too many findings (possible forgery) in <paths>`, and the commit hooks decide.
+  A line with more than 2 distinct lint names also routes nothing for its file, and more than 5
+  findings (path, line, lint) in all route nothing. The engine dedupes and caps the routed findings
+  at 5 too (the writer text and `clippy_round`). The lint names are checked by shape and these caps,
+  not against an allowlist of real lint names (too large for the dist headroom).
   A lint name must be `clippy::[a-z_]{1,48}` or `[a-z_]{1,48}` (program and engine; others are
   dropped), and the writer text is `path:line lint` through `advText`. The writers are told the +-2
   window; the round's test judge gets `clippy_round` (the cited findings and the rule "narrow lint
