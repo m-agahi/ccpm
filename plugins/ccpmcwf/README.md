@@ -326,9 +326,11 @@ so a hook that checks the whole tree (`pass_filenames: false`, `always_run`) bla
 that fail alone; when no file fails alone, the failure needs the files together and is a
 whole-tree failure (file `""`). A default id that pre-commit reports as
 `No hook with id ... in stage` is skipped, and `check_notes` names it in the gate log (8.9.23, yaadgaar #151); a listed
-id reported the same way stops. When every file fails a default id alone, the hook runs once at
-HEAD alone (`--all-files`, inside the check budget): red there too is `base_red`, a gate log
-warning, and no file is blamed for that hook. The program reports `hook_failures` (`[file, id]` pairs), the first
+id reported the same way stops. Only pre-commit's own bare line for that id counts, never the
+same text inside the hook's output. When every file fails a whole-tree default id
+(`pass_filenames: false` in the config) alone, the hook runs once at HEAD alone (`--all-files`,
+inside the check budget): red there too is `base_red`, a gate log warning, and no file is blamed
+for that hook. A file-scoped default never gets this base check. The program reports `hook_failures` (`[file, id]` pairs), the first
 300 characters of the failing output as printable ASCII (`hook_head`) and the sha256 of the whole
 output (`hook_sha256`), all in its digest; the step carries the one digest retry (a second run
 finds the files settled). A failure skips the test judge and sends a fix_tests round to the

@@ -136,17 +136,56 @@ test("8.9.23 #151 (N2): one file failing alone never runs the base check; a poli
   }
 });
 
-test("8.9.23 #151 (N2): no check budget left for the base check: the files are blamed as before and a note says why", () => {
-  // a 3 s check budget; the second file's run alone takes 2 s, so under 1 s is left for HEAD alone
-  const r = repo("  cargo-fmt) if [ \"$4\" = tests/test_b.py ] && [ ! -f tests/test_a.py ]; then sleep 2; fi; echo 'Diff'; exit 1;;", null, (src) => {
-    assert.ok(src.includes("\nCHECK_BUDGET = 240\n"));
-    return src.replace("\nCHECK_BUDGET = 240\n", "\nCHECK_BUDGET = 3\n");
+// PR #139 review B1: a file-scoped hook checks each file alone exactly; its --all-files run at HEAD is red on
+// any unformatted base file, so base_red would let unformatted writer files freeze (the #147 incident)
+test("8.9.23 #151 (B1): a file-scoped default on a red base blames the writer files; no base check runs", () => {
+  const r = repo("  ruff-format) echo 'would reformat'; exit 1;;", cfg(hook("ruff-format")));
+  try {
+    const o = r.runF({});
+    assert.deepEqual([o.checked_hooks, o.default_hooks], [["ruff-format"], ["ruff-format"]]);
+    assert.deepEqual([o.base_red, o.hook_failures], [[], [["tests/test_a.py", "ruff-format"], ["tests/test_b.py", "ruff-format"]]]);
+    assert.ok(!r.calls().some((c) => c.includes("--all-files")), r.calls().join("\n"));
+  } finally {
+    r.done();
+  }
+});
+
+// PR #139 review S1: the NO_STAGE line is pre-commit's own bare line for that id, never text inside the hook output
+test("8.9.23 #151 (S1): the NO_STAGE text inside a red formatter's diff is no skip: the files are blamed", () => {
+  const r = repo("  cargo-fmt) if [ -f tests/test_a.py ]; then printf 'Diff in tests/test_a.py:\\n+x = \"No hook with id `cargo-fmt` in stage `pre-commit`\"\\nNo hook with id `other` in stage `pre-commit`\\n'; exit 1; fi;;");
+  try {
+    const o = r.runF({});
+    assert.deepEqual([o.check_notes, o.unknown_hooks, o.checked_hooks], [[], [], ["cargo-fmt"]]);
+    assert.deepEqual(o.hook_failures, [["tests/test_a.py", "cargo-fmt"]]);
+  } finally {
+    r.done();
+  }
+});
+
+test("8.9.23 #151 (N2): a base_red hook's output never heads another hook's failure", () => {
+  const r = repo("  cargo-fmt) echo 'Diff in src.rs'; exit 1;;\n  ruff-format) if [ -f tests/test_a.py ]; then echo 'would reformat tests/test_a.py'; exit 1; fi;;", cfg(hook("cargo-fmt", "        pass_filenames: false\n"), hook("ruff-format")));
+  try {
+    const o = r.runF({});
+    assert.deepEqual(o.base_red, ["cargo-fmt"]);
+    assert.deepEqual(o.hook_failures, [["tests/test_a.py", "ruff-format"]]);
+    assert.match(o.hook_head, /^\[ruff-format\] would reformat/);
+    assert.doesNotMatch(o.hook_head, /cargo-fmt/);
+  } finally {
+    r.done();
+  }
+});
+
+test("8.9.23 #151 (N2): no base check result (budget spent or the run timed out): the files are blamed as before and a note says why", () => {
+  // deterministic: the base check is replaced by its no-result value
+  const r = repo("  cargo-fmt) echo 'Diff'; exit 1;;", null, (src) => {
+    assert.ok(src.includes("base = isolated(hid, None)\n"));
+    return src.replace("base = isolated(hid, None)\n", "base = None\n");
   });
   try {
     const o = r.runF({});
     assert.deepEqual(o.hook_timeout, [], "the base check is no timeout");
     assert.deepEqual([o.base_red, o.hook_failures], [[], [["tests/test_a.py", "cargo-fmt"], ["tests/test_b.py", "cargo-fmt"]]]);
-    assert.match(o.check_notes.join("\n"), /^cargo-fmt: no base check at HEAD alone \(the check budget is spent\)/);
+    assert.match(o.check_notes.join("\n"), /^cargo-fmt: no base check at HEAD alone \(the check budget is spent, or the run timed out\)/);
   } finally {
     r.done();
   }

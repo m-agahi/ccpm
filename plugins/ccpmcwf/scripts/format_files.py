@@ -517,7 +517,6 @@ try:
     # that one file, so a whole-tree hook (pass_filenames: false, always_run) blames only the
     # files that fail alone; none failing alone is a whole-tree failure (file ''). A timeout
     # (a run's own, or the check budget) is reported as one, never as a failure.
-    NO_STAGE = re.compile(rb'No hook with id `[^`]*` in stage')
     t_fix = time.monotonic()
     full = t_fix + CHECK_BUDGET
     check_end = min(full, STARTED + STEP_CEILING)
@@ -591,7 +590,8 @@ try:
             continue
         if res[0] == 0:
             continue
-        if NO_STAGE.search(res[1]):
+        # PR #139 review S1: only pre-commit's own bare line for this id (commands/run.py), never text in a hook's output
+        if re.search(rb'(?m)^No hook with id `' + re.escape(hid.encode()) + rb'` in stage', res[1]):
             # 8.9.23 (#151, N1): a default id the repo cannot run is skipped (ADR-1488); a policy id cannot run
             if hid in DEFAULT_USED:
                 SKIPPED.append(hid)
@@ -609,12 +609,14 @@ try:
             if one[0] != 0:
                 bad.append(f)
         else:
-            # 8.9.23 (#151, N2): a default id red on every file alone runs once at HEAD alone (--all-files, inside
-            # the check budget); red there too is base_red, a warning, and no file is blamed. No budget left: as before
-            if hid in DEFAULT_USED and bad == files:
+            # 8.9.23 (#151, N2): a whole-tree default id (pass_filenames: false) red on every file alone runs once at
+            # HEAD alone (--all-files, inside the check budget); red there too is base_red, a warning, and no file is
+            # blamed. No result (budget spent, run timed out): as before. PR #139 review B1: a file-scoped hook checks
+            # each file alone exactly, so it never gets a base check (an unformatted base file would excuse the writers)
+            if hid in DEFAULT_USED and WHOLE.get(hid) and bad == files:
                 base = isolated(hid, None)
                 if base is None:
-                    NOTES.append(hid + ': no base check at HEAD alone (the check budget is spent); every file is blamed')
+                    NOTES.append(hid + ': no base check at HEAD alone (the check budget is spent, or the run timed out); every file is blamed')
                 elif base[0] != 0:
                     BASE_RED.append(hid)
                     OUTPUTS.pop()
