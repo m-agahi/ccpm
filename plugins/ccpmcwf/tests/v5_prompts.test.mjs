@@ -392,7 +392,7 @@ test("PR #48 ruling 3: the probe role-read also hashes and reads _shared/test-cm
   delete ok.__dispatch;
   const out = await runOne(ok, { mode: "probe", repo: "/r", date: ARGS.date });
   assert.equal(out.result.status, "ok", out.result.reason);
-  const c = out.calls[1];
+  const c = out.calls.find((x) => x.label === "infra:role-read:plan-audit");
   assert.ok(c.prompt.includes(SHARED_STEP("test-cmd-allowlist")), "the shared sha256sum step");
   assert.ok(c.prompt.includes("Read " + ROLES_DIR + "/_shared/test-cmd-allowlist.md with the Read tool"), "the shared Read step");
   assert.ok(c.opts.schema.required.includes("shared_file"));

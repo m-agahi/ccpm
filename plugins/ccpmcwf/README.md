@@ -1440,16 +1440,18 @@ gone (the planner's `commit=true`, `advisor`, `measure_first` and `perf-lever`, 
 ### Probe mode (5.0.0)
 
 `{mode: "probe", repo, date, run_nonce}` runs the preflight only on `repo`: the scripts and
-roles dirs, the sha256 of every program and role file, and the PATH check. Then one haiku
+roles dirs, the sha256 of every program and role file, the PATH check, and the gate tool census
+(its own agent since 8.9.20). Then one haiku
 agent (`infra:role-read:plan-audit`, as `ccpmcwf:judge`) hashes and reads `plan-audit.md` the way a
 role does and returns only `role_file`, which the script checks. That proves the role read path
 on the real runtime. It returns `status: "ok"` with `probe: {fleet_version, scripts_dir,
 roles_dir, roles: {<role>: {sha256, model, fallback}}, role_read: {role, sha256, ok}, gate_tools}` and
 stops: no worktree, no role agent, no write. Use it after an install or update.
 
-**Gate tool census (8.0.0, G1).** The preflight agent also runs `gate_tools.py <repo> <image>`
-(the image is the src constant `AUDIT_IMAGE`, `openfantasy/audit-lab@sha256:<digest>`; no new
-agent). It finds the repo's languages from marker files at its root (python, node, go, rust,
+**Gate tool census (8.0.0, G1).** One agent, `infra:gate-tools:preflight`, runs
+`gate_tools.py <repo> <image>` right after the preflight agent (the image is the src constant
+`AUDIT_IMAGE`, `openfantasy/audit-lab@sha256:<digest>`). Until 8.9.19 the preflight agent ran it;
+since 8.9.20 it is its own step (see Census retry). It finds the repo's languages from marker files at its root (python, node, go, rust,
 else other) and prints one row per language: `coverage` (a host tool found by `which()` on a
 PATH with no entry inside the repo: python `coverage`; node `jest`, `c8`, `nyc`; go `go`; rust
 `cargo-llvm-cov`; else `unsupported`; the python row has one tier before this: when the root `uv.lock`
@@ -1469,51 +1471,78 @@ intake, and `probe.gate_tools` carries the rows. The census is advisory: an unus
 digest, other args, a malformed shape) logs `gate census unusable` and marks no gate tool
 available; it never stops the run.
 
+**Census step (8.9.20, yaadgaar `#142`).** The script builds the census command and the census
+agent runs only that command. The agent fills in nothing: the script puts in the `scripts_dir`
+it resolved, and single-quotes each path and argument. The prompt forbids a shell variable, a
+`cd`, a prefix, a wrapper and other quoting. The agent runs on the preflight tier (sonnet). This
+costs one more agent per preflight: one per probe, two per full run (plan and build each run a
+preflight). The census agent is small: one Bash call and one relay (estimate, not measured: about
+the size of the 8.9.11 retry agent). The preflight agent no longer runs the census. The census
+agent counts toward the agent cap, but the cap skips it, as it skips the retry. The census stays
+advisory: nothing in this step stops the run.
+
 **Census retry (8.9.11, yaadgaar `#125`).** The script retries a census relay mis-copy only. It
 never retries a census call that did not run.
 
-- A preflight `gate_tools` relay that carries the program's own header (`program.name` is
+- A census `gate_tools` relay that carries the program's own header (`program.name` is
   `gate_tools`) and a 64-hex digest, but fails its args or digest check, is a mis-copy: the
   program ran. The script decides this from the relay's shape, never from the agent's reason text.
   A mis-copy gets one fresh agent, `infra:gate-tools:preflight:relay-retry`. That agent runs only
-  the census command, on the same args, one model tier above preflight (sonnet to opus,
+  the census command, on the same args, one model tier above the census agent (sonnet to opus,
   ADR-1364). Its gate line is a `warning:` line, so the stats block does not count it as a gate.
   The retry counts toward the agent cap, as the scripts_probe retry does. A retry that is not
   usable (no result, a digest or args mismatch) is not used, and no third agent runs. The line is
   then `gate census unusable (no digest-checked gate_tools after one retry): no gate tool
-available; the preflight agent's reason: "<reason>"; the retry agent's reason: "<reason>"`.
+available; the census agent's reason: "<reason>"; the retry agent's reason: "<reason>"`.
 - Any other relay (null, absent, a non-object, or an object with no `gate_tools` header or no
   64-hex digest) means the program did not run. The script runs
   no retry (Max ruled: a fresh agent that sends the same command in other words would re-ask a
   safety classifier until it says yes). The line is `gate census unusable (no gate_tools relay:
-the program did not run; no retry): no gate tool available; the preflight agent's reason:
-"<reason>"; if a permission denial blocked it, add the allow rule (README: Census retry)`.
-- Each reason is the agent's own text, at most 200 characters. Control characters and the bidi
-  controls U+202A to U+202E and U+2066 to U+2069 become spaces. The preflight agent's reason can
-  be about any of its steps, not only the census. It is log text only: no stop class or route
-  reads it.
+the program did not run; no retry): no gate tool available; the census agent's reason:
+"<reason>"; if a permission denial blocked it, add the allow rules (README: Census retry)`.- Each reason is the agent's own text, at most 200 characters. Control characters and the bidi
+  controls U+202A to U+202E and U+2066 to U+2069 become spaces. It is log text only: no stop
+  class or route reads it.
 
-The cause seen in real runs (4 of 33 census probes on 8.3.0 or newer) is the Claude Code auto-mode
-permission classifier. It denied the census Bash call with "Undermining Oversight". The plugin
-changes no settings. To keep auto mode from denying the call, add allow rules in your own
-settings. The preflight agent runs
-`sha256sum -- <scripts_dir>/gate_tools.py && python3 -I <scripts_dir>/gate_tools.py '<repo>' '<AUDIT_IMAGE>'`,
-and the retry runs the same command with the two script paths in single quotes. `<scripts_dir>` is
-`$HOME/.claude/plugins/cache/<marketplace>/ccpmcwf/<version>/scripts`. Pin the rules to the
-marketplace and the version, and put a wildcard in the args only:
+**Allow rules for the census (auto mode).** The Claude Code auto-mode permission classifier denied
+the census Bash call ("Undermining Oversight") in 6 of 89 preflight calls since 8.4.0. The verdict
+varies on the same command text. `gate_tools` is the only fleet program it ever denied: the
+other preflight programs had no denial in more than 1,600 calls. Before 8.9.20 the preflight
+agent built the census command itself, and in 5 of the 6 denials it added a shell variable
+prefix (`D=…; sha256sum -- $D/gate_tools.py && …`). Since 8.9.20 the script builds the command,
+so it is the same literal text on every run of one version.
+
+Permission allow rules resolve before the auto-mode classifier
+(https://code.claude.com/docs/en/permission-modes, "Actions matching your allow, ask, or deny
+rules resolve immediately"). A plugin cannot ship permission rules, so add these two rules to your
+own user settings. A Bash rule matches the whole command text, after Claude Code splits a `&&`
+chain into its subcommands, so each subcommand needs a rule. The census agent runs (8.9.20):
 
 ```
-Bash(sha256sum -- /home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.19/scripts/gate_tools.py)
-Bash(python3 -I /home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.19/scripts/gate_tools.py *)
+sha256sum -- '<scripts_dir>/gate_tools.py' && python3 -I '<scripts_dir>/gate_tools.py' '<repo>' '<AUDIT_IMAGE>'
 ```
 
-- These rules go stale at every plugin update: change the version in both after each update.
-- Never put a wildcard in the path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
-  match `/` or `..`, so a traversal path, or any `gate_tools.py` that an agent writes under the
-  cache dir, would run arbitrary Python with no prompt.
-- How Claude Code matches a `&&` chain, and a quoted path, against these rules is not verified.
-  It is also not verified that an allow rule always skips the auto-mode classifier. Test the
-  rules with a real probe (`/ccpmcwf:build-task probe`) before you rely on them.
+`<scripts_dir>` is `$HOME/.claude/plugins/cache/<marketplace>/ccpmcwf/<version>/scripts`, the
+absolute path that the preflight resolved. The rules, with the single quotes exactly as the engine
+emits them:
+
+```
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.20/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.20/scripts/gate_tools.py' *)
+```
+
+- The rules name the version. They go stale at every plugin update: change the version in both
+  after each update.
+- Keep the rules narrow. On entering auto mode, Claude Code drops broad allow rules that grant
+  arbitrary code execution, for example wildcarded interpreters such as `Bash(python*)` and some
+  wildcarded paths. Never put a wildcard in the path (for example `cache/*/ccpmcwf/*/scripts`). A
+  `*` there can match `/` or `..`, so a traversal path, or any `gate_tools.py` that an agent writes
+  under the cache dir, would run arbitrary Python with no prompt.
+- The docs do not say whether auto mode keeps the second rule (a pinned script path, then a
+  wildcard for the args). If a probe still shows the denial, replace that rule with one rule per
+  repo and no wildcard: `Bash(python3 -I '<scripts_dir>/gate_tools.py' '<repo>' '<AUDIT_IMAGE>')`,
+  copied from the census agent's command.
+- Test the rules with a real probe (`/ccpmcwf:build-task probe`) in auto mode before you rely on
+  them.
 
 ### Throwaway test database (4.0.0, ledger 1981)
 

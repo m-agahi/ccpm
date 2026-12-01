@@ -76,8 +76,9 @@ test("8.0.0 B2-1: a plan run is 20 calls (G3: 21); infra:surfaces:plan runs the 
   assert.equal(out.result.status, "ok", out.result.reason);
   // 8.0.0 (G3): + 1 (infra:held-out:write)
   // 8.0.1 (#76): + infra:run-lock (capped) and infra:run-lock:release (after the result)
-  assert.equal(out.plan.calls.length, 23, out.plan.labels.join(", "));
-  assert.equal(out.planResult.agents, 22);
+  // 8.9.20 (#142): + infra:gate-tools:preflight (the census step)
+  assert.equal(out.plan.calls.length, 24, out.plan.labels.join(", "));
+  assert.equal(out.planResult.agents, 23);
   assert.ok(!out.labels.some((l) => OLD.test(l)), out.labels.join(", "));
   const c = call(out, "infra:surfaces:plan");
   assert.deepEqual(ran(c.prompt), ["hook_surface", "ruleset_surface", "pr_convention"]);
@@ -99,10 +100,11 @@ test("8.0.0 B2-2: an approving code round is one agent (hook surface and changed
   // 8.0.1 (#76): + infra:run-lock (capped) and infra:run-lock:release (after the result)
   // 8.9.3 (#117 d): + infra:state:ready (a post-PR run-state writer, outside the cap)
   // 8.9.8 (#124): + infra:pr-stats:open (the stats block after the first PR open, outside the cap)
-  assert.equal(out.build.calls.length, 68, out.build.labels.join(", "));
+  // 8.9.20 (#142): + infra:gate-tools:preflight
+  assert.equal(out.build.calls.length, 69, out.build.labels.join(", "));
   // 8.9.3 (#117 d): + infra:state:ready
   // 8.9.8 (#124): + infra:pr-stats:open
-  assert.equal(out.result.agents, 66);
+  assert.equal(out.result.agents, 67);
   const c = call(out, "infra:surfaces:r1");
   // the plan ref seals the ruleset surface: the build reads none
   assert.deepEqual(ran(c.prompt), ["hook_surface", "changed_defs"]);
@@ -120,7 +122,8 @@ test("8.0.0 B2-2: a ref that seals no ruleset surface reads it in round 1's merg
   // 8.0.0 (G4): + 2 (infra:build-reset:held-out:r1 and role:fleet-held-out-runner:r1; the runner is capped)
   // 8.9.3 (#117 d): + infra:state:ready (a post-PR run-state writer, outside the cap)
   // 8.9.8 (#124): + infra:pr-stats:open (the stats block after the first PR open, outside the cap)
-  assert.equal(out.calls.length, 68, out.labels.join(", "));
+  // 8.9.20 (#142): + infra:gate-tools:preflight
+  assert.equal(out.calls.length, 69, out.labels.join(", "));
 });
 
 test("8.0.0 B2-3 order: an obligations failure routes to fix_code before a broken changed_defs, ruleset_surface or callers result of the same round is read", async () => {

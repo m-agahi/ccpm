@@ -22,7 +22,7 @@ import { SOURCE, ARGS, happy, run, runOne, spawnSync, inputsOf, ROLE_NAMES, ROLE
 async function realProbe(mutate) {
   const home = mkdtempSync(join(tmpdir(), "fleet-roles-probe-"));
   try {
-    const ver = join(home, ".claude", "plugins", "cache", "mkt", "ccpmcwf", "8.9.19");
+    const ver = join(home, ".claude", "plugins", "cache", "mkt", "ccpmcwf", "8.9.20");
     mkdirSync(join(ver, "scripts"), { recursive: true });
     for (const [n] of PROGRAMS) cpSync(join(SCRIPTS_SRC, n + ".py"), join(ver, "scripts", n + ".py"));
     cpSync(ROLES_SRC, join(ver, "roles"), { recursive: true });
@@ -117,7 +117,8 @@ test("5.0.0 R1: no relay program and no relay agent; a happy run dispatches what
   // 8.0.0 (#62 B2): - 2 (one surfaces step)
   // 8.0.0 (G3): + 1 (the held-out store write)
   // 8.0.1 (#76): + infra:run-lock (capped) and infra:run-lock:release (after the result)
-  assert.equal(out.plan.calls.length, 23, out.plan.labels.join(", "));
+  // 8.9.20 (#142): + infra:gate-tools:preflight (the census step)
+  assert.equal(out.plan.calls.length, 24, out.plan.labels.join(", "));
   // 5.0.6 (ledger 2019): + 7 build-dir resets and the teardown
   // 6.0.0 (ledger 2033): + infra:policy
   // 6.0.0 review S6, S7a: + the CI write-back (ledger read and write :ci) and the run-end stats block
@@ -130,7 +131,8 @@ test("5.0.0 R1: no relay program and no relay agent; a happy run dispatches what
   // 8.0.1 (#76): + infra:run-lock (capped) and infra:run-lock:release (after the result)
   // 8.9.3 (#117 d): + infra:state:ready (a post-PR run-state writer, outside the cap)
   // 8.9.8 (#124): + infra:pr-stats:open (the stats block after the first PR open, outside the cap)
-  assert.equal(out.build.calls.length, 68, out.build.labels.join(", "));
+  // 8.9.20 (#142): + infra:gate-tools:preflight
+  assert.equal(out.build.calls.length, 69, out.build.labels.join(", "));
   for (const c of out.calls) assert.ok(!String(c.prompt).includes("agent_prompt_get"), c.label);
 });
 
@@ -259,7 +261,7 @@ test("5.0.0 R1: plan mode seals history.preflight {fleet_version, role_sha256}, 
   assert.equal(out.result.status, "awaiting_confirmation", out.result.reason);
   const p = JSON.parse(s.__store[out.result.plan_ref.plan_commit]).history.preflight;
   assert.deepEqual(Object.keys(p).sort(), ["fleet_version", "role_sha256"]);
-  assert.equal(p.fleet_version, "8.9.19");
+  assert.equal(p.fleet_version, "8.9.20");
   assert.deepEqual(p.role_sha256, PIN);
 });
 
@@ -289,7 +291,7 @@ test("5.0.0 probe mode: preflight only on the given repo; returns the table and 
   assert.equal(out.result.status, "ok", out.result.reason);
   assert.equal(out.result.mode, "probe");
   // review 3: plus one role-read agent
-  assert.deepEqual(out.labels, ["preflight", "infra:role-read:plan-audit"]);
+  assert.deepEqual(out.labels, ["preflight", "infra:gate-tools:preflight", "infra:role-read:plan-audit"]);
   const p = out.result.probe;
   assert.equal(p.scripts_dir, SCRIPTS_DIR);
   assert.equal(p.roles_dir, ROLES_DIR);
@@ -464,8 +466,8 @@ test("review 3: probe dispatches one haiku role-read agent for plan-audit and ch
   s["infra:role-read:plan-audit"] = { status: "ok", reason: "read", role_file: { name: "plan-audit", sha256: PIN["plan-audit"] }, shared_file: { name: "test-cmd-allowlist", sha256: GEN.shared(SOURCE)["test-cmd-allowlist"] } }; // PR #48 ruling 3
   const out = await runOne(s, { mode: "probe", repo: "/r", date: ARGS.date });
   assert.equal(out.result.status, "ok", out.result.reason);
-  assert.deepEqual(out.labels, ["preflight", "infra:role-read:plan-audit"]);
-  const c = out.calls[1];
+  assert.deepEqual(out.labels, ["preflight", "infra:gate-tools:preflight", "infra:role-read:plan-audit"]);
+  const c = out.calls[2];
   assert.equal(c.opts.model, "haiku");
   assert.equal(c.opts.agentType, "ccpmcwf:judge");
   assert.ok(c.prompt.includes("sha256sum -- '" + fileOf("plan-audit") + "'") && c.prompt.includes("Read tool"));

@@ -112,16 +112,18 @@ test("8.0.0 B1-1: the happy build drops 7 calls (68 -> 61): each paired reset ru
   // 8.0.0 (#62 B2): - 2 plan calls (the surfaces step), - 1 build call (infra:surfaces:r1)
   // 8.0.0 (G3): + 1 plan call (infra:held-out:write)
   // 8.0.1 (#76): + infra:run-lock (capped) and infra:run-lock:release (after the result)
-  assert.equal(out.plan.calls.length, 23, out.plan.labels.join(", "));
+  // 8.9.20 (#142): + infra:gate-tools:preflight (the census step)
+  assert.equal(out.plan.calls.length, 24, out.plan.labels.join(", "));
   // 8.0.0 (G2): + 2 (infra:build-reset:gates:r1 and infra:gates:r1; the gate is capped)
   // 8.0.0 (G4): + 2 (infra:build-reset:held-out:r1 and role:fleet-held-out-runner:r1; the runner is capped)
   // 8.0.1 (#76): + infra:run-lock (capped) and infra:run-lock:release (after the result)
   // 8.9.3 (#117 d): + infra:state:ready (a post-PR run-state writer, outside the cap)
   // 8.9.8 (#124): + infra:pr-stats:open (the stats block after the first PR open, outside the cap)
-  assert.equal(out.build.calls.length, 68, out.build.labels.join(", "));
+  // 8.9.20 (#142): + infra:gate-tools:preflight
+  assert.equal(out.build.calls.length, 69, out.build.labels.join(", "));
   // 8.9.3 (#117 d): + infra:state:ready
   // 8.9.8 (#124): + infra:pr-stats:open
-  assert.equal(out.result.agents, 66);
+  assert.equal(out.result.agents, 67);
   for (const [site] of MERGED) {
     assert.ok(!out.build.labels.includes("infra:path-check:" + site), site + ": no standalone check");
     const c = call(out.build, "infra:build-reset:" + site);

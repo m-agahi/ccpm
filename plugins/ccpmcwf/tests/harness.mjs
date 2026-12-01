@@ -388,7 +388,6 @@ export async function runOne(script, args0) {
     // 5.0.9 (ledger 2032): the session's yaadgaar project: script.__session_project, else args.project
     if (base === "preflight" && r && typeof r === "object" && !rawResults.has(r) && !("session_project" in r))
       r.session_project = sessionProjectOut("__session_project" in script ? script.__session_project : argsProject(args));
-    if (base === "preflight" && r && typeof r === "object" && !rawResults.has(r) && !("gate_tools" in r)) r.gate_tools = gateToolsOut(inputsOf(prompt).repo);
     // 8.0.0 (G7): a gates stub with no security_scan slot relays the default (no runtime: partial)
     if (/^infra:gates:/.test(base) && r && typeof r === "object" && !rawResults.has(r) && r.status === "ok" && !("security_scan" in r)) r.security_scan = secOut(prompt);
     if (r && typeof r === "object" && !rawResults.has(r)) r = fillPrograms(base, r, prompt);
@@ -1309,7 +1308,7 @@ export function verifyStub(store) {
 // script's own check (its PROGRAM_SHA256 table entry, 4.0.1) meets the file's. A stub that
 // names a program, or a __raw stub, is left alone.
 export const SCRIPTS_SRC = join(HERE, "..", "scripts");
-export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.9.19/scripts";
+export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.9.20/scripts";
 const GEN = await import(join(SCRIPTS_SRC, "gen.mjs"));
 // [[program name, sha256 the workflow's PROGRAM_SHA256 table holds]] (4.0.1)
 export const PROGRAMS = Object.entries(GEN.programs(SOURCE));
@@ -1490,13 +1489,13 @@ export const SURFACE_PARTS = [
 export const PROGRAM_LABELS = [
   // 8.0.0 (#62 B2): the read-only surface programs of one step, each in its own slot
   [/^infra:surfaces:/, SURFACE_PARTS.map(([slot]) => [slot, slot, K(slot)])],
-  [/^preflight$/, [["path_check", "path_check", K("path_check")], ["session_project", "session_project", K("session_project")], ["gate_tools", "gate_tools", K("gate_tools")]]],
+  [/^preflight$/, [["path_check", "path_check", K("path_check")], ["session_project", "session_project", K("session_project")]]],
   // 8.0.0 (G3): the held-out store write (read lazily)
   [/^infra:held-out:write/, [[null, "held_out", PROGRAM_KEYS["held_out:write"] || null]]],
   // 8.0.0 (G2): a code round's gate programs, one slot per gate (read lazily)
   [/^infra:gates:/, [["coverage", "cover_diff", PROGRAM_KEYS["cover_diff"] || null], ["mutation", "mutants", PROGRAM_KEYS["mutants"] || null], ["security_scan", "sec_scan", PROGRAM_KEYS["sec_scan"] || null]]],
   [/^infra:path-check:/, [[null, "path_check", K("path_check")]]],
-  // 8.9.11 (#125): preflight's census retry relays gate_tools in its own slot
+  // 8.9.11 (#125): preflight's census retry relays gate_tools in its own slot; 8.9.20 (#142): so does the census step
   [/^infra:gate-tools:/, [["gate_tools", "gate_tools", K("gate_tools")]]],
   [/^workspace$/, [["remote_url_check", "remote_url", K("remote_url")], ["gh_check", "gh_identity", K("gh_identity")], ["exclude", "exclude_add", PROGRAM_KEYS["exclude_add"] || null]]],
   // 5.0.8 (ledger 2030): a repo the workspace step did not check

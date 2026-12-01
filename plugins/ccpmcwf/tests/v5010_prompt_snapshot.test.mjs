@@ -151,11 +151,12 @@ const SCENARIOS = {
 // 8.9.17 (yaadgaar #133): the code-judge schema gains the required advisories array (items {path, hunk, signature}, signature an id enum) and the code-judge role sha moves (masked); same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with only the advisories schema property and its REQUIRED_ON_OK entry reverted every pin is 8.9.16's.
 // 8.9.18 (yaadgaar #132): the preflight census prompt gains one sentence (copy each name exactly as written; another mcp__<server>__ prefix is not one of these names); same call counts: all four pins move (every scenario runs preflight). Checked: with only that sentence dropped from src every pin is 8.9.17's
 // 8.9.18 review of #134 (Max): the census drops "or that is already in your tool list" (ToolSearch's answer is the only source); same call counts: all four pins move. Checked: with only that clause put back in src every pin is 099d08b's
+// 8.9.20 (yaadgaar #142): the census leaves the preflight agent (its prompt, return list, schema and program slots drop gate_tools) and runs as its own agent, infra:gate-tools:preflight, right after it, with the literal command the script builds: + 1 call per preflight (plan then build 91 -> 93, confirm auto 91 -> 92, short path 90 -> 92, probe 2 -> 3); all four pins move. Checked: with the infra:gate-tools:* calls left out and the preflight call hashed by its label only, the four digests are the same on master f365bc0 (src and harness) and on this commit
 const PINS = {
-  "plan then build (confirm ask)": { calls: 91, sha256: "48397578dddbd863e73c416d7fa27bceeeaa56a305cd6b1f5736dea9af541d39" },
-  "confirm auto (gates, then build in one run)": { calls: 91, sha256: "ba8a672faffa086218c8da8a03b385fda046b4317ce6dc6152a14b22eb0b5498" },
-  "short path (one test writer)": { calls: 90, sha256: "54054565c80d687d053e0a070d3886e06cebc2595d3155aad792c6794073e754" },
-  "probe": { calls: 2, sha256: "428e84a7bed0cffbf79bd158873bd64151f95e9fbb0b43e80557f834e701d76a" },
+  "plan then build (confirm ask)": { calls: 93, sha256: "991ed3127e0dc7ef655a62c776f3fb88b0be5a14441c5cd281f6f65d8d16e759" },
+  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "4554e2dcf801f35ae244bfe2820e0d41de0036421bcf1014007e374654b3bb34" },
+  "short path (one test writer)": { calls: 92, sha256: "553cc7fb0342354118da3da8f06d7e551df92ff0bb0ae8e19cdb2841d63b901a" },
+  "probe": { calls: 3, sha256: "f84194e1f563a0ecb547c4b1bd70e4f727f455411f2a7ce442ded6a7f9a370fb" },
 };
 
 for (const [name, fn] of Object.entries(SCENARIOS)) {
