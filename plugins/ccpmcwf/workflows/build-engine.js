@@ -4143,7 +4143,8 @@ const census=Array.isArray(pre.ledger_tools)?pre.ledger_tools.filter((x)=>typeof
 state.ledgerTools=census?LEDGER_TOOLS.filter((n)=>census.indexOf(n)>=0):[];
 const drops=census?[...new Set(pre.ledger_tools.filter((x)=>LEDGER_TOOLS.indexOf(x)<0))]:[];
 const dropped=drops.slice(0,5).map((x)=>(typeof x==="string"&&advText(x,100))||"?");
-gate("ledger tools: "+(state.ledgerTools.length?state.ledgerTools.join(", "):"none")+(census?"":" (census not a list: "+advText(JSON.stringify(pre.ledger_tools===undefined?null:pre.ledger_tools),200)+")")+"; advisory"+(drops.length?"; dropped: "+JSON.stringify(dropped)+(drops.length>5?" (+"+(drops.length-5)+" more)":""):""));
+const odd=census?"":typeof pre.ledger_tools==="string"?pre.ledger_tools:JSON.stringify(pre.ledger_tools===undefined?null:pre.ledger_tools);
+gate("ledger tools: "+(state.ledgerTools.length?state.ledgerTools.join(", "):"none")+"; advisory"+(drops.length?"; dropped: "+JSON.stringify(dropped)+(drops.length>5?" (+"+(drops.length-5)+" more)":""):"")+(census?"":"; census not a list: "+JSON.stringify(advText(odd,200).replaceAll(";","?"))));
 const sj=pre.session_project;
 const sjOk=!!sj&&typeof sj==="object"&&canonical(sj.args)==="[]"&&(sj.project===null||typeof sj.project==="string")&&relayDigestOk(sj,progKeys("session_project"),"session_project");
 state.sessionProject=sjOk&&sj.project?sj.project:null;

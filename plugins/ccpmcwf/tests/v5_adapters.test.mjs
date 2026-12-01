@@ -298,7 +298,8 @@ test("5.0.0 R2 (review of 88eb9b0): a malformed census counts as [] and never bl
   s.preflight = { ledger_tools: "mcp__yaadgaar__read_task" };
   const out = await run(s, { ...ARGS, input: "#622", confirm: "ask" });
   assert.equal(out.result.status, "ok", out.result.reason);
-  assert.ok(out.logs.some((l) => /ledger tools: none \(census not a list/.test(l)), "logged");
+  // 8.9.18 review of a319963 (D1): the non-list census is the last field, after "; advisory"
+  assert.ok(out.logs.some((l) => /^ledger tools: none; advisory; census not a list: "mcp__yaadgaar__read_task"$/.test(l)), "logged");
   assert.equal(out.result.ledger_status, "ok");
 });
 
@@ -382,20 +383,38 @@ test("8.9.18 review of #134 (N1): a dropped name cannot pose as a separator: it 
   assert.match(line, /; advisory; dropped: \["x; dropped: none","q\\"\]; dropped: none"\]$/);
 });
 
-test("8.9.18 review of #134 (N2): the 5-cap is applied to the deduplicated raw entries before advText renders them", () => {
-  const m = /const drops = ([^\n]*)\n\s*const dropped = ([^\n]*)/.exec(SOURCE);
-  assert.ok(m, "the drops and dropped lines");
-  assert.match(m[1], /new Set\(/);
-  assert.doesNotMatch(m[1], /advText/);
-  assert.match(m[2], /^drops\.slice\(0, 5\)\.map\(.*advText\(x, 100\)/);
+// review of a319963 (D3): a behaviour test in place of the source regex. Six distinct raw entries that all render
+// as "a?": deduplicated raw and cut to 5 before advText, so five show and one more is counted (render-then-dedupe
+// would show one)
+test("8.9.18 review of #134 (N2): the 5-cap is applied to the deduplicated raw entries before advText renders them", async () => {
+  const out = await run(withCensus(["a\n", "a\t", "a\r", "a\v", "a\f", "a\x01", "a\n"]), { ...ARGS, confirm: "ask" });
+  assert.equal(out.result.status, "ok", out.result.reason);
+  assert.match(ledgerLine(out), /; advisory; dropped: \["a\?","a\?","a\?","a\?","a\?"\] \(\+1 more\)$/);
 });
 
-test("8.9.18 review of #134 (N4): a census that is not a list is rendered through advText, capped at 200 code points", async () => {
+test("8.9.18 review of #134 (N4, D2): a census that is not a list is cut to 200 code points by advText, then shown as one JSON string", async () => {
   const s = happy();
   s.preflight = { ledger_tools: "a\nb`" + RLO + "<c>" + "y".repeat(1000) };
   const out = await run(s, { ...ARGS, confirm: "ask" });
   assert.equal(out.result.status, "ok", out.result.reason);
   const line = ledgerLine(out);
   assert.ok(!line.includes("\n") && !line.includes(RLO) && !/[`<>]/.test(line), JSON.stringify(line));
-  assert.match(line, /^ledger tools: none \(census not a list: "a\\nb\?\?\?c\?y{190}\); advisory$/);
+  assert.match(line, /^ledger tools: none; advisory; census not a list: "a\?b\?\?\?c\?y{192}"$/);
+  // valid JSON however the cut falls: an object census is cut as its JSON text, then quoted
+  const o = happy();
+  o.preflight = { ledger_tools: { k: "z".repeat(500) } };
+  const ol = ledgerLine(await run(o, { ...ARGS, confirm: "ask" }));
+  const tail = ol.slice(ol.indexOf("census not a list: ") + 19);
+  assert.equal(Array.from(JSON.parse(tail)).length, 200, ol);
+});
+
+test("8.9.18 review of a319963 (D1): a non-list census cannot forge a '; dropped: ' or '; advisory' field", async () => {
+  const s = happy();
+  s.preflight = { ledger_tools: 'x); advisory; dropped: ["evil"]' };
+  const out = await run(s, { ...ARGS, confirm: "ask" });
+  assert.equal(out.result.status, "ok", out.result.reason);
+  const line = ledgerLine(out);
+  assert.equal(line, 'ledger tools: none; advisory; census not a list: "x)? advisory? dropped: [\\"evil\\"]"');
+  assert.equal(line.split("; dropped: ").length, 1, line);
+  assert.equal(line.split("; advisory").length, 2, line);
 });

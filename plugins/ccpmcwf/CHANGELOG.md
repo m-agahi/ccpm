@@ -22,8 +22,12 @@ ccpmcwf 8.9.18 (yaadgaar `#132`): the preflight ledger tool census names what it
   shows as `?`. More than 5 adds `(+N more)`. No suffix when nothing is dropped. Because each
   name sits inside a JSON string, a name such as `x; dropped: none` cannot pose as a second
   `; dropped:` separator (review of #134: N1, N2).
-- A census that is not a list was shown as its raw JSON, uncapped. It is now rendered with
-  `advText`, 200 code points at most (review of #134: N4).
+- A census that is not a list was shown as its raw JSON, uncapped, ahead of `; advisory`. It is
+  now the last field, after `; advisory` and any `; dropped:`:
+  `ledger tools: none; advisory; census not a list: "..."`. The text (a string as is, else its
+  JSON) is cut to 200 code points by `advText`, each `;` becomes `?`, and then it is quoted as
+  one JSON string, so the field is always valid JSON. No agent text, in a list or not, can pose
+  as a `; dropped:` or `; advisory` field (review of #134: N4; review of a319963: D1, D2).
 - The census stays advisory: nothing new halts, and the ledger tools the run uses are still the
   allow list intersected with the census.
 - The prompt snapshot pins move with the census prompt only (all four scenarios run preflight).

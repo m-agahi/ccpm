@@ -4701,8 +4701,10 @@ async function preflightStep(repo) {
   // and shown as one JSON array, so no name can pose as a separator (review of #134: N1, N2)
   const drops = census ? [...new Set(pre.ledger_tools.filter((x) => LEDGER_TOOLS.indexOf(x) < 0))] : [];
   const dropped = drops.slice(0, 5).map((x) => (typeof x === "string" && advText(x, 100)) || "?");
-  // review of #134 (N4): a census that is not a list shows as its JSON, rendered by advText (200 code points)
-  gate("ledger tools: " + (state.ledgerTools.length ? state.ledgerTools.join(", ") : "none") + (census ? "" : " (census not a list: " + advText(JSON.stringify(pre.ledger_tools === undefined ? null : pre.ledger_tools), 200) + ")") + "; advisory" + (drops.length ? "; dropped: " + JSON.stringify(dropped) + (drops.length > 5 ? " (+" + (drops.length - 5) + " more)" : "") : ""));
+  // review of #134 (N4) and a319963 (D1, D2): a census that is not a list (a string as is, else its JSON text) is cut to
+  // 200 code points by advText, each ; made ?, then quoted as one JSON string: the last field, after "; advisory"
+  const odd = census ? "" : typeof pre.ledger_tools === "string" ? pre.ledger_tools : JSON.stringify(pre.ledger_tools === undefined ? null : pre.ledger_tools);
+  gate("ledger tools: " + (state.ledgerTools.length ? state.ledgerTools.join(", ") : "none") + "; advisory" + (drops.length ? "; dropped: " + JSON.stringify(dropped) + (drops.length > 5 ? " (+" + (drops.length - 5) + " more)" : "") : "") + (census ? "" : "; census not a list: " + JSON.stringify(advText(odd, 200).replaceAll(";", "?"))));
   // only a digest-checked relay names the session project
   const sj = pre.session_project;
   const sjOk = !!sj && typeof sj === "object" && canonical(sj.args) === "[]" && (sj.project === null || typeof sj.project === "string") && relayDigestOk(sj, progKeys("session_project"), "session_project");

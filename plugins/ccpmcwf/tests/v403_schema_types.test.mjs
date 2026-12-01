@@ -476,7 +476,7 @@ const READS = {
   },
   // 8.0.0 (G5): the code judge's mutant rulings; a non-list rules nothing
   mutantsLeft: { "rul array": CJ + "mutant_rulings" },
-  preflightStep: { "pre.ledger_tools array": "preflight:ledger_tools", "x string": ["preflight:ledger_tools[]", 2], "sj object": "preflight:session_project", "sj.project string": "prog:session_project:project" },
+  preflightStep: { "pre.ledger_tools array": "preflight:ledger_tools", "pre.ledger_tools string": "parsed: a census that is not a list (off schema), shown in the gate line only", "x string": ["preflight:ledger_tools[]", 2], "sj object": "preflight:session_project", "sj.project string": "prog:session_project:project" },
   // 5.0.9 (ledger 2032)
   // 7.0.0 review F5: a case-insensitive project key compare (typeof-guarded)
   sameProject: { "a string": "parsed: a project key, typeof-checked here", "b string": "parsed: a project key, typeof-checked here" },
