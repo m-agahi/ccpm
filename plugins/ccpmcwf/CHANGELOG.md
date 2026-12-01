@@ -1,5 +1,42 @@
 # Changelog
 
+## [8.9.18] - 2026-12-01
+
+ccpmcwf 8.9.18 (yaadgaar `#132`): the preflight ledger tool census names what it drops.
+
+### Fixed
+
+- In run wf_97ada95c-56c (8.9.6) the preflight agent returned the census
+  `["mcp__yadgar__read_task"]`, a tool of the same suffix on another MCP server. The allow list
+  (`LEDGER_TOOLS`, unchanged: `mcp__yaadgaar__read_task` only, ADR-0645) dropped it with no
+  trace, and the gate line said `ledger tools: none; advisory`. The census prompt already gave
+  the exact name in its `select:` query; it now also says to copy each name exactly as written
+  and that a tool of the same suffix under another `mcp__<server>__` prefix is not one of them.
+  The clause "or that is already in your tool list" is gone (review of #134, Max): `ledger_tools`
+  lists only the names ToolSearch returned a schema for.
+- The gate line names each census entry the allow list drops, as one JSON array:
+  `ledger tools: none; advisory; dropped: ["mcp__yadgar__read_task"]`. The entries are agent
+  text. The raw entries are deduplicated (SameValueZero), the first 5 are kept, and only those
+  are rendered with `advText` (control, format, surrogate and separator characters, other
+  spaces, backticks, `<` and `>` as `?`; 100 code points at most); a non-string or empty entry
+  shows as `?`. More than 5 adds `(+N more)`. No suffix when nothing is dropped. In each name,
+  every code point whose NFKC form holds a `;` becomes `?` (today `;`, U+037E, U+FE14, U+FE54
+  and U+FF1B). The rule maps code point by code point, and every other code point stays as it
+  was, so the text stays readable; the string is not NFKC-normalised as a whole. Each name sits
+  inside a JSON string (review of #134: N1, N2; review of 1dc5709: E1, E2; security review of
+  0612cbf).
+- A census that is not a list was shown as its raw JSON, uncapped, ahead of `; advisory`. It is
+  now the last field, after `; advisory` and any `; dropped:`:
+  `ledger tools: none; advisory; census not a list: "..."`. The text (a string as is, else its
+  JSON) is cut to 200 code points by `advText`, the same per-code-point NFKC rule makes `?`,
+  and then it is quoted as one JSON string, so the field is always valid JSON (review of #134:
+  N4; review of a319963: D1, D2; review of 1dc5709: E1).
+- So no agent text, in a list or not, holds a semicolon, as written or after NFC or NFKC. It
+  cannot form a `; dropped:`, `; advisory` or `; census not a list:` field.
+- The census stays advisory: nothing new halts, and the ledger tools the run uses are still the
+  allow list intersected with the census.
+- The prompt snapshot pins move with the census prompt only (all four scenarios run preflight).
+
 ## [8.9.17] - 2026-11-27
 
 ccpmcwf 8.9.17 (yaadgaar `#133`): the code judge's advisory tamper signatures are a schema field,

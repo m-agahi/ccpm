@@ -298,7 +298,8 @@ test("5.0.0 R2 (review of 88eb9b0): a malformed census counts as [] and never bl
   s.preflight = { ledger_tools: "mcp__yaadgaar__read_task" };
   const out = await run(s, { ...ARGS, input: "#622", confirm: "ask" });
   assert.equal(out.result.status, "ok", out.result.reason);
-  assert.ok(out.logs.some((l) => /ledger tools: none \(census not a list/.test(l)), "logged");
+  // 8.9.18 review of a319963 (D1): the non-list census is the last field, after "; advisory"
+  assert.ok(out.logs.some((l) => /^ledger tools: none; advisory; census not a list: "mcp__yaadgaar__read_task"$/.test(l)), "logged");
   assert.equal(out.result.ledger_status, "ok");
 });
 
@@ -334,4 +335,125 @@ test("5.0.0 R2: the intent judge gets ledger_task only from a ledger adapter, an
   assert.match(body, /ledger_task: ledger \?/);
   // no tracker comment listing feeds the judge (code only; comments stripped)
   assert.doesNotMatch(body, /comments/);
+});
+
+// 8.9.18 (yaadgaar #132): in wf_97ada95c-56c the preflight agent returned mcp__yadgar__read_task (another
+// server, the same suffix) and the filter dropped it with no trace: "ledger tools: none; advisory". The prompt
+// asks for the names exactly as written; the gate line names each dropped entry, rendered safely, and nothing halts
+const ledgerLine = (out) => out.logs.find((l) => /ledger tools: /.test(l));
+const RLO = String.fromCharCode(0x202e);
+
+test("8.9.18 #132: the census prompt asks for each name exactly as written; another server's tool of the same suffix stays out", async () => {
+  const pre = call(await run(happy(), ARGS), "preflight");
+  assert.match(pre.prompt, /exactly as written in the query/);
+  assert.match(pre.prompt, /another mcp__<server>__ prefix is not one of these names/);
+  // review of #134 (Max): only a name ToolSearch returned a schema for; the agent's own tool list is no source
+  assert.match(pre.prompt, /every one of these names that ToolSearch returned a schema for; \[\] when none\./);
+  assert.doesNotMatch(pre.prompt, /already in your tool list/);
+});
+
+test("8.9.18 #132: a census of another server's name: none, advisory, the dropped name logged, the run ok", async () => {
+  const out = await run(withCensus(["mcp__yadgar__read_task"]), { ...ARGS, confirm: "ask" });
+  assert.equal(out.result.status, "ok", out.result.reason);
+  assert.match(ledgerLine(out), /ledger tools: none; advisory; dropped: \["mcp__yadgar__read_task"\]$/);
+});
+
+test("8.9.18 #132: a mixed census keeps the allowed name and lists only the others; an exact census lists nothing dropped", async () => {
+  const mixed = await run(withCensus([YREAD, "mcp__yadgar__read_task", YREAD]), { ...ARGS, confirm: "ask" });
+  assert.equal(mixed.result.status, "ok", mixed.result.reason);
+  assert.match(ledgerLine(mixed), /ledger tools: mcp__yaadgaar__read_task; advisory; dropped: \["mcp__yadgar__read_task"\]$/);
+  const exact = await run(withCensus([YREAD]), { ...ARGS, confirm: "ask" });
+  assert.match(ledgerLine(exact), /ledger tools: mcp__yaadgaar__read_task; advisory$/);
+});
+
+test("8.9.18 #132: dropped entries are agent text: control, format and separator characters, backticks and <> as ?, each capped, a non-string as ?, at most 5 shown", async () => {
+  const out = await run(withCensus(["a\nb`c‮d<e>", "x".repeat(500), 7, "d", "d", "e", "f", "g"]), { ...ARGS, confirm: "ask" });
+  assert.equal(out.result.status, "ok", out.result.reason);
+  const line = ledgerLine(out);
+  assert.ok(!line.includes("\n") && !line.includes(RLO) && !/[`<>]/.test(line), JSON.stringify(line));
+  assert.match(line, /; dropped: \["a\?b\?c\?d\?e\?","x{100}","\?","d","e"\] \(\+2 more\)$/);
+});
+
+test("8.9.18 review of #134 (N1): a dropped name cannot pose as a separator: it stays inside one JSON string", async () => {
+  const out = await run(withCensus(["x; dropped: none", 'q"]; dropped: none']), { ...ARGS, confirm: "ask" });
+  assert.equal(out.result.status, "ok", out.result.reason);
+  const line = ledgerLine(out);
+  assert.equal(line.split("; dropped: [").length, 2, line);
+  assert.equal(line.split('"; dropped: ').length, 1, line);
+  // review of 1dc5709 (E2): each ; in a dropped name is ? as well
+  assert.match(line, /; advisory; dropped: \["x\? dropped: none","q\\"\]\? dropped: none"\]$/);
+});
+
+// review of a319963 (D3): a behaviour test in place of the source regex. Six distinct raw entries that all render
+// as "a?": deduplicated raw and cut to 5 before advText, so five show and one more is counted (render-then-dedupe
+// would show one)
+test("8.9.18 review of #134 (N2): the 5-cap is applied to the deduplicated raw entries before advText renders them", async () => {
+  const out = await run(withCensus(["a\n", "a\t", "a\r", "a\v", "a\f", "a\x01", "a\n"]), { ...ARGS, confirm: "ask" });
+  assert.equal(out.result.status, "ok", out.result.reason);
+  assert.match(ledgerLine(out), /; advisory; dropped: \["a\?","a\?","a\?","a\?","a\?"\] \(\+1 more\)$/);
+});
+
+test("8.9.18 review of #134 (N4, D2): a census that is not a list is cut to 200 code points by advText, then shown as one JSON string", async () => {
+  const s = happy();
+  s.preflight = { ledger_tools: "a\nb`" + RLO + "<c>" + "y".repeat(1000) };
+  const out = await run(s, { ...ARGS, confirm: "ask" });
+  assert.equal(out.result.status, "ok", out.result.reason);
+  const line = ledgerLine(out);
+  assert.ok(!line.includes("\n") && !line.includes(RLO) && !/[`<>]/.test(line), JSON.stringify(line));
+  assert.match(line, /^ledger tools: none; advisory; census not a list: "a\?b\?\?\?c\?y{192}"$/);
+  // valid JSON however the cut falls: an object census is cut as its JSON text, then quoted
+  const o = happy();
+  o.preflight = { ledger_tools: { k: "z".repeat(500) } };
+  const ol = ledgerLine(await run(o, { ...ARGS, confirm: "ask" }));
+  const tail = ol.slice(ol.indexOf("census not a list: ") + 19);
+  assert.equal(Array.from(JSON.parse(tail)).length, 200, ol);
+});
+
+test("8.9.18 review of a319963 (D1): a non-list census cannot forge a '; dropped: ' or '; advisory' field", async () => {
+  const s = happy();
+  s.preflight = { ledger_tools: 'x); advisory; dropped: ["evil"]' };
+  const out = await run(s, { ...ARGS, confirm: "ask" });
+  assert.equal(out.result.status, "ok", out.result.reason);
+  const line = ledgerLine(out);
+  assert.equal(line, 'ledger tools: none; advisory; census not a list: "x)? advisory? dropped: [\\"evil\\"]"');
+  assert.equal(line.split("; dropped: ").length, 1, line);
+  assert.equal(line.split("; advisory").length, 2, line);
+});
+
+// review of 1dc5709 (E1, E2): no agent text forms a ; in either field: not a plain ;, not U+037E (; under NFC),
+// not U+FF1B (; under NFKC); each field still parses as JSON
+const GREEK_Q = String.fromCharCode(0x037e);
+const FULL_SEMI = String.fromCharCode(0xff1b);
+// security review of 0612cbf: every code point whose NFKC holds a ;: U+FE54 small, U+FE14 vertical
+const SMALL_SEMI = String.fromCharCode(0xfe54);
+const VERT_SEMI = String.fromCharCode(0xfe14);
+const SEMIS_NFKC = [];
+for (let c = 0; c <= 0x10ffff; c++) if (!(c >= 0xd800 && c <= 0xdfff) && String.fromCodePoint(c).normalize("NFKC").includes(";")) SEMIS_NFKC.push(String.fromCodePoint(c));
+function noForgedFields(line, dropped) {
+  for (const form of [line, line.normalize("NFC"), line.normalize("NFKC")]) {
+    assert.equal(form.split("; advisory").length, 2, line);
+    assert.equal(form.split("; dropped: ").length, dropped ? 2 : 1, line);
+    assert.equal(form.split("; census not a list: ").length, dropped ? 1 : 2, line);
+  }
+  for (const ch of SEMIS_NFKC) if (ch !== ";") assert.ok(!line.includes(ch), line);
+}
+
+test("8.9.18 review of 1dc5709 (E1, E2): a dropped name cannot forge a field, with ;, U+037E or U+FF1B", async () => {
+  const out = await run(withCensus(['x; advisory; census not a list: "y"', "a" + GREEK_Q + " advisory", "b" + FULL_SEMI + " dropped: [1]", "c" + SMALL_SEMI + " advisory", "d" + VERT_SEMI + " dropped: [2]"]), { ...ARGS, confirm: "ask" });
+  assert.equal(out.result.status, "ok", out.result.reason);
+  const line = ledgerLine(out);
+  noForgedFields(line, true);
+  const field = JSON.parse(line.slice(line.indexOf("; dropped: ") + 11));
+  assert.deepEqual(field, ['x? advisory? census not a list: "y"', "a? advisory", "b? dropped: [1]", "c? advisory", "d? dropped: [2]"]);
+  assert.ok(SEMIS_NFKC.includes(SMALL_SEMI) && SEMIS_NFKC.includes(VERT_SEMI) && SEMIS_NFKC.includes(FULL_SEMI) && SEMIS_NFKC.includes(GREEK_Q), JSON.stringify(SEMIS_NFKC));
+});
+
+test("8.9.18 review of 1dc5709 (E1): a census that is not a list cannot forge a field with U+037E or U+FF1B", async () => {
+  const s = happy();
+  s.preflight = { ledger_tools: "x" + GREEK_Q + " advisory" + FULL_SEMI + " dropped: [1]; advisory" + SMALL_SEMI + " advisory" + VERT_SEMI + " dropped: [2]" };
+  const out = await run(s, { ...ARGS, confirm: "ask" });
+  assert.equal(out.result.status, "ok", out.result.reason);
+  const line = ledgerLine(out);
+  noForgedFields(line, false);
+  assert.equal(JSON.parse(line.slice(line.indexOf("; census not a list: ") + 21)), "x? advisory? dropped: [1]? advisory? advisory? dropped: [2]");
 });

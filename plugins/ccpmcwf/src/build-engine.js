@@ -143,7 +143,7 @@ const RETRY_UP = { haiku: "sonnet", sonnet: "opus", opus: "opus", fable: "fable"
 const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.9.17";
+const FLEET_VERSION = "8.9.18";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 const SCRIPTS_DIR_RE = new RegExp("^/[A-Za-z0-9._/-]+/" + PLUGIN_NAME + "/" + FLEET_VERSION.replace(/\./g, "\\.") + "/scripts$");
@@ -2772,7 +2772,10 @@ function preflightPrompt(inputs) {
 function censusText() {
   return (
     "Then the ledger tool census: call ToolSearch once with the query `select:" + LEDGER_TOOLS.join(",") + "` (max_results " + LEDGER_TOOLS.length + "). " +
-    "ledger_tools = every one of these names that ToolSearch returned a schema for, or that is already in your tool list; [] when none. " +
+    // review of #134 (Max): ToolSearch's answer is the only source; the agent's own tool list is not
+    "ledger_tools = every one of these names that ToolSearch returned a schema for; [] when none. " +
+    // 8.9.18 (yaadgaar #132): wf_97ada95c-56c returned mcp__yadgar__read_task, another server's tool of the same suffix
+    "Copy each name exactly as written in the query; a tool of the same suffix under another mcp__<server>__ prefix is not one of these names: leave it out. " +
     "A name of an MCP server that is not configured or not connected is absent: leave it out, and never guess. Never call any of these tools.\n"
   );
 }
@@ -4693,7 +4696,18 @@ async function preflightStep(repo) {
   } else pathCheck(pre.path_check, repo);
   const census = Array.isArray(pre.ledger_tools) ? pre.ledger_tools.filter((x) => typeof x === "string") : null;
   state.ledgerTools = census ? LEDGER_TOOLS.filter((n) => census.indexOf(n) >= 0) : [];
-  gate("ledger tools: " + (state.ledgerTools.length ? state.ledgerTools.join(", ") : "none") + (census ? "" : " (census not a list: " + JSON.stringify(pre.ledger_tools === undefined ? null : pre.ledger_tools) + ")") + "; advisory");
+  // 8.9.18 (yaadgaar #132): each entry the allow list drops is named. Agent text: the raw entries are deduplicated
+  // (SameValueZero), the first 5 kept, then each rendered by advText (100 code points; a non-string or empty one as ?)
+  // and shown as one JSON array, so no name can pose as a separator (review of #134: N1, N2)
+  // review of 1dc5709 (E1, E2) and the security review of 0612cbf: in both fields each code point whose NFKC holds a ;
+  // becomes ? (today ; U+037E U+FE14 U+FE54 U+FF1B); every other code point is kept as advText left it
+  const semiFree = (s, n) => Array.from(advText(s, n), (ch) => (ch.normalize("NFKC").includes(";") ? "?" : ch)).join("");
+  const drops = census ? [...new Set(pre.ledger_tools.filter((x) => LEDGER_TOOLS.indexOf(x) < 0))] : [];
+  const dropped = drops.slice(0, 5).map((x) => (typeof x === "string" && semiFree(x, 100)) || "?");
+  // review of #134 (N4) and a319963 (D1, D2): a census that is not a list (a string as is, else its JSON text) is cut to
+  // 200 code points by advText, its semicolons made ?, then quoted as one JSON string: the last field, after "; advisory"
+  const odd = census ? "" : typeof pre.ledger_tools === "string" ? pre.ledger_tools : JSON.stringify(pre.ledger_tools === undefined ? null : pre.ledger_tools);
+  gate("ledger tools: " + (state.ledgerTools.length ? state.ledgerTools.join(", ") : "none") + "; advisory" + (drops.length ? "; dropped: " + JSON.stringify(dropped) + (drops.length > 5 ? " (+" + (drops.length - 5) + " more)" : "") : "") + (census ? "" : "; census not a list: " + JSON.stringify(semiFree(odd, 200))));
   // only a digest-checked relay names the session project
   const sj = pre.session_project;
   const sjOk = !!sj && typeof sj === "object" && canonical(sj.args) === "[]" && (sj.project === null || typeof sj.project === "string") && relayDigestOk(sj, progKeys("session_project"), "session_project");
