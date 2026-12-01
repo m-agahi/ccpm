@@ -11,12 +11,18 @@ A lint in a frozen test file is a scripted fix_tests round. The coder never runs
   (`-D warnings`) failed on a frozen test line, `src/service/tests/lookup_user.rs:30`,
   `clippy::needless_update`. A check before the freeze cannot see that lint: the RED tests did not
   compile at the freeze (49 errors, 0 lints), and rustc runs no lint pass on a target that fails.
-- New step `infra:clippy:r<m>` in each code round, after the hash check and before the gates and the
-  code judge. Program `clippy_check.py` runs only when `.pre-commit-config.yaml` at HEAD has a hook id
-  that contains `clippy`. It copies the judged tree to the run's scratch dir and runs
-  `cargo clippy --all-targets --all-features --message-format=json -- -D warnings` there, with a
-  per-run `CARGO_TARGET_DIR` (kept across rounds) and the caps lifted for cargo. Nothing is written
-  in the worktree. The command is fixed: the hook's own flags can live in a remote manifest.
+- Each code round's `infra:format-code:r<m>` step runs program `clippy_check.py` as its 2nd command,
+  after `format_files.py`: no new agent, so the agent cap is unchanged. The engine reads the result
+  after the hash check, before the gates and the code judge. The program runs only when
+  `.pre-commit-config.yaml` at HEAD has a hook id that contains `clippy`. It writes the worktree's
+  tree with a temporary index (the worktree's own index is untouched), copies it to the run's
+  scratch dir and runs
+  `cargo clippy --all-targets --all-features --message-format=json -- -D warnings --cap-lints warn`
+  there, with a per-run `CARGO_TARGET_DIR` (kept across rounds) and the caps lifted for cargo.
+  Nothing is written in the worktree. The command is fixed: the hook's own flags can live in a
+  remote manifest. `--cap-lints warn` is measured, not optional: with `-D warnings` alone a lint in
+  the lib fails the lib, cargo then skips the integration tests that depend on it, and their lints
+  are never reported.
 - A lint is a compiler message whose `code.code` is set and is no `E0000` error code, at any level.
   Only lints whose primary span is in a frozen test file count; lints in coder files stay with the
   commit hooks.
@@ -24,7 +30,8 @@ A lint in a frozen test file is a scripted fix_tests round. The coder never runs
   file, the line and the lint. The test judge then rules, and the round re-freezes, as the
   augmentation round does. The detour counts as a code round (`MAX_CODE_ROUNDS`, the run budget).
 - No clippy hook, no cargo, no `Cargo.toml`, a timeout (500 s), a compile error or a relay with no
-  digest: `not_run` with the reason in the gate log. Never a halt. No check after update-branch
+  digest (after the step's one digest retry): `not_run` with the reason in the gate log
+  (`clippy r<m>: not_run (...)`). Never a halt. No check after update-branch
   (ADR-1220 R6) or when the coder did not return ok or a test conflict.
 - Known limit: a lint in a G6 augmentation file is logged and left to the commit hooks.
 - Role `fleet-coder`: never a whole-tree formatter or fixer (`cargo fmt`, `prettier --write .`,

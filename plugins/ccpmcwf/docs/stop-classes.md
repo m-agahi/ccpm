@@ -1,4 +1,4 @@
-# Stop classes of build-engine.js (ccpmcwf 8.9.21)
+# Stop classes of build-engine.js (ccpmcwf 8.9.22)
 
 yaadgaar #108 step 5, ADR-1397. Every stop site of `src/build-engine.js` names its stop class in
 script code, as the first argument of `halt`, `stop` or `planFindingsStop`. No LLM sets or
@@ -42,9 +42,9 @@ three stops that return without `halt` are listed after the table.
 | 2 | `formatFiles` | - | safety | label + " returned no ran/stable/files/changed/refused" | relay contract: a required field is missing or malformed |
 | 3 | `formatFiles` | - | safety | label + " returned no hook_failed/hook_failures/hook_head/hook_sha256/hook_timeout/fix_timeout/unknown_hooks/c | relay contract: a required field is missing or malformed |
 | 4 | `formatFiles` | - | safety | label + ": the relayed result" + NOT_DIGEST | relay digest or args mismatch: the copy may be altered |
-| 5 | `formatFiles` | policy | safety | label + ": the policy's pre_freeze_hooks names hook id(s) the repo cannot run at the pre-commit stage: " + r.u | policy file error |
+| 5 | `formatFiles` | policy | safety | label + ": pre-freeze hook id(s) (the policy's pre_freeze_hooks or a default formatter) cannot run at the pre- | policy file error |
 | 6 | `formatFiles` | hooks | safety | label + ": the fixer hook runs ran out of time (each run at most " + FIX_RUN_TIMEOUT + " s, at most 3 runs); n | hook surface or hook run (hook rule) |
-| 7 | `formatFiles` | hooks | safety | label + ": the pre_freeze_hooks check phase ran out of time: " + r.hook_timeout.join(", ") + " (each run at mo | hook surface or hook run (hook rule) |
+| 7 | `formatFiles` | hooks | safety | label + ": the pre-freeze hook check phase ran out of time: " + r.hook_timeout.join(", ") + " (each run at mos | hook surface or hook run (hook rule) |
 | 8 | `formatFiles` | hash | safety | label + ": the program read the frozen map " + JSON.stringify(r.frozen_map) + ", not " + frozenList.sha | a hash, freeze or refs check (hash rule) |
 | 9 | `formatFiles` | contract | safety | label + " returned no purged/purged_paths" | a role, program or agent identity or contract mismatch |
 | 10 | `formatFiles` | hash | safety | label + ": hook config, a hook entry or a symlinked path differs from HEAD: " + logPath(r.refused.join(", "))  | a hash, freeze or refs check (hash rule) |
