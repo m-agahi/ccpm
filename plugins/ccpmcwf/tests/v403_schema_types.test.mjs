@@ -995,6 +995,8 @@ const READS = {
   callRole: { "label string-re": "parsed: the script's own step label" },
   fmtDur: { "s number": "prog:pr_body_block:wall_s" },
   buildFromRef: {
+    // 8.9.22 (#150, PR #138 review B1): a clippy finding routes only with an integer line
+    "f.line integer": "prog:clippy_check:findings[].line",
     // 8.3.0 (#98): the writers' save step
     "r.clean boolean": "infra:clean",
     // 7.1.0 (L2145): the resume check of the test block

@@ -62,7 +62,8 @@ _dl = os.environ.get('FLEET_CLIPPY_DEADLINE') or ''
 # a test may lower the deadline, never raise it
 DEADLINE = min(500, int(_dl)) if re.match(r'^[1-9][0-9]{0,3}$', _dl) else 500
 G = ['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.attributesFile=/dev/null']
-LINT = re.compile(r'^(clippy::)?[a-z][a-z0-9_]*$')
+# PR #138 review B1: a lint name is short and plain (it reaches a writer prompt)
+LINT = re.compile(r'^(clippy::)?[a-z_]{1,48}$')
 a = sys.argv[1:]
 # (2nd review, Max ruling "Scripted + narrow edit"): mode `lines <worktree> <freeze tree> <cited json>`, run
 # after the clippy fix_tests round and before the re-freeze. <cited>: {path: [line, ...]}, the frozen test
@@ -286,4 +287,19 @@ for x in cand:
     if blob is not None and 1 <= x['line'] <= blob.count(b'\n') + (0 if blob.endswith(b'\n') or not blob else 1):
         found.append(x)
 drop = len(cand) - len(found)
-emit('ran', '%d lint(s), %d in frozen test files%s%s' % (len(lints), len(found), '; %d unverified on the frozen bytes, dropped' % drop if drop else '', '' if len(found) <= CAP else ', first %d listed' % CAP), found[:CAP])
+# PR #138 review B1: code the coder controls can print compiler messages to cargo's stdout, so a flood is
+# never routed: a file with more than 3 cited lines, or whose +-2 windows cover more than max(5, 20%) of its
+# lines, routes nothing; more than 5 cited lines in all route nothing (the commit hooks then decide)
+keep, flood = [], []
+for path in sorted({x['path'] for x in found}):
+    n = blobs[path].count(b'\n') + (0 if blobs[path].endswith(b'\n') or not blobs[path] else 1)
+    ls = {x['line'] for x in found if x['path'] == path}
+    cover = len({i for l in ls for i in range(l - 2, l + 3) if 1 <= i <= n})
+    if len(ls) > 3 or cover * 5 > max(25, n):
+        flood.append(path)
+    else:
+        keep += [x for x in found if x['path'] == path]
+if len({(x['path'], x['line']) for x in keep}) > 5:
+    flood, keep = sorted({x['path'] for x in found}), []
+emit('ran', '%d lint(s), %d in frozen test files%s%s%s' % (len(lints), len(keep), '; %d unverified on the frozen bytes, dropped' % drop if drop else '', '' if len(keep) <= CAP else ', first %d listed' % CAP,
+     '; not routed: too many findings (possible forgery) in ' + ', '.join(flood) if flood else ''), keep[:CAP])

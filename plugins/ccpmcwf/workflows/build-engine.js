@@ -1625,7 +1625,7 @@ const PROGRAM_SHA256 = {
 "callers": "8aee44358efd7a7b1de4965c0043d83b37bb7a27712d9e0de89ef1b0ee9ee039",
 "changed_defs": "dea1b316f0294f9db3cb7860148e20a944836e84231cb2a76c5597b4c9ef07fb",
 "ci_watch": "23838fa468ec93a14c1ef094f9ab82388780ca903cab26c826faf4cd5663ac1b",
-"clippy_check": "aaefdb63e80368e0192d254b06d6d13ba18535a989674943dd0bc4e5f2dec781",
+"clippy_check": "a1c30811c73aac3c24de2389b53571a604f8f4cea00f264e7b06587504485022",
 "cover_diff": "9b03ab47e911b44586a5283a44b34e331f37e2f4289794e862ecaadef3424660",
 "db_down": "ededfa1ee5ca70cdf5e12dae831fb46a4f0b27ee246ff19cb81924f5480d092b",
 "db_sweep": "f557b6d5d55d0139b0340a5d6653847566e6d105ab476e017c7f1bc2213a3f80",
@@ -8169,6 +8169,7 @@ shipFix.gate==="review"?"review":"resume",
 );
 }
 let aug=null;
+let clipRound=null;
 const augIn=()=>(aug?{surviving_mutants:aug.mut,frozen_tests:aug.orig}:{});
 function writerCriterion(c){
 const o=Object.assign({},c);
@@ -8411,7 +8412,7 @@ code_tree:codeTree,
 writer_outputs:judgeFirst?testable.map((c)=>writerOut[c.id]).filter(Boolean):roundOut,
 script_findings:SCRIPT_FINDINGS_NOT_RUN,
 ...roleEnv("tjudge","tjudge-r"+n),
-},aug?{surviving_mutants:aug.mut}:{});
+},aug?{surviving_mutants:aug.mut}:{},clipRound?{clippy_round:clipRound}:{});
 if(codeFindings)judgeInputs.code_judge_findings=codeFindings;
 await resetBuild("test-judge:r"+n,["tjudge-r"+n],"Tests");
 let tl="role:fleet-test-judge:r"+n;
@@ -8661,8 +8662,8 @@ if(!x||programProblem(x,"clippy_check")||!relayDigestOk(x,progKeys("clippy_check
 const by={};
 const cited={};
 for(const f of x.status==="ran"?x.findings:[]){
-const c=testable.find((t)=>t.test_files.indexOf(f.path)>=0);
-if(c)(by[c.id]=by[c.id]||[]).push(f.path+":"+f.line+" "+f.lint);
+const c=/^(clippy::)?[a-z_]{1,48}$/.test(f.lint)&&Number.isInteger(f.line)&&testable.find((t)=>t.test_files.indexOf(f.path)>=0);
+if(c)(by[c.id]=by[c.id]||[]).push(advText(f.path+":"+f.line+" "+f.lint,300));
 if(c)(cited[f.path]=cited[f.path]||[]).push(f.line);
 }
 const ids=Object.keys(by);
@@ -8673,7 +8674,9 @@ lastRoundGate="clippy";
 coderFindings=[];
 judgePrior=[];
 phase("Tests");
-const tl=await testLoop(ids.map((id)=>({criterion:testable.find((t)=>t.id===id),findings:[{target:"tests",criterion:id,finding:"cargo clippy (-D warnings), run by the workflow after the coder, reports lint(s) in your frozen test file(s): "+by[id].join(", ")+". Fix these lines and keep what each test checks; edit only your own test files."}]})),null);
+clipRound={findings:[].concat(...ids.map((id)=>by[id])),rule:"narrow lint fix on the cited lines; a weakened or removed assertion means revise"};
+const tl=await testLoop(ids.map((id)=>({criterion:testable.find((t)=>t.id===id),findings:[{target:"tests",criterion:id,finding:"cargo clippy (-D warnings), run by the workflow after the coder, reports lint(s) in your frozen test file(s): "+by[id].join(", ")+". Fix these lines and keep what each test checks. Change only the cited lines (and at most 2 lines around each); the workflow refuses any other edit."}]})),null);
+clipRound=null;
 if(tl)return testJudgeReplan(tl);
 phase("Freeze");
 const la=["lines",mainWt,freezeTree,JSON.stringify(cited)];

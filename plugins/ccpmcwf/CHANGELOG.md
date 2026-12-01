@@ -48,6 +48,15 @@ A lint in a frozen test file is a scripted fix_tests round. The coder never runs
   hunk may grow by at most 4 lines. Else the run stops (`stop_gate: hash`; a relay with no digest:
   `contract`). The re-freeze takes only the cited files, each changed (no new file, no other frozen
   key). So a forged lint costs at most one round and can weaken no other test.
+- Forged floods (PR #138 review B1): code the coder controls (build.rs, a proc macro) can print
+  compiler messages to cargo's stdout inside the sandbox; the review forged 32 findings on an
+  untouched frozen file. A file with more than 3 cited lines, or whose +-2 windows cover more than
+  max(5, 20%) of its lines, routes nothing; more than 5 cited lines in all route nothing. The reason
+  says `not routed: too many findings (possible forgery) in <paths>`, and the commit hooks decide.
+  A lint name must be `clippy::[a-z_]{1,48}` or `[a-z_]{1,48}` (program and engine; others are
+  dropped), and the writer text is `path:line lint` through `advText`. The writers are told the +-2
+  window; the round's test judge gets `clippy_round` (the cited findings and the rule "narrow lint
+  fix on the cited lines; a weakened or removed assertion means revise").
 - No clippy hook, no cargo, no `Cargo.toml`, no sandbox, a timeout (500 s), a compile error or a
   relay with no digest (after the step's one digest retry): `not_run` with the reason in the gate log
   (`clippy r<m>: not_run (...)`). Never a halt. No check after update-branch
