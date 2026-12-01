@@ -4117,10 +4117,10 @@ const TOK = {};
 let tokAt = null;
 const tokOn = () => typeof budget === "object" && !!budget && typeof budget.spent === "function";
 // 8.9.25 (#143): meta.name is a literal, so each phase group names the run: "<repo> #<task> <mode>: <title>". The
-// tag is set at each phase() only; repo and task are untrusted (args, ledger): only [A-Za-z0-9._/#-] stays
+// tag is set at each phase() only; repo and task are untrusted (args, ledger): only [A-Za-z0-9._/#-] stays (repo basename: first 20, task: last 12)
 const tagPart = (s, n) => String(s || "").replace(/[^A-Za-z0-9._/#-]/g, "").slice(0, n);
 function Ph(t) {
-  state.tag = (tagPart(String(state.tagRepo).split("/").pop(), 20) + (state.tagTask ? " #" + tagPart(String(state.tagTask).replace(/^y(?=\d+$)/, ""), 12) : "") + " " + state.mode).slice(0, 40);
+  state.tag = (tagPart(String(state.tagRepo).split("/").pop(), 20) + (state.tagTask ? " #" + tagPart(String(state.tagTask).replace(/^y(?=\d+$)/, ""), 99).slice(-12) : "") + " " + state.mode).slice(0, 40);
   phase(state.tag + ": " + t);
 }
 async function agentT(prompt, opts) {
@@ -10871,7 +10871,7 @@ async function main(input) {
     stop("s", "needs_human", "args.mode must be \"plan\", \"build\" or \"probe\", got " + JSON.stringify(mode === undefined ? null : mode) + ": run /build-task <task>");
   state.mode = mode;
   state.launch = mode;
-  state.tagRepo = input.repo;
+  state.tagRepo = cleanRepo(input.repo);
   // 8.0.1: meta.name is a literal; the first narrator line tells two live runs apart
   log(mode + " " + String(input.input || (input.plan_ref || {}).plan_ref || input.repo).slice(0, 60));
   if (input.confirm !== undefined && CONFIRMS.indexOf(input.confirm) < 0)

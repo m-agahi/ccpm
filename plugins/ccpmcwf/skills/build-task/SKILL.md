@@ -84,9 +84,10 @@ stale or changed: tell the user to reinstall the ccpmcwf plugin and run `/reload
    **Run line.** Right after each Workflow launch (plan and build), print one line that maps the run
    to its task: `Run <id>: <repo> #<task> <mode>`, for example `Run wf_1a2b3c: iam #57 build`.
    `<id>` is the run id the Workflow tool result gives (8.9.25, yaadgaar #143). `<repo>` is the last
-   part of `repo`, `<task>` the task id or key as the user gave it, and `<mode>` is `plan` or
+   part of `repo`. `<task>` is the yaadgaar number without `#`, the Jira key, or the issue or PR
+   number; for a plan path or a text description, leave out ` #<task>`. `<mode>` is `plan` or
    `build`. Every run shows as `build-engine` in the task list, so this line is the only map from a
-   run to its task. In `/workflows` each phase title of the run starts with the same
+   run to its task. In `/workflows` each phase title of the run starts with a matching
    `<repo> #<task> <mode>` tag.
 
 4. **Project (optional).** Use the `<owner>/<repo>` project key from the session banner, if one is

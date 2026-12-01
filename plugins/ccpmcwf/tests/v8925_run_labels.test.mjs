@@ -10,7 +10,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ARGS, happy, run, runOne, SCRIPTS_SRC } from "./harness.mjs";
+import { ARGS, happy, run, runOne, SCRIPTS_SRC, SOURCE } from "./harness.mjs";
 
 const TAG_RE = /^([A-Za-z0-9._\/#-]+(?: #[A-Za-z0-9._\/#-]+)? (?:plan|build|probe)): (.+)$/;
 
@@ -49,6 +49,23 @@ test("8.9.25 #143: probe mode tags its phase with the repo and probe", async () 
   assert.equal(out.result.status, "ok", out.result.reason);
   assert.deepEqual(out.phases, ["iam probe: Preflight"]);
   agentsInGroups(out);
+});
+
+// Ph from the source, run on a stub state: the task part keeps its tail (the issue number or the hash of a long slug)
+function tagOf(st) {
+  const src = SOURCE.match(/^const tagPart = .*$/m)[0] + "\n" + SOURCE.match(/^function Ph\(t\) \{[\s\S]*?^\}$/m)[0] + "\nreturn Ph;";
+  const seen = [];
+  new Function("state", "phase", src)(st, (t) => seen.push(t))("Code");
+  return seen[0];
+}
+
+test("8.9.25 #143: a long task id keeps its tail, and the longest tag still ends in its mode", () => {
+  assert.equal(tagOf({ tagRepo: "/r", tagTask: "m-agahi-ccpm-141", mode: "build" }), "r #ahi-ccpm-141 build: Code");
+  assert.equal(tagOf({ tagRepo: "/r", tagTask: "y143", mode: "plan" }), "r #143 plan: Code");
+  assert.equal(tagOf({ tagRepo: "/r", mode: "probe" }), "r probe: Code");
+  const t = tagOf({ tagRepo: "/x/" + "a".repeat(30), tagTask: "github-owner-repo-1-1a2b3c4d", mode: "build" });
+  assert.equal(t, "a".repeat(20) + " #o-1-1a2b3c4d build: Code");
+  assert.ok(t.length - ": Code".length <= 40);
 });
 
 test("8.9.25 #143: SKILL.md prints one line that maps each Workflow run to its task", () => {

@@ -12,13 +12,14 @@ ccpmcwf 8.9.25 (yaadgaar `#143`): each run names its task in `/workflows`.
   `phase()` calls) and in `agentT` (the one `agent()` call site). Before intake names the task, the
   tag is `<repo> <mode>`. A yaadgaar id `y57` shows as `#57`.
 - The repo and task come from args or the ledger. The tag keeps only `[A-Za-z0-9._/#-]` in each
-  part (repo basename at most 20, task at most 12) and is at most 40 characters.
+  part (the first 20 of the repo basename, the last 12 of the task id, so an issue number stays)
+  and is at most 40 characters.
 - Agent labels do not change: the tests, `INFRA_TIER` and the stop texts key on them. The tagged
   titles no longer match `meta.phases`, so `/workflows` shows each phase as its own group without
   its `detail` text.
 - `/build-task` prints `Run <id>: <repo> #<task> <mode>` right after each Workflow launch (SKILL.md).
 - The test harness records the `phase()` titles (`phases`); `v8925_run_labels` checks the tags.
-  The dist grows by 456 B to 514,682 B.
+  The dist grows by 478 B to 514,704 B.
 
 ## [8.9.24] - 2026-12-01
 
