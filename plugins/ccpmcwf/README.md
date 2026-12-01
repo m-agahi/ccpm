@@ -311,9 +311,15 @@ that fails, such as a full-suite hook on RED tests, stays the commit step's busi
 count.
 
 Pre-freeze hooks (6.2.2, ledger 2107, ADR-1237): a repo can list hook ids in its policy
-`repos` override, key `pre_freeze_hooks` (see the policy file section). With no list, no hook is
-judged before the freeze, as in 6.2.1. With a list, `infra:format-tests:r<n>` runs each listed
-hook once more, alone, on all of the round's test files after the fixer runs settle
+`repos` override, key `pre_freeze_hooks` (see the policy file section). Default formatter check
+(8.9.21, yaadgaar #147): a known check-only formatter hook id (`cargo-fmt`, `rustfmt`, `fmt`,
+`ruff-format`, `black`, `prettier`, `gofmt`, `go-fmt`) that the config at HEAD has at the
+pre-commit stage is checked too, after the listed ids, list or no list. The default only adds:
+it never removes a listed id, and it never adds a clippy, lint, type-check or test hook. A default
+id the config lacks, or runs at no pre-commit stage, is skipped. The gate log names each checked
+id and its source (`(policy)` or `(default formatter)`). With no list and no such formatter, no
+hook is judged before the freeze, as in 6.2.1. Each checked hook (listed or default): `infra:format-tests:r<n>` runs it
+once more, alone, on all of the round's test files after the fixer runs settle
 (`pre-commit run <id> --files <paths>` in the same scratch checkout). A non-zero exit is a
 failure. Only then is each file re-run alone, in a scratch checkout of HEAD plus that one file,
 so a hook that checks the whole tree (`pass_filenames: false`, `always_run`) blames only the files
@@ -817,7 +823,8 @@ longer stops the build.
 - `pre_freeze_hooks` (6.2.2, ADR-1237): a `repos` override only, never a profile key. A list of
   hook ids from the repo's `.pre-commit-config.yaml` (non-empty strings, no whitespace, no
   leading `-`); anything else makes the file invalid. The listed hooks run on the writers' test
-  files before the test judge and the freeze (see "Pre-freeze hooks"). No list: none run. Example,
+  files before the test judge and the freeze (see "Pre-freeze hooks"). No list: only a known
+  check-only formatter hook in the config runs there (8.9.21, the default formatter check). Example,
   inside a profile:
 
   ```json
@@ -1526,8 +1533,8 @@ absolute path that the preflight resolved. The rules, with the single quotes exa
 emits them:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.20/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.20/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.21/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.21/scripts/gate_tools.py' *)
 ```
 
 - The rules name the version. They go stale at every plugin update: change the version in both

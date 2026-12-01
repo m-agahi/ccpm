@@ -152,10 +152,11 @@ const SCENARIOS = {
 // 8.9.18 (yaadgaar #132): the preflight census prompt gains one sentence (copy each name exactly as written; another mcp__<server>__ prefix is not one of these names); same call counts: all four pins move (every scenario runs preflight). Checked: with only that sentence dropped from src every pin is 8.9.17's
 // 8.9.18 review of #134 (Max): the census drops "or that is already in your tool list" (ToolSearch's answer is the only source); same call counts: all four pins move. Checked: with only that clause put back in src every pin is 099d08b's
 // 8.9.20 (yaadgaar #142): the census leaves the preflight agent (its prompt, return list, schema and program slots drop gate_tools) and runs as its own agent, infra:gate-tools:preflight, right after it, with the literal command the script builds: + 1 call per preflight (plan then build 91 -> 93, confirm auto 91 -> 92, short path 90 -> 92, probe 2 -> 3); all four pins move. Checked: with the infra:gate-tools:* calls left out and the preflight call hashed by its label only, the four digests are the same on master f365bc0 (src and harness) and on this commit
+// 8.9.21 (yaadgaar #147): format_files gains the digested keys checked_hooks and default_hooks (the format-plan, format-tests and format-code prompts name them, the program-output schemas type them) and format-tests sends select.default_checks; same call counts: the three plan/build pins move, probe unchanged. Checked: with only those two keys and that select flag stripped from the serialized calls (3 calls per scenario), every pin is 8.9.20's
 const PINS = {
-  "plan then build (confirm ask)": { calls: 93, sha256: "991ed3127e0dc7ef655a62c776f3fb88b0be5a14441c5cd281f6f65d8d16e759" },
-  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "4554e2dcf801f35ae244bfe2820e0d41de0036421bcf1014007e374654b3bb34" },
-  "short path (one test writer)": { calls: 92, sha256: "553cc7fb0342354118da3da8f06d7e551df92ff0bb0ae8e19cdb2841d63b901a" },
+  "plan then build (confirm ask)": { calls: 93, sha256: "efd1f649f62025bd78ea150e3ed93b5e92e70e6b1ee80cd48d778b362ca8d98c" },
+  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "b937974bad9f815191bfe322f4f1bd832cf4af9bc2ea4509f62487952edf0973" },
+  "short path (one test writer)": { calls: 92, sha256: "607f0539ffdcc2907f2c252034dde5797a45d489cbfc3058d4900131baa479c0" },
   "probe": { calls: 3, sha256: "f84194e1f563a0ecb547c4b1bd70e4f727f455411f2a7ce442ded6a7f9a370fb" },
 };
 

@@ -394,9 +394,10 @@ with the same `plan_ref`: the result says `resumed_at`, and no writer, coder or 
 A build that stops after the freeze (for example in the coder) returns `freeze_digest`. Run step
 8 again with the same `plan_ref` and add `freeze_digest: <the value from that result, unchanged>`
 to the args. While the worktree is still the frozen one, the build resumes at the coder
-(`resumed_at: "frozen"`): no test writer and no test judge runs again. A coder stop that left
-edits in the worktree still stops with `needs_human` ("frozen resume refused"); a human cleans or
-stashes the worktree. A build that re-froze its tests after a fix_tests round does not resume
+(`resumed_at: "frozen"`): no test writer and no test judge runs again. Coder edits left in the
+worktree are kept when every frozen file still matches the freeze: the coder continues from them.
+An edit to a frozen file, a moved HEAD or a suspicious path stops with `needs_human` ("frozen
+resume refused"); a human cleans or stashes the worktree. A build that re-froze its tests after a fix_tests round does not resume
 either ("re-frozen after fix_tests"): relay the reason; a human cleans or stashes the worktree,
 then step 8 runs without `freeze_digest`. Pass `freeze_digest`
 only from a build result, never a value you made.
