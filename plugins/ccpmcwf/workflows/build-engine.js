@@ -5410,7 +5410,7 @@ return rs&&rs.unreadable.length?[{gate:"org-rulesets",reason:rs.unreadable.join(
 }
 function planScopePaths(pf,criteria){
 const out=planScopeFiles(pf);
-for(const c of criteria||[])for(const f of(c&&Array.isArray(c.test_files)?c.test_files:[]))if(typeof f==="string")out.push(f);
+for(const c of criteria||[])for(const f of(c&&Array.isArray(c.test_files)?c.test_files:[]))out.push(String(f));
 for(const e of(pf&&Array.isArray(pf.changed_symbols)?pf.changed_symbols:[]))
 for(const o of(e&&Array.isArray(e.occurrences)?e.occurrences:[]))
 if(o&&o.criterion&&typeof o.at==="string"){
@@ -5529,7 +5529,8 @@ for(const c of plan.criteria){
 const ta=criterionTestArgsProblem(tc0,c);
 if(ta)halt("s","needs_human","criterion "+String((c&&c.id)||"")+" "+ta,"commands");
 }
-const sec=planScopePaths(plan,plan.criteria).filter((p)=>fencePathProblem(p)==="secret-like path").map((p)=>"path "+JSON.stringify(p)+": secret-like path");
+const aaX=plan.allowed_additions&&Array.isArray(plan.allowed_additions.files)?plan.allowed_additions.files.filter((f)=>typeof f!=="string").map(String):[];
+const sec=planScopePaths(plan,plan.criteria).concat(aaX).filter((p)=>fencePathProblem(p)==="secret-like path").map((p)=>"path "+JSON.stringify(p)+": secret-like path");
 if(sec.length){
 if(ctx.secretRound||(ctx.auditRound||0)>=ctx.maxRounds)halt("s","needs_human","scope check failed: "+sec.join("; "),"scope");
 return planFindingsStop("s",Object.assign({},ctx,{secretRound:true}),planPath,"secret-like path in the plan scope",sec.map((f)=>({criterion:null,finding:f+"; the scope gate refuses it: drop it or pick a path outside the secret-like shapes of your role"})),plan.changed_symbols,plan,"scope");

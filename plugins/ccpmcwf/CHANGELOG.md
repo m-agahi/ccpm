@@ -27,6 +27,9 @@ secret-like path check, and a secret-like path in the plan is a re-plan finding 
   The check now runs on the planner's own paths right after the command allowlist halts, ahead
   of every re-plan return. The class comes from the fence's own result, not a regex over the
   problem text. The auto gates and the build-mode re-check are unchanged.
+- Review of #135 (N1): the plan-time check reads every `test_files` entry as the string that
+  `normCriteria` keeps (`String(x)`), so `[["config/credentials.json"]]` stops as before 8.9.19.
+  A non-string `allowed_additions.files` entry is checked as its string too.
 
 ## [8.9.18] - 2026-12-01
 

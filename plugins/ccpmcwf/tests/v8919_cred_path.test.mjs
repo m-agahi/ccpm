@@ -189,6 +189,24 @@ test("8.9.19 (#141): a secret path first seen when the rounds are spent stops at
   assert.ok(!out.labels.includes("role:scope-and-plan:audit-fix-3"));
 });
 
+// review of #135 (N1): normCriteria turns every test_files entry into a string (normPath(String(x))); the
+// plan-time check sees the same strings. A non-string allowed_additions.files entry is checked as its string too.
+test("8.9.19 review N1: a non-string test_files or allowed_additions.files entry is checked as the string the later steps use", async () => {
+  for (const shape of ["test_files", "allowed_additions"]) {
+    const s = happy();
+    const p = planner(s);
+    s["role:scope-and-plan"] =
+      shape === "test_files"
+        ? Object.assign({}, p, { criteria: p.criteria.map((c, i) => (i ? c : Object.assign({}, c, { test_files: [["config/credentials.json"]] }))) })
+        : withFiles(p, [["config/credentials.json"]]);
+    const out = await runOne(s, ARGS);
+    assert.equal(out.result.status, "needs_human", shape + ": " + out.result.reason);
+    assert.equal(out.result.stop_gate, "scope", shape);
+    assert.ok(out.result.reason.startsWith('scope check failed: path "config/credentials.json": secret-like path;'), shape + ": " + out.result.reason);
+    assert.ok(!out.labels.includes("role:plan-audit"), shape);
+  }
+});
+
 test("8.9.19 (#141): the build-mode auto gate still refuses a secret path a plan ref carries", async () => {
   const s = happy();
   Object.assign(s, {

@@ -751,7 +751,7 @@ const READS = {
   subjectsOf: { "c.types array": PARSED_REF },
   isHookPath: { "p string-re": PARSED_LOCAL },
   planScopePaths: {
-    "f string": SP + "criteria[].test_files[]",
+    // review of #135 (N1): every test_files entry is read as String(x), as normCriteria keeps it (no typed read)
     "c.test_files array": SP + "criteria[].test_files",
     "pf.changed_symbols array": SP + "changed_symbols",
     "e.occurrences array": SP + "changed_symbols[].occurrences",
@@ -777,6 +777,9 @@ const READS = {
     "r.marked boolean": ["prog:parked:marked", 2],
   },
   planAndAudit: {
+    // 8.9.19 review of #135 (N1): a non-string allowed_additions.files entry is checked as its string
+    "plan.allowed_additions.files array": SP + "allowed_additions.files",
+    "f string": SP + "allowed_additions.files[]",
     // PR #110 review B1: the command allowlists run before any re-plan return
     "plan.test_cmd object": SP + "test_cmd",
     "plan.test_cmd.command string": SP + "test_cmd.command",
