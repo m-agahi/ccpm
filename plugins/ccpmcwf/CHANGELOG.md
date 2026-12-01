@@ -1,5 +1,33 @@
 # Changelog
 
+## [8.9.19] - 2026-12-01
+
+ccpmcwf 8.9.19 (yaadgaar `#141`): a source file with "credentials" in its name passes the
+secret-like path check, and a secret-like path in the plan is a re-plan finding once.
+
+### Fixed
+
+- Plan run wf_bc83484a-142 (8.9.17, yadgarhq/iam) ran 926 s and 967k tokens, then stopped:
+  `scope check failed: path "src/service/tests/credentials.rs": secret-like path`. That file is
+  a tracked Rust test module. The `credentials` name test now has the source-extension exemption
+  of the `secret` name test (`SECRET_SOURCE_EXT`, since 8.3.1). The exemption needs the name with
+  no backslash, and the path as given (no trailing `/`, backslash or space) to end in the
+  extension, so `credentials.json\x.rs` and `foo/credentials.rs/` stay refused. Every other shape
+  is unchanged: a bare `credentials`, `credentials.json` and the other data files,
+  `.aws/credentials`, a `secret/` or `secrets/` directory, `.env*`, `*.pem`, `*.key`, `*.p12`,
+  `*.pfx`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `kubeconfig*`, `.netrc`, `.npmrc`,
+  `.pypirc`. A sweep (ADR-0645) runs the 8.9.18 rule and the new one over 54,208 names: the new
+  rule refuses nothing new, and each of the 588 names it newly passes ends in a source
+  extension and holds "credentials".
+- The planner role lists the secret-like path shapes and the source-extension list.
+- A secret-like path in the plan scope is a re-plan finding: the planner gets one round to drop
+  or re-pick it (counted against the round cap and the budget like the other rounds). A secret
+  path in the next round, or one first seen with the rounds spent, stops with the same halt as
+  before (stop_gate `scope`, class safety, `scope check failed: path "...": secret-like path`).
+  The check now runs on the planner's own paths right after the command allowlist halts, ahead
+  of every re-plan return. The class comes from the fence's own result, not a regex over the
+  problem text. The auto gates and the build-mode re-check are unchanged.
+
 ## [8.9.18] - 2026-12-01
 
 ccpmcwf 8.9.18 (yaadgaar `#132`): the preflight ledger tool census names what it drops.

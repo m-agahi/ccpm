@@ -143,7 +143,7 @@ const RETRY_UP = { haiku: "sonnet", sonnet: "opus", opus: "opus", fable: "fable"
 const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.9.18";
+const FLEET_VERSION = "8.9.19";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 const SCRIPTS_DIR_RE = new RegExp("^/[A-Za-z0-9._/-]+/" + PLUGIN_NAME + "/" + FLEET_VERSION.replace(/\./g, "\\.") + "/scripts$");
@@ -1907,7 +1907,7 @@ const ROLE_SHA256 = {
   "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
   "plan-audit": "c0f127b29b246a6274c73a404d4aa484dbafde43c7b8bb385bfbaa7d7ac6c07c",
   "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
-  "scope-and-plan": "5e6ac229b3c7bb1ebbf870569e2fb7279818c3a1abec9f937994ae0bfcba1bf3"
+  "scope-and-plan": "60b4c09b019885f091f1bd89096ebea756ef37a2e2e126328ad416f5c5524225"
 };
 // ROLE_SHA256_END
 // ROLE_DISPATCH_BEGIN
@@ -6275,6 +6275,14 @@ async function planAndAudit(ctx0) {
     const ta = criterionTestArgsProblem(tc0, c);
     if (ta) halt("s", "needs_human", "criterion " + String((c && c.id) || "") + " " + ta, "commands");
   }
+  // 8.3.0 (#99): the auto gate's secret-like path check (same function), on the planner's own paths before plan-audit.
+  // 8.9.19 (#141): one re-plan round to drop or re-pick the path; after that round (or with the rounds spent) the
+  // same halt, ahead of every re-plan return
+  const sec = planScopePaths(plan, plan.criteria).filter((p) => fencePathProblem(p) === "secret-like path").map((p) => "path " + JSON.stringify(p) + ": secret-like path");
+  if (sec.length) {
+    if (ctx.secretRound || (ctx.auditRound || 0) >= ctx.maxRounds) halt("s", "needs_human", "scope check failed: " + sec.join("; "), "scope");
+    return planFindingsStop("s", Object.assign({}, ctx, { secretRound: true }), planPath, "secret-like path in the plan scope", sec.map((f) => ({ criterion: null, finding: f + "; the scope gate refuses it: drop it or pick a path outside the secret-like shapes of your role" })), plan.changed_symbols, plan, "scope");
+  }
   if (drift.length) return planFindingsStop("j", ctx, planPath, "role scope-and-plan contract drift", drift, plan.changed_symbols, plan, "contract");
   const obligations = await screenCheckCmds(plan.repo_obligations, ctx.common.worktree, "Plan", sfx);
   const critF = [];
@@ -6328,9 +6336,6 @@ async function planAndAudit(ctx0) {
       (wouldBeShort ? "short (one test writer for every criterion, at most " + MAX_SHORT_TEST_ROUNDS + " test rounds; every gate runs)" : "full"),
   );
 
-  // 8.3.0 (#99): the auto gate's secret-like path check (same function), before the surface reads and plan-audit
-  const early = pathFenceProblems(planScopePaths(planFacts, criteria)).filter((x) => /: secret-like path$/.test(x));
-  if (early.length) halt("s", "needs_human", "scope check failed: " + early.join("; "), "scope");
   // Max's rule: a plan that touches the hook surface stops here
   const pnt = npmTargetOf(plan.test_cmd.command);
   // 7.4.0 car 5 (Z1): npx jest|vitest resolves the nearest dir with a package.json (no root one: the main checkout's)
@@ -6783,21 +6788,25 @@ function fencePathProblem(p) {
   if (segs.some((x) => x.toLowerCase() === ".github")) return ".github/ (CI, settings, rulesets)";
   if (HOOK_PATH_RE.test(q)) return "hook surface (a CI or hook-manager path)";
   if (q.toLowerCase().indexOf("rulesets") >= 0) return "rulesets";
-  if (secretLikePath(q)) return "secret-like path";
+  if (secretLikePath(q, String(p))) return "secret-like path";
   return null;
 }
 // 8.3.1 (#99 a): real secret-file shapes only. A name that holds "secret" stops unless it is a
 // source file (a secret scanner module and its tests go on); a secret/ or secrets/ dir always stops.
 const SECRET_SOURCE_EXT = /\.(py|pyi|js|mjs|cjs|jsx|ts|tsx|mts|cts|go|rs|java|kt|kts|scala|groovy|rb|php|cs|fs|c|h|cc|cpp|cxx|hpp|hh|m|mm|swift|dart|ex|exs|erl|hs|clj|lua|r|jl|vue|svelte)$/;
-function secretLikePath(q) {
+function secretLikePath(q, raw) {
   const segs = q.split(/[\/\\]/).map((x) => x.toLowerCase());
   const base = segs[segs.length - 1];
   if (segs.slice(0, -1).some((x) => x === "secret" || x === "secrets")) return true;
   // the name after the last "/" (as before 8.3.1) and after the last "/" or backslash
-  for (const b of [q.split("/").pop().toLowerCase(), base]) {
+  const sn = q.split("/").pop().toLowerCase();
+  for (const b of [sn, base]) {
     if (b.indexOf(".env") === 0 || /\.(pem|key|p12|pfx)$/.test(b) || /^id_(rsa|dsa|ecdsa|ed25519)/.test(b)) return true;
-    if (b.indexOf("credentials") >= 0 || b.indexOf("kubeconfig") === 0 || [".netrc", ".npmrc", ".pypirc"].indexOf(b) >= 0) return true;
+    if (b.indexOf("kubeconfig") === 0 || [".netrc", ".npmrc", ".pypirc"].indexOf(b) >= 0) return true;
   }
+  // 8.9.19 (#141): a source file with "credentials" in its name goes on: no backslash in the name, and the
+  // path as given (no trailing "/", backslash or space) ends in the source extension
+  if (sn.indexOf("credentials") >= 0 && !(sn === base && SECRET_SOURCE_EXT.test(base) && SECRET_SOURCE_EXT.test(String(raw == null ? q : raw).toLowerCase()))) return true;
   return base.indexOf("secret") >= 0 && !SECRET_SOURCE_EXT.test(base);
 }
 function pathFenceProblems(paths) {

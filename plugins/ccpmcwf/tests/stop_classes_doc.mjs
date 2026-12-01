@@ -181,6 +181,8 @@ const PF = [
   [/test DSN URL/, "safety", "a DSN in the plan doc (DSN rule)"],
   [/np[mx] test_cmd/, "safety", "the test command would resolve outside the worktree (command rule)"],
   [/plan sweep verdict weakening/, "safety", "the plan sweep found a weakening (intent rule)"],
+  // 8.9.19 (#141): reached only when the round would run (the halt before it stops a repeat)
+  [/secret-like path in the plan scope/, "safety", "a secret-like path in the plan scope; the planner gets one re-plan round (scope rule)"],
   [/contract drift/, "judgment", "the planner's output breaks its contract after the re-plan rounds (8.5.5 routes these to the planner first)"],
   [/criteria refused/, "judgment", "criterion ids or test_files the planner did not fix in its rounds"],
   [/invisible or confusable/, "judgment", "a criterion holds a confusable character the planner did not fix"],
@@ -305,7 +307,7 @@ export function render(source) {
   for (const r of rows) for (const c of r.names.split(" / ")) count[c] = (count[c] || 0) + 1;
   const counts = ["safety", "judgment", "transient", "mechanical", "per caller"].map((c) => c + " " + (count[c] || 0)).join(", ");
   return [
-    "# Stop classes of build-engine.js (ccpmcwf 8.9.18)",
+    "# Stop classes of build-engine.js (ccpmcwf 8.9.19)",
     "",
     "yaadgaar #108 step 5, ADR-1397. Every stop site of `src/build-engine.js` names its stop class in",
     "script code, as the first argument of `halt`, `stop` or `planFindingsStop`. No LLM sets or",
