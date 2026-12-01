@@ -476,7 +476,7 @@ const READS = {
   },
   // 8.0.0 (G5): the code judge's mutant rulings; a non-list rules nothing
   mutantsLeft: { "rul array": CJ + "mutant_rulings" },
-  preflightStep: { "pre.ledger_tools array": "preflight:ledger_tools", "x string": "preflight:ledger_tools[]", "sj object": "preflight:session_project", "sj.project string": "prog:session_project:project" },
+  preflightStep: { "pre.ledger_tools array": "preflight:ledger_tools", "x string": ["preflight:ledger_tools[]", 2], "sj object": "preflight:session_project", "sj.project string": "prog:session_project:project" },
   // 5.0.9 (ledger 2032)
   // 7.0.0 review F5: a case-insensitive project key compare (typeof-guarded)
   sameProject: { "a string": "parsed: a project key, typeof-checked here", "b string": "parsed: a project key, typeof-checked here" },
@@ -1430,7 +1430,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.9\.17\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.9\.17\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.9\.18\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.9\.18\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);

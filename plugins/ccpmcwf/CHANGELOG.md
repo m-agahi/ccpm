@@ -1,5 +1,26 @@
 # Changelog
 
+## [8.9.18] - 2026-12-01
+
+ccpmcwf 8.9.18 (yaadgaar `#132`): the preflight ledger tool census names what it drops.
+
+### Fixed
+
+- In run wf_97ada95c-56c (8.9.6) the preflight agent returned the census
+  `["mcp__yadgar__read_task"]`, a tool of the same suffix on another MCP server. The allow list
+  (`LEDGER_TOOLS`, unchanged: `mcp__yaadgaar__read_task` only, ADR-0645) dropped it with no
+  trace, and the gate line said `ledger tools: none; advisory`. The census prompt already gave
+  the exact name in its `select:` query; it now also says to copy each name exactly as written
+  and that a tool of the same suffix under another `mcp__<server>__` prefix is not one of them.
+- The gate line names each census entry the allow list drops:
+  `ledger tools: none; advisory; dropped: mcp__yadgar__read_task`. The entries are agent text:
+  each is rendered with `advText` (control, format, surrogate and separator characters, other
+  spaces, backticks, `<` and `>` as `?`; 100 code points at most), a non-string shows as `?`,
+  duplicates show once, and at most 5 show, then `(+N more)`. No suffix when nothing is dropped.
+  The census stays advisory: nothing new halts, and the ledger tools the run uses are still the
+  allow list intersected with the census.
+- The prompt snapshot pins move with the census sentence (all four scenarios run preflight).
+
 ## [8.9.17] - 2026-11-27
 
 ccpmcwf 8.9.17 (yaadgaar `#133`): the code judge's advisory tamper signatures are a schema field,

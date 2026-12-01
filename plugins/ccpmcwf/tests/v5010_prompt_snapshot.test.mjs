@@ -149,11 +149,12 @@ const SCENARIOS = {
 // 8.9.15 (yaadgaar #131, #130): the pr-review schema's findings require body_quote (string or null), and the pr_state relay schema (every pr_state step: infra:pr-ready here) gains the body mode's typed keys; the pr-review and pr-opener role shas, the pr_state program pin and the version move (masked); no infra:pr-body call runs here (no body convention, no body finding); same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with only the body_quote schema reverted, or only the pr_state keys reverted, the pins still move; with both reverted every pin is 8.9.14's.
 // 8.9.15 review of d9ae4c6: the pr_state relay schema gains the body mode's checker key (B2); same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with only that schema key reverted every pin is d9ae4c6's.
 // 8.9.17 (yaadgaar #133): the code-judge schema gains the required advisories array (items {path, hunk, signature}, signature an id enum) and the code-judge role sha moves (masked); same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with only the advisories schema property and its REQUIRED_ON_OK entry reverted every pin is 8.9.16's.
+// 8.9.18 (yaadgaar #132): the preflight census prompt gains one sentence (copy each name exactly as written; another mcp__<server>__ prefix is not one of these names); same call counts: all four pins move (every scenario runs preflight). Checked: with only that sentence dropped from src every pin is 8.9.17's
 const PINS = {
-  "plan then build (confirm ask)": { calls: 91, sha256: "0d8950917f657ded9ced1acd6aec2d58061a067e8cadec8c9fd4f6a465ec9d63" },
-  "confirm auto (gates, then build in one run)": { calls: 91, sha256: "0a56b1361cc0436d4debf76b2ac385b33cdd8a94a3571ee966e8d6e14aaf19fe" },
-  "short path (one test writer)": { calls: 90, sha256: "e16877a2a7b668bdf41cbe5cf35bd4f970d1b2de17b99ef4db112f8548db706d" },
-  "probe": { calls: 2, sha256: "7805c6239ff4d5c7b006f48e4ed1a49481c9a56527caf363d57e125de37fb077" },
+  "plan then build (confirm ask)": { calls: 91, sha256: "da03ff6537db525761c5e26facfbc73dbfb27270c5ca25ea9958bf2bda8c898e" },
+  "confirm auto (gates, then build in one run)": { calls: 91, sha256: "99a73072329b938c8bef738fced98ae73b47f7c27b87b48fe0507e55858bca0e" },
+  "short path (one test writer)": { calls: 90, sha256: "b982794df7782dc4c95725551dafe1925fa6a2df60ca97d57900fbaece0cb507" },
+  "probe": { calls: 2, sha256: "bcf09a3b9a13ad6bba64a4bf1d4655261698d7fe681fe883761bfea1e30f381d" },
 };
 
 for (const [name, fn] of Object.entries(SCENARIOS)) {

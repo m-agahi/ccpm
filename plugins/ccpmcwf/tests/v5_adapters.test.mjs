@@ -335,3 +335,36 @@ test("5.0.0 R2: the intent judge gets ledger_task only from a ledger adapter, an
   // no tracker comment listing feeds the judge (code only; comments stripped)
   assert.doesNotMatch(body, /comments/);
 });
+
+// 8.9.18 (yaadgaar #132): in wf_97ada95c-56c the preflight agent returned mcp__yadgar__read_task (another
+// server, the same suffix) and the filter dropped it with no trace: "ledger tools: none; advisory". The prompt
+// asks for the names exactly as written; the gate line names each dropped entry, rendered safely, and nothing halts
+const ledgerLine = (out) => out.logs.find((l) => /ledger tools: /.test(l));
+
+test("8.9.18 #132: the census prompt asks for each name exactly as written; another server's tool of the same suffix stays out", async () => {
+  const pre = call(await run(happy(), ARGS), "preflight");
+  assert.match(pre.prompt, /exactly as written in the query/);
+  assert.match(pre.prompt, /another mcp__<server>__ prefix is not one of these names/);
+});
+
+test("8.9.18 #132: a census of another server's name: none, advisory, the dropped name logged, the run ok", async () => {
+  const out = await run(withCensus(["mcp__yadgar__read_task"]), { ...ARGS, confirm: "ask" });
+  assert.equal(out.result.status, "ok", out.result.reason);
+  assert.match(ledgerLine(out), /ledger tools: none; advisory; dropped: mcp__yadgar__read_task$/);
+});
+
+test("8.9.18 #132: a mixed census keeps the allowed name and lists only the others; an exact census lists nothing dropped", async () => {
+  const mixed = await run(withCensus([YREAD, "mcp__yadgar__read_task", YREAD]), { ...ARGS, confirm: "ask" });
+  assert.equal(mixed.result.status, "ok", mixed.result.reason);
+  assert.match(ledgerLine(mixed), /ledger tools: mcp__yaadgaar__read_task; advisory; dropped: mcp__yadgar__read_task$/);
+  const exact = await run(withCensus([YREAD]), { ...ARGS, confirm: "ask" });
+  assert.match(ledgerLine(exact), /ledger tools: mcp__yaadgaar__read_task; advisory$/);
+});
+
+test("8.9.18 #132: dropped entries are agent text: control, format and separator characters, backticks and <> as ?, each capped, a non-string as ?, at most 5 shown", async () => {
+  const out = await run(withCensus(["a\nb`c‮d<e>", "x".repeat(500), 7, "d", "d", "e", "f", "g"]), { ...ARGS, confirm: "ask" });
+  assert.equal(out.result.status, "ok", out.result.reason);
+  const line = ledgerLine(out);
+  assert.ok(!/[\n‮`<>]/.test(line), JSON.stringify(line));
+  assert.match(line, /; dropped: a\?b\?c\?d\?e\?, x{100}, \?, d, e \(\+2 more\)$/);
+});
