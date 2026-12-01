@@ -1,5 +1,25 @@
 # Changelog
 
+## [8.9.24] - 2026-12-01
+
+ccpmcwf 8.9.24 (yaadgaar `#144`, ADR-0645): the "secret" source-file exemption of the scope gate
+gets the 8.9.19 "credentials" guard.
+
+### Fixed
+
+- `secretLikePath` let a name that holds "secret" pass when its last backslash part ended in a
+  source extension, or when the path ended in `/`, a backslash or a space. So `secret.json\x.rs`,
+  `client_secret.json\a.py` and `foo/secrets.py/` passed the fence. The "secret" and "credentials"
+  tests are now one check: the name after the last `/` holds no backslash, and the path as given
+  ends in a source extension (`SECRET_SOURCE_EXT`). Source files such as `src/secret_manager.rs`,
+  `lib/secrets.py` and `tests/test_client_secret.py` still pass. `.env`, `secrets.json`,
+  `client_secret.json` and `id_rsa` still stop.
+- The gate only refuses more. A sweep of 8.9.23 against 8.9.24 over 50,586 paths changes 11,382
+  verdicts, all from pass to refuse, none from refuse to pass (`v8924_secret_path`). Each changed
+  path has a backslash in the name after the last `/` (9,364), a trailing `/` (1,009) or a
+  trailing space (1,009). The 8.9.19 sweep in `v8919_cred_path` allows only these new refusals.
+  The dist shrinks by 73 B.
+
 ## [8.9.23] - 2026-12-01
 
 ccpmcwf 8.9.23 (yaadgaar `#151`, ADR-1488): review nits N1-N5 of the default formatter pre-freeze
