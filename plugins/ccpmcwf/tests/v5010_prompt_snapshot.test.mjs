@@ -155,11 +155,12 @@ const SCENARIOS = {
 // 8.9.21 (yaadgaar #147): format_files gains the digested keys checked_hooks and default_hooks (the format-plan, format-tests and format-code prompts name them, the program-output schemas type them) and format-tests sends select.default_checks; same call counts: the three plan/build pins move, probe unchanged. Checked: with only those two keys and that select flag stripped from the serialized calls (3 calls per scenario), every pin is 8.9.20's
 // 8.9.22 (yaadgaar #150): infra:format-code:r<m> runs clippy_check.py as its 2nd command (its prompt names the command and returns clippy, its schema gains the clippy slot); the coder role sha and the version move too (masked); same call counts: the three plan/build pins move, probe unchanged. Checked: with the 8.9.21 test file and only the clippy text, the clippy schema property and its required entry stripped from the format-code calls, every pin is 8.9.21's
 // 8.9.23 (yaadgaar #151): format_files gains the digested key check_notes (the format-plan, format-tests and format-code prompts name it, the program-output schema types it); same call counts: the three plan/build pins move, probe unchanged. Checked: with only that key stripped from the src PROGRAM_KEYS and PROGRAM_OUT, every pin is 8.9.22's
+// 8.9.25 (yaadgaar #143): each agent's opts.phase gains the run tag "<repo> #<task> <mode>: " (prompts and labels unchanged); same call counts: all four pins move. Checked: with only that tag stripped from opts.phase in a scratch copy of this test, every pin is 8.9.24's
 const PINS = {
-  "plan then build (confirm ask)": { calls: 93, sha256: "ebbb62fb76cf83f7fd54f162d0eb600c394179570a22168240fddf2a6a642aba" },
-  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "49065dc7fd88e17ca6f64fbb1e26aa36e465a2c0c0b0ebfe19ea5bdc4a5cacbd" },
-  "short path (one test writer)": { calls: 92, sha256: "3cab8b0beea5d5c9adccd97bcce67cc1a3a5abef96291e0512bb8367735f3c09" },
-  "probe": { calls: 3, sha256: "f84194e1f563a0ecb547c4b1bd70e4f727f455411f2a7ce442ded6a7f9a370fb" },
+  "plan then build (confirm ask)": { calls: 93, sha256: "218b645c33e72059ad15a62e5a67b7a0641d8cca48c5f25add98e203a4dadd18" },
+  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "129da072bb048e1aff686f47267f37c52abcba72b68e96e6343c019f4843d28b" },
+  "short path (one test writer)": { calls: 92, sha256: "4bab24c08954395074542d0e0d6237242154c9033a26ba2282e141f756bd50b5" },
+  "probe": { calls: 3, sha256: "e394cdfb2de2be5eb8b8b1ffff2f3e02d2a678766355130ea33a1b6372edcac0" },
 };
 
 for (const [name, fn] of Object.entries(SCENARIOS)) {

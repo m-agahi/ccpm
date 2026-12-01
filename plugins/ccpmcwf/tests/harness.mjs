@@ -364,6 +364,8 @@ export async function runOne(script, args0) {
   const calls = [];
   const unscripted = [];
   const logs = [];
+  // 8.9.25 (#143): the phase() titles, in call order
+  const phases = [];
   const counters = {};
   // before the freeze, the worktree holds what the first freeze will hash
   const f1 = script["hasher:freeze:f1"];
@@ -826,7 +828,7 @@ export async function runOne(script, args0) {
     agent,
     parallel,
     pipeline,
-    () => {},
+    (t) => phases.push(t),
     (m) => logs.push(m),
     args,
     // 6.0.0 (ledger 2044): script.__budget, a budget whose spent() a test drives
@@ -837,7 +839,7 @@ export async function runOne(script, args0) {
     ThrowingDate,
     SafeMath,
   ).catch(crashed);
-  return { result, calls, unscripted, logs, labels: calls.map((c) => c.label) };
+  return { result, calls, unscripted, logs, phases, labels: calls.map((c) => c.label) };
 }
 
 // Plan mode, then (when it returns awaiting_confirmation) build mode with the
@@ -1315,7 +1317,7 @@ export function verifyStub(store) {
 // script's own check (its PROGRAM_SHA256 table entry, 4.0.1) meets the file's. A stub that
 // names a program, or a __raw stub, is left alone.
 export const SCRIPTS_SRC = join(HERE, "..", "scripts");
-export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.9.24/scripts";
+export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.9.25/scripts";
 const GEN = await import(join(SCRIPTS_SRC, "gen.mjs"));
 // [[program name, sha256 the workflow's PROGRAM_SHA256 table holds]] (4.0.1)
 export const PROGRAMS = Object.entries(GEN.programs(SOURCE));

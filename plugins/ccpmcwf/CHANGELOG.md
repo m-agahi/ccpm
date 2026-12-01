@@ -1,5 +1,25 @@
 # Changelog
 
+## [8.9.25] - 2026-12-01
+
+ccpmcwf 8.9.25 (yaadgaar `#143`): each run names its task in `/workflows`.
+
+### Added
+
+- `meta.name` is a literal, so every run shows as `build-engine`. Now each `phase()` title and each
+  agent's `opts.phase` starts with the run's tag `<repo> #<task> <mode>`, for example
+  `iam #57 build: Code`. The tag is set at each phase start, in `Ph` (one wrapper for the 25
+  `phase()` calls) and in `agentT` (the one `agent()` call site). Before intake names the task, the
+  tag is `<repo> <mode>`. A yaadgaar id `y57` shows as `#57`.
+- The repo and task come from args or the ledger. The tag keeps only `[A-Za-z0-9._/#-]` in each
+  part (repo basename at most 20, task at most 12) and is at most 40 characters.
+- Agent labels do not change: the tests, `INFRA_TIER` and the stop texts key on them. The tagged
+  titles no longer match `meta.phases`, so `/workflows` shows each phase as its own group without
+  its `detail` text.
+- `/build-task` prints `Run <id>: <repo> #<task> <mode>` right after each Workflow launch (SKILL.md).
+- The test harness records the `phase()` titles (`phases`); `v8925_run_labels` checks the tags.
+  The dist grows by 456 B to 514,682 B.
+
 ## [8.9.24] - 2026-12-01
 
 ccpmcwf 8.9.24 (yaadgaar `#144`, ADR-0645): the "secret" source-file exemption of the scope gate
