@@ -111,7 +111,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.9.18";
+const FLEET_VERSION="8.9.19";
 const PLUGIN_NAME="ccpmcwf";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -1689,7 +1689,7 @@ const ROLE_SHA256 = {
 "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
 "plan-audit": "c0f127b29b246a6274c73a404d4aa484dbafde43c7b8bb385bfbaa7d7ac6c07c",
 "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
-"scope-and-plan": "5e6ac229b3c7bb1ebbf870569e2fb7279818c3a1abec9f937994ae0bfcba1bf3"
+"scope-and-plan": "60b4c09b019885f091f1bd89096ebea756ef37a2e2e126328ad416f5c5524225"
 };
 // ROLE_SHA256_END
 // ROLE_DISPATCH_BEGIN
@@ -5410,7 +5410,7 @@ return rs&&rs.unreadable.length?[{gate:"org-rulesets",reason:rs.unreadable.join(
 }
 function planScopePaths(pf,criteria){
 const out=planScopeFiles(pf);
-for(const c of criteria||[])for(const f of(c&&Array.isArray(c.test_files)?c.test_files:[]))if(typeof f==="string")out.push(f);
+for(const c of criteria||[])for(const f of(c&&Array.isArray(c.test_files)?c.test_files:[]))out.push(String(f));
 for(const e of(pf&&Array.isArray(pf.changed_symbols)?pf.changed_symbols:[]))
 for(const o of(e&&Array.isArray(e.occurrences)?e.occurrences:[]))
 if(o&&o.criterion&&typeof o.at==="string"){
@@ -5529,6 +5529,12 @@ for(const c of plan.criteria){
 const ta=criterionTestArgsProblem(tc0,c);
 if(ta)halt("s","needs_human","criterion "+String((c&&c.id)||"")+" "+ta,"commands");
 }
+const aaX=plan.allowed_additions&&Array.isArray(plan.allowed_additions.files)?plan.allowed_additions.files.filter((f)=>typeof f!=="string").map(String):[];
+const sec=planScopePaths(plan,plan.criteria).concat(aaX).filter((p)=>fencePathProblem(p)==="secret-like path").map((p)=>"path "+JSON.stringify(p)+": secret-like path");
+if(sec.length){
+if(ctx.secretRound||(ctx.auditRound||0)>=ctx.maxRounds)halt("s","needs_human","scope check failed: "+sec.join("; "),"scope");
+return planFindingsStop("s",Object.assign({},ctx,{secretRound:true}),planPath,"secret-like path in the plan scope",sec.map((f)=>({criterion:null,finding:f+"; the scope gate refuses it: drop it or pick a path outside the secret-like shapes of your role"})),plan.changed_symbols,plan,"scope");
+}
 if(drift.length)return planFindingsStop("j",ctx,planPath,"role scope-and-plan contract drift",drift,plan.changed_symbols,plan,"contract");
 const obligations=await screenCheckCmds(plan.repo_obligations,ctx.common.worktree,"Plan",sfx);
 const critF=[];
@@ -5574,8 +5580,6 @@ plan.new_behaviour+
 " -> "+
 (wouldBeShort?"short (one test writer for every criterion, at most "+MAX_SHORT_TEST_ROUNDS+" test rounds; every gate runs)":"full"),
 );
-const early=pathFenceProblems(planScopePaths(planFacts,criteria)).filter((x)=>/: secret-like path$/.test(x));
-if(early.length)halt("s","needs_human","scope check failed: "+early.join("; "),"scope");
 const pnt=npmTargetOf(plan.test_cmd.command);
 const pxt=/^npx$/.test(String(plan.test_cmd.command||"").trim().split(/[ \t]+/)[0])?"pkg:package.json":null;
 const pst=pnt?"pkg:scripts."+pnt.slice(4):null;
@@ -5973,18 +5977,20 @@ if(segs.some((x)=>["."+"terra"+"form","terra"+"form.d","."+"terra"+"form.d"].ind
 if(segs.some((x)=>x.toLowerCase()===".github"))return".github/ (CI, settings, rulesets)";
 if(HOOK_PATH_RE.test(q))return"hook surface (a CI or hook-manager path)";
 if(q.toLowerCase().indexOf("rulesets")>=0)return"rulesets";
-if(secretLikePath(q))return"secret-like path";
+if(secretLikePath(q,String(p)))return"secret-like path";
 return null;
 }
 const SECRET_SOURCE_EXT=/\.(py|pyi|js|mjs|cjs|jsx|ts|tsx|mts|cts|go|rs|java|kt|kts|scala|groovy|rb|php|cs|fs|c|h|cc|cpp|cxx|hpp|hh|m|mm|swift|dart|ex|exs|erl|hs|clj|lua|r|jl|vue|svelte)$/;
-function secretLikePath(q){
+function secretLikePath(q,raw){
 const segs=q.split(/[\/\\]/).map((x)=>x.toLowerCase());
 const base=segs[segs.length-1];
 if(segs.slice(0,-1).some((x)=>x==="secret"||x==="secrets"))return true;
-for(const b of[q.split("/").pop().toLowerCase(),base]){
+const sn=q.split("/").pop().toLowerCase();
+for(const b of[sn,base]){
 if(b.indexOf(".env")===0||/\.(pem|key|p12|pfx)$/.test(b)||/^id_(rsa|dsa|ecdsa|ed25519)/.test(b))return true;
-if(b.indexOf("credentials")>=0||b.indexOf("kubeconfig")===0||[".netrc",".npmrc",".pypirc"].indexOf(b)>=0)return true;
+if(b.indexOf("kubeconfig")===0||[".netrc",".npmrc",".pypirc"].indexOf(b)>=0)return true;
 }
+if(sn.indexOf("credentials")>=0&&!(sn===base&&SECRET_SOURCE_EXT.test(base)&&SECRET_SOURCE_EXT.test(String(raw==null?q:raw).toLowerCase())))return true;
 return base.indexOf("secret")>=0&&!SECRET_SOURCE_EXT.test(base);
 }
 function pathFenceProblems(paths){

@@ -751,7 +751,7 @@ const READS = {
   subjectsOf: { "c.types array": PARSED_REF },
   isHookPath: { "p string-re": PARSED_LOCAL },
   planScopePaths: {
-    "f string": SP + "criteria[].test_files[]",
+    // review of #135 (N1): every test_files entry is read as String(x), as normCriteria keeps it (no typed read)
     "c.test_files array": SP + "criteria[].test_files",
     "pf.changed_symbols array": SP + "changed_symbols",
     "e.occurrences array": SP + "changed_symbols[].occurrences",
@@ -777,6 +777,9 @@ const READS = {
     "r.marked boolean": ["prog:parked:marked", 2],
   },
   planAndAudit: {
+    // 8.9.19 review of #135 (N1): a non-string allowed_additions.files entry is checked as its string
+    "plan.allowed_additions.files array": SP + "allowed_additions.files",
+    "f string": SP + "allowed_additions.files[]",
     // PR #110 review B1: the command allowlists run before any re-plan return
     "plan.test_cmd object": SP + "test_cmd",
     "plan.test_cmd.command string": SP + "test_cmd.command",
@@ -1430,7 +1433,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.9\.18\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.9\.18\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.9\.19\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.9\.19\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);

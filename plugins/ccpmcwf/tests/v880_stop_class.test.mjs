@@ -142,7 +142,7 @@ const SAFETY = {
   "push access": /"no push access to origin for "/,
   "agent cap": /"agent cap " \+ MAX_AGENTS/,
   "budget": /"run budget: " \+ n/,
-  "secret paths": /"scope check failed: " \+ early/,
+  "secret paths": /"scope check failed: " \+ sec\.join/,
   "version": /RELOAD_HINT/,
   "hasher relay cap": /the hasher output is over the 65536-byte relay cap/,
   "write-step null": /"test writer " \+ cid \+ " r" \+ n \+ " returned no result"/,
