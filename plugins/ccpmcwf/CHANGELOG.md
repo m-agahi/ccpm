@@ -12,14 +12,21 @@ ccpmcwf 8.9.18 (yaadgaar `#132`): the preflight ledger tool census names what it
   trace, and the gate line said `ledger tools: none; advisory`. The census prompt already gave
   the exact name in its `select:` query; it now also says to copy each name exactly as written
   and that a tool of the same suffix under another `mcp__<server>__` prefix is not one of them.
-- The gate line names each census entry the allow list drops:
-  `ledger tools: none; advisory; dropped: mcp__yadgar__read_task`. The entries are agent text:
-  each is rendered with `advText` (control, format, surrogate and separator characters, other
-  spaces, backticks, `<` and `>` as `?`; 100 code points at most), a non-string shows as `?`,
-  duplicates show once, and at most 5 show, then `(+N more)`. No suffix when nothing is dropped.
-  The census stays advisory: nothing new halts, and the ledger tools the run uses are still the
+  The clause "or that is already in your tool list" is gone (review of #134, Max): `ledger_tools`
+  lists only the names ToolSearch returned a schema for.
+- The gate line names each census entry the allow list drops, as one JSON array:
+  `ledger tools: none; advisory; dropped: ["mcp__yadgar__read_task"]`. The entries are agent
+  text. The raw entries are deduplicated (SameValueZero), the first 5 are kept, and only those
+  are rendered with `advText` (control, format, surrogate and separator characters, other
+  spaces, backticks, `<` and `>` as `?`; 100 code points at most); a non-string or empty entry
+  shows as `?`. More than 5 adds `(+N more)`. No suffix when nothing is dropped. Because each
+  name sits inside a JSON string, a name such as `x; dropped: none` cannot pose as a second
+  `; dropped:` separator (review of #134: N1, N2).
+- A census that is not a list was shown as its raw JSON, uncapped. It is now rendered with
+  `advText`, 200 code points at most (review of #134: N4).
+- The census stays advisory: nothing new halts, and the ledger tools the run uses are still the
   allow list intersected with the census.
-- The prompt snapshot pins move with the census sentence (all four scenarios run preflight).
+- The prompt snapshot pins move with the census prompt only (all four scenarios run preflight).
 
 ## [8.9.17] - 2026-11-27
 

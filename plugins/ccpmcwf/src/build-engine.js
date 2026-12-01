@@ -2772,7 +2772,8 @@ function preflightPrompt(inputs) {
 function censusText() {
   return (
     "Then the ledger tool census: call ToolSearch once with the query `select:" + LEDGER_TOOLS.join(",") + "` (max_results " + LEDGER_TOOLS.length + "). " +
-    "ledger_tools = every one of these names that ToolSearch returned a schema for, or that is already in your tool list; [] when none. " +
+    // review of #134 (Max): ToolSearch's answer is the only source; the agent's own tool list is not
+    "ledger_tools = every one of these names that ToolSearch returned a schema for; [] when none. " +
     // 8.9.18 (yaadgaar #132): wf_97ada95c-56c returned mcp__yadgar__read_task, another server's tool of the same suffix
     "Copy each name exactly as written in the query; a tool of the same suffix under another mcp__<server>__ prefix is not one of these names: leave it out. " +
     "A name of an MCP server that is not configured or not connected is absent: leave it out, and never guess. Never call any of these tools.\n"
@@ -4695,9 +4696,13 @@ async function preflightStep(repo) {
   } else pathCheck(pre.path_check, repo);
   const census = Array.isArray(pre.ledger_tools) ? pre.ledger_tools.filter((x) => typeof x === "string") : null;
   state.ledgerTools = census ? LEDGER_TOOLS.filter((n) => census.indexOf(n) >= 0) : [];
-  // 8.9.18 (yaadgaar #132): each entry the allow list drops is named (agent text: advText, 100 code points, 5 shown)
-  const dropped = census ? [...new Set(pre.ledger_tools.filter((x) => LEDGER_TOOLS.indexOf(x) < 0).map((x) => (typeof x === "string" && advText(x, 100)) || "?"))] : [];
-  gate("ledger tools: " + (state.ledgerTools.length ? state.ledgerTools.join(", ") : "none") + (census ? "" : " (census not a list: " + JSON.stringify(pre.ledger_tools === undefined ? null : pre.ledger_tools) + ")") + "; advisory" + (dropped.length ? "; dropped: " + dropped.slice(0, 5).join(", ") + (dropped.length > 5 ? " (+" + (dropped.length - 5) + " more)" : "") : ""));
+  // 8.9.18 (yaadgaar #132): each entry the allow list drops is named. Agent text: the raw entries are deduplicated
+  // (SameValueZero), the first 5 kept, then each rendered by advText (100 code points; a non-string or empty one as ?)
+  // and shown as one JSON array, so no name can pose as a separator (review of #134: N1, N2)
+  const drops = census ? [...new Set(pre.ledger_tools.filter((x) => LEDGER_TOOLS.indexOf(x) < 0))] : [];
+  const dropped = drops.slice(0, 5).map((x) => (typeof x === "string" && advText(x, 100)) || "?");
+  // review of #134 (N4): a census that is not a list shows as its JSON, rendered by advText (200 code points)
+  gate("ledger tools: " + (state.ledgerTools.length ? state.ledgerTools.join(", ") : "none") + (census ? "" : " (census not a list: " + advText(JSON.stringify(pre.ledger_tools === undefined ? null : pre.ledger_tools), 200) + ")") + "; advisory" + (drops.length ? "; dropped: " + JSON.stringify(dropped) + (drops.length > 5 ? " (+" + (drops.length - 5) + " more)" : "") : ""));
   // only a digest-checked relay names the session project
   const sj = pre.session_project;
   const sjOk = !!sj && typeof sj === "object" && canonical(sj.args) === "[]" && (sj.project === null || typeof sj.project === "string") && relayDigestOk(sj, progKeys("session_project"), "session_project");
