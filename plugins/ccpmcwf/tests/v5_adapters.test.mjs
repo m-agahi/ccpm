@@ -424,30 +424,36 @@ test("8.9.18 review of a319963 (D1): a non-list census cannot forge a '; dropped
 // not U+FF1B (; under NFKC); each field still parses as JSON
 const GREEK_Q = String.fromCharCode(0x037e);
 const FULL_SEMI = String.fromCharCode(0xff1b);
+// security review of 0612cbf: every code point whose NFKC holds a ;: U+FE54 small, U+FE14 vertical
+const SMALL_SEMI = String.fromCharCode(0xfe54);
+const VERT_SEMI = String.fromCharCode(0xfe14);
+const SEMIS_NFKC = [];
+for (let c = 0; c <= 0x10ffff; c++) if (!(c >= 0xd800 && c <= 0xdfff) && String.fromCodePoint(c).normalize("NFKC").includes(";")) SEMIS_NFKC.push(String.fromCodePoint(c));
 function noForgedFields(line, dropped) {
   for (const form of [line, line.normalize("NFC"), line.normalize("NFKC")]) {
     assert.equal(form.split("; advisory").length, 2, line);
     assert.equal(form.split("; dropped: ").length, dropped ? 2 : 1, line);
     assert.equal(form.split("; census not a list: ").length, dropped ? 1 : 2, line);
   }
-  assert.ok(!line.includes(GREEK_Q) && !line.includes(FULL_SEMI), line);
+  for (const ch of SEMIS_NFKC) if (ch !== ";") assert.ok(!line.includes(ch), line);
 }
 
 test("8.9.18 review of 1dc5709 (E1, E2): a dropped name cannot forge a field, with ;, U+037E or U+FF1B", async () => {
-  const out = await run(withCensus(['x; advisory; census not a list: "y"', "a" + GREEK_Q + " advisory", "b" + FULL_SEMI + " dropped: [1]"]), { ...ARGS, confirm: "ask" });
+  const out = await run(withCensus(['x; advisory; census not a list: "y"', "a" + GREEK_Q + " advisory", "b" + FULL_SEMI + " dropped: [1]", "c" + SMALL_SEMI + " advisory", "d" + VERT_SEMI + " dropped: [2]"]), { ...ARGS, confirm: "ask" });
   assert.equal(out.result.status, "ok", out.result.reason);
   const line = ledgerLine(out);
   noForgedFields(line, true);
   const field = JSON.parse(line.slice(line.indexOf("; dropped: ") + 11));
-  assert.deepEqual(field, ['x? advisory? census not a list: "y"', "a? advisory", "b? dropped: [1]"]);
+  assert.deepEqual(field, ['x? advisory? census not a list: "y"', "a? advisory", "b? dropped: [1]", "c? advisory", "d? dropped: [2]"]);
+  assert.ok(SEMIS_NFKC.includes(SMALL_SEMI) && SEMIS_NFKC.includes(VERT_SEMI) && SEMIS_NFKC.includes(FULL_SEMI) && SEMIS_NFKC.includes(GREEK_Q), JSON.stringify(SEMIS_NFKC));
 });
 
 test("8.9.18 review of 1dc5709 (E1): a census that is not a list cannot forge a field with U+037E or U+FF1B", async () => {
   const s = happy();
-  s.preflight = { ledger_tools: "x" + GREEK_Q + " advisory" + FULL_SEMI + " dropped: [1]; advisory" };
+  s.preflight = { ledger_tools: "x" + GREEK_Q + " advisory" + FULL_SEMI + " dropped: [1]; advisory" + SMALL_SEMI + " advisory" + VERT_SEMI + " dropped: [2]" };
   const out = await run(s, { ...ARGS, confirm: "ask" });
   assert.equal(out.result.status, "ok", out.result.reason);
   const line = ledgerLine(out);
   noForgedFields(line, false);
-  assert.equal(JSON.parse(line.slice(line.indexOf("; census not a list: ") + 21)), "x? advisory? dropped: [1]? advisory");
+  assert.equal(JSON.parse(line.slice(line.indexOf("; census not a list: ") + 21)), "x? advisory? dropped: [1]? advisory? advisory? dropped: [2]");
 });

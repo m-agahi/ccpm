@@ -4699,8 +4699,9 @@ async function preflightStep(repo) {
   // 8.9.18 (yaadgaar #132): each entry the allow list drops is named. Agent text: the raw entries are deduplicated
   // (SameValueZero), the first 5 kept, then each rendered by advText (100 code points; a non-string or empty one as ?)
   // and shown as one JSON array, so no name can pose as a separator (review of #134: N1, N2)
-  // review of 1dc5709 (E1, E2): in both fields ;, U+037E (; under NFC) and U+FF1B (; under NFKC) become ?
-  const semiFree = (s, n) => advText(s, n).replace(/[;;；]/g, "?");
+  // review of 1dc5709 (E1, E2) and the security review of 0612cbf: in both fields each code point whose NFKC holds a ;
+  // becomes ? (today ; U+037E U+FE14 U+FE54 U+FF1B); every other code point is kept as advText left it
+  const semiFree = (s, n) => Array.from(advText(s, n), (ch) => (ch.normalize("NFKC").includes(";") ? "?" : ch)).join("");
   const drops = census ? [...new Set(pre.ledger_tools.filter((x) => LEDGER_TOOLS.indexOf(x) < 0))] : [];
   const dropped = drops.slice(0, 5).map((x) => (typeof x === "string" && semiFree(x, 100)) || "?");
   // review of #134 (N4) and a319963 (D1, D2): a census that is not a list (a string as is, else its JSON text) is cut to
