@@ -212,7 +212,7 @@ test("5.0.0 R1 (was preflight unreachable yadgar): a missing roles dir stops in 
   s.preflight = { scripts_probe: scriptsProbe({ hits: [{ hit: SCRIPTS_DIR, roles_real: "" }] }), scripts_dir: SCRIPTS_DIR };
   const out = await run(s, ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /roles dir .* resolves to "".*install ccpmcwf 8\.9\.19 from the marketplace/);
+  assert.match(out.result.reason, /roles dir .* resolves to "".*install ccpmcwf 8\.9\.20 from the marketplace/);
   assert.deepEqual(out.labels, ["preflight"]);
 });
 
@@ -1487,7 +1487,7 @@ test("an intake brief without a title stops before any role", async () => {
     const out = await runOne(s, ARGS);
     assert.equal(out.result.status, "needs_human");
     assert.match(out.result.reason, /title/);
-    assert.deepEqual(out.labels, ["preflight", "intake"]);
+    assert.deepEqual(out.labels, ["preflight", "infra:gate-tools:preflight", "intake"]);
   }
 });
 
@@ -1714,7 +1714,7 @@ test("intake ambiguity stops before any role or workspace step", async () => {
   const out = await runOne(s, { ...ARGS, input: "ABC-1" });
   assert.equal(out.result.status, "needs_human");
   assert.match(out.result.reason, /two repos/);
-  assert.deepEqual(out.labels, ["preflight", "intake"]);
+  assert.deepEqual(out.labels, ["preflight", "infra:gate-tools:preflight", "intake"]);
 });
 
 test("intake runs read-only, gets input, repo and project", async () => {
@@ -1737,7 +1737,7 @@ test("intake brief with an unknown source kind or a relative repo stops", async 
   ]) {
     const out = await runOne(happy({ brief }), ARGS);
     assert.equal(out.result.status, "needs_human", JSON.stringify(brief));
-    assert.deepEqual(out.labels, ["preflight", "intake"]);
+    assert.deepEqual(out.labels, ["preflight", "infra:gate-tools:preflight", "intake"]);
   }
 });
 
@@ -1790,6 +1790,8 @@ test("plan mode returns awaiting_confirmation with every field and makes no push
   // the plan is committed locally; nothing is pushed, opened or posted
   assert.deepEqual(out.labels, [
     "preflight",
+    // 8.9.20 (#142): the gate census, its own step
+    "infra:gate-tools:preflight",
     "intake",
     // 8.0.1 (#76): the task's run lock, before the branch slug
     "infra:run-lock",
@@ -2088,7 +2090,7 @@ test("2.1.4 a missing plan ref stops after the load, before any role", async () 
   const out = await runOne(s, buildArgs(tiny));
   assert.equal(out.result.status, "needs_human");
   assert.match(out.result.reason, /plan ref missing or changed; re-run plan/);
-  assert.deepEqual(out.labels, ["preflight", "infra:run-lock", "workspace", "infra:load-ref", "infra:run-lock:release"]);
+  assert.deepEqual(out.labels, ["preflight", "infra:gate-tools:preflight", "infra:run-lock", "workspace", "infra:load-ref", "infra:run-lock:release"]);
 });
 
 test("2.1.4 a plan ref that targets another commit stops after the load, before any role", async () => {
@@ -2099,7 +2101,7 @@ test("2.1.4 a plan ref that targets another commit stops after the load, before 
   const out = await runOne(s, buildArgs(tiny));
   assert.equal(out.result.status, "needs_human");
   assert.match(out.result.reason, /plan ref missing or changed; re-run plan/);
-  assert.deepEqual(out.labels, ["preflight", "infra:run-lock", "workspace", "infra:load-ref", "infra:run-lock:release"]);
+  assert.deepEqual(out.labels, ["preflight", "infra:gate-tools:preflight", "infra:run-lock", "workspace", "infra:load-ref", "infra:run-lock:release"]);
   // a ref that is not an annotated tag (a plain commit ref) is refused too
   const t = happy();
   const tiny2 = await planRefFor(t);
@@ -2115,7 +2117,7 @@ test("a wrong ref_sha256 stops after the load, before any role", async () => {
   const out = await runOne(s, buildArgs({ ...tiny, ref_sha256: "e".repeat(64) }));
   assert.equal(out.result.status, "needs_human");
   assert.match(out.result.reason, /plan ref missing or changed; re-run plan/);
-  assert.deepEqual(out.labels, ["preflight", "infra:run-lock", "workspace", "infra:load-ref", "infra:run-lock:release"]);
+  assert.deepEqual(out.labels, ["preflight", "infra:gate-tools:preflight", "infra:run-lock", "workspace", "infra:load-ref", "infra:run-lock:release"]);
 });
 
 test("a tampered plan ref tag message stops before any role", async () => {
@@ -2133,7 +2135,7 @@ test("a tampered plan ref tag message stops before any role", async () => {
   out = await runOne(s, buildArgs({ ...tiny, ref_sha256: sha256(s.__store[PC]) }));
   assert.equal(out.result.status, "needs_human");
   assert.match(out.result.reason, /plan ref missing or changed; re-run plan.*seal mismatch/);
-  assert.deepEqual(out.labels, ["preflight", "infra:run-lock", "workspace", "infra:load-ref", "infra:run-lock:release"]);
+  assert.deepEqual(out.labels, ["preflight", "infra:gate-tools:preflight", "infra:run-lock", "workspace", "infra:load-ref", "infra:run-lock:release"]);
 });
 
 test("a plan ref for another branch or repo stops before any role", async () => {
@@ -2143,7 +2145,7 @@ test("a plan ref for another branch or repo stops before any role", async () => 
     const out = await runOne(s, buildArgs({ ...tiny, ...over }));
     assert.equal(out.result.status, "needs_human", JSON.stringify(over));
     assert.match(out.result.reason, /plan ref missing or changed; re-run plan.*does not match plan_ref/);
-    assert.deepEqual(out.labels, ["preflight", "infra:run-lock", "workspace", "infra:load-ref", "infra:run-lock:release"]);
+    assert.deepEqual(out.labels, ["preflight", "infra:gate-tools:preflight", "infra:run-lock", "workspace", "infra:load-ref", "infra:run-lock:release"]);
   }
 });
 
@@ -2157,7 +2159,7 @@ test("a load step that copies the right sha256 but changed content stops", async
   assert.equal(out.result.status, "needs_human");
   assert.match(out.result.reason, /plan ref missing or changed; re-run plan/);
   // 7.3.0 (#47c): a part 0 with no part count is read once more before the stop
-  assert.deepEqual(out.labels, ["preflight", "infra:run-lock", "workspace", "infra:load-ref", "infra:load-ref:retry", "infra:run-lock:release"]);
+  assert.deepEqual(out.labels, ["preflight", "infra:gate-tools:preflight", "infra:run-lock", "workspace", "infra:load-ref", "infra:load-ref:retry", "infra:run-lock:release"]);
 });
 
 test("a load step that returns content not matching its own sha256 stops", async () => {
@@ -2166,7 +2168,7 @@ test("a load step that returns content not matching its own sha256 stops", async
   s["infra:load-ref"] = { status: "ok", reason: "read", refs: [Object.assign(refEntry("refs/fleet/y42/plan", PC, s.__store[PC]), { sha256: "f".repeat(64) })] };
   const out = await runOne(s, buildArgs(tiny));
   assert.equal(out.result.status, "needs_human");
-  assert.deepEqual(out.labels, ["preflight", "infra:run-lock", "workspace", "infra:load-ref", "infra:run-lock:release"]);
+  assert.deepEqual(out.labels, ["preflight", "infra:gate-tools:preflight", "infra:run-lock", "workspace", "infra:load-ref", "infra:run-lock:release"]);
 });
 
 test("commit-plan: a plan hash that differs from the staged one fails", async () => {
@@ -2314,7 +2316,7 @@ test("build mode: preflight first, then workspace, verify, then the writers' bas
   const out = await runOne(s, buildArgs(ref));
   noUnscripted(out);
   assert.equal(out.result.status, "ok");
-  assert.deepEqual(out.labels.slice(0, 7), ["preflight", "infra:run-lock", "workspace", "infra:load-ref", "infra:verify-plan", "infra:read-state", "infra:policy"]);
+  assert.deepEqual(out.labels.slice(0, 8), ["preflight", "infra:gate-tools:preflight", "infra:run-lock", "workspace", "infra:load-ref", "infra:verify-plan", "infra:read-state", "infra:policy"]);
   assert.ok(!out.labels.some((l) => l.startsWith("role:scope-and-plan") || l.startsWith("role:plan-audit")));
   const v = inputsOf(call(out, "infra:verify-plan").prompt);
   assert.deepEqual(v, {
@@ -5612,7 +5614,7 @@ async function schemasByKind() {
   const by = {};
   for (const c of out.calls.concat(auto.calls)) {
     const l = c.label;
-    const kind = l.startsWith("role:") ? "role:" + l.split(":")[1] : l.startsWith("hasher:") ? "hasher" : l.startsWith("infra:") || l === "workspace" ? "infra" : l;
+    const kind = l.startsWith("role:") ? "role:" + l.split(":")[1] : l.startsWith("hasher:") ? "hasher" : l.startsWith("infra:gate-tools:") ? "census" : l.startsWith("infra:") || l === "workspace" ? "infra" : l;
     if (c.opts && c.opts.schema && !(kind in by)) by[kind] = c.opts.schema;
   }
   return by;
@@ -6353,7 +6355,7 @@ test("5.0.0 R1 (was 2.1.5 contract mismatch reload hint): an unusable scripts or
   const out = await runOne(s, ARGS);
   assert.equal(out.result.status, "needs_human");
   assert.match(out.result.reason, /roles dir .* resolves to ""/);
-  assert.match(out.result.reason, /this workflow is ccpmcwf 8\.9\.19; if the plugin was updated after this session started, run \/reload-plugins or start a new session/);
+  assert.match(out.result.reason, /this workflow is ccpmcwf 8\.9\.20; if the plugin was updated after this session started, run \/reload-plugins or start a new session/);
 });
 
 // 2.1.4 trial bug #7: a criterion about NBSP was written with a raw or
@@ -7063,7 +7065,7 @@ test("2.1.6 review: a symbol over the cap stays flagged; narrower symbols only i
 test("5.0.0 R1 (was 2.1.6 page below pin): a role file off its pin names the file, the hashes and the install", async () => {
   const out = await runOne(offPin(happy(), "scope-and-plan"), ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /the shipped fleet role files were changed: \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.9\.19\/roles\/scope-and-plan\.md hashes 1{64}, not [0-9a-f]{64}; install ccpmcwf 8\.9\.19 from the marketplace/);
+  assert.match(out.result.reason, /the shipped fleet role files were changed: \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.9\.20\/roles\/scope-and-plan\.md hashes 1{64}, not [0-9a-f]{64}; install ccpmcwf 8\.9\.20 from the marketplace/);
 });
 
 test("2.1.6 review: a ref sealed before 2.1.6 still builds, and the run says it has no caller coverage", async () => {
@@ -8775,7 +8777,7 @@ test("5.0.0 R1 (was 4.0.0 pins): ROLE_SHA256 holds the sha256 of every shipped r
 test("5.0.0 R1 (was 4.0.0 pins deploy order): a role file off its pin names the install, not a deploy order", async () => {
   const out = await runOne(offPin(happy(), "fleet-code-judge"), ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /fleet-code-judge\.md hashes .*install ccpmcwf 8\.9\.19/);
+  assert.match(out.result.reason, /fleet-code-judge\.md hashes .*install ccpmcwf 8\.9\.20/);
   assert.doesNotMatch(out.result.reason, /deploy order|agent_prompt_get/);
 });
 
@@ -11087,7 +11089,7 @@ test("3.1.3 intake: needs_human on a task id names the ledgers tried and the too
   assert.match(out.result.reason, /task not found/);
   assert.match(out.result.reason, /yaadgaar \(project yadgarhq\/docs\) read_task\(number=671\): error \(as reported by intake agent\): NOT_FOUND: no task 671/);
   assert.match(out.result.reason, /yadgar \(project yadgarhq\/docs\) task_get\(project_id=yadgarhq\/docs, id=671\): error \(as reported by intake agent\): external_task_ledger/);
-  assert.deepEqual(out.labels, ["preflight", "intake"]);
+  assert.deepEqual(out.labels, ["preflight", "infra:gate-tools:preflight", "intake"]);
   // a task-id input that made no ledger call says so
   // (7.0.0 review F1: an L<N> input stops before intake; v700_legacy_gate)
   for (const input of ["#671", "671", "yaadgaar #671"]) {

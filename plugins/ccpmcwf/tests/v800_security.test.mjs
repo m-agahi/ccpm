@@ -481,10 +481,11 @@ test("8.0.0 G7: the census: mutation is builtin for python (pytest) only", { ski
   for (const l of ["node", "go", "rust", "other"]) assert.equal(c.out.matrix[l].mutation, "unsupported", l);
 });
 
-test("8.0.0 G7: the preflight runs gate_tools.py as one Bash call with timeout 600000 ms (the pull's 480 s and the census's 560 s fit)", async () => {
+// 8.9.20 (#142): the census step runs it (the script's literal command)
+test("8.0.0 G7: the census step runs gate_tools.py as one Bash call with timeout 600000 ms (the pull's 480 s and the census's 560 s fit)", async () => {
   const out = await runOne(happy(), ARGS);
-  const pre = out.calls.find((c) => c.label === "preflight").prompt;
-  assert.match(pre, /run this one command as one Bash call with timeout 600000 ms, with <scripts_dir> replaced and nothing else changed: sha256sum -- <scripts_dir>\/gate_tools\.py/);
+  const pre = out.calls.find((c) => c.label === "infra:gate-tools:preflight").prompt;
+  assert.match(pre, /as one Bash call with timeout 600000 ms:\nsha256sum -- '[^'\n]*\/gate_tools\.py' && python3 -I '[^'\n]*\/gate_tools\.py' /);
 });
 
 // ---------------------------------------------------------------- the workflow

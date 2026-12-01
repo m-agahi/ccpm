@@ -22,7 +22,8 @@ import { ARGS, BRIEF, PB, happy, runOne, call, inputsOf, gateToolsOut } from "./
 const briefWith = (body) => Object.assign({}, BRIEF, { sources: [Object.assign({}, BRIEF.sources[0], { body })] });
 function scen(body, census) {
   const s = happy({ brief: briefWith(body) });
-  if (census) s.preflight = { gate_tools: census };
+  // 8.9.20 (#142): the census is its own step
+  if (census) s["infra:gate-tools:preflight"] = { status: "ok", reason: "ran", gate_tools: census };
   return s;
 }
 const planned = (out) => out.labels.some((l) => /^role:scope-and-plan/.test(l));

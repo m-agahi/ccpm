@@ -59,7 +59,7 @@ test("7.0.0 review F1(b): a brief naming a ledger source stops after intake on e
       assert.equal(out.result.status, "needs_human", tag);
       assert.match(out.result.reason, LEGACY_SRC, tag);
       assert.match(out.result.reason, /title prefix `L42: `/, tag);
-      assert.deepEqual(out.labels, ["preflight", "intake"], tag);
+      assert.deepEqual(out.labels, ["preflight", "infra:gate-tools:preflight", "intake"], tag);
     }
 });
 

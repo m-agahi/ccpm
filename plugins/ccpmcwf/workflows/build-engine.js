@@ -111,7 +111,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.9.19";
+const FLEET_VERSION="8.9.20";
 const PLUGIN_NAME="ccpmcwf";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -662,7 +662,6 @@ scripts_probe:STRS,
 scripts_dir:STR_OR_NULL,
 path_check:PROGRAM_OUTPUT,
 session_project:PROGRAM_OUTPUT,
-gate_tools:PROGRAM_OUTPUT,
 reason:STR,
 },
 };
@@ -1751,7 +1750,7 @@ EMITTED_CMDS.set(cmd,name);
 return cmd;
 }
 const PROGRAM_SLOTS=[
-[/^preflight(:relay-retry)?$/,[["path_check","path_check"],["session_project","session_project"],["gate_tools","gate_tools"]]],
+[/^preflight(:relay-retry)?$/,[["path_check","path_check"],["session_project","session_project"]]],
 [/^infra:path-check:/,[[null,"path_check"]]],
 [/^infra:gate-tools:/,[["gate_tools","gate_tools"]]],
 [/^workspace$/,[["remote_url_check","remote_url"],["gh_check","gh_identity"],["exclude","exclude_add"]]],
@@ -2460,10 +2459,7 @@ censusText()+
 "Then, scripts_dir not null, run this one command as one Bash call from the directory your shell starts in (never cd first), with <scripts_dir> replaced and nothing else changed: "+
 emitProg("session_project","sha256sum -- <scripts_dir>/session_project.py && python3 -I <scripts_dir>/session_project.py")+
 "\n"+PRINTS_ONE+printsKeys("session_project")+": "+relayAs("session_project")+". Non-zero exit or not run -> session_project null.\n"+
-"Then, scripts_dir not null, run this one command as one Bash call with timeout 600000 ms, with <scripts_dir> replaced and nothing else changed: "+
-emitProg("gate_tools","sha256sum -- <scripts_dir>/gate_tools.py && python3 -I <scripts_dir>/gate_tools.py "+shQuote(inputs.repo)+" "+shQuote(AUDIT_IMAGE))+
-"\n"+PRINTS_ONE+printsKeys("gate_tools")+": "+relayAs("gate_tools")+". Non-zero exit or not run -> gate_tools null.\n"+
-"Return {ledger_tools, scripts_probe, scripts_dir, path_check, session_project, gate_tools, reason}."
+"Return {ledger_tools, scripts_probe, scripts_dir, path_check, session_project, reason}."
 );
 }
 function censusText(){
@@ -3519,6 +3515,7 @@ sealedRelaxed:null,
 review:null,
 repo:null,
 pathChecks:0,
+census:0,
 buildResets:0,
 buildScratch:null,
 testCmd:null,
@@ -3580,7 +3577,7 @@ const J_FIX=J("fix the findings on the PR by hand","run plan again with the find
 const J_BASE=J("run plan again on the new base","fix the PR by hand",O_DROP);
 const J_CI=J("fix the failing checks on the PR by hand","run plan again with the CI failure in the task text",O_DROP);
 function capped(){
-return state.agents-state.pathChecks-state.buildResets-state.tail-!!state.lock;
+return state.agents-state.pathChecks-state.census-state.buildResets-state.tail-!!state.lock;
 }
 const TAIL_RE=/^(infra:(pr-|orch-scan|ci-|fleet-cleanup|state:shipped)|role:fleet-ci-classifier)|^infra:[a-z:-]+:ci$/;
 function tailWriter(l){
@@ -4152,7 +4149,7 @@ state.sessionProject=sjOk&&sj.project?sj.project:null;
 gate("session yaadgaar project: "+(sjOk?JSON.stringify(state.sessionProject)+" ("+sj.source+" of "+logPath(sj.cwd)+")":"unknown (no digest-checked session_project)"));
 if(sjOk&&String(sj.cwd).indexOf(repo+"/.claude/worktrees/")===0)
 gate("WARN session_project ran in "+logPath(sj.cwd)+" (a worktree under the repo): a cd there is ignored; start the session in the directory you mean");
-await censusStep(pre,repo);
+await censusStep(repo);
 state.repo=repo;
 for(const role of ROLES){
 const line=ROLE_DISPATCH[role];
@@ -4180,20 +4177,27 @@ function agentReason(r){
 const t=r&&typeof r==="object"&&typeof r.reason==="string"&&r.reason?r.reason:"no reason";
 return JSON.stringify(Array.from(t).map((c)=>(/[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(c)?" ":c)).slice(0,200).join(""));
 }
-async function censusStep(pre,repo){
-const g=pre.gate_tools;
+const CENSUS_RULE="; run it exactly as written: no shell variable, no cd, no prefix, no wrapper, no other quoting";
+function censusAgent(label,model,repo,again){
+state.agents++;
+const ic=infraCall(label,INFRA_STEP+"the gate tool census"+again+". Read only; no edits"+ONE_CMD+CENSUS_RULE+".\n"+inputsLine({repo})+RUN_600S+progCmd("gate_tools",[repo,AUDIT_IMAGE])+"\n"+PRINTS_ONE+printsKeys("gate_tools")+": "+relayAs("gate_tools")+". Non-zero exit or not run -> status failed, gate_tools null, the error or refusal in reason.\nReturn {status, reason, gate_tools}.",{schema:GATE_TOOLS_SCHEMA,agentType:JUDGE_AGENT,phase:"Preflight"});
+return agentT(ic.prompt,agentOpts(ic.opts,label,model));
+}
+async function censusStep(repo){
+const first="infra:gate-tools:preflight";
+state.census++;
+const r0=await censusAgent(first,infraModel(first),repo,"");
+const g=r0&&typeof r0==="object"?r0.gate_tools:null;
 if(gateCensus(g,repo))return;
-const own="; the preflight agent's reason: "+agentReason(pre);
+const own="; the census agent's reason: "+agentReason(r0);
 const pg=g&&typeof g==="object"?g.program:null;
 if(!pg||typeof pg!=="object"||pg.name!=="gate_tools"||!SHA256_RE.test(g.digest))
-return gate("gate census unusable (no gate_tools relay: the program did not run; no retry): no gate tool available"+own+"; if a permission denial blocked it, add the allow rule (README: Census retry)");
-const label="infra:gate-tools:preflight:relay-retry";
-const up=RETRY_UP[infraModel("preflight")];
+return gate("gate census unusable (no gate_tools relay: the program did not run; no retry): no gate tool available"+own+"; if a permission denial blocked it, add the allow rules (README: Census retry)");
+const label=first+":relay-retry";
+const up=RETRY_UP[infraModel(first)];
 if(capped()+1>MAX_AGENTS)return gate("gate census unusable (no digest-checked gate_tools, no retry: agent cap "+MAX_AGENTS+"): no gate tool available"+own);
 gate("warning: preflight: the gate_tools relay does not check out (args or digest); running the census once more on "+up+" ("+label+")");
-state.agents++;
-const ic=infraCall(label,INFRA_STEP+"the gate tool census, again. Read only; no edits"+ONE_CMD+".\n"+inputsLine({repo})+RUN_600S+progCmd("gate_tools",[repo,AUDIT_IMAGE])+"\n"+PRINTS_ONE+printsKeys("gate_tools")+": "+relayAs("gate_tools")+". Non-zero exit or not run -> status failed, gate_tools null, the error or refusal in reason.\nReturn {status, reason, gate_tools}.",{schema:GATE_TOOLS_SCHEMA,agentType:JUDGE_AGENT,phase:"Preflight"});
-const r=await agentT(ic.prompt,agentOpts(ic.opts,label,up));
+const r=await censusAgent(label,up,repo,", again");
 if(gateCensus(r&&typeof r==="object"?r.gate_tools:null,repo))return;
 gate("gate census unusable (no digest-checked gate_tools after one retry): no gate tool available"+own+"; the retry agent's reason: "+agentReason(r));
 }

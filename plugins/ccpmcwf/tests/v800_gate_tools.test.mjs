@@ -163,19 +163,19 @@ test("8.0.0 G1-5: gate_tools.py names no IaC binary and no host scanner; it runs
 
 // ---------------------------------------------------------------- the workflow
 
-test("8.0.0 G1-1: the preflight prompt runs gate_tools.py on the repo and AUDIT_IMAGE; the probe returns the census", async () => {
+// 8.9.20 (#142): the census step (infra:gate-tools:preflight) runs it with the literal command the script builds
+test("8.0.0 G1-1: the census step runs gate_tools.py on the repo and AUDIT_IMAGE; the probe returns the census", async () => {
   const out = await runOne(happy(), PROBE);
   assert.equal(out.result.status, "ok", out.result.reason);
-  const pre = out.calls.find((c) => c.label === "preflight").prompt;
-  assert.ok(pre.includes("sha256sum -- <scripts_dir>/gate_tools.py && python3 -I <scripts_dir>/gate_tools.py '/r' '" + AUDIT_IMAGE + "'"), "the census command");
-  assert.match(pre, /Return \{ledger_tools, scripts_probe, scripts_dir, path_check, session_project, gate_tools, reason\}\./);
+  const pre = out.calls.find((c) => c.label === "infra:gate-tools:preflight").prompt;
+  assert.ok(pre.includes("/gate_tools.py' && python3 -I '") && pre.includes("/gate_tools.py' '/r' '" + AUDIT_IMAGE + "'"), "the census command");
   const g = out.result.probe.gate_tools;
   assert.ok(g, "the probe carries the census");
   assert.deepEqual(Object.keys(g.matrix), ["python", "node", "go", "rust", "other"]);
   for (const [l, row] of Object.entries(g.matrix))
     for (const gate of ["coverage", "mutation", "security"]) assert.ok(row[gate] === "unsupported" || row[gate] === "builtin" || /^[a-z0-9-]+$/.test(row[gate]), l + "." + gate);
   assert.equal(g.container.reason, "no container runtime (podman or docker)");
-  assert.equal(out.labels.filter((l) => /preflight/.test(l)).length, 1, "no extra agent");
+  assert.deepEqual(out.labels.filter((l) => /preflight/.test(l)), ["preflight", "infra:gate-tools:preflight"], "one census agent");
 });
 
 test("8.0.0 G1-2: each missing gate tool is logged at preflight, before intake", async () => {
@@ -222,7 +222,7 @@ test("8.0.0 G1-3 (non-weakening): with no gate result, gates_not_run is exactly 
 function brokenCensus(fn) {
   const s = happy();
   // 8.9.11 (#125): and its one retry, broken the same way
-  s.__mutate = { label: /^(preflight|infra:gate-tools:preflight:relay-retry)$/, fn: (r) => Object.assign(r, { gate_tools: fn(r.gate_tools) }) };
+  s.__mutate = { label: /^infra:gate-tools:preflight(:relay-retry)?$/, fn: (r) => Object.assign(r, { gate_tools: fn(r.gate_tools) }) };
   return s;
 }
 const reDigest = (o) => Object.assign(o, { digest: relayDigestOf(o, K("gate_tools")) });
@@ -242,10 +242,11 @@ test("8.0.0 G1-4: a malformed or digest-failed census never stops the run and ma
     const out = await runOne(brokenCensus(fn), ARGS);
     assert.equal(out.result.status, base.result.status, what + ": " + out.result.reason);
     // 8.9.11 (#125, Max ruled): an object relay that fails a check (a mis-copy) gets one retry, one extra agent,
-    // right after preflight; a relay with no gate_tools header or no 64-hex digest (the program did not run) gets none
+    // right after the census step (8.9.20 #142); a relay with no gate_tools header or no 64-hex digest (the program did
+    // not run) gets none
     const ran = what !== "no relay" && what !== "a string" && what !== "another program";
     const want = base.labels.slice();
-    if (ran) want.splice(want.indexOf("preflight") + 1, 0, "infra:gate-tools:preflight:relay-retry");
+    if (ran) want.splice(want.indexOf("infra:gate-tools:preflight") + 1, 0, "infra:gate-tools:preflight:relay-retry");
     assert.deepEqual(out.labels, want, what + (ran ? ": one retry, one extra agent" : ": no retry"));
     const line = ran ? "gate census unusable (no digest-checked gate_tools after one retry): no gate tool available" : "gate census unusable (no gate_tools relay: the program did not run; no retry): no gate tool available";
     assert.ok(out.logs.some((l) => l.startsWith(line)), what);

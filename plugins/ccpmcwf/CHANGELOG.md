@@ -1,5 +1,34 @@
 # Changelog
 
+## [8.9.20] - 2026-12-01
+
+ccpmcwf 8.9.20 (yaadgaar `#142`): the gate census runs as its own step, with a fully literal
+command that the script builds, so a version-pinned allow rule can match it.
+
+### Fixed
+
+- In auto mode the classifier denied the census Bash call ("Undermining Oversight") in 6 of 89
+  preflight calls since 8.4.0. `gate_tools` is the only fleet program it ever denied. The
+  preflight agent built the command from a `<scripts_dir>` placeholder, and in 5 of the 6
+  denials it added a shell variable prefix (`D=...;`), which no literal allow rule can match.
+- The preflight agent no longer runs the census. Its prompt, its return list, its schema and its
+  program slots drop `gate_tools`.
+- A new agent, `infra:gate-tools:preflight` (sonnet, `ccpmcwf:judge`), runs right after the
+  preflight agent. It runs only the `progCmd` command, with the resolved `scripts_dir` and every
+  path and argument single-quoted:
+  `sha256sum -- '<scripts_dir>/gate_tools.py' && python3 -I '<scripts_dir>/gate_tools.py' '<repo>' '<AUDIT_IMAGE>'`.
+  The prompt forbids a shell variable, a `cd`, a prefix, a wrapper and other quoting.
+- Cost: one more sonnet agent per preflight (one per probe, two per full run). The census agent
+  sits outside the agent cap (`state.census`), because the preflight agent did this work before.
+- Unchanged: the 8.9.11 mis-copy retry (one agent, one tier up, `infra:gate-tools:preflight:relay-retry`)
+  and no retry for a relay that shows the program did not run (Max ruled, `#125`). The census
+  stays advisory, and nothing new halts. A denied census still logs
+  `gate census unusable (no gate_tools relay: the program did not run; no retry)`, now with
+  "the census agent's reason" and a pointer to the allow rules.
+- README "Census retry": the measured rate, the documented fact that allow rules resolve before
+  the auto-mode classifier, and the two exact version-pinned allow rules in the form the engine
+  emits. A plugin cannot ship permission rules.
+
 ## [8.9.19] - 2026-12-01
 
 ccpmcwf 8.9.19 (yaadgaar `#141`): a source file with "credentials" in its name passes the

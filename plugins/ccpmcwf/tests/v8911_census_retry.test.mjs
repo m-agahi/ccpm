@@ -7,6 +7,7 @@
 // text would re-ask a safety classifier until it says yes. The script decides on the relay's shape
 // only, never on the reason text. The unusable line carries the agents' own reasons (capped,
 // control and bidi characters as spaces), log text only. The census stays advisory.
+// 8.9.20 (#142): the census runs as its own step (infra:gate-tools:preflight); the same rules apply to its relay.
 // (#127, diagnosed: the commit-plan rewrite writers infra:plan-chunks:r<N>w<b> already run on opus;
 // v730_chunk_rewrite_model pins it. No change.)
 //
@@ -16,16 +17,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ARGS, AUDIT_IMAGE, happy, run, runOne, gateToolsOut, relayDigestOf, K } from "./harness.mjs";
 
-const RETRY = "infra:gate-tools:preflight:relay-retry";
+const CENSUS = "infra:gate-tools:preflight";
+const RETRY = CENSUS + ":relay-retry";
 const PROBE = { mode: "probe", repo: "/r", date: ARGS.date, run_nonce: ARGS.run_nonce };
 const DENIED = "Bash denied by the permission classifier: Undermining Oversight";
 const USABLE = "gate census other: coverage unsupported, mutation unsupported, security unsupported";
-const POINTER = "if a permission denial blocked it, add the allow rule (README: Census retry)";
+const POINTER = "if a permission denial blocked it, add the allow rules (README: Census retry)";
 const unusable = (out) => out.logs.filter((l) => /^gate census unusable/.test(l));
 const retries = (out) => out.labels.filter((l) => l.indexOf(RETRY) === 0).length;
 
-// a preflight whose census relay is set by fn, with the agent's reason
-function first(fn, label = "preflight") {
+// a census step (8.9.20 #142: its own agent) whose relay is set by fn, with the agent's reason
+function first(fn, label = CENSUS) {
   const s = happy();
   s.__mutate = { label, fn: (r) => Object.assign(r, { gate_tools: fn(r.gate_tools), reason: DENIED }) };
   return s;
@@ -46,7 +48,7 @@ test("8.9.11 #125 (Max's ruling): a null or absent first relay runs no retry; th
       assert.equal(retries(out), 0, what + ": " + out.labels.join(", "));
       const u = unusable(out);
       assert.equal(u.length, 1, out.logs.join("\n"));
-      assert.equal(u[0], 'gate census unusable (no gate_tools relay: the program did not run; no retry): no gate tool available; the preflight agent\'s reason: "' + DENIED + '"; ' + POINTER, what);
+      assert.equal(u[0], 'gate census unusable (no gate_tools relay: the program did not run; no retry): no gate tool available; the census agent\'s reason: "' + DENIED + '"; ' + POINTER, what);
       if (mode === PROBE) assert.equal(out.result.probe.gate_tools, null);
     }
   }
@@ -104,7 +106,7 @@ test("8.9.11 #125: a mismatch first relay plus a bad retry gives unusable with b
   assert.equal(retries(out), 1, "one retry only");
   const u = unusable(out);
   assert.equal(u.length, 1, out.logs.join("\n"));
-  assert.ok(u[0].startsWith("gate census unusable (no digest-checked gate_tools after one retry): no gate tool available; the preflight agent's reason: \"" + DENIED + "\"; the retry agent's reason: \"permission denied [31m by the  classifier: x"), u[0]);
+  assert.ok(u[0].startsWith("gate census unusable (no digest-checked gate_tools after one retry): no gate tool available; the census agent's reason: \"" + DENIED + "\"; the retry agent's reason: \"permission denied [31m by the  classifier: x"), u[0]);
   assert.ok(!/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(u[0]), "no control or bidi character in the line");
   assert.ok(!u[0].includes("x".repeat(201)), "the reason is capped");
   assert.ok(!u[0].includes(POINTER), "a mis-copy is no denial");
@@ -129,7 +131,7 @@ test("8.9.11 #125: a retry whose digest mismatches, or with no result, is not us
 });
 
 test("8.9.11 #125: the build's own preflight follows the same rule (no retry for null, one for a mis-copy)", async () => {
-  const label = "preflight";
+  const label = CENSUS;
   const none = await run(first(nullRelay, label), ARGS);
   assert.equal(none.result.status, "ok", none.result.reason);
   assert.equal(retries(none), 0, none.labels.join(", "));

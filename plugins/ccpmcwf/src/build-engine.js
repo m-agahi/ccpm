@@ -48,7 +48,7 @@ const INFRA_TIER = [
   // probe mode's role-read check (one sha256sum and one Read)
   ["infra:role-read:", "haiku"],
   ["infra:path-check:", "sonnet"],
-  // 8.9.11 (#125): the census retry (it runs one tier above preflight, as the path_check retry)
+  // 8.9.20 (#142): the census step (the preflight tier); 8.9.11 (#125): its retry runs one tier above (relay-retry)
   ["infra:gate-tools:", "sonnet"],
   // 6.2.2 (2104): the relay retry after a relay dropped the hash lines (8.2.1 #82: one tier up)
   ["preflight:relay-retry", "opus"],
@@ -143,7 +143,7 @@ const RETRY_UP = { haiku: "sonnet", sonnet: "opus", opus: "opus", fable: "fable"
 const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.9.19";
+const FLEET_VERSION = "8.9.20";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 const SCRIPTS_DIR_RE = new RegExp("^/[A-Za-z0-9._/-]+/" + PLUGIN_NAME + "/" + FLEET_VERSION.replace(/\./g, "\\.") + "/scripts$");
@@ -791,7 +791,6 @@ const PREFLIGHT_SCHEMA = {
     scripts_dir: STR_OR_NULL,
     path_check: PROGRAM_OUTPUT,
     session_project: PROGRAM_OUTPUT,
-    gate_tools: PROGRAM_OUTPUT,
     reason: STR,
   },
 };
@@ -1974,7 +1973,7 @@ function emitProg(name, cmd) {
   return cmd;
 }
 const PROGRAM_SLOTS = [
-  [/^preflight(:relay-retry)?$/, [["path_check", "path_check"], ["session_project", "session_project"], ["gate_tools", "gate_tools"]]],
+  [/^preflight(:relay-retry)?$/, [["path_check", "path_check"], ["session_project", "session_project"]]],
   [/^infra:path-check:/, [[null, "path_check"]]],
   [/^infra:gate-tools:/, [["gate_tools", "gate_tools"]]],
   [/^workspace$/, [["remote_url_check", "remote_url"], ["gh_check", "gh_identity"], ["exclude", "exclude_add"]]],
@@ -2760,11 +2759,8 @@ function preflightPrompt(inputs) {
     "Then, scripts_dir not null, run this one command as one Bash call from the directory your shell starts in (never cd first), with <scripts_dir> replaced and nothing else changed: " +
     emitProg("session_project", "sha256sum -- <scripts_dir>/session_project.py && python3 -I <scripts_dir>/session_project.py") +
     "\n" + PRINTS_ONE + printsKeys("session_project") + ": " + relayAs("session_project") + ". Non-zero exit or not run -> session_project null.\n" +
-    // 8.0.0 (G1): the gate tool census
-    "Then, scripts_dir not null, run this one command as one Bash call with timeout 600000 ms, with <scripts_dir> replaced and nothing else changed: " +
-    emitProg("gate_tools", "sha256sum -- <scripts_dir>/gate_tools.py && python3 -I <scripts_dir>/gate_tools.py " + shQuote(inputs.repo) + " " + shQuote(AUDIT_IMAGE)) +
-    "\n" + PRINTS_ONE + printsKeys("gate_tools") + ": " + relayAs("gate_tools") + ". Non-zero exit or not run -> gate_tools null.\n" +
-    "Return {ledger_tools, scripts_probe, scripts_dir, path_check, session_project, gate_tools, reason}."
+    // 8.9.20 (yaadgaar #142): the gate tool census is its own step (censusStep), with the command the script builds
+    "Return {ledger_tools, scripts_probe, scripts_dir, path_check, session_project, reason}."
   );
 }
 
@@ -3966,6 +3962,8 @@ const state = {
   // the repo the PATH re-checks name, and their count
   repo: null,
   pathChecks: 0,
+  // 8.9.20 (#142): census step agents, outside the cap (the census was part of the preflight agent before)
+  census: 0,
   // build-dir resets, outside the cap like path checks
   buildResets: 0,
   buildScratch: null,
@@ -4042,7 +4040,7 @@ const J_BASE = J("run plan again on the new base", "fix the PR by hand", O_DROP)
 const J_CI = J("fix the failing checks on the PR by hand", "run plan again with the CI failure in the task text", O_DROP);
 function capped() {
   // 8.0.1 (#76): the run lock claim sits outside the cap too
-  return state.agents - state.pathChecks - state.buildResets - state.tail - !!state.lock;
+  return state.agents - state.pathChecks - state.census - state.buildResets - state.tail - !!state.lock;
 }
 // 2044, 2045, 2034: the PR tail sits outside the cap like path checks; CI-fix coder rounds still count
 const TAIL_RE = /^(infra:(pr-|orch-scan|ci-|fleet-cleanup|state:shipped)|role:fleet-ci-classifier)|^infra:[a-z:-]+:ci$/;
@@ -4716,7 +4714,7 @@ async function preflightStep(repo) {
   // 7.4.0 (#23; car 4 Y1: not the repo root, the normal start): the session started in a worktree under the repo
   if (sjOk && String(sj.cwd).indexOf(repo + "/.claude/worktrees/") === 0)
     gate("WARN session_project ran in " + logPath(sj.cwd) + " (a worktree under the repo): a cd there is ignored; start the session in the directory you mean");
-  await censusStep(pre, repo);
+  await censusStep(repo);
   state.repo = repo;
   for (const role of ROLES) {
     const line = ROLE_DISPATCH[role];
@@ -4748,25 +4746,35 @@ function agentReason(r) {
   const t = r && typeof r === "object" && typeof r.reason === "string" && r.reason ? r.reason : "no reason";
   return JSON.stringify(Array.from(t).map((c) => (/[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(c) ? " " : c)).slice(0, 200).join(""));
 }
+// 8.9.20 (yaadgaar #142, Max ruled): the census is its own step, after scripts_dir is resolved. One agent,
+// infra:gate-tools:preflight (the preflight tier), runs only the literal command progCmd builds: no placeholder for
+// the agent to fill and no shell variable, so a version-pinned allow rule can match it (README: Census retry).
 // 8.9.11 (#125, Max ruled): only a relay mis-copy (the program's own header, name gate_tools, and a 64-hex digest: it
-// ran, as digestOnlyMiss; then the args or digest check fails) gets one fresh agent that runs only the census command,
-// one tier above preflight (ADR-1364). Any other relay (the program did not run, e.g. a permission denial) gets none:
-// no re-asking a safety classifier. The retry counts toward the agent cap, as the scripts_probe retry, but the cap
-// skips it (advisory)
-async function censusStep(pre, repo) {
-  const g = pre.gate_tools;
+// ran, as digestOnlyMiss; then the args or digest check fails) gets one fresh agent that runs the same command, one
+// tier above (ADR-1364). Any other relay (the program did not run, e.g. a permission denial) gets none: no re-asking
+// a safety classifier. The census agent sits outside the agent cap (state.census: it replaces work the preflight agent
+// did); the retry counts toward it, but the cap skips the retry (advisory). Nothing here halts
+const CENSUS_RULE = "; run it exactly as written: no shell variable, no cd, no prefix, no wrapper, no other quoting";
+function censusAgent(label, model, repo, again) {
+  state.agents++;
+  const ic = infraCall(label, INFRA_STEP + "the gate tool census" + again + ". Read only; no edits" + ONE_CMD + CENSUS_RULE + ".\n" + inputsLine({ repo }) + RUN_600S + progCmd("gate_tools", [repo, AUDIT_IMAGE]) + "\n" + PRINTS_ONE + printsKeys("gate_tools") + ": " + relayAs("gate_tools") + ". Non-zero exit or not run -> status failed, gate_tools null, the error or refusal in reason.\nReturn {status, reason, gate_tools}.", { schema: GATE_TOOLS_SCHEMA, agentType: JUDGE_AGENT, phase: "Preflight" });
+  return agentT(ic.prompt, agentOpts(ic.opts, label, model));
+}
+async function censusStep(repo) {
+  const first = "infra:gate-tools:preflight";
+  state.census++;
+  const r0 = await censusAgent(first, infraModel(first), repo, "");
+  const g = r0 && typeof r0 === "object" ? r0.gate_tools : null;
   if (gateCensus(g, repo)) return;
-  const own = "; the preflight agent's reason: " + agentReason(pre);
+  const own = "; the census agent's reason: " + agentReason(r0);
   const pg = g && typeof g === "object" ? g.program : null;
   if (!pg || typeof pg !== "object" || pg.name !== "gate_tools" || !SHA256_RE.test(g.digest))
-    return gate("gate census unusable (no gate_tools relay: the program did not run; no retry): no gate tool available" + own + "; if a permission denial blocked it, add the allow rule (README: Census retry)");
-  const label = "infra:gate-tools:preflight:relay-retry";
-  const up = RETRY_UP[infraModel("preflight")];
+    return gate("gate census unusable (no gate_tools relay: the program did not run; no retry): no gate tool available" + own + "; if a permission denial blocked it, add the allow rules (README: Census retry)");
+  const label = first + ":relay-retry";
+  const up = RETRY_UP[infraModel(first)];
   if (capped() + 1 > MAX_AGENTS) return gate("gate census unusable (no digest-checked gate_tools, no retry: agent cap " + MAX_AGENTS + "): no gate tool available" + own);
   gate("warning: preflight: the gate_tools relay does not check out (args or digest); running the census once more on " + up + " (" + label + ")");
-  state.agents++;
-  const ic = infraCall(label, INFRA_STEP + "the gate tool census, again. Read only; no edits" + ONE_CMD + ".\n" + inputsLine({ repo }) + RUN_600S + progCmd("gate_tools", [repo, AUDIT_IMAGE]) + "\n" + PRINTS_ONE + printsKeys("gate_tools") + ": " + relayAs("gate_tools") + ". Non-zero exit or not run -> status failed, gate_tools null, the error or refusal in reason.\nReturn {status, reason, gate_tools}.", { schema: GATE_TOOLS_SCHEMA, agentType: JUDGE_AGENT, phase: "Preflight" });
-  const r = await agentT(ic.prompt, agentOpts(ic.opts, label, up));
+  const r = await censusAgent(label, up, repo, ", again");
   if (gateCensus(r && typeof r === "object" ? r.gate_tools : null, repo)) return;
   gate("gate census unusable (no digest-checked gate_tools after one retry): no gate tool available" + own + "; the retry agent's reason: " + agentReason(r));
 }
