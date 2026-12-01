@@ -1624,7 +1624,7 @@ const PROGRAM_SHA256 = {
 "callers": "8aee44358efd7a7b1de4965c0043d83b37bb7a27712d9e0de89ef1b0ee9ee039",
 "changed_defs": "dea1b316f0294f9db3cb7860148e20a944836e84231cb2a76c5597b4c9ef07fb",
 "ci_watch": "23838fa468ec93a14c1ef094f9ab82388780ca903cab26c826faf4cd5663ac1b",
-"clippy_check": "781977a3c70688aca6b06f0ea1b2c69961cfe934d8907437f5c1392ab3d5d438",
+"clippy_check": "b4282d5ce023b4dcf8fecb5bb719cada06ba549a6232a93e6e75dc123d7ab79e",
 "cover_diff": "9b03ab47e911b44586a5283a44b34e331f37e2f4289794e862ecaadef3424660",
 "db_down": "ededfa1ee5ca70cdf5e12dae831fb46a4f0b27ee246ff19cb81924f5480d092b",
 "db_sweep": "f557b6d5d55d0139b0340a5d6653847566e6d105ab476e017c7f1bc2213a3f80",
@@ -1680,7 +1680,7 @@ return PROGRAM_SHA256;
 const ROLE_SHA256 = {
 "fleet-ci-classifier": "362eec412ce0ee49a76a24c39053a5114f66ab94853cfa37d54a5510fbd24a1a",
 "fleet-code-judge": "004e7cd139ae2fd9a6d1f9d0c972402a399cf661229b6939229d54b477ef207f",
-"fleet-coder": "af55686f14cfc8cd3f029fa610e8924a7ddf24145bd91d1e8da4ae3e93ac5db9",
+"fleet-coder": "05062f0228cc93bbf2fa004dfd5fc87d4cdcdb2d574523fdd8a539f98c80b018",
 "fleet-held-out-runner": "ad20c17b87e8fc9842c4f4e0ae355c1e84cd4c475409288a18000a1317f0da69",
 "fleet-intent-judge": "8359606da781c47ef9e21866c4a5cc7e833857ea68d6f15d71220638dcea65ca",
 "fleet-pr-opener": "3d091d4e2093f5b58c511bd4ebcb3806e24a00569e53967a30806d811dcbe054",
@@ -8587,7 +8587,7 @@ gate("fleet-coder: "+coderFileOnly+"; asked once more");
 coder=r2;
 }
 await pathRecheck("format-code:r"+m,"Code");
-const ca=!updRound&&/^(ok|needs_human)$/.test(coder.status)?[mainWt,JSON.stringify(frozenFiles),buildDirOf("clippy")]:null;
+const ca=!updRound&&/^(ok|needs_human)$/.test(coder.status)?[mainWt,freezeTree,JSON.stringify(frozenFiles),buildDirOf("clippy")]:null;
 const fc=await formatFiles("infra:format-code:r"+m,mainWt,{dirty:true},{sha:fileHex(configView(frozen).files)},null,"Code",lay.scratch,ca);
 await purgeBytecode("infra:purge-bytecode:code-r"+m,mainWt,"Code");
 const h=await hasher("hasher:post-coder:r"+m,mainWt,hashedFiles,"Code",updRound?upd.tree:planBase);

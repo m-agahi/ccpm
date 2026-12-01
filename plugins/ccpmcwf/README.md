@@ -356,14 +356,16 @@ before the freeze. In each code round, after the hash check and before the gates
 judge, the engine reads the result of `clippy_check.py`, the 2nd command of
 `infra:format-code:r<m>` (no agent of its own). It runs only when `.pre-commit-config.yaml` at HEAD
 has a hook id that contains `clippy`. It writes the worktree's tree with a temporary index, copies
-it to the run's scratch dir and runs `cargo clippy --all-targets --all-features --message-format=json -- -D warnings --cap-lints warn`
-there, with a per-run `CARGO_TARGET_DIR` kept across rounds; nothing is written in the worktree.
+it to the run's scratch dir (every `.cargo/config(.toml)` removed; a path `rust-toolchain` is
+`not_run`) and runs, in `sandbox.py` with a scrubbed env (private `HOME` and `CARGO_HOME`, offline), `cargo clippy --all-targets --all-features --message-format=json -- -D warnings --cap-lints warn`
+there, with a per-run `CARGO_TARGET_DIR`; nothing is written in the worktree. A finding counts only
+when the file equals its blob in the freeze tree and the line exists there.
 `--cap-lints warn` keeps every target building, so a lint in the lib cannot hide the lints of the
 test targets. A lint is a message whose `code.code` is set and is no `E0000` code. A lint whose
 primary span is in a frozen test file sends its criterion's writer a fix_tests round (the finding
 names the file, the line and the lint); the test judge rules and the round re-freezes. The detour
 counts as a code round. Lints in coder files stay with the commit hooks. No clippy hook, no cargo,
-no `Cargo.toml`, a timeout (500 s), a compile error or a relay with no digest: `not_run` in the gate
+no `Cargo.toml`, no sandbox, a timeout (500 s), a compile error or a relay with no digest: `not_run` in the gate
 log, never a stop. No check after update-branch (ADR-1220 R6). A lint in a G6 augmentation file is
 logged only.
 

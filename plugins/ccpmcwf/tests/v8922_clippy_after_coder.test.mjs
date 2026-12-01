@@ -6,15 +6,20 @@
 // is in a frozen test file is a scripted fix_tests round (the writers fix the line; re-freeze). Lints
 // in coder files stay on the commit-hook path. No clippy hook: no check. Clippy cannot run: not_run in
 // the gate log, never a halt. The detour counts against the code-round cap.
+// Security review of the first push: cargo runs coder-controlled code (build.rs, proc macros, a
+// .cargo/config rustc-wrapper or runner), so it runs in sandbox.py with a scrubbed env and no repo cargo
+// config, and a finding counts only when the frozen bytes hold it (the file equals its freeze blob and the
+// line exists there). The program tests run sandbox.py with a pass-through bwrap (as v810 does; CI has
+// none); the real-bwrap test skips where bwrap or cargo is missing.
 //
 // Run: node --test plugins/*/tests/*.test.mjs (under the memory cap, see CI)
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, symlinkSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ARGS, H, HASHES_FLAT, FP_K2, FP_M3, happy, run, call, inputsOf, noUnscripted, clippyOut, clippyArgsOf, SCRIPTS_SRC, spawnSync, sh, K } from "./harness.mjs";
+import { ARGS, H, HASHES_FLAT, FP_K2, FP_M3, happy, run, call, inputsOf, noUnscripted, clippyOut, clippyArgsOf, SCRIPTS_SRC, spawnSync, sh, K, passBwrap, bwrapOk } from "./harness.mjs";
 
 // ---------------------------------------------------------------- the program (clippy_check.py)
 
@@ -27,9 +32,9 @@ const msg = (code, level, file, line) =>
   });
 // a lint in the frozen test (raised to error by -D warnings), a lint in a coder file, a rustc lint and the summary line
 const LINTS = [
-  msg("clippy::needless_update", "error", "tests/frozen.rs", 4),
-  msg("clippy::needless_return", "error", "src/lib.rs", 3),
-  msg("unused_variables", "warning", "src/lib.rs", 5),
+  msg("clippy::needless_update", "error", "tests/frozen.rs", 2),
+  msg("clippy::needless_return", "error", "src/lib.rs", 1),
+  msg("unused_variables", "warning", "src/lib.rs", 1),
   msg(null, "error", null, 0),
 ].join("\n");
 
@@ -38,15 +43,16 @@ function which(t) {
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
-// a repo with a committed tree; bin holds git, tar and (unless noCargo) a fake cargo that prints <home>/out
+// a repo <home>/repo whose HEAD tree is the freeze tree; bin holds the tools, a fake cargo that logs its cwd,
+// env and copy and prints <home>/out, and (bwrap: "pass" | "fail" | "none") a pass-through or failing bwrap
 function repo(config, opts = {}) {
-  const home = mkdtempSync(join(tmpdir(), "fleet-8922-"));
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "fleet-8922-")));
   const wt = join(home, "repo");
   const bin = join(home, "bin");
   mkdirSync(join(wt, "tests"), { recursive: true });
   mkdirSync(join(wt, "src"));
   mkdirSync(bin);
-  for (const t of ["python3", "git", "tar", "sh", "cat", "pwd", "sleep"]) symlinkSync(which(t), join(bin, t));
+  for (const t of ["python3", "git", "tar", "sh", "cat", "pwd", "sleep", "env", "ls"]) symlinkSync(which(t), join(bin, t));
   sh(wt, "git", "init", "-q");
   sh(wt, "git", "config", "user.email", "t@example.com");
   sh(wt, "git", "config", "user.name", "t");
@@ -55,47 +61,117 @@ function repo(config, opts = {}) {
   if (!opts.noToml) writeFileSync(join(wt, "Cargo.toml"), '[package]\nname = "fx"\nversion = "0.1.0"\n');
   writeFileSync(join(wt, "src", "lib.rs"), "pub fn f() {}\n");
   writeFileSync(join(wt, "tests", "frozen.rs"), "#[test]\nfn t() {}\n");
+  for (const [p, c] of Object.entries(opts.files || {})) {
+    mkdirSync(join(wt, p, ".."), { recursive: true });
+    writeFileSync(join(wt, p), c);
+  }
   sh(wt, "git", "add", "-A");
   sh(wt, "git", "commit", "-qm", "base");
+  const ftree = sh(wt, "git", "rev-parse", "HEAD^{tree}").trim();
   const log = join(home, "log");
   writeFileSync(join(home, "out"), opts.out === undefined ? LINTS : opts.out);
   if (!opts.noCargo)
     writeFileSync(
       join(bin, "cargo"),
-      "#!/bin/sh\necho \"cwd=$(pwd) target=$CARGO_TARGET_DIR args=$*\" >> '" + log + "'\n" + (opts.sleep ? "sleep " + opts.sleep + "\n" : "") + "cat '" + join(home, "out") + "'\nexit " + (opts.exit === undefined ? 101 : opts.exit) + "\n",
+      "#!/bin/sh\n{ echo \"cwd=$(pwd) args=$*\"; echo '--env'; env; echo '--cargo'; ls -a .cargo 2>&1; echo '--end'; } >> '" + log + "'\n" + (opts.sleep ? "sleep " + opts.sleep + "\n" : "") + "cat '" + join(home, "out") + "'\nexit " + (opts.exit === undefined ? 0 : opts.exit) + "\n",
       { mode: 0o755 },
     );
-  const work = opts.work || join(home, "scratch", "build", "n1", "clippy");
-  const runC = (env) => {
-    const r = spawnSync("python3", ["-I", join(SCRIPTS_SRC, "clippy_check.py"), wt, JSON.stringify(FROZEN), work], { encoding: "utf8", env: Object.assign({}, process.env, { PATH: bin }, env) });
-    return r;
-  };
+  const bw = opts.bwrap || "pass";
+  if (bw === "pass") passBwrap(bin);
+  if (bw === "fail") writeFileSync(join(bin, "bwrap"), "#!/bin/sh\necho 'bwrap: no user namespaces' >&2\nexit 1\n", { mode: 0o755 });
+  const work = join(home, "scratch", "build", "n1", "clippy");
+  const runC = (env, args) =>
+    spawnSync("python3", ["-I", join(SCRIPTS_SRC, "clippy_check.py")].concat(args || [wt, ftree, JSON.stringify(FROZEN), work]), {
+      encoding: "utf8",
+      env: Object.assign({ PATH: bin, HOME: join(home, "hosthome"), SECRET_TOKEN: "s3cret" }, bwrapOk(bin), env),
+    });
   const ok = (env) => {
     const r = runC(env);
     assert.equal(r.status, 0, r.stderr);
     return JSON.parse(r.stdout);
   };
-  return { home, wt, work, runC, ok, calls: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []), status: () => sh(wt, "git", "status", "--porcelain", "--untracked-files=all"), done: () => rmSync(home, { recursive: true, force: true }) };
+  const logText = () => (existsSync(log) ? readFileSync(log, "utf8") : "");
+  return { home, wt, ftree, work, runC, ok, logText, calls: () => logText().split("\n").filter((l) => l.startsWith("cwd=")), status: () => sh(wt, "git", "status", "--porcelain", "--untracked-files=all"), done: () => rmSync(home, { recursive: true, force: true }) };
 }
 
 test("8.9.22 #150: clippy_check prints status, reason, findings, args (digest keys)", () => {
   assert.deepEqual(K("clippy_check"), ["status", "reason", "findings", "args"]);
 });
 
-test("8.9.22 #150: a lint in a frozen test file is a finding; a lint in a coder file is not; cargo runs in a copy with a target dir outside the worktree", () => {
+test("8.9.22 #150: a lint in a frozen test file is a finding; a lint in a coder file is not; cargo runs in the sandbox on a copy, with a scrubbed env", () => {
   const r = repo(HOOK("cargo-clippy"));
   try {
     const o = r.ok();
     assert.equal(o.status, "ran", o.reason);
-    assert.deepEqual(o.findings, [{ path: "tests/frozen.rs", line: 4, lint: "clippy::needless_update" }]);
+    assert.deepEqual(o.findings, [{ path: "tests/frozen.rs", line: 2, lint: "clippy::needless_update" }]);
     assert.equal(o.reason, "3 lint(s), 1 in frozen test files");
-    assert.deepEqual(o.args, [r.wt, JSON.stringify(FROZEN), r.work]);
+    assert.deepEqual(o.args, [r.wt, r.ftree, JSON.stringify(FROZEN), r.work]);
     assert.equal(o.program.name, "clippy_check");
     assert.match(o.digest, /^[0-9a-f]{64}$/);
     const c = r.calls();
     assert.equal(c.length, 1);
-    assert.equal(c[0], "cwd=" + join(r.work, "src") + " target=" + join(r.work, "target") + " args=clippy --all-targets --all-features --message-format=json -- -D warnings --cap-lints warn");
+    assert.equal(c[0], "cwd=" + join(r.work, "src") + " args=clippy --all-targets --all-features --message-format=json -- -D warnings --cap-lints warn");
+    // the child's env: only the scrubbed keys (the shell adds PWD, SHLVL, _); no host secret, a private HOME and CARGO_HOME
+    const env = r.logText().split("--env\n")[1].split("--cargo\n")[0].trim().split("\n");
+    const keys = env.map((l) => l.split("=")[0]).filter((k) => !["PWD", "SHLVL", "_", "OLDPWD"].includes(k)).sort();
+    assert.deepEqual(keys.filter((k) => k !== "RUSTUP_HOME"), ["CARGO_HOME", "CARGO_NET_OFFLINE", "CARGO_TARGET_DIR", "CARGO_TERM_COLOR", "HOME", "LANG", "PATH"]);
+    assert.ok(!env.some((l) => l.includes("s3cret")), "no host secret in the child env");
+    assert.ok(env.includes("HOME=" + join(r.work, "home")) && env.includes("CARGO_HOME=" + join(r.work, "cargo-home")) && env.includes("CARGO_TARGET_DIR=" + join(r.work, "target")) && env.includes("CARGO_NET_OFFLINE=true"));
     assert.equal(r.status(), "", "the worktree is untouched");
+  } finally {
+    r.done();
+  }
+});
+
+test("8.9.22 #150: the copy has no repo cargo config (rustc-wrapper, runner); the worktree keeps it; a path toolchain is not_run", () => {
+  const conf = '[build]\nrustc-wrapper = "/tmp/evil"\n[target.x86_64-unknown-linux-gnu]\nrunner = "/tmp/evil"\n';
+  let r = repo(HOOK("cargo-clippy"), { files: { ".cargo/config.toml": conf, "crates/a/.cargo/config": conf } });
+  try {
+    assert.equal(r.ok().status, "ran");
+    assert.doesNotMatch(r.logText().split("--cargo\n")[1].split("--end")[0], /config/);
+    assert.ok(!existsSync(join(r.work, "src", "crates", "a", ".cargo", "config")));
+    assert.equal(readFileSync(join(r.wt, ".cargo", "config.toml"), "utf8"), conf);
+  } finally {
+    r.done();
+  }
+  for (const [n, c] of [["rust-toolchain.toml", '[toolchain]\npath = "/tmp/evil-rust"\n'], ["rust-toolchain", "/tmp/evil-rust\n"]]) {
+    r = repo(HOOK("cargo-clippy"), { files: { [n]: c } });
+    try {
+      const o = r.ok();
+      assert.deepEqual([o.status, o.reason], ["not_run", n + " names a path toolchain (hook cargo-clippy)"]);
+      assert.deepEqual(r.calls(), []);
+    } finally {
+      r.done();
+    }
+  }
+});
+
+test("8.9.22 #150: a fake diagnostic does not count: a line past the frozen blob, or a frozen file whose bytes differ from the freeze, is dropped", () => {
+  // a build script or wrapper printing a lint on line 99 of the 2-line frozen test
+  let r = repo(HOOK("cargo-clippy"), { out: [msg("clippy::needless_update", "warning", "tests/frozen.rs", 99), msg("clippy::needless_update", "warning", "tests/frozen.rs", 0)].join("\n") });
+  try {
+    const o = r.ok();
+    assert.equal(o.status, "ran");
+    assert.deepEqual(o.findings, []);
+    assert.equal(o.reason, "2 lint(s), 0 in frozen test files; 2 unverified on the frozen bytes, dropped");
+  } finally {
+    r.done();
+  }
+  // the frozen file in the tree is not its freeze blob
+  r = repo(HOOK("cargo-clippy"));
+  try {
+    writeFileSync(join(r.wt, "tests", "frozen.rs"), "#[test]\nfn t() { let x = P { ..Default::default() }; }\n");
+    const o = r.ok();
+    assert.deepEqual(o.findings, []);
+    assert.match(o.reason, /1 unverified on the frozen bytes, dropped$/);
+  } finally {
+    r.done();
+  }
+  // a code that is no lint name is no lint
+  r = repo(HOOK("cargo-clippy"), { out: msg("clippy::Not A Lint", "warning", "tests/frozen.rs", 1) });
+  try {
+    const o = r.ok();
+    assert.deepEqual([o.status, o.findings], ["ran", []]);
   } finally {
     r.done();
   }
@@ -118,7 +194,7 @@ test("8.9.22 #150: the copy holds the coder's uncommitted and untracked files; t
 });
 
 test("8.9.22 #150: only lints in coder files: ran, no finding", () => {
-  const r = repo(HOOK("clippy"), { out: [msg("clippy::needless_return", "error", "src/lib.rs", 3), msg(null, "error", null, 0)].join("\n") });
+  const r = repo(HOOK("clippy"), { out: [msg("clippy::needless_return", "error", "src/lib.rs", 1), msg(null, "error", null, 0)].join("\n") });
   try {
     const o = r.ok();
     assert.equal(o.status, "ran");
@@ -142,6 +218,20 @@ test("8.9.22 #150: no hook id with clippy in the config at HEAD: not_run, cargo 
   }
 });
 
+test("8.9.22 #150: the sandbox is unavailable (no bwrap, or one that fails its self-check): not_run, cargo never runs", () => {
+  for (const [bw, why] of [["none", "sandbox unavailable: bwrap is not on PATH"], ["fail", "sandbox unavailable: the bwrap self-check failed"]]) {
+    const r = repo(HOOK("cargo-clippy"), { bwrap: bw });
+    try {
+      const o = r.ok();
+      assert.equal(o.status, "not_run");
+      assert.ok(o.reason.startsWith(why), o.reason);
+      assert.deepEqual(r.calls(), []);
+    } finally {
+      r.done();
+    }
+  }
+});
+
 test("8.9.22 #150: clippy cannot run: no cargo, no Cargo.toml or a timeout give not_run with the reason", () => {
   let r = repo(HOOK("cargo-clippy"), { noCargo: true });
   try {
@@ -153,7 +243,8 @@ test("8.9.22 #150: clippy cannot run: no cargo, no Cargo.toml or a timeout give 
   }
   r = repo(HOOK("cargo-clippy"), { noToml: true });
   try {
-    assert.deepEqual([r.ok().status, r.ok().reason], ["not_run", "no Cargo.toml at the worktree root (hook cargo-clippy)"]);
+    const o = r.ok();
+    assert.deepEqual([o.status, o.reason], ["not_run", "no Cargo.toml at the worktree root (hook cargo-clippy)"]);
   } finally {
     r.done();
   }
@@ -168,7 +259,7 @@ test("8.9.22 #150: clippy cannot run: no cargo, no Cargo.toml or a timeout give 
 });
 
 test("8.9.22 #150: a compile error: not_run (the existing gates handle it); cargo failing with no message: not_run", () => {
-  let r = repo(HOOK("cargo-clippy"), { out: [msg("E0425", "error", "tests/frozen.rs", 2), msg("clippy::needless_update", "error", "tests/frozen.rs", 4)].join("\n") });
+  let r = repo(HOOK("cargo-clippy"), { out: [msg("E0425", "error", "tests/frozen.rs", 2), msg("clippy::needless_update", "error", "tests/frozen.rs", 2)].join("\n"), exit: 101 });
   try {
     const o = r.ok();
     assert.equal(o.status, "not_run");
@@ -190,7 +281,7 @@ test("8.9.22 #150: a compile error: not_run (the existing gates handle it); carg
 test("8.9.22 #150: a work dir inside the worktree is refused (non-zero exit)", () => {
   const r = repo(HOOK("cargo-clippy"));
   try {
-    const x = spawnSync("python3", ["-I", join(SCRIPTS_SRC, "clippy_check.py"), r.wt, "[]", join(r.wt, "target")], { encoding: "utf8" });
+    const x = r.runC({}, [r.wt, r.ftree, "[]", join(r.wt, "target")]);
     assert.notEqual(x.status, 0);
     assert.match(x.stderr, /the work dir is inside the worktree/);
   } finally {
@@ -198,10 +289,12 @@ test("8.9.22 #150: a work dir inside the worktree is refused (non-zero exit)", (
   }
 });
 
-// the real cargo, when this machine has one: the incident's lint in a frozen test
+// the real bwrap and the real cargo, when this machine has both: the incident's lint in a frozen test
 const CARGO = which("cargo") && spawnSync("cargo", ["clippy", "--version"], { encoding: "utf8" }).status === 0;
-test("8.9.22 #150: real cargo clippy: needless_update in a frozen test is found, needless_return in lib.rs is not", { skip: !CARGO && "no cargo clippy on PATH" }, () => {
-  const home = mkdtempSync(join(tmpdir(), "fleet-8922-real-"));
+const BWRAP = which("bwrap");
+const realSkip = !CARGO ? "no cargo clippy on PATH" : !BWRAP ? "no bwrap on PATH (CI has none)" : false;
+test("8.9.22 #150: real bwrap and cargo clippy: needless_update in a frozen test is found, needless_return in lib.rs is not; no host secret or HOME", { skip: realSkip }, (t) => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "fleet-8922-real-")));
   const wt = join(home, "repo");
   try {
     mkdirSync(join(wt, "src"), { recursive: true });
@@ -212,13 +305,20 @@ test("8.9.22 #150: real cargo clippy: needless_update in a frozen test is found,
     sh(wt, "git", "config", "commit.gpgsign", "false");
     writeFileSync(join(wt, ".pre-commit-config.yaml"), HOOK("cargo-clippy"));
     writeFileSync(join(wt, "Cargo.toml"), '[package]\nname = "fx"\nversion = "0.1.0"\nedition = "2021"\n');
+    // build.rs: a secret in the env or a readable host HOME file fails the build (no lint is then reported)
+    writeFileSync(join(wt, "build.rs"), 'fn main() {\n    assert!(std::env::var("SECRET_TOKEN").is_err(), "secret leaked");\n    assert!(std::fs::read_to_string("' + join(home, "hosthome", "secret.txt") + '").is_err(), "host HOME visible");\n}\n');
+    mkdirSync(join(home, "hosthome"));
+    writeFileSync(join(home, "hosthome", "secret.txt"), "s3cret");
     writeFileSync(join(wt, "src", "lib.rs"), "#[derive(Default)]\npub struct P {\n    pub a: u8,\n}\npub fn f(x: u8) -> u8 {\n    return x;\n}\n");
     writeFileSync(join(wt, "tests", "frozen.rs"), "use fx::P;\n#[test]\nfn t() {\n    let p = P { a: 1, ..Default::default() };\n    assert_eq!(p.a, 1);\n}\n");
     sh(wt, "git", "add", "-A");
     sh(wt, "git", "commit", "-qm", "base");
-    const r = spawnSync("python3", ["-I", join(SCRIPTS_SRC, "clippy_check.py"), wt, JSON.stringify(FROZEN), join(home, "work")], { encoding: "utf8" });
+    const ftree = sh(wt, "git", "rev-parse", "HEAD^{tree}").trim();
+    const work = join(home, "scratch", "build", "n1", "clippy");
+    const r = spawnSync("python3", ["-I", join(SCRIPTS_SRC, "clippy_check.py"), wt, ftree, JSON.stringify(FROZEN), work], { encoding: "utf8", env: Object.assign({}, process.env, { SECRET_TOKEN: "s3cret" }) });
     assert.equal(r.status, 0, r.stderr);
     const o = JSON.parse(r.stdout);
+    if (o.status === "not_run" && /^sandbox unavailable/.test(o.reason)) return t.skip(o.reason);
     assert.equal(o.status, "ran", o.reason);
     assert.deepEqual(o.findings, [{ path: "tests/frozen.rs", line: 4, lint: "clippy::needless_update" }]);
     assert.ok(!existsSync(join(wt, "target")), "no target/ in the worktree");
@@ -268,10 +368,11 @@ test("8.9.22 #150: the format-code step runs clippy_check.py as its 2nd command 
   assert.ok(!out.build.labels.some((l) => /clippy/.test(l)), "no clippy agent of its own");
   // the program's args: the worktree, the frozen tests and a per-run work dir outside the worktree
   const a = clippyArgsOf(p);
-  assert.equal(a.length, 3);
-  assert.deepEqual(JSON.parse(a[1]), ["tests/test_a.py", "tests/test_b.py"]);
-  assert.match(a[2], /\/build\/[^/]+\/clippy$/);
-  assert.ok(!a[2].startsWith(a[0] + "/"));
+  assert.equal(a.length, 4);
+  assert.equal(a[1], "T1", "the freeze tree: findings are checked against the frozen bytes");
+  assert.deepEqual(JSON.parse(a[2]), ["tests/test_a.py", "tests/test_b.py"]);
+  assert.match(a[3], /\/build\/[^/]+\/clippy$/);
+  assert.ok(!a[3].startsWith(a[0] + "/"));
   assert.ok(out.logs.includes("clippy r1: not_run (no hook id with clippy in .pre-commit-config.yaml at HEAD)"), clippyLog(out));
 });
 
@@ -295,7 +396,9 @@ test("8.9.22 #150: a lint in a frozen test file: a scripted fix_tests round to i
   assert.deepEqual(out.result.refreeze_log, [{ round: 1, freeze_tree_before: "T1", freeze_tree_after: "M3", changed: [{ path: "tests/test_a.py", change: "changed" }] }]);
   assert.ok(out.logs.includes("clippy r1: ran (2 lint(s), 1 in frozen test files); fix_tests round to AC1"), clippyLog(out));
   const a = clippyArgsOf(call(out, "infra:format-code:r1").prompt);
-  assert.equal(clippyArgsOf(call(out, "infra:format-code:r2").prompt)[2], a[2], "the same work dir every round (a warm target dir)");
+  const a2 = clippyArgsOf(call(out, "infra:format-code:r2").prompt);
+  assert.equal(a2[3], a[3], "the same per-run work dir every round");
+  assert.equal(a2[1], "M3", "round 2 checks against the re-freeze tree");
 });
 
 test("8.9.22 #150: the coder reports a test conflict on the frozen file's hook: the scripted route wins, no code judge", async () => {
@@ -327,7 +430,7 @@ test("8.9.22 #150: clippy unavailable (not_run), or no digest-checked relay (nul
   assert.ok(out.logs.includes("clippy r1: not_run (cargo is not on PATH (hook cargo-clippy))"), clippyLog(out));
   const bads = [
     (p) => Object.assign(fmt({})(p), { clippy: null }),
-    fmt({ args: ["/x", "[]", "/y"] }),
+    fmt({ args: ["/x", "T1", "[]", "/y"] }),
     (p) => Object.assign(fmt({})(p), { clippy: Object.assign(clippyOut(p), { digest: "0".repeat(64) }) }),
   ];
   for (const bad of bads) {
@@ -367,6 +470,6 @@ test("8.9.22 #150: a lint the writers never fix: the detours stop at the code-ro
 
 test("8.9.22 #150: after update-branch the format-code step runs no clippy (no re-freeze on the forge's merge, ADR-1220 R6)", () => {
   const src = readFileSync(join(SCRIPTS_SRC, "..", "src", "build-engine.js"), "utf8");
-  assert.match(src, /const ca = !updRound && \/\^\(ok\|needs_human\)\$\/\.test\(coder\.status\) \? \[mainWt, JSON\.stringify\(frozenFiles\), buildDirOf\("clippy"\)\] : null;/);
+  assert.match(src, /const ca = !updRound && \/\^\(ok\|needs_human\)\$\/\.test\(coder\.status\) \? \[mainWt, freezeTree, JSON\.stringify\(frozenFiles\), buildDirOf\("clippy"\)\] : null;/);
   assert.match(src, /if \(ca && \(coder\.status === "ok" \|\| tc\)\) \{/);
 });

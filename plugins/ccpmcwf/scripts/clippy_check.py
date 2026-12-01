@@ -35,24 +35,34 @@ try:
 except Exception:
     _PROG = {'name': None, 'sha256': None}
 # fleet 8.9.22 (yaadgaar #150, ADR-1490): the clippy check after the coder, the 2nd command of the
-# infra:format-code:r<m> step (after format_files.py). Args: <worktree> <frozen json> <work dir>. Runs
-# only when .pre-commit-config.yaml at HEAD has a hook id that contains "clippy". The worktree's tree
-# (HEAD plus every change and untracked file git does not ignore, written with a temporary index in
-# <work dir>; the worktree's own index is never touched) is copied (git archive, no .git) to
-# <work dir>/src, fresh each call; cargo builds into <work dir>/target, kept across the run's rounds,
-# so nothing is written in the worktree. The command is fixed: cargo clippy --all-targets --all-features --message-format=json --
-# -D warnings --cap-lints warn (the hook's own flags may live in a remote manifest this program cannot
-# read). -D warnings sets the lints the hook fails on; --cap-lints warn keeps every target building, so
-# a lint in the lib cannot hide the lints of the test targets that depend on it. A lint is a compiler
-# message whose code.code is set and is no rustc error code (E0000), whatever its level. Prints {status: ran|not_run, reason, findings: [{path, line,
-# lint}], args}: findings are the lints whose primary span is in a <frozen> file. No clippy hook, no
-# cargo, no Cargo.toml, a timeout or a compile error: not_run with the reason. Never a repo change.
-import hashlib, json, os, re, shutil, signal, subprocess, sys, time
+# infra:format-code:r<m> step (after format_files.py). Args: <worktree> <freeze tree> <frozen json>
+# <work dir>. Runs only when .pre-commit-config.yaml at HEAD has a hook id that contains "clippy".
+# The worktree's tree (HEAD plus every change and untracked file git does not ignore, written with a
+# temporary index in <work dir>; the worktree's own index is never touched) is copied (git archive, no
+# .git) to <work dir>/src, fresh each call. The copy loses every .cargo/config(.toml) (no rustc-wrapper,
+# runner or other repo cargo config), and a rust-toolchain that names a path is not_run. Cargo runs in
+# sandbox.py (pinned sha256; no network, HOME, the worktree, its git dir and the fleet root hidden) with
+# a scrubbed env: PATH, a private HOME and CARGO_HOME (its registry/ the host's, read only), the per-run
+# CARGO_TARGET_DIR <work dir>/target (fresh in each sandbox run), offline. The command is fixed: cargo
+# clippy --all-targets --all-features --message-format=json -- -D warnings --cap-lints warn (the hook's
+# own flags may live in a remote manifest this program cannot read). -D warnings sets the lints the hook
+# fails on; --cap-lints warn keeps every target building, so a lint in the lib cannot hide the lints of
+# the test targets that depend on it. A lint is a compiler message whose code.code is a lint name
+# ([clippy::]snake_case, never an E0000 error code), whatever its level. Prints {status: ran|not_run,
+# reason, findings: [{path, line, lint}], args}: findings are the lints whose primary span is in a
+# <frozen> file, each checked against the frozen bytes: the file in the copy must equal its blob in
+# <freeze tree> and the line must exist in that blob (else dropped and counted). No clippy hook, no
+# cargo, no Cargo.toml, no sandbox, a timeout or a compile error: not_run with the reason. Never a repo
+# change.
+import hashlib, json, os, re, shutil, signal, subprocess, sys
 CAP = 50
+SANDBOX_SHA256 = '6ef231433b0333775fc85b0762caff74edd2ae862a3a1bd4b5a73264cfb3fd43'
+SBX = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'sandbox.py')
 _dl = os.environ.get('FLEET_CLIPPY_DEADLINE') or ''
 # a test may lower the deadline, never raise it
 DEADLINE = min(500, int(_dl)) if re.match(r'^[1-9][0-9]{0,3}$', _dl) else 500
 G = ['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.attributesFile=/dev/null']
+LINT = re.compile(r'^(clippy::)?[a-z][a-z0-9_]*$')
 a = sys.argv[1:]
 def emit(status, reason, findings=()):
     out = {'status': status, 'reason': reason, 'findings': list(findings), 'args': a, 'program': _PROG}
@@ -60,24 +70,26 @@ def emit(status, reason, findings=()):
     print(json.dumps(out, ensure_ascii=False))
     sys.exit(0)
 def lift():
-    # cargo and rustc are not bound by this program's caps
+    # the sandbox and cargo are not bound by this program's caps
     for k in (_r.RLIMIT_AS, _r.RLIMIT_CPU):
         _r.setrlimit(k, (_r.getrlimit(k)[1],) * 2)
-if len(a) != 3:
-    sys.exit('usage: clippy_check.py <worktree> <frozen json> <work dir>')
-wt, work = a[0], a[2]
+if len(a) != 4:
+    sys.exit('usage: clippy_check.py <worktree> <freeze tree> <frozen json> <work dir>')
+wt, ftree, work = a[0], a[1], a[3]
 try:
-    frozen = json.loads(a[1])
+    frozen = json.loads(a[2])
 except ValueError:
     frozen = None
 if not isinstance(frozen, list) or not all(isinstance(x, str) for x in frozen):
     sys.exit('frozen is not a JSON list of strings')
-if not os.path.isabs(wt) or not os.path.isdir(wt) or not os.path.isabs(work):
-    sys.exit('bad worktree or work dir')
+if not os.path.isabs(wt) or not os.path.isdir(wt) or not re.match(r'^[0-9a-f]{40}([0-9a-f]{24})?$', ftree) or not os.path.isabs(work):
+    sys.exit('bad worktree, freeze tree or work dir')
 rw, rk = os.path.realpath(wt), os.path.realpath(work)
 if rk == rw or rk.startswith(rw.rstrip('/') + '/'):
     sys.exit('the work dir is inside the worktree')
-cfg = subprocess.run(G + ['-C', wt, 'show', 'HEAD:.pre-commit-config.yaml'], capture_output=True, stdin=subprocess.DEVNULL)
+def git(*c, env=None):
+    return subprocess.run(G + ['-C', wt] + list(c), capture_output=True, stdin=subprocess.DEVNULL, env=env)
+cfg = git('show', 'HEAD:.pre-commit-config.yaml')
 ids = re.findall(r'''^[\s-]*\{?\s*id\s*:\s*["']?([^\s"',}#]+)''', cfg.stdout.decode('utf-8', 'replace'), re.M) if cfg.returncode == 0 else []
 hooks = [i for i in ids if 'clippy' in i]
 if not hooks:
@@ -94,9 +106,9 @@ idx = os.path.join(work, 'index')
 genv = dict(os.environ, GIT_INDEX_FILE=idx, GIT_CONFIG_NOSYSTEM='1')
 try:
     for c in (['read-tree', 'HEAD'], ['add', '-A']):
-        if subprocess.run(G + ['-C', wt] + c, capture_output=True, stdin=subprocess.DEVNULL, env=genv).returncode != 0:
+        if git(*c, env=genv).returncode != 0:
             sys.exit('git ' + c[0] + ' with a temporary index failed')
-    wtree = subprocess.run(G + ['-C', wt, 'write-tree'], capture_output=True, stdin=subprocess.DEVNULL, env=genv)
+    wtree = git('write-tree', env=genv)
 finally:
     if os.path.lexists(idx):
         os.unlink(idx)
@@ -110,9 +122,48 @@ if ar.wait() != 0 or tx.returncode != 0:
     sys.exit('git archive of the tree failed: ' + tx.stderr.decode('utf-8', 'replace')[-500:])
 if not os.path.isfile(os.path.join(src, 'Cargo.toml')):
     emit('not_run', 'no Cargo.toml at the worktree root (hook ' + hooks[0] + ')')
-env = dict(os.environ, CARGO_TARGET_DIR=os.path.join(work, 'target'), CARGO_TERM_COLOR='never')
-cmd = [cargo, 'clippy', '--all-targets', '--all-features', '--message-format=json', '--', '-D', 'warnings', '--cap-lints', 'warn']
-p = subprocess.Popen(cmd, cwd=src, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=lift, start_new_session=True)
+# security review of #150: no repo cargo config (rustc-wrapper, runner, target dirs) and no path toolchain
+for d, _, fs in os.walk(src):
+    if os.path.basename(d) == '.cargo':
+        for f in fs:
+            if f in ('config', 'config.toml'):
+                os.unlink(os.path.join(d, f))
+for n in ('rust-toolchain', 'rust-toolchain.toml'):
+    p = os.path.join(src, n)
+    if os.path.lexists(p):
+        try:
+            with open(p, 'rb') as fh:
+                t = fh.read(1 << 16).decode('utf-8', 'replace')
+        except OSError:
+            t = '/'
+        if os.path.islink(p) or re.search(r'^\s*path\s*=', t, re.M) or (n == 'rust-toolchain' and '/' in t and '[' not in t):
+            emit('not_run', n + ' names a path toolchain (hook ' + hooks[0] + ')')
+ch, home = os.path.join(work, 'cargo-home'), os.path.join(work, 'home')
+shutil.rmtree(ch, ignore_errors=True)
+os.makedirs(ch)
+os.makedirs(home, exist_ok=True)
+host = os.path.expanduser('~')
+if os.path.isdir(os.path.join(host, '.cargo', 'registry')):
+    os.symlink(os.path.join(host, '.cargo', 'registry'), os.path.join(ch, 'registry'))
+env = {'PATH': os.environ['PATH'], 'HOME': home, 'CARGO_HOME': ch, 'CARGO_TARGET_DIR': os.path.join(work, 'target'), 'CARGO_NET_OFFLINE': 'true', 'CARGO_TERM_COLOR': 'never', 'LANG': 'C.UTF-8'}
+ru = os.environ.get('RUSTUP_HOME') or os.path.join(host, '.rustup')
+if os.path.isabs(ru) and os.path.isdir(ru):
+    env['RUSTUP_HOME'] = ru
+try:
+    with open(SBX, 'rb') as fh:
+        pinned = hashlib.sha256(fh.read()).hexdigest() == SANDBOX_SHA256
+except OSError:
+    pinned = False
+if not pinned:
+    emit('not_run', 'sandbox unavailable: sandbox.py does not hash to its pinned sha256')
+res = os.path.join(work, 'res.json')
+if os.path.lexists(res):
+    os.unlink(res)
+spec = {'worktree': wt, 'cwd': src, 'copy': src, 'argv': [cargo, 'clippy', '--all-targets', '--all-features', '--message-format=json', '--', '-D', 'warnings', '--cap-lints', 'warn'],
+        'env': env, 'rw': [ch], 'git': False, 'check': True, 'result': res}
+with open(os.path.join(work, 'spec.json'), 'w') as fh:
+    json.dump(spec, fh)
+p = subprocess.Popen([sys.executable, '-I', SBX, 'run', os.path.join(work, 'spec.json')], env=os.environ, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=lift, start_new_session=True)
 try:
     out, err = p.communicate(timeout=DEADLINE)
 except subprocess.TimeoutExpired:
@@ -122,7 +173,14 @@ except subprocess.TimeoutExpired:
         pass
     p.communicate()
     emit('not_run', 'cargo clippy timed out after %d s' % DEADLINE)
-fz, found, errors, lints, msgs = set(frozen), [], 0, set(), 0
+try:
+    with open(res) as fh:
+        r = json.load(fh)
+except (OSError, ValueError):
+    r = None
+if not isinstance(r, dict) or not r.get('started'):
+    emit('not_run', 'sandbox unavailable: ' + (str(r.get('reason'))[:300] if isinstance(r, dict) else 'sandbox.py gave no result (exit %d)' % p.returncode))
+fz, cand, errors, lints, msgs = set(frozen), [], 0, set(), 0
 for ln in out.decode('utf-8', 'replace').splitlines():
     try:
         d = json.loads(ln)
@@ -134,7 +192,7 @@ for ln in out.decode('utf-8', 'replace').splitlines():
     msgs += 1
     code = (m.get('code') or {}).get('code') if isinstance(m.get('code'), dict) else None
     span = next((s for s in m.get('spans') or [] if isinstance(s, dict) and s.get('is_primary')), None)
-    if not isinstance(code, str) or re.match(r'^E\d{4}$', code):
+    if not isinstance(code, str) or not LINT.match(code):
         # a summary line ("aborting due to ...") has no span
         if span and str(m.get('level', '')).startswith('error'):
             errors += 1
@@ -145,10 +203,25 @@ for ln in out.decode('utf-8', 'replace').splitlines():
     f = os.path.normpath(f) if f else f
     x = {'path': f, 'line': span.get('line_start') if span and isinstance(span.get('line_start'), int) else 0, 'lint': code}
     lints.add(json.dumps(x, sort_keys=True))
-    if f in fz and x not in found:
-        found.append(x)
+    if f in fz and x not in cand:
+        cand.append(x)
 if errors:
     emit('not_run', '%d compile error(s): lints are checked once the code compiles' % errors)
-if p.returncode != 0 and not msgs:
-    emit('not_run', 'cargo exited %d with no compiler message: %s' % (p.returncode, (err.decode('utf-8', 'replace').strip().splitlines() or [''])[-1][:200]))
-emit('ran', '%d lint(s), %d in frozen test files%s' % (len(lints), len(found), '' if len(found) <= CAP else ', first %d listed' % CAP), found[:CAP])
+if r.get('exit') != 0 and not msgs:
+    emit('not_run', 'cargo exited %s with no compiler message: %s' % (r.get('exit'), (err.decode('utf-8', 'replace').strip().splitlines() or [''])[-1][:200]))
+# security review of #150: a finding counts only on the frozen bytes (never what the tree reports)
+blobs, found = {}, []
+for x in cand:
+    if x['path'] not in blobs:
+        b = git('cat-file', 'blob', ftree + ':' + x['path'])
+        try:
+            with open(os.path.join(src, x['path']), 'rb') as fh:
+                same = b.returncode == 0 and fh.read() == b.stdout
+        except OSError:
+            same = False
+        blobs[x['path']] = b.stdout if same else None
+    blob = blobs[x['path']]
+    if blob is not None and 1 <= x['line'] <= blob.count(b'\n') + (0 if blob.endswith(b'\n') or not blob else 1):
+        found.append(x)
+drop = len(cand) - len(found)
+emit('ran', '%d lint(s), %d in frozen test files%s%s' % (len(lints), len(found), '; %d unverified on the frozen bytes, dropped' % drop if drop else '', '' if len(found) <= CAP else ', first %d listed' % CAP), found[:CAP])

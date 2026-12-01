@@ -98,7 +98,7 @@ The workflow's single commit runs the repo's pre-commit hooks. A hook that modif
 - A hook that fails on a frozen file is reported, never fixed in place: return `needs_human` with `test_conflict`: `test` the frozen file, `findings` the criterion ids whose `test_files` list it, `why` the hook id and its failure in one line (for example `cargo-clippy: clippy::needless_update at line 30`).
 - Keep the changes the hooks make to your `changed_paths`. If a hook changed any file, run the frozen tests again, and run the final suite after the hooks, not before.
 - Just before and just after the hooks, record `git status --porcelain --untracked-files=all` and the `sha256sum` of every path it lists. A path outside your `changed_paths` that appeared, disappeared or changed hash → `needs_human` naming the hook and the path. Do not restore or delete that path yourself.
-- A hook that fails without changing files → fix the cause in your code; the same fix fails twice → `failed`.
+- A hook that fails on your own `changed_paths` without changing files → fix the cause in your code; the same fix fails twice → `failed`. A hook that fails on a frozen file follows the rule above (`test_conflict`).
 - No `.pre-commit-config.yaml` in the repo → skip this step and say so in `reason`. A config is present but `command -v pre-commit` fails → `needs_human`.
 - After you return, the workflow also runs `pre-commit run --files` on every non-frozen path the worktree changes, until a run changes nothing. A hook that changes a frozen file or a path outside that list stops the build, so keep your changed paths hook-clean.
 

@@ -18,25 +18,38 @@ A lint in a frozen test file is a scripted fix_tests round. The coder never runs
   tree with a temporary index (the worktree's own index is untouched), copies it to the run's
   scratch dir and runs
   `cargo clippy --all-targets --all-features --message-format=json -- -D warnings --cap-lints warn`
-  there, with a per-run `CARGO_TARGET_DIR` (kept across rounds) and the caps lifted for cargo.
-  Nothing is written in the worktree. The command is fixed: the hook's own flags can live in a
-  remote manifest. `--cap-lints warn` is measured, not optional: with `-D warnings` alone a lint in
+  there. Nothing is written in the worktree. The command is fixed: the hook's own flags can live in
+  a remote manifest. `--cap-lints warn` is measured, not optional: with `-D warnings` alone a lint in
   the lib fails the lib, cargo then skips the integration tests that depend on it, and their lints
   are never reported.
-- A lint is a compiler message whose `code.code` is set and is no `E0000` error code, at any level.
-  Only lints whose primary span is in a frozen test file count; lints in coder files stay with the
-  commit hooks.
+- Security (review of the first push): cargo runs code the coder controls (build.rs, proc macros, a
+  `.cargo/config` `rustc-wrapper` or `runner`). So cargo runs in `sandbox.py` (pinned; no network;
+  HOME, the worktree, its git dir and the fleet root hidden) with a scrubbed env: `PATH`, a private
+  `HOME` and `CARGO_HOME` (the host `registry/` read only), the per-run `CARGO_TARGET_DIR` (fresh in
+  each sandbox run), offline. The copy loses every `.cargo/config(.toml)`; a `rust-toolchain` that
+  names a path is `not_run`. No sandbox (no bwrap, a failed self-check, `sandbox.py` off its pin):
+  `not_run "sandbox unavailable: ..."`.
+- A finding counts only on the frozen bytes: the program gets the freeze tree, the file in the copy
+  must equal its blob there, and the line must exist in that blob. Others are dropped and counted in
+  the reason, so a faked diagnostic cannot open the freeze.
+- A lint is a compiler message whose `code.code` is a lint name (`[clippy::]snake_case`, never an
+  `E0000` error code), at any level. Only lints whose primary span is in a frozen test file count;
+  lints in coder files stay with the commit hooks.
 - A counted lint sends the owning criteria to the test writers first, with a finding that names the
-  file, the line and the lint. The test judge then rules, and the round re-freezes, as the
-  augmentation round does. The detour counts as a code round (`MAX_CODE_ROUNDS`, the run budget).
-- No clippy hook, no cargo, no `Cargo.toml`, a timeout (500 s), a compile error or a relay with no
-  digest (after the step's one digest retry): `not_run` with the reason in the gate log
+  file, the line and the lint. The test judge then must approve the changed tests against the
+  criteria, and the round re-freezes, as the augmentation round does. The detour counts as a code
+  round (`MAX_CODE_ROUNDS`, the run budget).
+- No clippy hook, no cargo, no `Cargo.toml`, no sandbox, a timeout (500 s), a compile error or a
+  relay with no digest (after the step's one digest retry): `not_run` with the reason in the gate log
   (`clippy r<m>: not_run (...)`). Never a halt. No check after update-branch
   (ADR-1220 R6) or when the coder did not return ok or a test conflict.
-- Known limit: a lint in a G6 augmentation file is logged and left to the commit hooks.
+- Known limits: a lint in a G6 augmentation file is logged and left to the commit hooks; a crate
+  whose dependencies are not in the host's cargo registry cache (or are git dependencies) is
+  `not_run` (offline, no network in the sandbox).
 - Role `fleet-coder`: never a whole-tree formatter or fixer (`cargo fmt`, `prettier --write .`,
   `black .`), never any `--fix`. A hook that fails on a frozen file is reported with `test_conflict`
   (`test` the file, `findings` its criterion ids, `why` the hook and the failure), never fixed in place.
+  The older "fix the cause" bullet now covers only the coder's own `changed_paths`.
 - The unknown-hooks and check-timeout stop texts of `formatFiles` now fit a default formatter id
   too (yaadgaar `#151` N1, part 1).
 
