@@ -27,6 +27,7 @@ check (8.9.21).
 - N4: a check-phase timeout stops before the "pre-freeze check ran" gate line (`halt` throws). A
   test pins that order. No code change.
 - N5: SKILL.md names "no freeze ref" among the frozen-resume refusals, as the engine does.
+- README: the pre-freeze section describes the NO_STAGE skip and `base_red`.
 
 ### Known limit
 

@@ -324,8 +324,8 @@ once more, alone, on all of the round's test files after the fixer runs settle
 failure. Only then is each file re-run alone, in a scratch checkout of HEAD plus that one file,
 so a hook that checks the whole tree (`pass_filenames: false`, `always_run`) blames only the files
 that fail alone; when no file fails alone, the failure needs the files together and is a
-whole-tree failure (file `""`). A default id that pre-commit reports as `No hook with id ... in
-stage` is skipped, and `check_notes` names it in the gate log (8.9.23, yaadgaar #151); a listed
+whole-tree failure (file `""`). A default id that pre-commit reports as
+`No hook with id ... in stage` is skipped, and `check_notes` names it in the gate log (8.9.23, yaadgaar #151); a listed
 id reported the same way stops. When every file fails a default id alone, the hook runs once at
 HEAD alone (`--all-files`, inside the check budget): red there too is `base_red`, a gate log
 warning, and no file is blamed for that hook. The program reports `hook_failures` (`[file, id]` pairs), the first
