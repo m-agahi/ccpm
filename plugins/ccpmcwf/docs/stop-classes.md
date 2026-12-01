@@ -1,4 +1,4 @@
-# Stop classes of build-engine.js (ccpmcwf 8.9.22)
+# Stop classes of build-engine.js (ccpmcwf 8.9.23)
 
 yaadgaar #108 step 5, ADR-1397. Every stop site of `src/build-engine.js` names its stop class in
 script code, as the first argument of `halt`, `stop` or `planFindingsStop`. No LLM sets or
@@ -42,7 +42,7 @@ three stops that return without `halt` are listed after the table.
 | 2 | `formatFiles` | - | safety | label + " returned no ran/stable/files/changed/refused" | relay contract: a required field is missing or malformed |
 | 3 | `formatFiles` | - | safety | label + " returned no hook_failed/hook_failures/hook_head/hook_sha256/hook_timeout/fix_timeout/unknown_hooks/c | relay contract: a required field is missing or malformed |
 | 4 | `formatFiles` | - | safety | label + ": the relayed result" + NOT_DIGEST | relay digest or args mismatch: the copy may be altered |
-| 5 | `formatFiles` | policy | safety | label + ": pre-freeze hook id(s) (the policy's pre_freeze_hooks or a default formatter) cannot run at the pre- | policy file error |
+| 5 | `formatFiles` | policy | safety | label + ": the policy's pre_freeze_hooks id(s) cannot run at the pre-commit stage: " + r.unknown_hooks.join("; | policy file error |
 | 6 | `formatFiles` | hooks | safety | label + ": the fixer hook runs ran out of time (each run at most " + FIX_RUN_TIMEOUT + " s, at most 3 runs); n | hook surface or hook run (hook rule) |
 | 7 | `formatFiles` | hooks | safety | label + ": the pre-freeze hook check phase ran out of time: " + r.hook_timeout.join(", ") + " (each run at mos | hook surface or hook run (hook rule) |
 | 8 | `formatFiles` | hash | safety | label + ": the program read the frozen map " + JSON.stringify(r.frozen_map) + ", not " + frozenList.sha | a hash, freeze or refs check (hash rule) |
@@ -333,8 +333,8 @@ three stops that return without `halt` are listed after the table.
 | 293 | `buildFromRef` | ownership | safety | "writer committed: HEAD moved from " + pre.fingerprint.head + " to " + post.fingerprint.head + " in test round | a role touched a path it does not own (ownership rule) |
 | 294 | `buildFromRef` | ownership | safety | logPath(violationName(k)) + " in test round " + n | a role touched a path it does not own (ownership rule) |
 | 295 | `buildFromRef` | role | safety | "augmentation round (test round " + n + "): every test must report red_kind kills_mutant and the tests must na | a test writer broke the augmentation contract (role contract) |
-| 296 | `buildFromRef` | rounds | judgment | "infra:format-tests:r" + n + ": pre_freeze_hooks still fail after " + maxTestRounds + " test round(s): " + lis | the writers' tests still fail the policy's format hooks after the test rounds |
-| 297 | `buildFromRef` | ownership | safety | "infra:format-tests:r" + n + ": pre_freeze_hooks fail on " + listed + ", which no pending writer owns" | a role touched a path it does not own (ownership rule) |
+| 296 | `buildFromRef` | rounds | judgment | "infra:format-tests:r" + n + ": pre-freeze checks still fail after " + maxTestRounds + " test round(s): " + li | the writers' tests still fail the pre-freeze checks (the policy's pre_freeze_hooks or a default formatter) after the test rounds |
+| 297 | `buildFromRef` | ownership | safety | "infra:format-tests:r" + n + ": pre-freeze checks fail on " + listed + ", which no pending writer owns" | a role touched a path it does not own (ownership rule) |
 | 298 | `buildFromRef` | - | safety | "test-judge returned no verdict" | relay contract: a required field is missing or malformed |
 | 299 | `buildFromRef` | - | safety | w | the test judge broke its routing contract after one scripted retry |
 | 300 | `buildFromRef` | rounds | judgment | "test rounds exhausted (" + maxTestRounds + ") without test-judge approval" | the test rounds are spent without test-judge approval |

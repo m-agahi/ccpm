@@ -1,5 +1,49 @@
 # Changelog
 
+## [8.9.23] - 2026-12-01
+
+ccpmcwf 8.9.23 (yaadgaar `#151`, ADR-1488): review nits N1-N5 of the default formatter pre-freeze
+check (8.9.21).
+
+### Fixed
+
+- N1: a default formatter id that pre-commit reports as `No hook with id ... in stage` (a remote
+  manifest's stages exclude pre-commit) is skipped. Only pre-commit's own bare line for that id
+  counts (anchored at a line start, the id escaped): the same text inside the hook's output, such
+  as a formatter's diff of a writer test line, is no skip (PR #139 review S1). It leaves `checked_hooks` and `default_hooks`,
+  and the new digested key `check_notes` names it. The gate log prints each note. Before, it went
+  into `unknown_hooks` and the run stopped (`needs_human`, gate `policy`). A policy id that pre-commit
+  reports the same way still stops, as before.
+- N1: the texts fit default ids. `unknown_hooks` now holds policy ids only, so its stop says
+  "the policy's pre_freeze_hooks id(s) cannot run". The rounds stop, the writer finding and the
+  fix_tests gate lines say "pre-freeze checks". The writer finding names both sources. The
+  stop-classes row is regenerated.
+- N2: when every writer file fails a whole-tree default formatter check alone (every hook of that
+  id says `pass_filenames: false` in the config), `format_files.py` runs that hook once at HEAD
+  alone (`pre-commit run <id> --all-files`), inside the 240 s check budget. Red there too is
+  `base_red`: no writer file is blamed for that hook, its output leaves `hook_head`, and the gate
+  log has a warning line. Green there blames every file, as before. No result (the budget is spent
+  or the run timed out): every file is blamed, as before, and a `check_notes` entry says why. A
+  file-scoped default never gets the base check: its run on each file alone already checks that
+  file exactly, and an unformatted base file would excuse unformatted writer files (PR #139 review
+  B1). A policy id keeps the 8.9.21 behaviour. The engine stops (contract) on a `base_red` id that
+  is not a default.
+- Tests: a file-scoped default on a red base, the NO_STAGE text inside a diff, a `base_red` output
+  that never heads another hook's failure, and a deterministic no-result base check.
+- N3: v8923 contract cases kill M7 (a checked id that is neither a policy id nor a default), M8 (a
+  default id that is also a policy id) and the new `base_red` clause.
+- N4: a check-phase timeout stops before the "pre-freeze check ran" gate line (`halt` throws). A
+  test pins that order. No code change.
+- N5: SKILL.md names "no freeze ref" among the frozen-resume refusals, as the engine does.
+- README: the pre-freeze section describes the NO_STAGE skip and `base_red`.
+
+### Known limit
+
+- A remote hook's own manifest is not read, so a remote whole-tree formatter (for example a remote
+  `cargo-fmt` with `pass_filenames: false` only in its manifest) counts as file-scoped and gets no
+  base check. On a red base its writers are blamed and burn their rounds, then the run stops at
+  `rounds`, as in 8.9.22. The config can set `pass_filenames: false` on that hook to opt in.
+
 ## [8.9.22] - 2026-12-01
 
 ccpmcwf 8.9.22 (yaadgaar `#150`, ADR-1490): the script runs the repo's clippy after the coder.

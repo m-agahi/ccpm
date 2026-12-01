@@ -180,7 +180,7 @@ test("6.2.2 2107 / review L3: a listed hook failing on one writer's file sends a
   assert.match(f.finding, /edit only your own test files/);
   assert.ok(f.finding.includes("pre-commit run cargo-fmt --files tests/test_a.py"), f.finding);
   assert.ok(f.finding.includes(HOOK_HEAD), f.finding);
-  assert.ok(out.result.gate_log.some((g) => /format-tests:r1: pre_freeze_hooks fail on tests\/test_a\.py \(cargo-fmt\); fix_tests round to AC1/.test(g)), out.result.gate_log.join("\n"));
+  assert.ok(out.result.gate_log.some((g) => /format-tests:r1: pre-freeze checks fail on tests\/test_a\.py \(cargo-fmt\); fix_tests round to AC1/.test(g)), out.result.gate_log.join("\n"));
 });
 
 test("6.2.2 2107: a listed hook still failing in the last test round stops for a human; no judge, no freeze", async () => {
@@ -195,7 +195,7 @@ test("6.2.2 2107: a listed hook still failing in the last test round stops for a
   noUnscripted(out);
   assert.equal(out.result.status, "needs_human");
   assert.equal(out.result.stop_gate, "rounds");
-  assert.match(out.result.reason, /pre_freeze_hooks still fail after 3 test round\(s\): tests\/test_a\.py \(cargo-fmt\)/);
+  assert.match(out.result.reason, /pre-freeze checks still fail after 3 test round\(s\): tests\/test_a\.py \(cargo-fmt\)/);
   assert.ok(out.result.reason.includes("Diff in tests/test_a.py at line 13"), out.result.reason);
   assert.match(out.result.reason, /never frozen/);
   assert.ok(!out.labels.some((x) => /^role:fleet-test-judge:/.test(x)), "no judge ran");
@@ -214,7 +214,7 @@ test("6.2.2 2107 / review L1: a listed id the repo cannot run before commit stop
   const out = await run(happy({ script: { "infra:policy": policyWith(["cargo-fmt", "nope"]), "infra:format-tests:r1": (p) => hookResult(p, [], { ran: false, note: "pre-freeze hook id(s) cannot run: nope; no hook was run", unknown_hooks: ["nope: not in .pre-commit-config.yaml"] }) } }), ARGS);
   assert.equal(out.result.status, "needs_human");
   assert.equal(out.result.stop_gate, "policy");
-  assert.match(out.result.reason, /pre-freeze hook id\(s\) \(the policy's pre_freeze_hooks or a default formatter\) cannot run at the pre-commit stage: nope: not in \.pre-commit-config\.yaml/);
+  assert.match(out.result.reason, /the policy's pre_freeze_hooks id\(s\) cannot run at the pre-commit stage: nope: not in \.pre-commit-config\.yaml/);
   assert.ok(!out.labels.some((x) => /^hasher:freeze:/.test(x)));
 });
 
@@ -249,7 +249,7 @@ test("6.2.2 re-review D-M1: a whole-tree failure (file \"\") goes to every write
     assert.match(f, /edit only your own test files/);
     assert.ok(f.includes(HOOK_HEAD), f);
   }
-  assert.ok(out.result.gate_log.some((g) => /pre_freeze_hooks fail on the whole tree \(clippy\); fix_tests round to AC1, AC2/.test(g)), out.result.gate_log.join("\n"));
+  assert.ok(out.result.gate_log.some((g) => /pre-freeze checks fail on the whole tree \(clippy\); fix_tests round to AC1, AC2/.test(g)), out.result.gate_log.join("\n"));
 });
 
 test("6.2.2 re-review D-L1: fixer runs that ran out of time stop with a reason naming the fixer phase, never 'still rewrite'", async () => {

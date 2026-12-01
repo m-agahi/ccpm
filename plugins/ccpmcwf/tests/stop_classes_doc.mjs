@@ -170,7 +170,7 @@ const JREASON = [
   [/in a code round after update-branch/, "the code judge rejects after update-branch: no writer or re-plan runs on the forge's merge"],
   [/CI red after update-branch/, "CI red caused by the diff after update-branch: no CI-fix round runs then"],
   [/CI still red after/, "CI red caused by the diff after the CI-fix rounds"],
-  [/pre_freeze_hooks still fail after/, "the writers' tests still fail the policy's format hooks after the test rounds"],
+  [/pre-freeze checks still fail after/, "the writers' tests still fail the pre-freeze checks (the policy's pre_freeze_hooks or a default formatter) after the test rounds"],
   [/test rounds exhausted/, "the test rounds are spent without test-judge approval"],
   [/code rounds exhausted/, "the code rounds are spent without code-judge approval"],
   [/frozen tests are red at the start/, "the augmentation round's new tests fail on the approved tree"],
@@ -307,7 +307,7 @@ export function render(source) {
   for (const r of rows) for (const c of r.names.split(" / ")) count[c] = (count[c] || 0) + 1;
   const counts = ["safety", "judgment", "transient", "mechanical", "per caller"].map((c) => c + " " + (count[c] || 0)).join(", ");
   return [
-    "# Stop classes of build-engine.js (ccpmcwf 8.9.22)",
+    "# Stop classes of build-engine.js (ccpmcwf 8.9.23)",
     "",
     "yaadgaar #108 step 5, ADR-1397. Every stop site of `src/build-engine.js` names its stop class in",
     "script code, as the first argument of `halt`, `stop` or `planFindingsStop`. No LLM sets or",

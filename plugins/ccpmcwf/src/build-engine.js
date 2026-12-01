@@ -145,7 +145,7 @@ const RETRY_UP = { haiku: "sonnet", sonnet: "opus", opus: "opus", fable: "fable"
 const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.9.22";
+const FLEET_VERSION = "8.9.23";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 const SCRIPTS_DIR_RE = new RegExp("^/[A-Za-z0-9._/-]+/" + PLUGIN_NAME + "/" + FLEET_VERSION.replace(/\./g, "\\.") + "/scripts$");
@@ -1850,7 +1850,7 @@ const PROGRAM_SHA256 = {
   "exclude_add": "8e510601a0deac5baa673f1a888a78fa28c3cf49c20e2949a539252ffdea3566",
   "fleet_branch": "f1af514598ab542d58a16456f00e5cba0aeb43131fc2eab1618e2ca87bf846d7",
   "fleet_scan": "2cd4e1171e82f47fa2c1356ba175398f33bc10ae65258720cf113b65cb78969f",
-  "format_files": "42af457e3ba93d953ba2503ba45c159bd8205da6e40092b2a1f4660838bf1718",
+  "format_files": "8bd7561e1aeaff75c9d8a6023ef0b3c4fa54f6c55a9e2b6996fa618470a9508f",
   "gate_tools": "3f492577b49ecbebe80130029573b66faa9f137f717a0e933f0f26a71ee4cee6",
   "gh_identity": "99b67e019edd377735e3a919b1ec66746d73ace9b420aad3756a235e3384418f",
   "hash_diff": "c2316c9d945dfdde8f085458f814fc3c7731f39db7e9df9d5b88d84b71702859",
@@ -2080,7 +2080,7 @@ const PROGRAM_KEYS = {
   "exclude_add": ["added", "exclude", "args"],
   "purge": ["purged", "args"],
   "plan_hash": ["plan_sha256", "blob", "args"],
-  "format_files": ["ran", "note", "runs", "stable", "files", "changed", "refused", "purged", "purged_paths", "frozen_changed", "frozen_map", "hook_failed", "hook_failures", "hook_head", "hook_sha256", "hook_timeout", "fix_timeout", "unknown_hooks", "base_red", "checked_hooks", "default_hooks"],
+  "format_files": ["ran", "note", "runs", "stable", "files", "changed", "refused", "purged", "purged_paths", "frozen_changed", "frozen_map", "hook_failed", "hook_failures", "hook_head", "hook_sha256", "hook_timeout", "fix_timeout", "unknown_hooks", "base_red", "checked_hooks", "default_hooks", "check_notes"],
   "plan_ref_write": ["plan_commit", "plan_base", "tag_sha", "reused", "plan_file", "dirty"],
   "plan_files": ["head", "commit", "parent", "files", "args", "dsn_paths"],
   "plan_dsn": ["holds", "lines", "plan_sha256", "args"],
@@ -2219,7 +2219,7 @@ const PROGRAM_OUT = {
   // 7.3.0 (#9)
   exclude_add: { added: STRS, exclude: STR, args: STRS, digest: STR },
   purge: { purged: INT, args: STRS, digest: STR },
-  format_files: { ran: BOOL, note: STR, runs: INT, stable: BOOL, files: STRS, changed: STRS, refused: STRS, purged: INT, purged_paths: STRS, frozen_changed: STRS, frozen_map: STR_OR_NULL, hook_failed: BOOL, hook_failures: { type: "array", items: STRS }, hook_head: STR, hook_sha256: STR, hook_timeout: STRS, fix_timeout: BOOL, unknown_hooks: STRS, base_red: STRS, checked_hooks: STRS, default_hooks: STRS, digest: STR },
+  format_files: { ran: BOOL, note: STR, runs: INT, stable: BOOL, files: STRS, changed: STRS, refused: STRS, purged: INT, purged_paths: STRS, frozen_changed: STRS, frozen_map: STR_OR_NULL, hook_failed: BOOL, hook_failures: { type: "array", items: STRS }, hook_head: STR, hook_sha256: STR, hook_timeout: STRS, fix_timeout: BOOL, unknown_hooks: STRS, base_red: STRS, checked_hooks: STRS, default_hooks: STRS, check_notes: STRS, digest: STR },
   plan_ref_write: { plan_commit: STR, plan_base: STR, tag_sha: STR, reused: BOOL, plan_file: STR, dirty: STRS, digest: STR },
   plan_files: { head: STR, commit: STR, parent: STR, files: STRS, args: STRS, dsn_paths: STRS, digest: STR },
   plan_dsn: { holds: BOOL, lines: { type: "array", items: INT }, plan_sha256: STR_OR_NULL, args: STRS, digest: STR },
@@ -3080,13 +3080,13 @@ async function formatFiles(label, worktree, select, frozenList, allowed, phaseNa
   if (typeof r.ran !== "boolean" || typeof r.stable !== "boolean" || !Array.isArray(r.files) || !Array.isArray(r.changed) || !Array.isArray(r.refused))
     halt("s", "failed", label + " returned no ran/stable/files/changed/refused");
   if (typeof r.hook_failed !== "boolean" || typeof r.hook_head !== "string" || typeof r.hook_sha256 !== "string" || !strsOf(r.hook_timeout) || typeof r.fix_timeout !== "boolean" || !strsOf(r.unknown_hooks) ||
-      !Array.isArray(r.hook_failures) || !r.hook_failures.every((f) => strsOf(f) && f.length === 2) || !strsOf(r.checked_hooks) || !strsOf(r.default_hooks))
-    halt("s", "failed", label + " returned no hook_failed/hook_failures/hook_head/hook_sha256/hook_timeout/fix_timeout/unknown_hooks/checked_hooks/default_hooks");
+      !Array.isArray(r.hook_failures) || !r.hook_failures.every((f) => strsOf(f) && f.length === 2) || !strsOf(r.checked_hooks) || !strsOf(r.default_hooks) || !strsOf(r.base_red) || !strsOf(r.check_notes))
+    halt("s", "failed", label + " returned no hook_failed/hook_failures/hook_head/hook_sha256/hook_timeout/fix_timeout/unknown_hooks/checked_hooks/default_hooks/base_red/check_notes");
   requireProgram(r, "format_files", label);
   if (!relayDigestOk(r, progKeys("format_files"), "format_files")) halt("s", "failed", label + ": the relayed result" + NOT_DIGEST);
   // 6.2.2 (2107, ADR-1237; review L1, L2): a listed id the repo cannot run before commit, or a listed hook that timed out
   if (r.unknown_hooks.length)
-    halt("s", "needs_human", label + ": pre-freeze hook id(s) (the policy's pre_freeze_hooks or a default formatter) cannot run at the pre-commit stage: " + r.unknown_hooks.join("; ") + "; fix the policy file or the config", "policy");
+    halt("s", "needs_human", label + ": the policy's pre_freeze_hooks id(s) cannot run at the pre-commit stage: " + r.unknown_hooks.join("; ") + "; fix the policy file or the config", "policy");
   // re-review D-L1: each phase names itself when it runs out of time
   if (r.fix_timeout)
     halt("s", "needs_human", label + ": the fixer hook runs ran out of time (each run at most " + FIX_RUN_TIMEOUT + " s, at most 3 runs); no hook result is trusted, fix or speed up the hooks", "hooks");
@@ -9473,9 +9473,12 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       halt("s", "needs_human", lb + ": the policy's pre_freeze_hooks (" + pfh.join(", ") + ") did not run (" + fmt.note + "); a test file is never frozen unchecked", "policy");
     const ch = fmt.checked_hooks;
     const dh = fmt.default_hooks;
-    if (pfh.some((x) => fmt.ran && ch.indexOf(x) < 0) || dh.some((x) => FMT_DEFAULT.indexOf(x) < 0 || ch.indexOf(x) < 0 || pfh.indexOf(x) >= 0) || ch.some((x) => pfh.indexOf(x) < 0 && dh.indexOf(x) < 0))
+    if (pfh.some((x) => fmt.ran && ch.indexOf(x) < 0) || dh.some((x) => FMT_DEFAULT.indexOf(x) < 0 || ch.indexOf(x) < 0 || pfh.indexOf(x) >= 0) || ch.some((x) => pfh.indexOf(x) < 0 && dh.indexOf(x) < 0) || fmt.base_red.some((x) => dh.indexOf(x) < 0))
       halt("s", "failed", lb + ": the checked pre-freeze hooks " + JSON.stringify(ch) + " (default " + JSON.stringify(dh) + ") are not the policy's " + JSON.stringify(pfh) + " plus known formatters", "contract");
     if (fmt.ran && ch.length) gate(lb + ": pre-freeze check ran " + ch.map((x) => x + (dh.indexOf(x) >= 0 ? " (default formatter)" : " (policy)")).join(", "));
+    // 8.9.23 (#151): a skipped default or a base check not run (check_notes); a default red at HEAD alone (base_red)
+    for (const x of fmt.check_notes) gate(lb + ": " + x);
+    if (fmt.base_red.length) gate("warning: " + lb + ": base_red: default formatter(s) red at HEAD alone, not blamed on the writers: " + fmt.base_red.join(", "));
     hookFail = ch.length && fmt.ran && fmt.hook_failed ? { failures: fmt.hook_failures.map((x) => [normPath(x[0]), x[1]]), head: fmt.hook_head } : null;
     const post = await hasher("hasher:post-writers:r" + n, mainWt, hashedFiles, "Tests", pre.fingerprint.tree);
     if (post.fingerprint.head !== pre.fingerprint.head)
@@ -9561,7 +9564,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           const whole = hf.failures.filter((x) => x[0] === "").map((x) => x[1]);
           const listed = hf.failures.map((x) => (x[0] === "" ? "the whole tree" : logPath(x[0])) + " (" + x[1] + ")").join(", ");
           if (i === maxTestRounds - 1)
-            halt(J_BUILD(state.branch), "needs_human", "infra:format-tests:r" + n + ": pre_freeze_hooks still fail after " + maxTestRounds + " test round(s): " + listed + "; a test file is never frozen while a listed hook fails on it. First output: " + hf.head, "rounds");
+            halt(J_BUILD(state.branch), "needs_human", "infra:format-tests:r" + n + ": pre-freeze checks still fail after " + maxTestRounds + " test round(s): " + listed + "; a test file is never frozen while a checked hook fails on it. First output: " + hf.head, "rounds");
           // review L3: each writer gets only the failures in its own test files
           const next = [];
           for (const p of pending) {
@@ -9570,7 +9573,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
             // re-review D-M1: a failure no file causes alone is the round's together: every writer gets it
             const finding =
               (own.length
-                ? "pre_freeze_hooks fail on your test file(s) (run by the workflow before the test judge): " + own.map((x) => x[0] + " (" + x[1] + ")").join(", ") + ". "
+                ? "pre-freeze checks (the policy's pre_freeze_hooks or a default formatter) fail on your test file(s) (run by the workflow before the test judge): " + own.map((x) => x[0] + " (" + x[1] + ")").join(", ") + ". "
                 : "") +
               (whole.length
                 ? "A whole-tree failure of " + whole.join(", ") + ": the hook fails on this round's test files together, but on no file alone; check how your tests combine with the other writers' (same names, shared fixtures). "
@@ -9580,9 +9583,9 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
               ". First output: " + hf.head;
             next.push({ criterion: p.criterion, findings: [{ target: "tests", criterion: p.criterion.id, finding }] });
           }
-          if (!next.length) halt("s", "needs_human", "infra:format-tests:r" + n + ": pre_freeze_hooks fail on " + listed + ", which no pending writer owns", "ownership");
+          if (!next.length) halt("s", "needs_human", "infra:format-tests:r" + n + ": pre-freeze checks fail on " + listed + ", which no pending writer owns", "ownership");
           pending = next;
-          gate("infra:format-tests:r" + n + ": pre_freeze_hooks fail on " + listed + "; fix_tests round to " + pending.map((p) => p.criterion.id).join(", "));
+          gate("infra:format-tests:r" + n + ": pre-freeze checks fail on " + listed + "; fix_tests round to " + pending.map((p) => p.criterion.id).join(", "));
           continue;
         }
       } else {
