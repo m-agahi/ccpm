@@ -306,18 +306,30 @@ def rs_item_end(added, i):
             return k if RS_TAIL.match(added[k], e[0]) else None
     return -1
 # 8.9.27 (yaadgaar #160): the other brace languages have no lexer. A column-0 definition line in them
-# is an addition only when it opens or closes no comment and leaves no quote open (a multi-line `
-# or """ string closes in a later added line of the same hunk), and the nearest base code lines
-# around the hunk (comment lines stepped over) are at column 0
+# is an addition only when it opens or closes no comment and leaves no quote or JS regex literal
+# open (a multi-line ` or """ string closes in a later added line of the same hunk), and the
+# nearest code line before it in the NEW file (comment lines stepped over) is at column 0 and opens
+# nothing (it does not end with { ( [ , = or :)
 BRACE_NOTE = re.compile(r'\s*(?:\*|/\*|//)')
 BRACE_EXT = {'.go', '.kt', '.kts', '.scala', '.swift', '.php'}
-def brace_line_bad(t, later):
+JS_RX_BEFORE = re.compile(r'(?:^|[=(\[,!&|?:{};+\-*%<>~^]|\b(?:return|typeof|case|in|of|void|delete|throw|new|yield|await))\s*\Z')
+def brace_line_bad(t, later, js):
     i, n = 0, len(t)
     while i < n:
         if t.startswith('//', i):
             return False
         if t.startswith(('/*', '*/'), i):
             return True
+        if js and t[i] == '/' and JS_RX_BEFORE.search(t, 0, i):
+            # a regex literal: to its closing / outside a [...] class
+            i, cls = i + 1, False
+            while i < n and (cls or t[i] != '/'):
+                cls = (cls or t[i] == '[') and t[i] != ']'
+                i += 2 if t[i] == '\\' else 1
+            if i >= n:
+                return True
+            i += 1
+            continue
         q = '"""' if t.startswith('"""', i) else t[i] if t[i] in '"\'`' else None
         if q is None:
             i += 1
@@ -737,11 +749,11 @@ for status, path, newpath in entries:
         brace = not rust and (lang in ('js', 'c') or os.path.splitext(path)[1].lower() in BRACE_EXT)
         if brace:
             # the nearest code line before added[i] in the NEW file (added lines of the hunk, then the
-            # base), and the nearest base code line after the hunk (comment lines stepped over)
+            # base; comment lines stepped over): none, or at column 0 and opening nothing
             code = lambda x: x.strip() and not BRACE_NOTE.match(x)
-            bq = [next((lines[q] for q in r if code(lines[q])), None)
-                  for r in (range(min(start, len(lines) - 1), -1, -1), range(a - 1 + b if b > 0 else a, len(lines)))]
-            top = lambda i: all(x is None or indent(x) == 0 for x in (next((x for x in reversed(added[:i]) if code(x)), bq[0]), bq[1]))
+            bq = next((lines[q] for q in range(min(start, len(lines) - 1), -1, -1) if code(lines[q])), None)
+            top = lambda i: (lambda x: x is None or (indent(x) == 0 and not x.rstrip().endswith(('{', '(', '[', ',', '=', '=>', ':'))))(
+                next((x for x in reversed(added[:i]) if code(x)), bq))
         # review r129: a new member must not take over existing lines (the tail of the method it
         # was inserted into, string text). The base line after the hunk (comments stepped over)
         # must not be deeper than the member, and the base line before it must end a member
@@ -831,9 +843,9 @@ for status, path, newpath in entries:
                         pending, notes, cur = [], [], None
                         continue
                     pe = e
-                elif ind == 0 and brace and (brace_line_bad(t, added[i + 1:]) or not top(i)):
+                elif ind == 0 and brace and (brace_line_bad(t, added[i + 1:], lang == 'js') or not top(i)):
                     # 8.9.27 (yaadgaar #160): no lexer; the cheap line rule (brace_line_bad), and the
-                    # nearest code lines before the line and after the hunk at column 0
+                    # nearest code line before it at column 0, opening nothing
                     unattributed.add(esc(path) + ':' + str(max(a, 1)))
                     for x in notes:
                         attribute(start, indent(x), max(a, 1))

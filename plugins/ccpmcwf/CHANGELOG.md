@@ -29,19 +29,21 @@ inside `fn a`) changed `a`. Each recorded nothing and left nothing unattributed.
   comment, a string or a block around unchanged base lines (an indented `/*` in one fn and
   `*/ } pub fn victim() ...` in another).
 - `#160`, Go, Kotlin, Scala, Swift, PHP and the JS and C families (no lexer): a column-0
-  definition line is unattributed when it holds `/*` or `*/` outside quotes, leaves a `"` or `'`
-  open, or leaves a backtick or triple-quote string open that no later added line of the hunk
-  closes, or when the nearest code line before it (added lines of the hunk first, then the base)
-  or the nearest base code line after the hunk is indented (comment lines are stepped over).
-  Ruby, Perl and Lua are unchanged.
+  definition line is unattributed when it holds `/*` or `*/` outside quotes (in JS, also outside
+  regex literals), leaves a `"` or `'` open, or leaves a backtick or triple-quote string open that
+  no later added line of the hunk closes, or when the nearest code line before it in the NEW file
+  (added lines of the hunk first, then the base; comment lines stepped over) is indented or ends
+  with `{`, `(`, `[`, `,`, `=`, `=>` or `:`. Ruby, Perl and Lua are unchanged.
 - Every change only adds records or unattributed lines: no case where 8.9.26 stops passes now.
   ADR-0645 sweep, 8.9.26 vs 8.9.27, over the 57 PR #142 cases, the reviewer's cases and 58 honest
   and attack cases (157 rows): 47 rows change, every one a superset; no honest rustfmt row changes.
-  Corpus check over crates.io sources: 1,300 honest single-item additions and deletions, 0 new
-  stops. Known new false stops: a Rust file whose line 1 is a `#!/...` shebang (the 8.9.26 lexer
-  errs there, so every hunk is unattributed); JS and C-family code whose top-level statement before
-  the new definition ends on an indented line (a multi-line arrow body, a JSDoc line with no `*`),
-  about 1 in 100 honest JS additions in formatted code.
+  Replay over the last 80 merged PRs of this repo (`M^1..M`): no PR that 8.9.26 passed stops now.
+  Simulated honest additions (one item taken out of a real file): Rust (crates.io) 0 new stops in
+  300; Go 1 in 300 and C 1 in 150 (both cut items or unformatted files); JS 29 in 300, of which 24
+  are one unformatted test suite and about 3 are real: a top-level statement that ends on an
+  indented line (a multi-line arrow body or `||` chain), or a JSDoc line with no `*`. Known new
+  false stop: a Rust file whose line 1 is a `#!/...` shebang (the 8.9.26 lexer errs on a `/`
+  after `#!`), where every hunk is unattributed.
 - scope-and-plan, plan-audit and the README state the rule (role pins move).
 - Tests: `v8927_col0_def` (W, P1b and `impl Bar` verbatim); `v8926_impl_self_type` expects the
   added records. The dist stays 514,704 B.

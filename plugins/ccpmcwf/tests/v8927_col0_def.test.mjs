@@ -141,6 +141,9 @@ test("8.9.27 (#160): Go, JS, C and Kotlin: case W and a column-0 statement in a 
   const J = "function a() {\n  return 1;\n}\n";
   assert.deepEqual(defsOf("a.js", J, J + "\nconst b = () => { return 2; }; // b\n"), PURE);
   assert.deepEqual(defsOf("a.js", J, J + "\nconst glob = \"src/**/*.js\";\n"), PURE);
+  // JS regex literals hold quotes and comment marks (replay of merged PRs of this repo)
+  assert.deepEqual(defsOf("a.js", J, J + "\nconst RE = /(?<!\\w)\"[^\"\\n]*\"(?!\\w)/g;\nconst S = /a*/;\nconst T = x.replace(/^[\\s\"']+/g, \"\");\n"), PURE);
+  assert.notDeepEqual(defsOf("a.js", J, J + "\nconst RE = /a/; /*\n").unattributed, []);
   // a JSDoc block between the items is stepped over; a hunk git slides up into the previous
   // function's tail is read from the NEW file's line before the definition
   const JD = J + "\n/**\n * Doc.\n */\n";
