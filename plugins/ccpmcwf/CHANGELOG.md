@@ -2,29 +2,35 @@
 
 ## [8.9.26] - 2026-12-02
 
-ccpmcwf 8.9.26 (yaadgaar `#134`, `#135`, Max's ruling of 2026-12-02, option (a)): `changed_defs.py`
-names a Rust trait impl by its self type.
+ccpmcwf 8.9.26 (yaadgaar `#134`, `#135`, `#158`; Max's ruling of 2026-12-02 after the old/new
+sweep): `changed_defs.py` names a Rust trait impl by the trait and by its self type, and a whole
+new impl block names no base impl.
 
 ### Changed
 
-- A Rust `impl Trait for X` block is named `X`, the last path segment of the self type without
-  its generics: `impl fmt::Display for X`, `impl<T> Trait for Wrapper<T>` and `impl a::B for c::D`
-  are `X`, `Wrapper` and `D`. An inherent impl keeps its name (`impl X`, `impl<T> X<T>` are `X`;
-  `impl a::X` is now `X`, no longer `a`).
+- A Rust trait impl `impl Trait for X` has two names: the trait and the self type, each its last
+  path segment without generics. `impl<T> fmt::Display for a::X<T>` names `Display` and `X`.
+  Any record of the impl line (a deleted header, an edited header, an item line in the block)
+  records both. An inherent impl keeps one name (`impl X`, `impl<T> X<T>` are `X`; `impl a::X`
+  is now `X`, no longer `a`).
 - The self type is the first type name after `for` and its `&`, `'a`, `mut` and `dyn` markers:
-  `for &X` and `for &'a mut X` are `X`, `for dyn T` is `T`, `for Box<X>` is `Box`. With no
-  readable type name (`for [T]`, `for (A, B)`, `for fn(i32)`, `for *const T`,
+  `for &X` and `for &'a mut X` give `X`, `for dyn T` gives `T`, `for Box<X>` gives `Box`. With
+  no readable type name (`for [T]`, `for (A, B)`, `for fn(i32)`, `for *const T`,
   `for <T as Tr>::U`), or a blanket impl over one of the impl's own generics (`impl<T> Tr for T`,
-  `for &T`), the name is the trait (its last path segment), fail closed.
-- `#134`: a new `impl Display for B` no longer names every base `impl Display for A` in the file.
-  It now names the base impls of `B`, so a new trait impl for a type that already has an impl in
-  the file names that type.
+  `for &T`), only the trait name is recorded.
+- `#134`, `#158`: a whole new impl block records nothing for base definitions of the same names
+  through the re-add rule. Whole means: the header ends with `{`, every added line after it is
+  deeper, and the first one that is not is a lone `}` at the header's indent, in the same hunk.
+  Anything else (a one-line block, a close at another indent, a header wrapped around base lines)
+  keeps the re-add rule (fail closed). The new block's own members stay with the new block.
 - `#135`: plain and generic impl headers go through one pattern (`RS_IMPL`, before `KEYWORD_DEF`),
-  so `impl fmt::Display for X` is `X` like `impl<T> fmt::Display for X<T>`, never `fmt`.
-- This is no pure tightening (ADR-0645): the callers gate now greps the self type, not the trait.
-  The PR body lists the sweep of old and new names.
+  so `impl fmt::Display for X` is `Display` and `X` like `impl<T> fmt::Display for X<T>`, never
+  `fmt`.
+- ADR-0645 sweep (37 cases, 8.9.25 vs 8.9.26): the old rule stops and the new one passes only for
+  whole new impl blocks and for the `#135` module-name rows (`a` replaced by the real names).
+  Every other row names a superset of the old hits.
 - scope-and-plan, plan-audit and the README state the new rule (role pins move).
-- Tests: `v8926_impl_self_type`; `v8913_impl_members` expects the self type. The dist stays
+- Tests: `v8926_impl_self_type`; `v8913_impl_members` expects both names. The dist stays
   514,704 B.
 
 ## [8.9.25] - 2026-12-01

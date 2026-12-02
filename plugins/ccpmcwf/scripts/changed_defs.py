@@ -66,11 +66,12 @@ JS_ARROW = re.compile(r'^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z
 JS_MEMBER_FN = re.compile(r'^\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\.)+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][A-Za-z0-9_$]*\s*=>)')
 SH_FUNC = re.compile(r'^\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\)')
 C_FUNC = re.compile(r'^\s*(?:[A-Za-z_][\w<>\[\],.*&:?]*\s+)+[*&]?([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*$')
-# 8.9.26 (yaadgaar #134, #135): one pattern for every Rust impl header, plain or generic. An inherent
-# impl (impl X, impl<T> a::X<T>) is named by its type; a trait impl (impl Trait for X) by its SELF TYPE:
-# the first type name after `for` and its &, 'a, mut and dyn markers, as its last path segment without
-# generics (for &X is X, for Box<X> is Box). No readable self type ([T], (A, B), fn(), *const T, <T as
-# Tr>::U), or a blanket impl over one of the impl's own generics (for T, for &T), fails closed: the trait
+# 8.9.26 (yaadgaar #134, #135, #158): one pattern for every Rust impl header, plain or generic. An
+# inherent impl (impl X, impl<T> a::X<T>) is named by its type's last path segment. A trait impl
+# (impl a::Trait for X) has two names: the trait's last path segment, and its SELF TYPE: the first type
+# name after `for` and its &, 'a, mut and dyn markers, as its last path segment without generics (for &X
+# is X, for Box<X> is Box). No readable self type ([T], (A, B), fn(), *const T, <T as Tr>::U), or a
+# blanket impl over one of the impl's own generics (for T, for &T): the trait name only
 RS_GEN = r'<(?:[^<>-]|<(?:[^<>-]|<[^<>-]*>)*>)*>'
 RS_IMPL = re.compile(r'^\s*(?:(?:default|unsafe)\s+)*impl\b\s*(' + RS_GEN + r')?\s*(?:!\s*)?(?:[A-Za-z_][A-Za-z0-9_]*::)*([A-Za-z_][A-Za-z0-9_]*)'
                      r'(?:\s*' + RS_GEN + r')?(?:\s+for\s+((?:&\s*(?:\'[A-Za-z_][A-Za-z0-9_]*\s+)?|mut\s+|dyn\s+)*)'
@@ -94,16 +95,23 @@ def rs_impl(line):
             depth += (c == '<') - (c == '>')
             cur += c
     if self_t is None or self_t in RS_KW or self_t in KW or (self_t in params and 'dyn' not in marks):
-        return trait
-    return self_t
+        return [trait]
+    return [trait, self_t] if self_t != trait else [trait]
+def def_names(lang, line):
+    # every name of a definition line: both names of a Rust trait impl, else the one defname gives
+    ns = rs_impl(line) if lang == 'kw' else None
+    if ns and ns[0] not in KW:
+        return [x for x in ns if x not in KW]
+    d = mk_defname(line) if lang == 'mk' else defname(lang, line)
+    return [d] if d else []
 # 8.9.13: a Rust line comment (//, ///, //!). Comment deferral and the signature closer apply to
 # .rs files only; every other language keeps the attribution of 8.9.12
 RS_COMMENT = re.compile(r'^\s*//')
 def defname(lang, line):
     first = line.split()[0] if line.strip() else ''
-    n = rs_impl(line) if lang == 'kw' else None
-    if n and n not in KW:
-        return n
+    ns = rs_impl(line) if lang == 'kw' else None
+    if ns and ns[0] not in KW:
+        return ns[0]
     for rx in ([KEYWORD_DEF, JS_ARROW, JS_MEMBER_FN, JS_METHOD] if lang == 'js' else [SH_FUNC, KEYWORD_DEF] if lang == 'sh'
                else [KEYWORD_DEF, C_FUNC] if lang == 'c' else [KEYWORD_DEF]):
         m = rx.match(line)
@@ -116,6 +124,21 @@ def defname(lang, line):
     return None
 def indent(line):
     return len(line) - len(line.lstrip(' \t'))
+def new_impl_block(added, i):
+    # 8.9.26 (yaadgaar #134, #158): added[i] is a Rust impl header that opens a WHOLE new block: the
+    # header ends with {, every added line up to its close is deeper, and the close is a lone } at the
+    # header's indent in the same hunk. Anything else is unproven (fail closed: the re-add rule applies)
+    h = added[i]
+    if not RS_IMPL.match(h) or not h.rstrip().endswith('{'):
+        return False
+    hi = indent(h)
+    for t in added[i + 1:]:
+        if not t.strip():
+            continue
+        if indent(t) > hi:
+            continue
+        return indent(t) == hi and t.strip() == '}'
+    return False
 HUNK = re.compile(rb'^@@ -([0-9]+)(?:,([0-9]+))? \+[0-9]+(?:,[0-9]+)? @@')
 DECO = re.compile(r'^\s*(?:@[A-Za-z_]|#\[)')
 MAKE_TARGET = re.compile(r'^([A-Za-z_][A-Za-z0-9_.-]*)\s*::?(?!=)')
@@ -390,8 +413,7 @@ for status, path, newpath in entries:
     lines = blob.decode('utf-8', 'replace').split('\n')
     by_name = {}
     for n, t in enumerate(lines):
-        d = dn(t)
-        if d:
+        for d in def_names(lang, t):
             by_name.setdefault(d, []).append(n)
     deco = (lambda x: False) if lang in ('mk', 'sh') else (lambda x: bool(DECO.match(x)))
     def next_base_def(k):
@@ -404,7 +426,10 @@ for status, path, newpath in entries:
             return (d, q) if d else None
         return None
     def record(name, n):
-        defs[(name, esc(path) + ':' + str(n + 1))] = span(lines, n)
+        # 8.9.26: a Rust trait impl line records both its names (the trait and the self type)
+        ns = def_names(lang, lines[n]) if lang == 'kw' else []
+        for x in (ns if name in ns else [name]):
+            defs[(x, esc(path) + ':' + str(n + 1))] = span(lines, n)
     def sig_name(q, closer):
         # a multi-line signature opened at lines[q]: its definition name
         d = dn(lines[q])
@@ -520,7 +545,7 @@ for status, path, newpath in entries:
         plain = lambda i: (nb is None or indent(nb) <= i) and (pb is None or indent(pb) > i or bool(dn(pb) or deco(pb) or CLOSE_ONLY.match(pb)) or not OPENS.search(pb))
         if not ok:
             note = None
-        for t in added:
+        for i, t in enumerate(added):
             if not t.strip():
                 continue
             ind = indent(t)
@@ -552,8 +577,10 @@ for status, path, newpath in entries:
                 continue
             d = dn(t)
             if d:
-                for n in by_name.get(d, []):
-                    record(d, n)
+                if not (lang == 'kw' and new_impl_block(added, i)):
+                    for x in def_names(lang, t):
+                        for n in by_name.get(x, []):
+                            record(x, n)
                 if ind == 0:
                     skip = True
                     for x in notes:
