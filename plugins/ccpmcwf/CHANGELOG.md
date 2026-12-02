@@ -22,24 +22,30 @@ new impl block names no base impl.
 - `#134`, `#158`: a whole new top-level impl block records nothing for base definitions of the
   same names through the re-add rule. The new block's own members stay with the new block. Whole
   means all of this (anything else keeps the re-add rule, fail closed):
-  - the header is at column 0, ends with `{` and is the first non-blank added line of its hunk;
-  - the nearest non-blank base line before the hunk is the start of the file, a lone `}` or `};`
-    at column 0, or a column-0 item line that ends in `;` (`use x;`, `pub struct X;`);
-  - the nearest non-blank base line after the hunk is the end of the file, a column-0 item start,
-    an attribute or a comment;
-  - the base lines before the hunk are at brace depth 0, hold an even number of `"` and close
-    every `/*` they open;
-  - the brace depth of the added lines reaches 0 only at a lone `}` at column 0, and every line in
-    between is indented;
-  - no line of the block holds a quote, a char literal, `//`, `/*`, `r#` or a macro bang (`!{`,
-    `!(`, `![`); a lifetime (`'a`) is no char literal.
+  - the header is at column 0 and ends with `{`; the added lines of the hunk before it are blank,
+    or column-0 `///` doc comments or `#[...]` attributes that the lexer finds closed;
+  - a small Rust lexer (`rs_lex`) runs over the whole base file up to the hunk. It must end in
+    code, outside any string, char or comment, with no open `(`, `[` or `{`;
+  - guards: the nearest non-blank base line before the hunk is the start of the file, a lone `}`
+    or `};` at column 0, or a column-0 item line that ends in `;` (`use x;`); the one after the
+    hunk is the end of the file, a column-0 item start, an attribute or a comment;
+  - the lexer, over the added lines: the header leaves exactly its `{` open; no later line drops
+    below it, even inside the line; every line in between is indented; the first line that closes
+    it is a lone `}` at column 0 and ends in code. Strings, chars, comments and macro calls inside
+    the block are allowed (`write!(f, "{}", self.0)`).
+- `rs_lex` knows `"..."`, `b"..."` and `c"..."` with escapes, raw strings `r#"..."#` (`br`,
+  `cr`, any number of `#`), char literals (`'x'`, `'\n'`, `'\u{..}'`, `b'x'`) apart from
+  lifetimes (`'a`), `//` and doc comments, and nested `/* */`. A stray `'`, or a mismatched or
+  extra closer, is an error: no exemption.
+- Review B2 of PR #142: a string, a comment or a char in the base (`"\\"` fixing a quote count,
+  `// }` in a `macro_rules!` body, `'}'` chars) no longer hides an insertion inside it.
 - Review B1 of PR #142: a column-0 impl header inserted inside a fn body, closed early by a deeper
   `}` (rustc compiles it, and the fn returns another value), is no new block: it records the base
   impl as 8.9.25 did.
 - `#135`: plain and generic impl headers go through one pattern (`RS_IMPL`, before `KEYWORD_DEF`),
   so `impl fmt::Display for X` is `Display` and `X` like `impl<T> fmt::Display for X<T>`, never
   `fmt`.
-- ADR-0645 sweep (42 cases, 8.9.25 vs 8.9.26): the old rule stops and the new one passes only for
+- ADR-0645 sweep (46 cases, 8.9.25 vs 8.9.26): the old rule stops and the new one passes only for
   whole new impl blocks and for the `#135` module-name rows (`a` replaced by the real names).
   Every other row names a superset of the old hits.
 - scope-and-plan, plan-audit and the README state the new rule (role pins move).

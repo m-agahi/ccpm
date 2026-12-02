@@ -124,51 +124,114 @@ def defname(lang, line):
     return None
 def indent(line):
     return len(line) - len(line.lstrip(' \t'))
-# 8.9.26 review B1: text that can hide or fake a brace (a string, a char literal, a comment, a raw
-# string, a macro body) makes a new impl block unprovable. A lifetime ('a) is no char literal
-RS_LIFETIME = re.compile(r"'[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_'])")
-RS_OPAQUE = re.compile(r'["\']|//|/\*|r#|![{(\[]')
+# 8.9.26 review B2 (Max 2026-12-02): a small Rust lexer. It knows strings ("..", b"..", c".." with
+# escapes), raw strings (r#".."#, br, cr, any number of #), char literals ('x', '\n', '\u{..}', b'x')
+# apart from lifetimes ('a, 'static), line and doc comments, and nested block comments. It tracks the
+# ( [ { stack. It returns (stack, mode, low): mode None is code, ('s',) a string, ('r', n) a raw
+# string with n hashes, ('c', n) a block comment n deep, 'err' text it cannot classify (a stray ',
+# a mismatched or extra closer); low is the smallest stack depth reached. Callers fail closed on err
+RS_RAW = re.compile(r'[bc]?r(#*)"')
+RS_CHAR = re.compile(r"'(?:[^'\\\n]|\\(?:[nrt\\0'\"]|x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]{1,8}\}))'")
+RS_LIFE = re.compile(r"'[A-Za-z_][A-Za-z0-9_]*(?!')")
+RS_PAIR = {')': '(', ']': '[', '}': '{'}
+def rs_lex(text, stack=(), mode=None):
+    st, i, n = list(stack), 0, len(text)
+    low = len(st)
+    while i < n:
+        if mode is not None:
+            if mode[0] == 's':
+                while i < n and text[i] != '"':
+                    i += 2 if text[i] == '\\' else 1
+                if i >= n:
+                    break
+                i, mode = i + 1, None
+            elif mode[0] == 'r':
+                k = text.find('"' + '#' * mode[1], i)
+                if k < 0:
+                    break
+                i, mode = k + 1 + mode[1], None
+            else:
+                d = mode[1]
+                while i < n and d:
+                    if text.startswith('/*', i):
+                        d, i = d + 1, i + 2
+                    elif text.startswith('*/', i):
+                        d, i = d - 1, i + 2
+                    else:
+                        i += 1
+                mode = ('c', d) if d else None
+            continue
+        c = text[i]
+        word = i > 0 and (text[i - 1].isalnum() or text[i - 1] == '_')
+        if text.startswith('//', i):
+            k = text.find('\n', i)
+            i = n if k < 0 else k
+        elif text.startswith('/*', i):
+            mode, i = ('c', 1), i + 2
+        elif not word and c in 'bcr' and RS_RAW.match(text, i):
+            m = RS_RAW.match(text, i)
+            mode, i = ('r', len(m.group(1))), m.end()
+        elif not word and c in 'bc' and text.startswith('"', i + 1):
+            mode, i = ('s',), i + 2
+        elif c == '"':
+            mode, i = ('s',), i + 1
+        elif c == "'":
+            m = RS_CHAR.match(text, i) or RS_LIFE.match(text, i)
+            if not m:
+                return st, 'err', low
+            i = m.end()
+        elif c in '([{':
+            st.append(c)
+            i += 1
+        elif c in ')]}':
+            if not st or st.pop() != RS_PAIR[c]:
+                return st, 'err', low
+            low = min(low, len(st))
+            i += 1
+        else:
+            i += 1
+    return st, mode, low
 # a column-0 line that starts a Rust item (an attribute and a comment count before a next item)
 RS_ITEM = re.compile(r'(?:pub(?:\([^)]*\))?\s+)?(?:(?:unsafe|async|const|extern|default)\s+)*(?:fn|impl|struct|enum|trait|mod|use|const|static|type|union|macro_rules!)\b')
 def new_impl_block(added, i, prev, nxt, before):
     # 8.9.26 (yaadgaar #134, #158): added[i] is a Rust impl header that opens a WHOLE new top-level
     # block. Proof, all of it, else unproven (fail closed: the re-add rule applies):
-    # - context (review B1): the header is at column 0 and is the first non-blank added line of its
-    #   hunk; the nearest non-blank base line before the hunk is none (start of file), a lone `}` /
-    #   `};` at column 0, or a column-0 item line that ends in `;` (`use x;`, `pub struct X;`); the
-    #   nearest non-blank base line after the hunk is none (end of file) or a column-0 item start, an
-    #   attribute or a comment; the base lines before the hunk (`before`) are at brace depth 0, hold an
-    #   even number of `"` (escapes not counted) and close every /* they open (so no open block, string
-    #   or comment can hold the insertion; a brace or quote in text only makes this refuse more);
-    # - brace depth: the header opens depth 1, every later line keeps it at least 1, and it reaches 0
-    #   only at a lone `}` at column 0; every line in between is indented;
-    # - no line from the header to the close holds a quote, a char literal, //, /*, r# or a macro bang
+    # - the header is at column 0 and ends with {; the added lines of the hunk before it are blank, or
+    #   column-0 /// doc comments or #[...] attributes that the lexer finds closed and balanced;
+    # - review B2: the lexer, run over the whole base file up to the hunk, ends in code (no string,
+    #   char or comment open) with no open ( [ {;
+    # - guards: the nearest non-blank base line before the hunk is none (start of file), a lone } or
+    #   }; at column 0, or a column-0 item line that ends in ; (use x;); the nearest non-blank base
+    #   line after the hunk is none (end of file), a column-0 item start, an attribute or a comment;
+    # - the lexer, run over the added lines from the header on: the header leaves exactly its {
+    #   open; every later line keeps that { open (the depth never drops below 1 inside a line) and is
+    #   indented; the first line that closes it is a lone } at column 0 and ends in code. Strings,
+    #   chars, comments and macro calls inside the block are allowed: the lexer balances them
     h = added[i]
     if not RS_IMPL.match(h) or not h.rstrip().endswith('{') or indent(h) != 0:
         return False
-    if any(t.strip() for t in added[:i]):
+    if any(t.strip() and not t.startswith(('///', '#[')) for t in added[:i]):
         return False
     if prev is not None and prev.rstrip() not in ('}', '};') and not (RS_ITEM.match(prev) and prev.rstrip().endswith(';')):
         return False
     if nxt is not None and not (RS_ITEM.match(nxt) or nxt.startswith(('#[', '#![', '//'))):
         return False
-    pre = '\n'.join(before)
-    if pre.count('{') != pre.count('}') or (pre.count('"') - pre.count('\\"')) % 2 or pre.count('/*') != pre.count('*/'):
+    st, mode, _ = rs_lex('\n'.join(before) + '\n')
+    if st or mode is not None:
         return False
-    depth = 0
-    for k, t in enumerate(added[i:]):
-        if not t.strip():
-            continue
-        if RS_OPAQUE.search(RS_LIFETIME.sub('', t)):
+    st, mode, _ = rs_lex('\n'.join(added[:i]) + '\n')
+    if st or mode is not None:
+        return False
+    st, mode, _ = rs_lex(h + '\n')
+    if st != ['{'] or mode is not None:
+        return False
+    for t in added[i + 1:]:
+        st, mode, low = rs_lex(t + '\n', st, mode)
+        if mode == 'err':
             return False
-        depth += t.count('{') - t.count('}')
-        if k == 0:
-            if depth != 1:
-                return False
-            continue
-        if depth <= 0:
-            return depth == 0 and t.rstrip() == '}'
-        if indent(t) == 0:
+        if low == 0:
+            return not st and mode is None and t.rstrip() == '}'
+        if t.strip() and indent(t) == 0:
             return False
     return False
 HUNK = re.compile(rb'^@@ -([0-9]+)(?:,([0-9]+))? \+[0-9]+(?:,[0-9]+)? @@')

@@ -1840,7 +1840,7 @@ const PROGRAM_SHA256 = {
   "branch_scan": "b74d9dd5692933e455dbe90923b9687e27ac63a8c73234a8d57f97587cbf8feb",
   "build_dir": "ed37b63a41c2cebb3821cabf723330464da4ccf6711bbc83e833c509309a4f6a",
   "callers": "8aee44358efd7a7b1de4965c0043d83b37bb7a27712d9e0de89ef1b0ee9ee039",
-  "changed_defs": "295aa79e19105bb29ecd27181bc6f1596bb7a87b4d642156488f9a3a05dc375e",
+  "changed_defs": "312d3e6fff2070fe9e797e5b49e22d8ecce13c4c3eafde55621a60ab58f595b2",
   "ci_watch": "23838fa468ec93a14c1ef094f9ab82388780ca903cab26c826faf4cd5663ac1b",
   "clippy_check": "e872e891539e474433fdd66fd468b4f227aadd49c37cac3bfa08d9db27c65649",
   "cover_diff": "9b03ab47e911b44586a5283a44b34e331f37e2f4289794e862ecaadef3424660",
@@ -1909,7 +1909,7 @@ const ROLE_SHA256 = {
   "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
   "plan-audit": "e288c3cfa507e7438b82280acaf11f01a3cf583e32a27f4d50b8e6fae77dbbe1",
   "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
-  "scope-and-plan": "f0d5bccf162f511ff9c097b70cbfb2b0827303e16180654779b2988f563e0bc8"
+  "scope-and-plan": "327bd34b4ea617f1643fd09b721725a5ac07cad0119b651c8ffde174a4bcf7a8"
 };
 // ROLE_SHA256_END
 // ROLE_DISPATCH_BEGIN

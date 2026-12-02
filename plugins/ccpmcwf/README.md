@@ -407,9 +407,10 @@ the class. A Rust inherent `impl` block is named by its type's last path segment
 last path segment without generics (`impl fmt::Display for &a::X` is `Display` and `X`;
 `for Box<X>` gives `Box`); with no readable self type (`for [T]`) or a blanket impl over its own
 generic (`for T`), the trait only. A whole new top-level impl block records nothing for base
-impls of the same names (8.9.26): header and closing `}` at column 0 in the same hunk, the base
-lines around it top-level item ends and starts at brace depth 0, its braces balanced only at the
-close, and no quote, char literal, comment or macro bang in it; else the re-add rule applies;
+impls of the same names (8.9.26): header and closing `}` at column 0 in the same hunk; a small
+Rust lexer (strings, raw strings, chars, lifetimes, nested comments) finds the base up to the hunk
+in code with no open bracket, and the block's own brackets closed exactly at its last line; the
+base lines around it are top-level item ends and starts; else the re-add rule applies;
 a header split by a `where` clause, or with `->` in its generics, is no definition (known limit,
 fail closed). A `#[...]` attribute on a new method, and a new `type` item, name the impl. Known
 limit (ADR-0645 exception, Max 2026-11-26): a Rust raw string (`r#"…"#`) or normal string that

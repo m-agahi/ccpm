@@ -158,10 +158,15 @@ test("8.9.26 review B1: the context and the body of a new block must prove it wh
   // after a column-0 attribute (it would attach to the new block) or a column-0 comment
   assert.ok(add(base + "#[cfg(test)]\n", B("impl Display for B", 2)).includes("Display@a.rs:1"));
   assert.ok(add(base + "// tail\n", B("impl Display for B", 2)).includes("Display@a.rs:1"));
-  // a string, a comment or a macro body inside the new block can hide a brace
-  assert.ok(add(base, 'impl Display for B {\n    fn g() -> &\'static str {\n        "}"\n    }\n}\n').includes("Display@a.rs:1"));
-  assert.ok(add(base, "impl Display for B {\n    // }\n    fn g() {}\n}\n").includes("Display@a.rs:1"));
-  assert.ok(add(base, "impl Display for B {\n    fn g() {\n        m!{ x }\n    }\n}\n").includes("Display@a.rs:1"));
+  // review B2: the lexer reads a string, a comment or a macro body inside the new block; its braces
+  // count only where they are code, so such a whole block is proven
+  assert.deepEqual(add(base, 'impl Display for B {\n    fn g() -> &\'static str {\n        "}"\n    }\n}\n'), []);
+  assert.deepEqual(add(base, "impl Display for B {\n    // }\n    fn g() {}\n}\n"), []);
+  assert.deepEqual(add(base, "impl Display for B {\n    fn g() {\n        m!{ x }\n    }\n}\n"), []);
+  // a block that a string, a comment or a char leaves open at its last line is unproven
+  assert.ok(add(base, 'impl Display for B {\n    fn g() -> &\'static str {\n        "\n    }\n}\n').includes("Display@a.rs:1"));
+  assert.ok(add(base, "impl Display for B {\n    fn g() {}\n    /* x\n}\n").includes("Display@a.rs:1"));
+  assert.ok(add(base, "impl Display for B {\n    fn g() { 'ab' }\n}\n").includes("Display@a.rs:1"));
   // a lifetime is no char literal: a whole new block with lifetimes is still proven
   assert.deepEqual(add(base, "impl<'a> Display for B<'a> {\n    fn g(&'a self) {}\n}\n"), []);
   // the base lines before the insertion leave a block open (an unformatted mod body)
@@ -177,6 +182,83 @@ test("8.9.26 review B1: the context and the body of a new block must prove it wh
   // a header at indent > 0 (inside a mod) is no proven top-level block
   const M = "mod m {\n    impl Display for A {\n        fn f() {}\n    }\n}\n";
   assert.ok(defsOf("a.rs", M, M.replace("    }\n}\n", "    }\n    impl Display for B {\n        fn g() {}\n    }\n}\n")).defs.includes("Display@a.rs:2"));
+});
+
+// review B2 of PR #142 (rustc-proven): character counts over the base were fooled by strings, comments
+// and chars. These are the reviewer's cases verbatim; each records what 8.9.25 records
+const BLK = "impl Foo {\n    fn q() {}\n}\n";
+const B2 = {
+  // S1: inside a top-level multi-line string ("\\" fixes the quote parity); TEMPLATE.len() 18 -> 45
+  S1: ["pub struct Foo;\nimpl Foo {\n    pub fn n() -> i32 { 1 }\n}\npub const SEP: &str = \"\\\\\";\npub const TEMPLATE: &str = \"\nuse x;\n", "fn z() {}\n\";\n", ["Foo@a.rs:1", "Foo@a.rs:2"]],
+  // S2: inside a string in a method, '}' chars fool the depth
+  S2: ["pub struct Foo;\nimpl Foo {\n    pub fn a(&self) -> &'static str {\n        let _c = '}';\n        let _d = '}';\n        \"\nuse x;\n", "fn z() {}\n\"\n    }\n}\n", ["Foo@a.rs:1", "Foo@a.rs:2"]],
+  // S3: inside a macro_rules body, // } fools the depth; mk!() would define Foo::q
+  S3: ["pub struct Foo;\n// }\nmacro_rules! mk {\n    () => {\n        // }\nuse x;\n", "fn z() {}\n    };\n}\n", ["Foo@a.rs:1"]],
+  // S4: inside a fn body, two '}' chars fool the depth
+  S4: ["pub struct Foo;\nimpl Foo {\n    pub fn a(&self) -> i32 {\n        let _c = '}';\n        let _d = '}';\nuse x;\n", "// c\n        1\n    }\n}\n", ["Foo@a.rs:1", "Foo@a.rs:2"]],
+};
+
+test("8.9.26 review B2: a string, a comment or a char in the base cannot hide the insertion point", { skip: !HAVE_PY }, () => {
+  for (const [k, [b, a, want]] of Object.entries(B2)) assert.deepEqual(defsOf("a.rs", b + a, b + BLK + a), { defs: want, unattributed: [] }, k);
+  // an open block comment before the insertion holds item-shaped lines on both sides
+  const C = "impl Display for A {\n}\n/*\nuse x;\nfn f() {}\n*/\n";
+  assert.ok(defsOf("a.rs", C, C.replace("use x;\n", "use x;\n" + B("impl Display for B", 2))).defs.includes("Display@a.rs:1"));
+});
+
+test("8.9.26 review B2: honest new blocks with a string, an attribute or a doc comment are proven", { skip: !HAVE_PY }, () => {
+  const base = B("impl Display for A", 1);
+  const W = "impl Display for B {\n    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {\n        write!(f, \"{}\", self.0)\n    }\n}\n";
+  assert.deepEqual(defsOf("a.rs", base, base + "\n" + W), { defs: [], unattributed: [] });
+  assert.deepEqual(defsOf("a.rs", base, base + "\n#[cfg(test)]\n" + W), { defs: [], unattributed: [] });
+  // a column-0 comment always counts as a changed line (8.9.13); the block itself names nothing
+  assert.deepEqual(defsOf("a.rs", base, base + "\n/// B shows.\n" + W), { defs: [], unattributed: ["a.rs:5"] });
+  // an attribute the lexer cannot close, or code before the header, is no part of a proven block
+  assert.ok(defsOf("a.rs", base, base + "\n#[cfg(test\n" + W).defs.includes("Display@a.rs:1"));
+  assert.ok(defsOf("a.rs", base, base + "\nuse y;\n" + W).defs.includes("Display@a.rs:1"));
+});
+
+test("8.9.26 review B2: the shape of a proven block (mutants R5b, R7, M13)", { skip: !HAVE_PY }, () => {
+  const base = B("impl Display for A", 1);
+  const add = (blk) => defsOf("a.rs", base, base + blk).defs;
+  // R5b: a column-0 line between the header and the close
+  assert.ok(add("impl Display for B {\n    fn g() {}\nfn h() {}\n}\n").includes("Display@a.rs:1"));
+  // R7: the header leaves more than its own { open
+  assert.ok(add("impl Display for B { fn g() {\n    }\n}\n").includes("Display@a.rs:1"));
+  // M13: the header line does not end with {
+  assert.ok(add("impl Display for B { // open\n    fn g() {}\n}\n").includes("Display@a.rs:1"));
+});
+
+test("8.9.26 review B2: the lexer classifies strings, raw strings, chars, lifetimes and comments", { skip: !HAVE_PY }, () => {
+  const code =
+    "import json,sys\ns=open(sys.argv[1]).read()\nexec('import re\\n'+s[s.index('RS_RAW ='):s.index('# a column-0 line that starts a Rust item')])\n" +
+    "print(json.dumps([[''.join(x[0]), x[1] if x[1] in (None, 'err') else list(x[1]), x[2]] for x in (rs_lex(t) for t in json.loads(sys.argv[2]))]))";
+  const cases = [
+    ['"\\\\" {', ["{", null, 0]],
+    ['"\\"}" {', ["{", null, 0]],
+    ['r#"a"b"# {', ["{", null, 0]],
+    ["'\"' {", ["{", null, 0]],
+    ["'\\'' {", ["{", null, 0]],
+    ["'\\u{1F600}' '}' {", ["{", null, 0]],
+    ["fn f<'a>(x: &'a str) -> &'static str {", ["{", null, 0]],
+    ["/* /* } */ } */ {", ["{", null, 0]],
+    ["// } \n{", ["{", null, 0]],
+    ['br##"x"#"## b"}" c"}" {', ["{", null, 0]],
+    ['"open', ["", ["s"], 0]],
+    ['r#"open', ["", ["r", 1], 0]],
+    ["/* /* */", ["", ["c", 1], 0]],
+    ["'ab'", ["", "err", 0]],
+    ["{ ) }", ["", "err", 0]],
+    ["} {", ["", "err", 0]],
+    ["{ } {", ["{", null, 0]],
+  ];
+  const r = spawnSync("python3", ["-I", "-c", code, PROG, JSON.stringify(cases.map((c) => c[0]))], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  const got = JSON.parse(r.stdout);
+  cases.forEach(([t, want], k) => assert.deepEqual(got[k], want, t));
+});
+
+test("8.9.26 review M8/M10: a self type the lookahead refuses (dyn Fn(u8)) names the trait only", { skip: !HAVE_PY }, () => {
+  assert.deepEqual(implName("impl Tr for dyn Fn(u8) {\n"), ["Tr@a.rs:3"]);
 });
 
 test("8.9.26 review N1: the self type takes part in the base index and in the fail-closed re-add", { skip: !HAVE_PY }, () => {
