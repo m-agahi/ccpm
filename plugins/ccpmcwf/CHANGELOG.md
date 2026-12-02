@@ -1,5 +1,36 @@
 # Changelog
 
+## [8.9.28] - 2026-12-02
+
+ccpmcwf 8.9.28 (yaadgaar `#163`, ADR-1525): the plugin ships a `PreToolUse` hook on Bash that allows
+the one exact gate tool census command, run from the plugin's own install dir. A plugin update
+alone is now enough; the version-pinned user allow rules (ADR-1487) are no longer needed once a
+real auto-mode probe shows the hook allow.
+
+### Added
+
+- `hooks/hooks.json`: one `PreToolUse` hook, matcher `Bash`, command
+  `python3 -I "${CLAUDE_PLUGIN_ROOT}/hooks/census_allow.py"`, timeout 10 s.
+- `hooks/census_allow.py` (stdlib only): returns `permissionDecision: allow` only for
+  `sha256sum -- '<root>/scripts/gate_tools.py' && python3 -I '<root>/scripts/gate_tools.py' '<repo>' '<AUDIT_IMAGE>'`,
+  byte for byte. `<root>` is the hook's own install dir and must equal `CLAUDE_PLUGIN_ROOT`.
+  `gate_tools.py` must be a regular file at the pinned sha256. `<repo>` must be a plain, canonical,
+  existing directory with a `.git` entry, and the hook input `cwd` or `CLAUDE_PROJECT_DIR` must be
+  that directory or under it. `dangerouslyDisableSandbox` gets no allow. Every other input, and
+  any error, prints nothing and exits 0: the hook never denies, never exits 2 and never sets
+  `updatedInput`.
+- `tests/v8928_census_hook.test.mjs`: the allow case takes the census line from a real probe run
+  over a plugin cache tree on disk (parity with `progCmd`); the hook's `AUDIT_IMAGE` and
+  `GATE_TOOLS_SHA256` equal the engine's in `src/` and `workflows/`; 45 negative inputs each get
+  no output and exit 0.
+
+### Changed
+
+- README "Allow rules for the census": the hook replaces the two user allow rules. Remove the
+  rules after an 8.9.28 auto-mode probe shows "Hook approved tool use for Bash".
+- Version pins 8.9.27 -> 8.9.28. The engine (`workflows/build-engine.js`) changes only in
+  `FLEET_VERSION`; no program or role file changes.
+
 ## [8.9.27] - 2026-12-02
 
 ccpmcwf 8.9.27 (yaadgaar `#160`, `#159`): `changed_defs.py` no longer treats a column-0 definition
