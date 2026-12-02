@@ -286,13 +286,17 @@ def new_impl_block(added, i, prev, nxt, before, new_before):
 RS_DEF_ITEM = re.compile(r'(?:pub(?:\([^)]*\))?\s+)?(?:(?:unsafe|async|const|default|extern(?:\s+"[^"\\]*")?)\s+)*(?:fn|impl|struct|enum|trait|mod|const|static|type|union)\b')
 RS_TAIL = re.compile(r'\s*;?\s*(?://.*)?\Z')
 def rs_states(text_lines):
-    # the lexer state (stack, mode) at the start of each line, and after the last one
-    out, st, mode = [], [], None
+    # the lexer state (stack, mode) at the start of each line, and after the last one; and, for each,
+    # the line that opened each stack entry (review of PR #143, B2)
+    out, own, st, mode, ln = [], [], [], None, ()
     for j, t in enumerate(text_lines):
         out.append((tuple(st), mode))
-        st, mode, _ = rs_lex(t + '\n', st, mode, top=(j == 0))
+        own.append(ln)
+        st, mode, low = rs_lex(t + '\n', st, mode, top=(j == 0))
+        ln = ln[:low] + (j,) * (len(st) - low)
     out.append((tuple(st), mode))
-    return out
+    own.append(ln)
+    return out, own
 def rs_item_end(added, i):
     # the item that starts at added[i] on an empty stack: the index of the added line it ends on;
     # -1 when it does not end in the hunk; None when the lexer fails or other text follows its end
@@ -313,13 +317,14 @@ def rs_item_end(added, i):
 BRACE_NOTE = re.compile(r'\s*(?:\*|/\*|//)')
 BRACE_EXT = {'.go', '.kt', '.kts', '.scala', '.swift', '.php'}
 JS_RX_BEFORE = re.compile(r'(?:^|[=(\[,!&|?:{};+\-*%<>~^]|\b(?:return|typeof|case|in|of|void|delete|throw|new|yield|await))\s*\Z')
-def brace_line_bad(t, later, js):
-    i, n = 0, len(t)
+def brace_scan(t, later, js):
+    # (bad, net { } change, lowest running depth on the line), past quotes, comments and JS regexes
+    i, n, d, low = 0, len(t), 0, 0
     while i < n:
         if t.startswith('//', i):
-            return False
+            break
         if t.startswith(('/*', '*/'), i):
-            return True
+            return True, d, low
         if js and t[i] == '/' and JS_RX_BEFORE.search(t, 0, i):
             # a regex literal: to its closing / outside a [...] class
             i, cls = i + 1, False
@@ -327,20 +332,24 @@ def brace_line_bad(t, later, js):
                 cls = (cls or t[i] == '[') and t[i] != ']'
                 i += 2 if t[i] == '\\' else 1
             if i >= n:
-                return True
+                return True, d, low
             i += 1
             continue
         q = '"""' if t.startswith('"""', i) else t[i] if t[i] in '"\'`' else None
         if q is None:
+            d += (t[i] == '{') - (t[i] == '}')
+            low = min(low, d)
             i += 1
             continue
         i += len(q)
         while i < n and not t.startswith(q, i):
             i += 2 if t[i] == '\\' else 1
         if i >= n:
-            return len(q) == 1 and q != '`' or not any(q in x for x in later)
+            return len(q) == 1 and q != '`' or not any(q in x for x in later), d, low
         i += len(q)
-    return False
+    return False, d, low
+def brace_line_bad(t, later, js):
+    return brace_scan(t, later, js)[0]
 HUNK = re.compile(rb'^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,[0-9]+)? @@')
 DECO = re.compile(r'^\s*(?:@[A-Za-z_]|#\[)')
 MAKE_TARGET = re.compile(r'^([A-Za-z_][A-Za-z0-9_.-]*)\s*::?(?!=)')
@@ -700,11 +709,35 @@ for status, path, newpath in entries:
             new_lines.append(run('cat-file', 'blob', tree + ':' + (newpath or path)).decode('utf-8', 'replace').split('\n'))
         return new_lines[0]
     rs_st = {}
-    def rs_state(side, j):
-        # 8.9.27: the lexer state at the start of line j (0-based) of the base ('b') or NEW ('n') file
+    def rs_state(side, j, owners=False):
+        # 8.9.27: the lexer state at the start of line j (0-based) of the base ('b') or NEW ('n') file;
+        # owners: the lines that opened its stack entries instead
         if side not in rs_st:
             rs_st[side] = rs_states(lines if side == 'b' else new_file_lines())
-        return rs_st[side][min(j, len(rs_st[side]) - 1)]
+        x = rs_st[side][1 if owners else 0]
+        return x[min(j, len(x) - 1)]
+    def rs_owner(j):
+        # review of PR #143, B2: the base definition that owns the innermost open { at the start of base
+        # line j, read from the lexer stack (never from indentation). A { of a control-flow block, a
+        # closure or a literal is stepped over to the next one out; a lone { (its owner is not on its
+        # line) or no owner at all: None
+        stk, own = rs_state('b', j)[0], rs_state('b', j, True)
+        for ch, L in zip(reversed(stk), reversed(own)):
+            t = lines[L]
+            if ch != '{':
+                continue
+            d = dn(t)
+            if d:
+                return (d, L)
+            if OPEN_ONLY.match(t):
+                return None
+            if SIG_CLOSE.match(t) and parens(t) < 0:
+                q = opener_of(lines, L)
+                d = sig_name(q, t) if q is not None else None
+                if d:
+                    return (d, q)
+                return None
+        return None
     for a, b, added, c in hunks:
         for L in range(a - 1, a - 1 + b):
             t = lines[L] if L < len(lines) else ''
@@ -754,6 +787,14 @@ for status, path, newpath in entries:
             bq = next((lines[q] for q in range(min(start, len(lines) - 1), -1, -1) if code(lines[q])), None)
             top = lambda i: (lambda x: x is None or (indent(x) == 0 and not x.rstrip().endswith(('{', '(', '[', ',', '=', '=>', ':'))))(
                 next((x for x in reversed(added[:i]) if code(x)), bq))
+            # review of PR #143, B1: the running { } depth over the added lines of the hunk. A line that
+            # closes a block the hunk did not open (an added }, even a lone one the main loop skips)
+            # makes every later column-0 definition of the hunk unproven
+            closed, dep, hit = [], 0, False
+            for x in added:
+                closed.append(hit)
+                _, dd, lo = brace_scan(x, (), lang == 'js')
+                hit, dep = hit or dep + lo < 0, dep + dd
         # review r129: a new member must not take over existing lines (the tail of the method it
         # was inserted into, string text). The base line after the hunk (comments stepped over)
         # must not be deeper than the member, and the base line before it must end a member
@@ -823,19 +864,20 @@ for status, path, newpath in entries:
                     # 8.9.27 (yaadgaar #159, #160): a column-0 Rust item is an addition only at top level in
                     # the NEW file and in the base (lexer: code, no open bracket), never a let, with clean
                     # #[...] lines above it, and when only blanks, one ; or a // comment follow its end in
-                    # the hunk (rs_item_end). Inside a block of both files: a body line of the enclosing
-                    # base definition. Anything else: unattributed (fail closed). An item whose block runs
+                    # the hunk (rs_item_end). Inside a block: a body line of the base definition that owns
+                    # the innermost open { at the insertion point (rs_owner). Anything else: unattributed
+                    # (fail closed). An item whose block runs
                     # past the hunk keeps the 8.9.26 answer; the state check after the hunk guards it
                     sn, sb = rs_state('n', c - 1 + i), rs_state('b', start + 1)
-                    e, body = None, False
+                    e, body = None, None
                     if sn == ((), None) and sb == ((), None):
                         if RS_DEF_ITEM.match(t) and all(rs_attr_line(x) for x in pending):
                             e = rs_item_end(added, i)
-                    elif sn[1] is None and sb[1] is None and lq is not None:
-                        body = True
+                    elif sn[1] is None and sb[1] is None:
+                        body = rs_owner(start + 1)
                     if body or e is None:
                         if body:
-                            attribute(start, indent(lines[lq]) + 1, max(a, 1))
+                            record(*body)
                         else:
                             unattributed.add(esc(path) + ':' + str(max(a, 1)))
                         for x in notes:
@@ -843,9 +885,9 @@ for status, path, newpath in entries:
                         pending, notes, cur = [], [], None
                         continue
                     pe = e
-                elif ind == 0 and brace and (brace_line_bad(t, added[i + 1:], lang == 'js') or not top(i)):
-                    # 8.9.27 (yaadgaar #160): no lexer; the cheap line rule (brace_line_bad), and the
-                    # nearest code line before it at column 0, opening nothing
+                elif ind == 0 and brace and (brace_line_bad(t, added[i + 1:], lang == 'js') or not top(i) or closed[i]):
+                    # 8.9.27 (yaadgaar #160): no lexer; the cheap line rule (brace_line_bad), the nearest
+                    # code line before it at column 0, opening nothing, and no block closed early above it
                     unattributed.add(esc(path) + ':' + str(max(a, 1)))
                     for x in notes:
                         attribute(start, indent(x), max(a, 1))

@@ -20,9 +20,14 @@ inside `fn a`) changed `a`. Each recorded nothing and left nothing unattributed.
   - each `#[...]` line above it in the hunk holds exactly one closed attribute (`rs_attr_line`);
   - the item ends in the hunk (a `;` on an empty stack, or the `}` that empties it; `rs_lex` with
     `end`), and only blanks, one `;` or a `//` comment follow its end on that line.
-- `#159`, Rust: an unproven column-0 line inside a block of both files is a body line. It names
-  the enclosing base definition (P1b records `a`; a column-0 `impl Bar {` inside `fn a` records
-  `a`). Any other unproven line is unattributed (fail closed). An item whose block runs past the
+- `#159`, Rust: an unproven column-0 line inside a block is a body line. It names the base
+  definition that owns the innermost open `{` at the insertion point, read from the lexer stack
+  (`rs_states` keeps the line that opened each entry; `rs_owner`). A `{` of an `if`, a closure or
+  a literal is stepped over to the next one out; a lone `{` line, or no owner, is unattributed.
+  P1b records `a`; a column-0 `impl Bar {` inside `fn a` records `a`; `}` then `fn zz() {` inside
+  `fn a` records `a`. Review of PR #143, B2: in an unformatted base (a column-0 `fn helper() {}`
+  nested in `a`) the indentation walk named `helper`; the stack names `a`. Any other unproven line
+  is unattributed (fail closed). An item whose block runs past the
   hunk (a signature edit, `pub fn a(x: i32) {` for `pub fn a() {`) keeps the 8.9.26 answer.
 - `#160`, Rust: after every hunk, the NEW-file lexer state must equal the base lexer state at the
   next base line, and neither may be an error. Else the hunk is unattributed: it opens or closes a
@@ -34,18 +39,26 @@ inside `fn a`) changed `a`. Each recorded nothing and left nothing unattributed.
   no later added line of the hunk closes, or when the nearest code line before it in the NEW file
   (added lines of the hunk first, then the base; comment lines stepped over) is indented or ends
   with `{`, `(`, `[`, `,`, `=`, `=>` or `:`. Ruby, Perl and Lua are unchanged.
+- Review of PR #143, B1: in those languages a running `{` `}` depth over the hunk's added lines
+  (past quotes, comments and JS regexes, `brace_scan`) makes every column-0 definition after a
+  point where it drops below 0 unattributed. An added `}` (even a lone one, which the main loop
+  skips) closed the function early, and a column-0 definition after it took over the base tail
+  (Go, JS, TS and Kotlin; `go run` and node showed the changed result).
 - Every change only adds records or unattributed lines: no case where 8.9.26 stops passes now.
   ADR-0645 sweep, 8.9.26 vs 8.9.27, over the 57 PR #142 cases, the reviewer's cases and 58 honest
-  and attack cases (157 rows): 47 rows change, every one a superset; no honest rustfmt row changes.
+  and attack cases (157 rows): 48 rows change, every one a superset; no honest rustfmt row changes.
+  The review's 15 cases of PR #143 (c27a-c): every one a superset of 8.9.26.
   Replay over the last 80 merged PRs of this repo (`M^1..M`): no PR that 8.9.26 passed stops now.
   Simulated honest additions (one item taken out of a real file): Rust (crates.io) 0 new stops in
-  300; Go 1 in 300 and C 1 in 150 (both cut items or unformatted files); JS 29 in 300, of which 24
-  are one unformatted test suite and about 3 are real: a top-level statement that ends on an
-  indented line (a multi-line arrow body or `||` chain), or a JSDoc line with no `*`. Known new
+  300; Go 1 in 300 and C 1 in 150 (both cut items or unformatted files); JS 30 in 300, of which 26
+  are one unformatted test suite and 4 are real: a top-level statement that ends on an indented
+  line (a multi-line arrow body or `||` chain), a JSDoc line with no `*`, or a hunk git slid up
+  into the previous function's closing `};` (the depth rule). Known new
   false stop: a Rust file whose line 1 is a `#!/...` shebang (the 8.9.26 lexer errs on a `/`
   after `#!`), where every hunk is unattributed.
 - scope-and-plan, plan-audit and the README state the rule (role pins move).
-- Tests: `v8927_col0_def` (W, P1b and `impl Bar` verbatim); `v8926_impl_self_type` expects the
+- Tests: `v8927_col0_def` (W, P1b and `impl Bar` verbatim; the review's GO1, GO2, JS1, TS1, KT1,
+  RS1 and RS2; mutants X7, X8, X9, X17 of the review); `v8926_impl_self_type` expects the
   added records. The dist stays 514,704 B.
 
 ## [8.9.26] - 2026-12-02

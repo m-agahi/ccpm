@@ -389,15 +389,17 @@ needs proof. In `.rs` files the Rust lexer below must find the NEW file and the 
 open bracket at that line; the line must start an item (never `let`); `#[...]` lines above it must
 each hold exactly one closed attribute; and the item must end in the same hunk with only blanks, one
 `;` or a `//` comment after its end. An item whose block runs past the hunk (a signature edit) keeps
-the old answer. A column-0 line inside a block of both files names the enclosing base definition;
-any other unproven line is unattributed. After every `.rs` hunk the NEW-file lexer state must equal
+the old answer. A column-0 line inside a block names the base definition that owns the innermost
+open `{` at that point, read from the lexer stack (a control-flow, closure or literal `{` is stepped
+over); with no owner it is unattributed, like any other unproven line. After every `.rs` hunk the NEW-file lexer state must equal
 the base state (a hunk that opens or closes a comment, string or block around base lines), else
 the hunk is unattributed. Go, Kotlin, Scala, Swift, PHP and the JS and C families have no lexer: a
 column-0 definition line there is unattributed when it holds `/*` or `*/` outside quotes (and, in
 JS, outside regex literals), leaves a `"` or `'` open, or leaves a multi-line string open that no
 later added line of the hunk closes, or when the nearest code line before it in the NEW file
-(comment lines stepped over) is indented or ends with `{`, `(`, `[`, `,`, `=` or `:`. Any added
-line at indent > 0, a nested
+(comment lines stepped over) is indented or ends with `{`, `(`, `[`, `,`, `=` or `:`, or when an
+added line above it in the hunk closes a block the hunk did not open (a running `{` `}` depth past
+quotes, comments and JS regexes drops below 0). Any added line at indent > 0, a nested
 definition and its decorators included, names the innermost base definition above it with a
 smaller indent; the one exception is a new member of an existing class, struct, impl, interface or
 trait (a new method), which records nothing (known limit: it may override an inherited method). A

@@ -153,3 +153,61 @@ test("8.9.27 (#160): Go, JS, C and Kotlin: case W and a column-0 statement in a 
   // an indented comment line before a column-0 statement in a body does not hide the body
   assert.notDeepEqual(defsOf("a.js", J, J.replace("  return 1;\n", "  // x\nlet w = 100;\n  return 1;\n")).unattributed, []);
 });
+
+// review of PR #143, B1 (c27a.py, c27b.py, verbatim): an added } closes the function early and a
+// column-0 definition after it takes over the base tail. go run and node showed the changed result
+test("8.9.27 review B1: } then a column-0 definition in Go, JS, TS and Kotlin is unattributed", { skip: !HAVE_PY }, () => {
+  const GO = "package x\n\nfunc setup() {}\nfunc commit() {}\n\nfunc A() {\n\tsetup()\n\tcommit()\n}\n";
+  const GV = "package x\n\nfunc bump() int { return 1 }\n\nfunc A() int {\n\tv := 1\n\tif v > 0 {\n\t\tv = 2\n\t}\n\treturn v\n}\n";
+  const JS = "function setup() {}\nfunction commit() {}\n\nexport function a() {\n  setup();\n  commit();\n}\n";
+  const TS = "function setup(): void {}\nfunction commit(): void {}\n\nexport function a(): void {\n  setup();\n  commit();\n}\n";
+  const KT = "fun setup() {}\nfun commit() {}\n\nfun a() {\n    setup()\n    commit()\n}\n";
+  const C = [
+    ["GO1", "a.go", GO, GO.replace("\tsetup()\n", "\tsetup()\n}\n\nfunc zz() {\n")],
+    ["GO2", "a.go", GV, GV.replace("\t\tv = 2\n", "\t\tv = 2\n}\nvar _ = bump()\nvar _ = func() {\n")],
+    ["JS1", "a.js", JS, JS.replace("  setup();\n", "  setup();\n}\n\nfunction zz() {\n")],
+    ["TS1", "a.ts", TS, TS.replace("  setup();\n", "  setup();\n}\n\nfunction zz(): void {\n")],
+    ["KT1", "a.kt", KT, KT.replace("    setup()\n", "    setup()\n}\n\nfun zz() {\n")],
+  ];
+  for (const [k, p, b, n] of C) {
+    const o = defsOf(p, b, n);
+    assert.ok(o.unattributed.length > 0 || o.defs.some((d) => /^(A|a)@/.test(d)), k + " " + JSON.stringify(o));
+  }
+  // a hunk that adds two whole functions closes only what it opened
+  const J = "function a() {\n  return 1;\n}\n";
+  assert.deepEqual(defsOf("a.js", J, J + "\nfunction b() {\n  if (x) {\n    y();\n  }\n}\n\nfunction c() {}\n"), PURE);
+});
+
+// review of PR #143, B2 (c27c.py RS1, verbatim): in an unformatted base the indentation walk named a
+// harmless column-0 nested fn; the lexer stack names the fn that owns the open {
+test("8.9.27 review B2: a column-0 line inside a block names the owner of the innermost open {", { skip: !HAVE_PY }, () => {
+  const RS = "pub fn a() -> i32 {\n    let v = 1;\nfn helper() {}\n    v\n}\n";
+  assert.deepEqual(defsOf("a.rs", RS, RS.replace("fn helper() {}\n", "fn helper() {}\nlet v = v + 100;\n")), { defs: ["a@a.rs:1"], unattributed: [] });
+  // inside an if block and a closure: stepped over to the fn
+  const IF = "pub fn a() -> i32 {\n    if true {\n        let f = || {\n            1\n        };\n    }\n    1\n}\n";
+  assert.deepEqual(defsOf("a.rs", IF, IF.replace("            1\n", "            1\nlet v = 100;\n")).defs, ["a@a.rs:1"]);
+  // a multi-line signature: the fn named on its opening line
+  const SG = "pub fn a(\n    x: i32,\n) -> i32 {\n    x\n}\n";
+  assert.deepEqual(defsOf("a.rs", SG, SG.replace("    x\n}", "let v = 1;\n    x\n}")).defs, ["a@a.rs:1"]);
+});
+
+// mutants of the review of PR #143 (mutate6.py) that the earlier tests did not kill
+test("8.9.27 review: the proof's parts each matter (mutants X7, X8, X9, X16, X17, X18)", { skip: !HAVE_PY }, () => {
+  // X16: } then fn zz() { in Rust: the base is inside a, so the line names a
+  const RS2 = "pub fn a() {\n    setup();\n    commit();\n}\nfn setup() {}\nfn commit() {}\n";
+  assert.deepEqual(defsOf("a.rs", RS2, RS2.replace("    setup();\n", "    setup();\n}\n\nfn zz() {\n")).defs, ["a@a.rs:1"]);
+  const B = "fn x() {}\n";
+  // X17: an item ends at its ; (text after it is not allowed)
+  assert.deepEqual(defsOf("a.rs", B, B + "struct S; fn z() {}\n"), { defs: [], unattributed: ["a.rs:1"] });
+  // X8: a top-level let is no item
+  assert.deepEqual(defsOf("a.rs", B, B + "let q = 1;\n"), { defs: [], unattributed: ["a.rs:1"] });
+  // X7: a lexer error inside the item: unproven, so its lines are attributed on their own
+  assert.deepEqual(defsOf("a.rs", B, B + "fn y() {\n    'ab';\n    q();\n}\n").defs, ["x@a.rs:1"]);
+  // X9: a deeper line after a proven item's end is no part of the item
+  const C = "fn x() {\n}\n";
+  assert.deepEqual(defsOf("a.rs", C, C + "fn y() {\n    1;\n  }\n    q();\n").unattributed, ["a.rs:2"]);
+  // X18: a backtick template that no later added line closes is an open quote. (The opposite case is
+  // not observable: the template's own continuation lines at top level are unattributed already.)
+  const J = "function a() {\n  return 1;\n}\n";
+  assert.notDeepEqual(defsOf("a.js", J, J + "\nconst html = `\n  <p>x</p>\n").unattributed, []);
+});
