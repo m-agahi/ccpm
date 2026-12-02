@@ -1,5 +1,51 @@
 # Changelog
 
+## [8.9.27] - 2026-12-02
+
+ccpmcwf 8.9.27 (yaadgaar `#160`, `#159`): `changed_defs.py` no longer treats a column-0 definition
+line as a pure addition without proof. Both holes were rustc-verified total bypasses of the callers
+gate: case W (`fn zz() {} /*` in one hunk, `fn yy() {} */ pub fn victim() -> i32 { 100 }` in
+another) commented out the base `victim` and defined it again; P1b (a column-0 `let v = v + 100;`
+inside `fn a`) changed `a`. Each recorded nothing and left nothing unattributed.
+
+### Changed
+
+- `#159`, `#160`, Rust: a column-0 definition line in a `.rs` hunk is an addition only when all of
+  this holds; else it is not:
+  - the lexer (`rs_lex`), run over the NEW file up to the line and over the base up to the hunk,
+    is in code with no open `(`, `[` or `{`;
+  - the line starts an item (`fn`, `impl`, `struct`, `enum`, `trait`, `mod`, `const`, `static`,
+    `type`, `union`, with `pub`, `unsafe`, `async`, `const`, `extern "C"` and `default`); a `let` or
+    an assignment never is;
+  - each `#[...]` line above it in the hunk holds exactly one closed attribute (`rs_attr_line`);
+  - the item ends in the hunk (a `;` on an empty stack, or the `}` that empties it; `rs_lex` with
+    `end`), and only blanks, one `;` or a `//` comment follow its end on that line.
+- `#159`, Rust: an unproven column-0 line inside a block of both files is a body line. It names
+  the enclosing base definition (P1b records `a`; a column-0 `impl Bar {` inside `fn a` records
+  `a`). Any other unproven line is unattributed (fail closed). An item whose block runs past the
+  hunk (a signature edit, `pub fn a(x: i32) {` for `pub fn a() {`) keeps the 8.9.26 answer.
+- `#160`, Rust: after every hunk, the NEW-file lexer state must equal the base lexer state at the
+  next base line, and neither may be an error. Else the hunk is unattributed: it opens or closes a
+  comment, a string or a block around unchanged base lines (an indented `/*` in one fn and
+  `*/ } pub fn victim() ...` in another).
+- `#160`, Go, Kotlin, Scala, Swift, PHP and the JS and C families (no lexer): a column-0
+  definition line is unattributed when it holds `/*` or `*/` outside quotes, leaves a `"` or `'`
+  open, or leaves a backtick or triple-quote string open that no later added line of the hunk
+  closes, or when the nearest code line before it (added lines of the hunk first, then the base)
+  or the nearest base code line after the hunk is indented (comment lines are stepped over).
+  Ruby, Perl and Lua are unchanged.
+- Every change only adds records or unattributed lines: no case where 8.9.26 stops passes now.
+  ADR-0645 sweep, 8.9.26 vs 8.9.27, over the 57 PR #142 cases, the reviewer's cases and 58 honest
+  and attack cases (157 rows): 47 rows change, every one a superset; no honest rustfmt row changes.
+  Corpus check over crates.io sources: 1,300 honest single-item additions and deletions, 0 new
+  stops. Known new false stops: a Rust file whose line 1 is a `#!/...` shebang (the 8.9.26 lexer
+  errs there, so every hunk is unattributed); JS and C-family code whose top-level statement before
+  the new definition ends on an indented line (a multi-line arrow body, a JSDoc line with no `*`),
+  about 1 in 100 honest JS additions in formatted code.
+- scope-and-plan, plan-audit and the README state the rule (role pins move).
+- Tests: `v8927_col0_def` (W, P1b and `impl Bar` verbatim); `v8926_impl_self_type` expects the
+  added records. The dist stays 514,704 B.
+
 ## [8.9.26] - 2026-12-02
 
 ccpmcwf 8.9.26 (yaadgaar `#134`, `#135`, `#158`; Max's ruling of 2026-12-02 after the old/new
