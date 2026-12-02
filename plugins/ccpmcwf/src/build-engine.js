@@ -145,7 +145,7 @@ const RETRY_UP = { haiku: "sonnet", sonnet: "opus", opus: "opus", fable: "fable"
 const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.9.24";
+const FLEET_VERSION = "8.9.25";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 const SCRIPTS_DIR_RE = new RegExp("^/[A-Za-z0-9._/-]+/" + PLUGIN_NAME + "/" + FLEET_VERSION.replace(/\./g, "\\.") + "/scripts$");
@@ -4116,10 +4116,17 @@ function relayModel(label) {
 const TOK = {};
 let tokAt = null;
 const tokOn = () => typeof budget === "object" && !!budget && typeof budget.spent === "function";
+// 8.9.25 (#143): meta.name is a literal, so each phase group names the run: "<repo> #<task> <mode>: <title>". The
+// tag is set at each phase() only; repo and task are untrusted (args, ledger): only [A-Za-z0-9._/#-] stays (repo basename: first 20, task: last 12)
+const tagPart = (s, n) => String(s || "").replace(/[^A-Za-z0-9._/#-]/g, "").slice(0, n);
+function Ph(t) {
+  state.tag = (tagPart(String(state.tagRepo).split("/").pop(), 20) + (state.tagTask ? " #" + tagPart(String(state.tagTask).replace(/^y(?=\d+$)/, ""), 99).slice(-12) : "") + " " + state.mode).slice(0, 40);
+  phase(state.tag + ": " + t);
+}
 async function agentT(prompt, opts) {
   if (!opts || AGENT_TYPES.indexOf(opts.agentType) < 0) halt("s", "failed", "agent " + (opts && opts.label) + " has no ccpmcwf agent type (" + JSON.stringify(opts && opts.agentType) + ")", "contract");
   if (tokOn() && tokAt === null) tokAt = budget.spent();
-  const r = await agent(prompt, opts);
+  const r = await agent(prompt, opts.phase && state.tag ? Object.assign({}, opts, { phase: state.tag + ": " + opts.phase }) : opts);
   if (tokOn()) {
     const s = budget.spent();
     const m = (opts && opts.model) || "default";
@@ -4684,7 +4691,7 @@ function layoutKey(key, repo) {
   return { key, branch: "fleet/" + key, root, mainWt: root + "/main", scratch: root + "/scratch" };
 }
 async function preflightStep(repo) {
-  phase("Preflight");
+  Ph("Preflight");
   const preOpts = { schema: PREFLIGHT_SCHEMA, agentType: JUDGE_AGENT, phase: "Preflight" };
   let pre = await dispatch("preflight", preflightPrompt({ repo }), preOpts);
   let sp = scriptsProbeOf(pre.scripts_probe, pre.scripts_dir);
@@ -4976,7 +4983,7 @@ async function pushProbe(lay, ws) {
 }
 
 async function workspaceStep(repo, lay, wopt) {
-  phase("Workspace");
+  Ph("Workspace");
   const ws = await infra(
     "workspace",
     workspacePrompt(Object.assign({
@@ -7167,7 +7174,7 @@ async function planMode(input, date) {
   await preflightStep(repo);
 
   // the census is a hint
-  phase("Intake");
+  Ph("Intake");
   const it = await dispatch("intake", intakePrompt(Object.assign({ input: raw, repo, project: input.project || null, ledger: LEDGER, ledger_tools: state.ledgerTools }, await intakeGh(raw, "intake", "Intake"))), {
     schema: INTAKE_SCHEMA,
     agentType: JUDGE_AGENT,
@@ -7195,6 +7202,8 @@ async function planMode(input, date) {
   if (ug) autoDecide("gates", "continue", "the task requires the " + ug.gate + " gate, but the gate census reports it unsupported; the " + ug.gate + " gate will not run (gates_not_run lists it)");
   const names = namesFor(brief, raw);
   if (!names.taskId) halt("s", "needs_human", "task id derives to an empty slug from " + JSON.stringify(brief.sources[0].ref));
+  state.tagRepo = brief.repo;
+  state.tagTask = names.taskId;
   await lockClaim(brief.repo, names.taskId, "Intake");
   if (!names.text) names.slug = await branchSlug(brief.repo, names);
   const lay = layout(names, brief.repo);
@@ -7267,7 +7276,7 @@ async function planMode(input, date) {
   const runtimeDocs = runtimeDocsStep(scan.runtime_docs, "infra:branch-scan", lay.mainWt, ws.defaultBranch);
   await testDbStep(scan.test_db, "infra:branch-scan", lay.mainWt, ws.defaultBranch, "Workspace", ["plan", "audit"], names.taskId);
 
-  phase("Plan");
+  Ph("Plan");
   let draft = null;
   const parkOnStop = async (e) => {
     if (!draft) throw e;
@@ -7406,7 +7415,7 @@ async function planMode(input, date) {
     return awaiting("plan ready: confirm, then run mode build with plan_ref" + ledgerSourceText(ls), p, pc.tiny, pc.full, extra);
   }
   if (confirm === "default") gate("confirm default: eligible (bug_fix, new_behaviour false, no IaC path, no relaxed re-plan, no unreadable parked prior); running the auto gates");
-  phase("Auto-confirm");
+  Ph("Auto-confirm");
   // 8.9.0 (review B1 of #116): a relaxed plan built in this run never re-runs (recoverOf)
   if (ua && p.relaxed.length) state.relaxed = p.relaxed;
   const g = await autoGates({
@@ -7769,6 +7778,8 @@ async function buildMode(input, date) {
   state.buildRef = state.launchRef = tiny;
   const repo = cleanRepo(tiny.repo);
   const lay = layoutKey(tiny.branch.slice("fleet/".length), repo);
+  state.tagRepo = repo;
+  state.tagTask = PLAN_REF_NAME_RE.exec(tiny.plan_ref)[1];
   state.branch = lay.branch;
   await preflightStep(repo);
   await lockClaim(repo, PLAN_REF_NAME_RE.exec(tiny.plan_ref)[1], "Preflight");
@@ -7867,7 +7878,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   state.sealedRelaxed = null;
   const repo = cleanRepo(tiny.repo);
   // load the sealed ref from its local tag object
-  phase("Verify");
+  Ph("Verify");
   const refTask = PLAN_REF_NAME_RE.exec(tiny.plan_ref)[1];
   const changed = (why) => halt("s", "needs_human", "plan ref missing or changed; re-run plan (" + tiny.plan_ref + " " + why + ")");
   // a model relaying the whole ref shortened it
@@ -8173,7 +8184,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   }
   let intent = resume ? resume.intent || null : opt.intent;
   if (opt.rerunGates && !resume) {
-    phase("Auto-confirm");
+    Ph("Auto-confirm");
     if (!Array.isArray(ref.plan_diff)) halt("s", "needs_human", LEGACY_REF);
     if (planFacts.change_kind === null || planFacts.new_behaviour === null)
       return autoFailResult(
@@ -8616,7 +8627,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       const step = steps[i];
       if (step === "push") {
         // the repo's own pre-push hooks run here
-        phase("PR");
+        Ph("PR");
         pushes++;
         const scanDiff = await fleetScan("infra:fleet-scan:push" + (pushes > 1 ? ":p" + pushes : ""));
         if (await tfGate("infra:tf-gate:push" + (pushes > 1 ? ":p" + pushes : ""), scanDiff)) {
@@ -8791,7 +8802,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       } else if (step === "writeback") {
         // the update-branch re-review keeps the run's write-back
         if (skipWb) continue;
-        phase("Write-back");
+        Ph("Write-back");
         wb = await writeBack({ ref, brief, project: input.project || null, remoteSlug, branch, prUrl: pr ? pr.pr_url : null });
         await saveState("written_back", "infra:state:written_back" + (pushes > 1 ? ":p" + pushes : ""));
       } else if (step === "stats") await statsStep();
@@ -8848,7 +8859,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   let watches = 0;
   async function ciStep() {
     if (!pr || pr.pr_number == null) return gate("CI watch skipped: no PR");
-    phase("CI");
+    Ph("CI");
     const g = ghCmd("CI watch", "ci");
     const n = String(pr.pr_number);
     const ci = (state.ci = { verdict: "not_run", checks: [], fix_rounds: state.rounds.ci || 0, merged: false, merge_sha: null, auto_merge_enabled: false });
@@ -9724,19 +9735,19 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     setFreezeDigest();
     gate("resuming at the coder (frozen): no writer and no test judge runs; freeze tree " + freezeTree);
   } else {
-    phase("Tests");
+    Ph("Tests");
     const tl = await testLoop(
       testable.map((c) => ({ criterion: c, findings: [] })),
       null,
     );
     if (tl) return testJudgeReplan(tl);
-    phase("Freeze");
+    Ph("Freeze");
     await freeze();
     budgetStop("the coder");
   }
 
   // code
-  phase("Code");
+  Ph("Code");
   const frozenNote =
     "frozen_tests lists the criterion test files. frozen_config_sections names, per hasher map, the JSON file that holds that frozen map ({key: value}): files (the test files, whole-file runner config and the .gitignore files git reads, not those inside ignored dirs, keyed by path: sha256), sections (<path>#<section>: sha256 of a canonicalised test-runner config section), git (info/exclude, core.excludesFile, hooks/<rel>, config:*: sha256 of files and settings outside the worktree), symlinks (<rel>: link target, not a hash), ignored (ignored files: sha256). Special values: ABSENT (the section did not exist at freeze), MISSING (the file did not exist), UNPARSEABLE (the file could not be parsed at freeze). Every key is read-only; read the files, never write them. The workflow recomputes every map itself after the coder; a path name containing ':' or '#' is rejected. Nothing is committed until the code judge approves: the tests and the code stay uncommitted in the worktree. freeze_tree is the worktree tree at freeze; diff production changes with `git diff <freeze_tree>` (code_base_ref is HEAD at the first freeze).";
   // the ruleset surface the approved tree is checked against (2041)
@@ -9899,12 +9910,12 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           lastRoundGate = "clippy";
           coderFindings = [];
           judgePrior = [];
-          phase("Tests");
+          Ph("Tests");
           clipRound = { findings: [].concat(...ids.map((id) => by[id])), rule: "narrow lint fix on the cited lines; a weakened or removed assertion means revise" };
           const tl = await testLoop(ids.map((id) => ({ criterion: testable.find((t) => t.id === id), findings: [{ target: "tests", criterion: id, finding: "cargo clippy (-D warnings), run by the workflow after the coder, reports lint(s) in your frozen test file(s): " + by[id].join(", ") + ". Fix these lines and keep what each test checks. Change only the cited lines (and at most 2 lines around each); the workflow refuses any other edit." }] })), null);
           clipRound = null;
           if (tl) return testJudgeReplan(tl);
-          phase("Freeze");
+          Ph("Freeze");
           // Max ruling (2nd security review): the writers changed only the cited lines (+-2) of the cited files
           const la = ["lines", mainWt, freezeTree, JSON.stringify(cited)];
           const ll = "infra:clippy-lines:r" + m;
@@ -9912,7 +9923,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           if (!lr || programProblem(lr, "clippy_check") || !relayDigestOk(lr, progKeys("clippy_check"), "clippy_check") || canonical(lr.args) !== canonical(la)) halt("s", "failed", ll + ": no digest-checked lines relay", "contract");
           if (lr.status !== "ran") halt("s", "needs_human", ll + ": the clippy round changed frozen test lines no finding cited: " + logPath(lr.reason), "hash");
           await freeze({ round: m, criteria: ids, only: Object.keys(cited) });
-          phase("Code");
+          Ph("Code");
           continue;
         }
       }
@@ -9972,15 +9983,15 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       if (cj.verdict === "fix_tests") {
         const tf = routed.filter((f) => f.target === "tests");
         gate("code-judge r" + m + ": fix_tests -> test-judge (" + tf.length + " findings)");
-        phase("Tests");
+        Ph("Tests");
         const tl = await testLoop([], tf);
         if (tl) return testJudgeReplan(tl);
-        phase("Freeze");
+        Ph("Freeze");
         await freeze({
           round: m,
           criteria: tf.map((f) => f.criterion).filter((x, i, a) => x && a.indexOf(x) === i),
         });
-        phase("Code");
+        Ph("Code");
         // a fix_tests verdict may also carry code findings: keep them
         coderFindings = routed.filter((f) => f.target === "code");
         judgePrior = coderFindings.slice();
@@ -10035,12 +10046,12 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         frozenFiles.push(...(state.augFiles = files));
         gate("code round " + m + ": mutation gate: augmentation round for " + aug.mut.map((v) => v.id).join(", ") + " -> " + files.join(", "));
         const prev = writerOut[c0.id];
-        phase("Tests");
+        Ph("Tests");
         const tl = await testLoop([{ criterion: aug.c, findings: mutT.map((f) => ({ target: "tests", criterion: c0.id, finding: f.finding })) }], null);
         if (tl) return testJudgeReplan(tl);
-        phase("Freeze");
+        Ph("Freeze");
         await freeze({ round: m, criteria: [], files });
-        phase("Code");
+        Ph("Code");
         writerOut[c0.id] = prev;
         aug = null;
       }
@@ -10174,7 +10185,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       coderFindings = fix.findings;
       judgePrior = coderFindings.slice();
       lastRoundGate = fix.gate;
-      phase("Code");
+      Ph("Code");
     }
   } catch (e) {
     if (e instanceof Stop && state.prUpdated) await ciWriteBack(ciStopCode(e.gate, e.reason));
@@ -10201,7 +10212,7 @@ async function reviewStep(k, ctx) {
   const g = ghFor(ctx.remoteSlug);
   if (!g || !g.gh_cmd) halt("s", "needs_human", "review v" + k + ": no GitHub command can read " + ctx.remoteSlug + " (" + ghTried(ctx.remoteSlug) + ")", "review");
   reserve(REVIEW_AGENTS, "review " + k);
-  phase("Review");
+  Ph("Review");
   try {
     const rp = await infra(
       "infra:review-paths:v" + k,
@@ -10312,7 +10323,7 @@ async function replan(ctx) {
   const supersededTree = "refs/fleet/" + lay.key + "/superseded-" + n + "-tree";
   const replanWt = lay.root + "/replan-" + n;
   reserve(5, "re-plan " + n);
-  phase("Re-plan");
+  Ph("Re-plan");
   const rw = await infra(
     "infra:replan-worktree",
     replanWorktreePrompt({
@@ -10860,6 +10871,7 @@ async function main(input) {
     stop("s", "needs_human", "args.mode must be \"plan\", \"build\" or \"probe\", got " + JSON.stringify(mode === undefined ? null : mode) + ": run /build-task <task>");
   state.mode = mode;
   state.launch = mode;
+  state.tagRepo = cleanRepo(input.repo);
   // 8.0.1: meta.name is a literal; the first narrator line tells two live runs apart
   log(mode + " " + String(input.input || (input.plan_ref || {}).plan_ref || input.repo).slice(0, 60));
   if (input.confirm !== undefined && CONFIRMS.indexOf(input.confirm) < 0)
