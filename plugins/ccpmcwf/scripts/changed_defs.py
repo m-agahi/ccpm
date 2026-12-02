@@ -193,11 +193,26 @@ def rs_lex(text, stack=(), mode=None):
     return st, mode, low
 # a column-0 line that starts a Rust item (an attribute and a comment count before a next item)
 RS_ITEM = re.compile(r'(?:pub(?:\([^)]*\))?\s+)?(?:(?:unsafe|async|const|extern|default)\s+)*(?:fn|impl|struct|enum|trait|mod|use|const|static|type|union|macro_rules!)\b')
+def rs_attr_line(t):
+    # 8.9.26 security review: t is exactly one closed outer attribute at column 0 (#[ to its
+    # matching ], read by the lexer, so a ] in a string does not close it), then only blanks or a
+    # // comment. #![..], two attributes, or code after the ] is no attribute line
+    if not t.startswith('#['):
+        return False
+    for k, c in enumerate(t):
+        if c == ']':
+            st, mode, _ = rs_lex(t[:k + 1])
+            if mode == 'err':
+                return False
+            if mode is None and not st:
+                rest = t[k + 1:].strip()
+                return not rest or rest.startswith('//')
+    return False
 def new_impl_block(added, i, prev, nxt, before):
     # 8.9.26 (yaadgaar #134, #158): added[i] is a Rust impl header that opens a WHOLE new top-level
     # block. Proof, all of it, else unproven (fail closed: the re-add rule applies):
     # - the header is at column 0 and ends with {; the added lines of the hunk before it are blank, or
-    #   column-0 /// doc comments or #[...] attributes that the lexer finds closed and balanced;
+    #   column-0 /// doc comments, or lines that hold exactly one closed #[...] attribute (rs_attr_line);
     # - review B2: the lexer, run over the whole base file up to the hunk, ends in code (no string,
     #   char or comment open) with no open ( [ {;
     # - guards: the nearest non-blank base line before the hunk is none (start of file), a lone } or
@@ -210,7 +225,7 @@ def new_impl_block(added, i, prev, nxt, before):
     h = added[i]
     if not RS_IMPL.match(h) or not h.rstrip().endswith('{') or indent(h) != 0:
         return False
-    if any(t.strip() and not t.startswith(('///', '#[')) for t in added[:i]):
+    if any(t.strip() and not (t.startswith('///') or rs_attr_line(t)) for t in added[:i]):
         return False
     if prev is not None and prev.rstrip() not in ('}', '};') and not (RS_ITEM.match(prev) and prev.rstrip().endswith(';')):
         return False

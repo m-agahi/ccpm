@@ -23,7 +23,10 @@ new impl block names no base impl.
   same names through the re-add rule. The new block's own members stay with the new block. Whole
   means all of this (anything else keeps the re-add rule, fail closed):
   - the header is at column 0 and ends with `{`; the added lines of the hunk before it are blank,
-    or column-0 `///` doc comments or `#[...]` attributes that the lexer finds closed;
+    column-0 `///` doc comment lines, or lines that hold exactly one closed outer attribute
+    (`#[` to its matching `]` as the lexer reads it, then only blanks or a `//` comment). Code
+    after an attribute (`#[cfg(x)] let v = 1;`), two attributes on a line, or `#![..]` gets no
+    exemption;
   - a small Rust lexer (`rs_lex`) runs over the whole base file up to the hunk. It must end in
     code, outside any string, char or comment, with no open `(`, `[` or `{`;
   - guards: the nearest non-blank base line before the hunk is the start of the file, a lone `}`
@@ -45,7 +48,7 @@ new impl block names no base impl.
 - `#135`: plain and generic impl headers go through one pattern (`RS_IMPL`, before `KEYWORD_DEF`),
   so `impl fmt::Display for X` is `Display` and `X` like `impl<T> fmt::Display for X<T>`, never
   `fmt`.
-- ADR-0645 sweep (46 cases, 8.9.25 vs 8.9.26): the old rule stops and the new one passes only for
+- ADR-0645 sweep (50 cases, 8.9.25 vs 8.9.26): the old rule stops and the new one passes only for
   whole new impl blocks and for the `#135` module-name rows (`a` replaced by the real names).
   Every other row names a superset of the old hits.
 - scope-and-plan, plan-audit and the README state the new rule (role pins move).

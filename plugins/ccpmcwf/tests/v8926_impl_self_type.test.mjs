@@ -215,6 +215,17 @@ test("8.9.26 review B2: honest new blocks with a string, an attribute or a doc c
   // an attribute the lexer cannot close, or code before the header, is no part of a proven block
   assert.ok(defsOf("a.rs", base, base + "\n#[cfg(test\n" + W).defs.includes("Display@a.rs:1"));
   assert.ok(defsOf("a.rs", base, base + "\nuse y;\n" + W).defs.includes("Display@a.rs:1"));
+  // security review of 9ac3bad: a pre-header line must be exactly one closed attribute (or a /// line).
+  // Code after an attribute, two attributes on a line, or an inner #![..] gets no exemption; the
+  // base names are recorded, and the lines are attributed as in 8.9.25
+  const pre = (l) => defsOf("a.rs", base, base + "\n" + l + "\n" + W);
+  assert.deepEqual(pre("#[cfg(x)] let v = v + 100;"), { defs: ["A@a.rs:1", "Display@a.rs:1"], unattributed: [] });
+  assert.deepEqual(pre("#[a] #[b]"), { defs: ["A@a.rs:1", "Display@a.rs:1"], unattributed: [] });
+  assert.deepEqual(pre("#![allow(x)]"), { defs: ["A@a.rs:1", "Display@a.rs:1"], unattributed: ["a.rs:5"] });
+  // a ] inside a string does not close the attribute; one attribute and a // comment are proven
+  assert.deepEqual(pre('#[doc = "]"]'), { defs: [], unattributed: [] });
+  assert.deepEqual(pre("#[cfg(test)] // only in tests"), { defs: [], unattributed: [] });
+  assert.ok(pre('#[doc = "]"] x').defs.includes("Display@a.rs:1"));
 });
 
 test("8.9.26 review B2: the shape of a proven block (mutants R5b, R7, M13)", { skip: !HAVE_PY }, () => {
