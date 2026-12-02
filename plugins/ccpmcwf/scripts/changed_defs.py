@@ -66,16 +66,46 @@ JS_ARROW = re.compile(r'^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z
 JS_MEMBER_FN = re.compile(r'^\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\.)+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][A-Za-z0-9_$]*\s*=>)')
 SH_FUNC = re.compile(r'^\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\)')
 C_FUNC = re.compile(r'^\s*(?:[A-Za-z_][\w<>\[\],.*&:?]*\s+)+[*&]?([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*$')
-# 8.9.13 (yaadgaar #121): a generic Rust impl header (impl<T> X<T>, impl<T: Into<U>> Trait for X<T>)
-# is named like a plain one: the first name after the generics
-RS_IMPL = re.compile(r'^\s*(?:unsafe\s+)?impl\s*<(?:[^<>-]|<(?:[^<>-]|<[^<>-]*>)*>)*>\s*(?:!\s*)?(?:[A-Za-z_][A-Za-z0-9_]*::)*([A-Za-z_][A-Za-z0-9_]*)')
+# 8.9.26 (yaadgaar #134, #135): one pattern for every Rust impl header, plain or generic. An inherent
+# impl (impl X, impl<T> a::X<T>) is named by its type; a trait impl (impl Trait for X) by its SELF TYPE:
+# the first type name after `for` and its &, 'a, mut and dyn markers, as its last path segment without
+# generics (for &X is X, for Box<X> is Box). No readable self type ([T], (A, B), fn(), *const T, <T as
+# Tr>::U), or a blanket impl over one of the impl's own generics (for T, for &T), fails closed: the trait
+RS_GEN = r'<(?:[^<>-]|<(?:[^<>-]|<[^<>-]*>)*>)*>'
+RS_IMPL = re.compile(r'^\s*(?:(?:default|unsafe)\s+)*impl\b\s*(' + RS_GEN + r')?\s*(?:!\s*)?(?:[A-Za-z_][A-Za-z0-9_]*::)*([A-Za-z_][A-Za-z0-9_]*)'
+                     r'(?:\s*' + RS_GEN + r')?(?:\s+for\s+((?:&\s*(?:\'[A-Za-z_][A-Za-z0-9_]*\s+)?|mut\s+|dyn\s+)*)'
+                     r'(?:[A-Za-z_][A-Za-z0-9_]*::)*([A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_(]))?')
+RS_KW = {'fn', 'unsafe', 'extern', 'impl', 'dyn', 'mut', 'for', 'where', 'Self', 'self', 'crate', 'super', 'const'}
+def rs_impl(line):
+    m = RS_IMPL.match(line)
+    if not m:
+        return None
+    gen, trait, marks, self_t = m.groups()
+    params = set()
+    if gen:
+        depth, cur = 0, ''
+        for c in gen[1:-1] + ',':
+            if c == ',' and depth == 0:
+                p = re.match(r'\s*(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)', cur)
+                if p:
+                    params.add(p.group(1))
+                cur = ''
+                continue
+            depth += (c == '<') - (c == '>')
+            cur += c
+    if self_t is None or self_t in RS_KW or self_t in KW or (self_t in params and 'dyn' not in marks):
+        return trait
+    return self_t
 # 8.9.13: a Rust line comment (//, ///, //!). Comment deferral and the signature closer apply to
 # .rs files only; every other language keeps the attribution of 8.9.12
 RS_COMMENT = re.compile(r'^\s*//')
 def defname(lang, line):
     first = line.split()[0] if line.strip() else ''
+    n = rs_impl(line) if lang == 'kw' else None
+    if n and n not in KW:
+        return n
     for rx in ([KEYWORD_DEF, JS_ARROW, JS_MEMBER_FN, JS_METHOD] if lang == 'js' else [SH_FUNC, KEYWORD_DEF] if lang == 'sh'
-               else [KEYWORD_DEF, C_FUNC] if lang == 'c' else [KEYWORD_DEF, RS_IMPL] if lang == 'kw' else [KEYWORD_DEF]):
+               else [KEYWORD_DEF, C_FUNC] if lang == 'c' else [KEYWORD_DEF]):
         m = rx.match(line)
         if m and m.group(1) not in KW and (rx is not C_FUNC or first not in KW):
             return m.group(1)

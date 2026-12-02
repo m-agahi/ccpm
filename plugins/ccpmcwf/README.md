@@ -402,8 +402,10 @@ other language comments and signature closers count as before. The plain-new-mem
 an indent guard in every language (the base line after the hunk is not deeper than the member;
 the base line before it opens no string or bracket), so a new member inserted inside an
 existing method body (before its tail, or before a deeper nested definition or decorator) names
-the class. A Rust `impl` block is named by the first name after `impl` and its generics
-(`impl<T> X<T>` is `X`; `impl Trait for X` and `impl<T> fmt::Display for X<T>` name the trait);
+the class. A Rust `impl` block is named by its self type, the last path segment without its
+generics (`impl<T> X<T>`, `impl Trait for X`, `impl fmt::Display for a::X` are `X`; `for &X` is
+`X`, `for Box<X>` is `Box`); with no readable self type (`for [T]`) or a blanket impl over its own
+generic (`for T`), by the trait (8.9.26);
 a header split by a `where` clause, or with `->` in its generics, is no definition (known limit,
 fail closed). A `#[...]` attribute on a new method, and a new `type` item, name the impl. Known
 limit (ADR-0645 exception, Max 2026-11-26): a Rust raw string (`r#"…"#`) or normal string that
@@ -1560,8 +1562,8 @@ absolute path that the preflight resolved. The rules, with the single quotes exa
 emits them:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.25/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.25/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.26/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.26/scripts/gate_tools.py' *)
 ```
 
 - The rules name the version. They go stale at every plugin update: change the version in both

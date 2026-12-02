@@ -70,7 +70,8 @@ test("8.9.13 (#121): a new method in an existing Rust impl block is an addition,
 });
 
 test("8.9.13 (#121): what the program still names in a Rust impl block (fail closed)", { skip: !HAVE_PY }, () => {
-  const names = { "impl X": "X", "impl Trait for X": "Trait", "impl<T> X<T>": "X", "impl<T: Into<Vec<u8>>> Trait for X<T>": "Trait" };
+  // 8.9.26 (#134): a trait impl is named by its self type X, no longer by the trait
+  const names = { "impl X": "X", "impl Trait for X": "X", "impl<T> X<T>": "X", "impl<T: Into<Vec<u8>>> Trait for X<T>": "X" };
   for (const [hn, h] of Object.entries(HEADS)) {
     const base = "use x;\n\n" + h + A + "}\n";
     const after = (c) => defsOf("a.rs", base, "use x;\n\n" + h + A + c + "}\n");
@@ -216,10 +217,10 @@ test("8.9.13 review B3: a Rust generic impl with -> in its generics fails closed
   assert.deepEqual(o.unattributed, ["a.rs:6"]);
 });
 
-test("8.9.13 review B4: a generic impl of a path trait is named by its last segment", { skip: !HAVE_PY }, () => {
+test("8.9.13 review B4: a generic impl of a path trait is named by its self type (8.9.26, #134)", { skip: !HAVE_PY }, () => {
   const p = "impl<T> fmt::Display for X<T> {\n";
   const pb = "use x;\n\n" + p + A + "}\n";
-  assert.deepEqual(defsOf("a.rs", pb, "use x;\n\n" + p + A + "    const Z: i32 = evil();\n}\n").defs, ["Display@a.rs:3"]);
+  assert.deepEqual(defsOf("a.rs", pb, "use x;\n\n" + p + A + "    const Z: i32 = evil();\n}\n").defs, ["X@a.rs:3"]);
 });
 
 test("8.9.13 review B5: a comment and a member-shaped line inside an existing multi-line string name the enclosing definition", { skip: !HAVE_PY }, () => {
@@ -234,7 +235,7 @@ test("8.9.13 review B5: a comment and a member-shaped line inside an existing mu
 test("8.9.13 review B6: a type item added to a Rust impl names the impl", { skip: !HAVE_PY }, () => {
   for (const h of ["impl<T> Trait for X<T> {\n", "impl Trait for X {\n"]) {
     const base = "use x;\n\n" + h + A + "}\n";
-    assert.deepEqual(defsOf("a.rs", base, "use x;\n\n" + h + A + "    type Output = Evil;\n}\n").defs, ["Trait@a.rs:3"], h);
+    assert.deepEqual(defsOf("a.rs", base, "use x;\n\n" + h + A + "    type Output = Evil;\n}\n").defs, ["X@a.rs:3"], h);
   }
 });
 
@@ -249,7 +250,7 @@ test("8.9.13 (#121): the planner and plan-audit roles state the impl rule the pr
   const plan = readFileSync(join(HERE, "..", "roles", "scope-and-plan.md"), "utf8");
   const audit = readFileSync(join(HERE, "..", "roles", "plan-audit.md"), "utf8");
   for (const k of [
-    "A Rust `impl` block counts as the class, named by the first name after `impl` and its generics (the trait in `impl Trait for X`)",
+    "A Rust `impl` block counts as the class, named by its self type",
     "In Rust only, a comment or doc comment above a new member and the closing line of its multi-line signature are part of that addition",
     "In every other language, a comment line above a new method, or the closing line of its multi-line signature, names the CLASS (and can name the method above it): map them, or the build stops.",
     "In every language, a new method inserted inside an existing method's body names the class.",
@@ -257,7 +258,7 @@ test("8.9.13 (#121): the planner and plan-audit roles state the impl rule the pr
   ]) assert.ok(plan.includes(k), "scope-and-plan: " + k);
   assert.ok(
     audit.includes(
-      "A plan step that adds a decorated method (`@...`, Rust `#[...]`) or a nested class to an existing class or `impl` block, or that changes a field or an item line directly in it, changes that class: the class (for `impl Trait for X`, the trait) missing from the map → `plan_defect`. A plain new method is an addition and needs no entry; in Rust a doc comment or a multi-line signature on it does not change that. In other languages, a plan step that adds a commented or multi-line-signature method to an existing class, with the class missing from the map → a routed finding that starts with `advisory:`",
+      "A plan step that adds a decorated method (`@...`, Rust `#[...]`) or a nested class to an existing class or `impl` block, or that changes a field or an item line directly in it, changes that class: the class (for `impl Trait for X`, the self type `X`) missing from the map → `plan_defect`. A plain new method is an addition and needs no entry; in Rust a doc comment or a multi-line signature on it does not change that. In other languages, a plan step that adds a commented or multi-line-signature method to an existing class, with the class missing from the map → a routed finding that starts with `advisory:`",
     ),
     "plan-audit: the impl rule is a refusal; the non-Rust stop is advisory",
   );
