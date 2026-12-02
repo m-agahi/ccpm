@@ -402,8 +402,16 @@ other language comments and signature closers count as before. The plain-new-mem
 an indent guard in every language (the base line after the hunk is not deeper than the member;
 the base line before it opens no string or bracket), so a new member inserted inside an
 existing method body (before its tail, or before a deeper nested definition or decorator) names
-the class. A Rust `impl` block is named by the first name after `impl` and its generics
-(`impl<T> X<T>` is `X`; `impl Trait for X` and `impl<T> fmt::Display for X<T>` name the trait);
+the class. A Rust inherent `impl` block is named by its type's last path segment
+(`impl<T> a::X<T>` is `X`); a trait impl has two names, the trait and the self type, each its
+last path segment without generics (`impl fmt::Display for &a::X` is `Display` and `X`;
+`for Box<X>` gives `Box`); with no readable self type (`for [T]`) or a blanket impl over its own
+generic (`for T`), the trait only. A whole new top-level impl block records nothing for base
+impls of the same names (8.9.26): header and closing `}` at column 0 in the same hunk; a small
+Rust lexer (strings, raw strings, chars, lifetimes, nested comments, a BOM and a shebang) finds
+the base up to the hunk and the new file up to the header in code with no open bracket, and the
+block's own brackets closed exactly at its last line; the
+base lines around it are top-level item ends and starts; else the re-add rule applies;
 a header split by a `where` clause, or with `->` in its generics, is no definition (known limit,
 fail closed). A `#[...]` attribute on a new method, and a new `type` item, name the impl. Known
 limit (ADR-0645 exception, Max 2026-11-26): a Rust raw string (`r#"…"#`) or normal string that
@@ -1560,8 +1568,8 @@ absolute path that the preflight resolved. The rules, with the single quotes exa
 emits them:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.25/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.25/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.26/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.26/scripts/gate_tools.py' *)
 ```
 
 - The rules name the version. They go stale at every plugin update: change the version in both

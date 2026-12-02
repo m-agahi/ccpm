@@ -1,5 +1,68 @@
 # Changelog
 
+## [8.9.26] - 2026-12-02
+
+ccpmcwf 8.9.26 (yaadgaar `#134`, `#135`, `#158`; Max's ruling of 2026-12-02 after the old/new
+sweep): `changed_defs.py` names a Rust trait impl by the trait and by its self type, and a whole
+new impl block names no base impl.
+
+### Changed
+
+- A Rust trait impl `impl Trait for X` has two names: the trait and the self type, each its last
+  path segment without generics. `impl<T> fmt::Display for a::X<T>` names `Display` and `X`.
+  Any record of the impl line (a deleted header, an edited header, an item line in the block)
+  records both. An inherent impl keeps one name (`impl X`, `impl<T> X<T>` are `X`; `impl a::X`
+  is now `X`, no longer `a`). `default impl<T> Tr for Vec<T>` names `Tr` and `Vec`;
+  `impl !Send for X` names `Send` and `X`.
+- The self type is the first type name after `for` and its `&`, `'a`, `mut` and `dyn` markers:
+  `for &X` and `for &'a mut X` give `X`, `for dyn T` gives `T`, `for Box<X>` gives `Box`. With
+  no readable type name (`for [T]`, `for (A, B)`, `for fn(i32)`, `for *const T`,
+  `for <T as Tr>::U`), or a blanket impl over one of the impl's own generics (`impl<T> Tr for T`,
+  `for &T`), only the trait name is recorded.
+- `#134`, `#158`: a whole new top-level impl block records nothing for base definitions of the
+  same names through the re-add rule. The new block's own members stay with the new block. Whole
+  means all of this (anything else keeps the re-add rule, fail closed):
+  - the header is at column 0 and ends with `{`; the added lines of the hunk before it are blank,
+    column-0 `///` doc comment lines, or lines that hold exactly one closed outer attribute
+    (`#[` to its matching `]` as the lexer reads it, then only blanks or a `//` comment). Code
+    after an attribute (`#[cfg(x)] let v = 1;`), two attributes on a line, or `#![..]` gets no
+    exemption;
+  - a small Rust lexer (`rs_lex`) runs over the whole base file up to the hunk, and over the whole
+    new file up to the header (review B3: an earlier hunk can open a string the base never shows).
+    Both must end in code, outside any string, char or comment, with no open `(`, `[` or `{`;
+  - guards: the nearest non-blank base line before the hunk is the start of the file, a lone `}`
+    or `};` at column 0, or a column-0 item line that ends in `;` (`use x;`); the one after the
+    hunk is the end of the file, a column-0 item start, an attribute or a comment;
+  - the lexer, over the added lines: the header leaves exactly its `{` open; no later line drops
+    below it, even inside the line; every line in between is indented; the first line that closes
+    it is a lone `}` at column 0 and ends in code. Strings, chars, comments and macro calls inside
+    the block are allowed (`write!(f, "{}", self.0)`).
+- `rs_lex` knows `"..."`, `b"..."` and `c"..."` with escapes, raw strings `r#"..."#` (`br`,
+  `cr`, any number of `#`), char literals (`'x'`, `'\n'`, `'\u{..}'`, `b'x'`) apart from
+  lifetimes (`'a`), `//` and doc comments, and nested `/* */`. A stray `'`, or a mismatched or
+  extra closer, is an error: no exemption, and an error stays an error in every later call
+  (review N6). Reviews B4-B6, line 1 of a file: one leading BOM is stripped, as rustc does; then
+  if the line starts with `#!`, the rest of the line after `#!` decides, with only rustc's
+  Pattern_White_Space skipped (tab, LF, VT, FF, CR, space, U+0085, U+200E, U+200F, U+2028,
+  U+2029; never the wider `str.strip()` set). It starts with `[`: code (an inner attribute). It
+  is empty, or starts with `/` (rustc may skip a comment there, across lines) or with any other
+  control or non-ASCII character (U+00A0, U+3000): an error, so no exemption. Anything else: a
+  shebang, skipped as a comment.
+- Review B2 of PR #142: a string, a comment or a char in the base (`"\\"` fixing a quote count,
+  `// }` in a `macro_rules!` body, `'}'` chars) no longer hides an insertion inside it.
+- Review B1 of PR #142: a column-0 impl header inserted inside a fn body, closed early by a deeper
+  `}` (rustc compiles it, and the fn returns another value), is no new block: it records the base
+  impl as 8.9.25 did.
+- `#135`: plain and generic impl headers go through one pattern (`RS_IMPL`, before `KEYWORD_DEF`),
+  so `impl fmt::Display for X` is `Display` and `X` like `impl<T> fmt::Display for X<T>`, never
+  `fmt`.
+- ADR-0645 sweep (57 cases, 8.9.25 vs 8.9.26): the old rule stops and the new one passes only for
+  whole new impl blocks and for the `#135` module-name rows (`a` replaced by the real names).
+  Every other row names a superset of the old hits.
+- scope-and-plan, plan-audit and the README state the new rule (role pins move).
+- Tests: `v8926_impl_self_type`; `v8913_impl_members` expects both names. The dist stays
+  514,704 B.
+
 ## [8.9.25] - 2026-12-01
 
 ccpmcwf 8.9.25 (yaadgaar `#143`): each run names its task in `/workflows`.

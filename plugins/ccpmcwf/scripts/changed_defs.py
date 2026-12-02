@@ -66,16 +66,54 @@ JS_ARROW = re.compile(r'^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z
 JS_MEMBER_FN = re.compile(r'^\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\.)+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][A-Za-z0-9_$]*\s*=>)')
 SH_FUNC = re.compile(r'^\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\)')
 C_FUNC = re.compile(r'^\s*(?:[A-Za-z_][\w<>\[\],.*&:?]*\s+)+[*&]?([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*$')
-# 8.9.13 (yaadgaar #121): a generic Rust impl header (impl<T> X<T>, impl<T: Into<U>> Trait for X<T>)
-# is named like a plain one: the first name after the generics
-RS_IMPL = re.compile(r'^\s*(?:unsafe\s+)?impl\s*<(?:[^<>-]|<(?:[^<>-]|<[^<>-]*>)*>)*>\s*(?:!\s*)?(?:[A-Za-z_][A-Za-z0-9_]*::)*([A-Za-z_][A-Za-z0-9_]*)')
+# 8.9.26 (yaadgaar #134, #135, #158): one pattern for every Rust impl header, plain or generic. An
+# inherent impl (impl X, impl<T> a::X<T>) is named by its type's last path segment. A trait impl
+# (impl a::Trait for X) has two names: the trait's last path segment, and its SELF TYPE: the first type
+# name after `for` and its &, 'a, mut and dyn markers, as its last path segment without generics (for &X
+# is X, for Box<X> is Box). No readable self type ([T], (A, B), fn(), *const T, <T as Tr>::U), or a
+# blanket impl over one of the impl's own generics (for T, for &T): the trait name only
+RS_GEN = r'<(?:[^<>-]|<(?:[^<>-]|<[^<>-]*>)*>)*>'
+RS_IMPL = re.compile(r'^\s*(?:(?:default|unsafe)\s+)*impl\b\s*(' + RS_GEN + r')?\s*(?:!\s*)?(?:[A-Za-z_][A-Za-z0-9_]*::)*([A-Za-z_][A-Za-z0-9_]*)'
+                     r'(?:\s*' + RS_GEN + r')?(?:\s+for\s+((?:&\s*(?:\'[A-Za-z_][A-Za-z0-9_]*\s+)?|mut\s+|dyn\s+)*)'
+                     r'(?:[A-Za-z_][A-Za-z0-9_]*::)*([A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_(]))?')
+RS_KW = {'fn', 'unsafe', 'extern', 'impl', 'dyn', 'mut', 'for', 'where', 'Self', 'self', 'crate', 'super', 'const'}
+def rs_impl(line):
+    m = RS_IMPL.match(line)
+    if not m:
+        return None
+    gen, trait, marks, self_t = m.groups()
+    params = set()
+    if gen:
+        depth, cur = 0, ''
+        for c in gen[1:-1] + ',':
+            if c == ',' and depth == 0:
+                p = re.match(r'\s*(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)', cur)
+                if p:
+                    params.add(p.group(1))
+                cur = ''
+                continue
+            depth += (c == '<') - (c == '>')
+            cur += c
+    if self_t is None or self_t in RS_KW or self_t in KW or (self_t in params and 'dyn' not in marks):
+        return [trait]
+    return [trait, self_t] if self_t != trait else [trait]
+def def_names(lang, line):
+    # every name of a definition line: both names of a Rust trait impl, else the one defname gives
+    ns = rs_impl(line) if lang == 'kw' else None
+    if ns and ns[0] not in KW:
+        return [x for x in ns if x not in KW]
+    d = mk_defname(line) if lang == 'mk' else defname(lang, line)
+    return [d] if d else []
 # 8.9.13: a Rust line comment (//, ///, //!). Comment deferral and the signature closer apply to
 # .rs files only; every other language keeps the attribution of 8.9.12
 RS_COMMENT = re.compile(r'^\s*//')
 def defname(lang, line):
     first = line.split()[0] if line.strip() else ''
+    ns = rs_impl(line) if lang == 'kw' else None
+    if ns and ns[0] not in KW:
+        return ns[0]
     for rx in ([KEYWORD_DEF, JS_ARROW, JS_MEMBER_FN, JS_METHOD] if lang == 'js' else [SH_FUNC, KEYWORD_DEF] if lang == 'sh'
-               else [KEYWORD_DEF, C_FUNC] if lang == 'c' else [KEYWORD_DEF, RS_IMPL] if lang == 'kw' else [KEYWORD_DEF]):
+               else [KEYWORD_DEF, C_FUNC] if lang == 'c' else [KEYWORD_DEF]):
         m = rx.match(line)
         if m and m.group(1) not in KW and (rx is not C_FUNC or first not in KW):
             return m.group(1)
@@ -86,7 +124,156 @@ def defname(lang, line):
     return None
 def indent(line):
     return len(line) - len(line.lstrip(' \t'))
-HUNK = re.compile(rb'^@@ -([0-9]+)(?:,([0-9]+))? \+[0-9]+(?:,[0-9]+)? @@')
+# 8.9.26 review B2 (Max 2026-12-02): a small Rust lexer. It knows strings ("..", b"..", c".." with
+# escapes), raw strings (r#".."#, br, cr, any number of #), char literals ('x', '\n', '\u{..}', b'x')
+# apart from lifetimes ('a, 'static), line and doc comments, and nested block comments. It tracks the
+# ( [ { stack. It returns (stack, mode, low): mode None is code, ('s',) a string, ('r', n) a raw
+# string with n hashes, ('c', n) a block comment n deep, 'err' text it cannot classify (a stray ',
+# a mismatched or extra closer); low is the smallest stack depth reached. Callers fail closed on err
+RS_RAW = re.compile(r'[bc]?r(#*)"')
+RS_CHAR = re.compile(r"'(?:[^'\\\n]|\\(?:[nrt\\0'\"]|x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]{1,8}\}))'")
+RS_LIFE = re.compile(r"'[A-Za-z_][A-Za-z0-9_]*(?!')")
+RS_PAIR = {')': '(', ']': '[', '}': '{'}
+RS_PWS = '\t\n\x0b\x0c\r \x85\u200e\u200f\u2028\u2029'
+def rs_lex(text, stack=(), mode=None, top=False):
+    # top: text starts at line 1 of a file. Review N6: an 'err' state stays 'err' in every later call.
+    # Reviews B4-B6: rustc strips a UTF-8 BOM, then skips a first line that starts with #! as a
+    # shebang unless whitespace and comments after #! lead to [ (an inner attribute). The lexer
+    # strips one BOM and reads the rest of line 1 after #!: it starts with [ -> code; it is empty or
+    # starts with / (a comment rustc may skip across lines) -> err (fail closed); else a shebang
+    st, i, n = list(stack), 0, len(text)
+    low = len(st)
+    if mode == 'err':
+        return st, 'err', low
+    if top and mode is None:
+        if text.startswith('\ufeff'):
+            i = 1
+        if text.startswith('#!', i):
+            k = text.find('\n', i)
+            # security review: skip only rustc's Pattern_White_Space, never str.strip()'s wider set
+            rest = text[i + 2:n if k < 0 else k].lstrip(RS_PWS)
+            if not rest or rest[0] == '/' or ord(rest[0]) > 126 or ord(rest[0]) < 32:
+                return st, 'err', low
+            if not rest.startswith('['):
+                i = n if k < 0 else k
+    while i < n:
+        if mode is not None:
+            if mode[0] == 's':
+                while i < n and text[i] != '"':
+                    i += 2 if text[i] == '\\' else 1
+                if i >= n:
+                    break
+                i, mode = i + 1, None
+            elif mode[0] == 'r':
+                k = text.find('"' + '#' * mode[1], i)
+                if k < 0:
+                    break
+                i, mode = k + 1 + mode[1], None
+            else:
+                d = mode[1]
+                while i < n and d:
+                    if text.startswith('/*', i):
+                        d, i = d + 1, i + 2
+                    elif text.startswith('*/', i):
+                        d, i = d - 1, i + 2
+                    else:
+                        i += 1
+                mode = ('c', d) if d else None
+            continue
+        c = text[i]
+        word = i > 0 and (text[i - 1].isalnum() or text[i - 1] == '_')
+        if text.startswith('//', i):
+            k = text.find('\n', i)
+            i = n if k < 0 else k
+        elif text.startswith('/*', i):
+            mode, i = ('c', 1), i + 2
+        elif not word and c in 'bcr' and RS_RAW.match(text, i):
+            m = RS_RAW.match(text, i)
+            mode, i = ('r', len(m.group(1))), m.end()
+        elif not word and c in 'bc' and text.startswith('"', i + 1):
+            mode, i = ('s',), i + 2
+        elif c == '"':
+            mode, i = ('s',), i + 1
+        elif c == "'":
+            m = RS_CHAR.match(text, i) or RS_LIFE.match(text, i)
+            if not m:
+                return st, 'err', low
+            i = m.end()
+        elif c in '([{':
+            st.append(c)
+            i += 1
+        elif c in ')]}':
+            if not st or st.pop() != RS_PAIR[c]:
+                return st, 'err', low
+            low = min(low, len(st))
+            i += 1
+        else:
+            i += 1
+    return st, mode, low
+# a column-0 line that starts a Rust item (an attribute and a comment count before a next item)
+RS_ITEM = re.compile(r'(?:pub(?:\([^)]*\))?\s+)?(?:(?:unsafe|async|const|extern|default)\s+)*(?:fn|impl|struct|enum|trait|mod|use|const|static|type|union|macro_rules!)\b')
+def rs_attr_line(t):
+    # 8.9.26 security review: t is exactly one closed outer attribute at column 0 (#[ to its
+    # matching ], read by the lexer, so a ] in a string does not close it), then only blanks or a
+    # // comment. #![..], two attributes, or code after the ] is no attribute line
+    if not t.startswith('#['):
+        return False
+    for k, c in enumerate(t):
+        if c == ']':
+            st, mode, _ = rs_lex(t[:k + 1])
+            if mode == 'err':
+                return False
+            if mode is None and not st:
+                rest = t[k + 1:].strip()
+                return not rest or rest.startswith('//')
+    return False
+def new_impl_block(added, i, prev, nxt, before, new_before):
+    # 8.9.26 (yaadgaar #134, #158): added[i] is a Rust impl header that opens a WHOLE new top-level
+    # block. Proof, all of it, else unproven (fail closed: the re-add rule applies):
+    # - the header is at column 0 and ends with {; the added lines of the hunk before it are blank, or
+    #   column-0 /// doc comments, or lines that hold exactly one closed #[...] attribute (rs_attr_line);
+    # - review B2: the lexer, run over the whole base file up to the hunk, ends in code (no string,
+    #   char or comment open) with no open ( [ {;
+    # - guards: the nearest non-blank base line before the hunk is none (start of file), a lone } or
+    #   }; at column 0, or a column-0 item line that ends in ; (use x;); the nearest non-blank base
+    #   line after the hunk is none (end of file), a column-0 item start, an attribute or a comment;
+    # - the lexer, run over the added lines from the header on: the header leaves exactly its {
+    #   open; every later line keeps that { open (the depth never drops below 1 inside a line) and is
+    #   indented; the first line that closes it is a lone } at column 0 and ends in code. Strings,
+    #   chars, comments and macro calls inside the block are allowed: the lexer balances them
+    h = added[i]
+    if not RS_IMPL.match(h) or not h.rstrip().endswith('{') or indent(h) != 0:
+        return False
+    if any(t.strip() and not (t.startswith('///') or rs_attr_line(t)) for t in added[:i]):
+        return False
+    if prev is not None and prev.rstrip() not in ('}', '};') and not (RS_ITEM.match(prev) and prev.rstrip().endswith(';')):
+        return False
+    if nxt is not None and not (RS_ITEM.match(nxt) or nxt.startswith(('#[', '#![', '//'))):
+        return False
+    st, mode, _ = rs_lex('\n'.join(before) + '\n', top=True)
+    if st or mode is not None:
+        return False
+    # review B3: the insertion point's real context is the NEW file (an earlier hunk can open a
+    # string the base never sees): the new file up to the header must end in code too
+    st, mode, _ = rs_lex('\n'.join(new_before()) + '\n', top=True)
+    if st or mode is not None:
+        return False
+    st, mode, _ = rs_lex('\n'.join(added[:i]) + '\n')
+    if st or mode is not None:
+        return False
+    st, mode, _ = rs_lex(h + '\n')
+    if st != ['{'] or mode is not None:
+        return False
+    for t in added[i + 1:]:
+        st, mode, low = rs_lex(t + '\n', st, mode)
+        if mode == 'err':
+            return False
+        if low == 0:
+            return not st and mode is None and t.rstrip() == '}'
+        if t.strip() and indent(t) == 0:
+            return False
+    return False
+HUNK = re.compile(rb'^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,[0-9]+)? @@')
 DECO = re.compile(r'^\s*(?:@[A-Za-z_]|#\[)')
 MAKE_TARGET = re.compile(r'^([A-Za-z_][A-Za-z0-9_.-]*)\s*::?(?!=)')
 MAKE_VAR = re.compile(r'^(?:override\s+|export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*[:?+!]?=')
@@ -360,8 +547,7 @@ for status, path, newpath in entries:
     lines = blob.decode('utf-8', 'replace').split('\n')
     by_name = {}
     for n, t in enumerate(lines):
-        d = dn(t)
-        if d:
+        for d in def_names(lang, t):
             by_name.setdefault(d, []).append(n)
     deco = (lambda x: False) if lang in ('mk', 'sh') else (lambda x: bool(DECO.match(x)))
     def next_base_def(k):
@@ -374,7 +560,10 @@ for status, path, newpath in entries:
             return (d, q) if d else None
         return None
     def record(name, n):
-        defs[(name, esc(path) + ':' + str(n + 1))] = span(lines, n)
+        # 8.9.26: a Rust trait impl line records both its names (the trait and the self type)
+        ns = def_names(lang, lines[n]) if lang == 'kw' else []
+        for x in (ns if name in ns else [name]):
+            defs[(x, esc(path) + ':' + str(n + 1))] = span(lines, n)
     def sig_name(q, closer):
         # a multi-line signature opened at lines[q]: its definition name
         d = dn(lines[q])
@@ -433,10 +622,16 @@ for status, path, newpath in entries:
     for raw in out.split(b'\n'):
         m = HUNK.match(raw)
         if m:
-            hunks.append([int(m.group(1)), 1 if m.group(2) is None else int(m.group(2)), []])
+            hunks.append([int(m.group(1)), 1 if m.group(2) is None else int(m.group(2)), [], int(m.group(3))])
         elif hunks and raw.startswith(b'+') and not raw.startswith(b'+++ '):
             hunks[-1][2].append(raw[1:].decode('utf-8', 'replace'))
-    for a, b, added in hunks:
+    new_lines = []
+    def new_file_lines():
+        # review B3: the lines of the new blob, read once and only when a new impl block needs them
+        if not new_lines:
+            new_lines.append(run('cat-file', 'blob', tree + ':' + (newpath or path)).decode('utf-8', 'replace').split('\n'))
+        return new_lines[0]
+    for a, b, added, c in hunks:
         for L in range(a - 1, a - 1 + b):
             t = lines[L] if L < len(lines) else ''
             if not t.strip():
@@ -481,6 +676,10 @@ for status, path, newpath in entries:
         nb = lines[nq] if nq is not None else None
         pq = next((q for q in range(min(start, len(lines) - 1), -1, -1) if lines[q].strip() and not (note and note.match(lines[q]))), None)
         pb = lines[pq] if pq is not None else None
+        # 8.9.26 review B1: the nearest non-blank base lines around the hunk, comments included
+        rq = next((q for q in range(a - 1 + b if b > 0 else a, len(lines)) if lines[q].strip()), None)
+        lq = next((q for q in range(min(start, len(lines) - 1), -1, -1) if lines[q].strip()), None)
+        ctx = (lines[lq] if lq is not None else None, lines[rq] if rq is not None else None, lines[:lq + 1] if lq is not None else [])
         ok = nb is None or bool(dn(nb) or deco(nb) or CLOSE_ONLY.match(nb))
         near = lambda i: (nb is None or indent(nb) <= i) and (pb is None or indent(pb) > i or bool(dn(pb) or deco(pb) or CLOSE_ONLY.match(pb)))
         okat = lambda i: rust and ok and near(i)
@@ -490,7 +689,7 @@ for status, path, newpath in entries:
         plain = lambda i: (nb is None or indent(nb) <= i) and (pb is None or indent(pb) > i or bool(dn(pb) or deco(pb) or CLOSE_ONLY.match(pb)) or not OPENS.search(pb))
         if not ok:
             note = None
-        for t in added:
+        for i, t in enumerate(added):
             if not t.strip():
                 continue
             ind = indent(t)
@@ -522,8 +721,10 @@ for status, path, newpath in entries:
                 continue
             d = dn(t)
             if d:
-                for n in by_name.get(d, []):
-                    record(d, n)
+                if not (lang == 'kw' and new_impl_block(added, i, *ctx, lambda _c=c, _i=i: new_file_lines()[:_c - 1 + _i])):
+                    for x in def_names(lang, t):
+                        for n in by_name.get(x, []):
+                            record(x, n)
                 if ind == 0:
                     skip = True
                     for x in notes:
