@@ -282,14 +282,20 @@ test("8.9.26 review B4: a first-line shebang is a comment to the lexer, so its q
   const code =
     "import json,sys\ns=open(sys.argv[1]).read()\nexec('import re\\n'+s[s.index('RS_RAW ='):s.index('# a column-0 line that starts a Rust item')])\n" +
     "r=[rs_lex('#! run \"\\n{', top=True), rs_lex('#! run \"\\n{'), rs_lex('#![allow(x)] {', top=True), rs_lex('#! [a] {', top=True), rs_lex('{', ['{'], 'err'),\n" +
-    "   rs_lex('#!/x \"\\n{', top=True), rs_lex('#!\\n{', top=True), rs_lex('\\ufeff#! run \"\\n{', top=True), rs_lex('\\ufeff#![a] {', top=True)]\n" +
+    "   rs_lex('#!/x \"\\n{', top=True), rs_lex('#!\\n{', top=True), rs_lex('\\ufeff#! run \"\\n{', top=True), rs_lex('\\ufeff#![a] {', top=True),\n" +
+    "   rs_lex('#!\\u00a0[allow(x)] {', top=True), rs_lex('#!\\u200e[allow(x)] {', top=True), rs_lex('#! x\\n{', top=True), rs_lex('#!\\u3000x\\n{', top=True)]\n" +
     "print(json.dumps([[''.join(x[0]), x[1] if x[1] in (None, 'err') else list(x[1])] for x in r]))";
   const r = spawnSync("python3", ["-I", "-c", code, PROG], { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   // a shebang only on line 1 (top); #![..] and #! [..] are inner attributes; an err state stays err.
   // Reviews B5/B6: after #!, an empty rest or one that starts with / (rustc may skip a comment there,
   // across lines) is err; one leading BOM is stripped first
-  assert.deepEqual(JSON.parse(r.stdout), [["{", null], ["", ["s"]], ["{", null], ["{", null], ["{", "err"], ["", "err"], ["", "err"], ["{", null], ["{", null]]);
+  // Security review: after #! only rustc's Pattern_White_Space is skipped (U+200E is in it); any other
+  // non-ASCII or control first character (U+00A0, U+3000) is err
+  assert.deepEqual(JSON.parse(r.stdout), [["{", null], ["", ["s"]], ["{", null], ["{", null], ["{", "err"], ["", "err"], ["", "err"], ["{", null], ["{", null], ["", "err"], ["{", null], ["{", null], ["", "err"]]);
+  // end to end: #!<U+00A0>[allow(x)] on line 1 makes a new block unprovable (the re-add rule applies)
+  const nb = "#! [allow(x)]\n" + B("impl Display for A", 1);
+  assert.deepEqual(defsOf("a.rs", nb, nb + "\n" + B("impl Display for B", 2)).defs, ["A@a.rs:2", "Display@a.rs:2"]);
 });
 
 // reviews B5/B6 of PR #142: the reviewer's cases verbatim (rustc compiles both); each records what 8.9.25 records

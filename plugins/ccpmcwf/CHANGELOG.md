@@ -42,9 +42,12 @@ new impl block names no base impl.
   lifetimes (`'a`), `//` and doc comments, and nested `/* */`. A stray `'`, or a mismatched or
   extra closer, is an error: no exemption, and an error stays an error in every later call
   (review N6). Reviews B4-B6, line 1 of a file: one leading BOM is stripped, as rustc does; then
-  if the line starts with `#!`, the rest of the line after `#!` decides. It starts with `[`: code
-  (an inner attribute). It is empty or starts with `/` (rustc may skip a comment there, across
-  lines): an error, so no exemption. Anything else: a shebang, skipped as a comment.
+  if the line starts with `#!`, the rest of the line after `#!` decides, with only rustc's
+  Pattern_White_Space skipped (tab, LF, VT, FF, CR, space, U+0085, U+200E, U+200F, U+2028,
+  U+2029; never the wider `str.strip()` set). It starts with `[`: code (an inner attribute). It
+  is empty, or starts with `/` (rustc may skip a comment there, across lines) or with any other
+  control or non-ASCII character (U+00A0, U+3000): an error, so no exemption. Anything else: a
+  shebang, skipped as a comment.
 - Review B2 of PR #142: a string, a comment or a char in the base (`"\\"` fixing a quote count,
   `// }` in a `macro_rules!` body, `'}'` chars) no longer hides an insertion inside it.
 - Review B1 of PR #142: a column-0 impl header inserted inside a fn body, closed early by a deeper

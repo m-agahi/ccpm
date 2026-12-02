@@ -134,6 +134,7 @@ RS_RAW = re.compile(r'[bc]?r(#*)"')
 RS_CHAR = re.compile(r"'(?:[^'\\\n]|\\(?:[nrt\\0'\"]|x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]{1,8}\}))'")
 RS_LIFE = re.compile(r"'[A-Za-z_][A-Za-z0-9_]*(?!')")
 RS_PAIR = {')': '(', ']': '[', '}': '{'}
+RS_PWS = '\t\n\x0b\x0c\r \x85\u200e\u200f\u2028\u2029'
 def rs_lex(text, stack=(), mode=None, top=False):
     # top: text starts at line 1 of a file. Review N6: an 'err' state stays 'err' in every later call.
     # Reviews B4-B6: rustc strips a UTF-8 BOM, then skips a first line that starts with #! as a
@@ -149,8 +150,9 @@ def rs_lex(text, stack=(), mode=None, top=False):
             i = 1
         if text.startswith('#!', i):
             k = text.find('\n', i)
-            rest = text[i + 2:n if k < 0 else k].strip()
-            if not rest or rest.startswith('/'):
+            # security review: skip only rustc's Pattern_White_Space, never str.strip()'s wider set
+            rest = text[i + 2:n if k < 0 else k].lstrip(RS_PWS)
+            if not rest or rest[0] == '/' or ord(rest[0]) > 126 or ord(rest[0]) < 32:
                 return st, 'err', low
             if not rest.startswith('['):
                 i = n if k < 0 else k
