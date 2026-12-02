@@ -135,6 +135,63 @@ test("8.9.26 (#135): a plain and a generic impl of a path trait get the same nam
   assert.deepEqual(implName("impl a::b::Tr for (A, B) {\n"), ["Tr@a.rs:3"]);
 });
 
+// review B1 of PR #142 (rustc-proven): a column-0 header inserted INSIDE a fn body, whose deeper `}`
+// closes the impl early; statements follow; a `{` and a lone `}` at column 0 re-balance. Foo.a()
+// returns 101. 8.9.25 recorded Foo@a.rs:1 and Foo@a.rs:2 (the re-add rule); 8.9.26 must too
+const RB = "pub struct Foo;\nimpl Foo {\n    pub fn a(&self) -> i32 {\n        let v = 1;\n        v\n    }\n}\n";
+const inFn = (ins) => RB.replace("        let v = 1;\n", "        let v = 1;\n" + ins);
+
+test("8.9.26 review B1: an impl header inserted inside a fn body is no new block (the re-add rule applies, as in 8.9.25)", { skip: !HAVE_PY }, () => {
+  assert.deepEqual(defsOf("a.rs", RB, inFn("impl Foo {\n    fn q() {}\n    }\n    let v = v + 100;\n    {\n}\n")), { defs: ["Foo@a.rs:1", "Foo@a.rs:2"], unattributed: [] });
+  assert.deepEqual(defsOf("a.rs", RB, inFn("impl Foo {\n    fn q() {} } let v = v + 100; {\n}\n")), { defs: ["Foo@a.rs:1", "Foo@a.rs:2"], unattributed: [] });
+  // an unrelated header name: 8.9.25 recorded nothing either (the pre-existing column-0 body hole,
+  // filed apart); 8.9.26 records exactly what 8.9.25 does
+  assert.deepEqual(defsOf("a.rs", RB, inFn("impl Bar {\n    fn q() {}\n    }\n    let v = v + 100;\n    {\n}\n")), { defs: [], unattributed: [] });
+});
+
+test("8.9.26 review B1: the context and the body of a new block must prove it whole, else the re-add rule applies", { skip: !HAVE_PY }, () => {
+  const base = B("impl Display for A", 1);
+  const add = (pre, blk) => defsOf("a.rs", pre, pre + blk).defs;
+  // a raw string that holds item-shaped lines on both sides of the insertion (quote parity is odd)
+  const S = 'const S: &str = r#"\nuse x;\nfn f() {}\n"#;\nimpl Display for A {\n}\n';
+  assert.deepEqual(defsOf("a.rs", S, S.replace("use x;\n", "use x;\nimpl Display for B {\n    fn g() {}\n}\n")).defs, ["A@a.rs:5", "Display@a.rs:5"]);
+  // after a column-0 attribute (it would attach to the new block) or a column-0 comment
+  assert.ok(add(base + "#[cfg(test)]\n", B("impl Display for B", 2)).includes("Display@a.rs:1"));
+  assert.ok(add(base + "// tail\n", B("impl Display for B", 2)).includes("Display@a.rs:1"));
+  // a string, a comment or a macro body inside the new block can hide a brace
+  assert.ok(add(base, 'impl Display for B {\n    fn g() -> &\'static str {\n        "}"\n    }\n}\n').includes("Display@a.rs:1"));
+  assert.ok(add(base, "impl Display for B {\n    // }\n    fn g() {}\n}\n").includes("Display@a.rs:1"));
+  assert.ok(add(base, "impl Display for B {\n    fn g() {\n        m!{ x }\n    }\n}\n").includes("Display@a.rs:1"));
+  // a lifetime is no char literal: a whole new block with lifetimes is still proven
+  assert.deepEqual(add(base, "impl<'a> Display for B<'a> {\n    fn g(&'a self) {}\n}\n"), []);
+  // the base lines before the insertion leave a block open (an unformatted mod body)
+  const U = "impl Display for A {\n}\nmod m {\nuse x;\nfn f() {}\n}\n";
+  assert.ok(defsOf("a.rs", U, U.replace("use x;\n", "use x;\nimpl Display for B {\n    fn g() {}\n}\n")).defs.includes("Display@a.rs:1"));
+  // an added line before the header in the same hunk
+  assert.ok(add(base, "fn h() {\nimpl Display for B {\n    fn g() {}\n}\n}\n").includes("Display@a.rs:1"));
+  // the base line after the insertion is no item start
+  const N = "impl Display for A {\n}\nfoo\n";
+  assert.ok(defsOf("a.rs", N, N.replace("}\n", "}\nimpl Display for B {\n    fn g() {}\n}\n")).defs.includes("Display@a.rs:1"));
+  // an indented header whose close is at column 0
+  assert.ok(add(base + "use y;\n", "    impl Display for B {\n        fn g() {}\n}\n").includes("Display@a.rs:1"));
+  // a header at indent > 0 (inside a mod) is no proven top-level block
+  const M = "mod m {\n    impl Display for A {\n        fn f() {}\n    }\n}\n";
+  assert.ok(defsOf("a.rs", M, M.replace("    }\n}\n", "    }\n    impl Display for B {\n        fn g() {}\n    }\n}\n")).defs.includes("Display@a.rs:2"));
+});
+
+test("8.9.26 review N1: the self type takes part in the base index and in the fail-closed re-add", { skip: !HAVE_PY }, () => {
+  const base = B("impl Display for A", 1);
+  // an unproven (one-line) new trait impl for A: its self type A names the base impl of A
+  assert.deepEqual(defsOf("a.rs", base, base + "impl Debug for A {}\n").defs, ["A@a.rs:1", "Display@a.rs:1"]);
+  // an unproven new inherent impl of A: the base trait impl is indexed under its self type A
+  assert.deepEqual(defsOf("a.rs", base, base + "impl A {}\n").defs, ["A@a.rs:1", "Display@a.rs:1"]);
+});
+
+test("8.9.26 review N3: default impl and a negative impl are named", { skip: !HAVE_PY }, () => {
+  assert.deepEqual(implName("default impl<T> Tr for Vec<T> {\n"), T("Tr", "Vec"));
+  assert.deepEqual(implName("impl !Send for X {\n"), T("Send", "X"));
+});
+
 test("8.9.26: a word that only starts with impl is no impl header", { skip: !HAVE_PY }, () => {
   // Go: an assignment to a variable named implementation stays module-level code
   const G = "package x\n\nfunc a() int {\n\treturn 1\n}\n";

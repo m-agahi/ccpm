@@ -12,21 +12,34 @@ new impl block names no base impl.
   path segment without generics. `impl<T> fmt::Display for a::X<T>` names `Display` and `X`.
   Any record of the impl line (a deleted header, an edited header, an item line in the block)
   records both. An inherent impl keeps one name (`impl X`, `impl<T> X<T>` are `X`; `impl a::X`
-  is now `X`, no longer `a`).
+  is now `X`, no longer `a`). `default impl<T> Tr for Vec<T>` names `Tr` and `Vec`;
+  `impl !Send for X` names `Send` and `X`.
 - The self type is the first type name after `for` and its `&`, `'a`, `mut` and `dyn` markers:
   `for &X` and `for &'a mut X` give `X`, `for dyn T` gives `T`, `for Box<X>` gives `Box`. With
   no readable type name (`for [T]`, `for (A, B)`, `for fn(i32)`, `for *const T`,
   `for <T as Tr>::U`), or a blanket impl over one of the impl's own generics (`impl<T> Tr for T`,
   `for &T`), only the trait name is recorded.
-- `#134`, `#158`: a whole new impl block records nothing for base definitions of the same names
-  through the re-add rule. Whole means: the header ends with `{`, every added line after it is
-  deeper, and the first one that is not is a lone `}` at the header's indent, in the same hunk.
-  Anything else (a one-line block, a close at another indent, a header wrapped around base lines)
-  keeps the re-add rule (fail closed). The new block's own members stay with the new block.
+- `#134`, `#158`: a whole new top-level impl block records nothing for base definitions of the
+  same names through the re-add rule. The new block's own members stay with the new block. Whole
+  means all of this (anything else keeps the re-add rule, fail closed):
+  - the header is at column 0, ends with `{` and is the first non-blank added line of its hunk;
+  - the nearest non-blank base line before the hunk is the start of the file, a lone `}` or `};`
+    at column 0, or a column-0 item line that ends in `;` (`use x;`, `pub struct X;`);
+  - the nearest non-blank base line after the hunk is the end of the file, a column-0 item start,
+    an attribute or a comment;
+  - the base lines before the hunk are at brace depth 0, hold an even number of `"` and close
+    every `/*` they open;
+  - the brace depth of the added lines reaches 0 only at a lone `}` at column 0, and every line in
+    between is indented;
+  - no line of the block holds a quote, a char literal, `//`, `/*`, `r#` or a macro bang (`!{`,
+    `!(`, `![`); a lifetime (`'a`) is no char literal.
+- Review B1 of PR #142: a column-0 impl header inserted inside a fn body, closed early by a deeper
+  `}` (rustc compiles it, and the fn returns another value), is no new block: it records the base
+  impl as 8.9.25 did.
 - `#135`: plain and generic impl headers go through one pattern (`RS_IMPL`, before `KEYWORD_DEF`),
   so `impl fmt::Display for X` is `Display` and `X` like `impl<T> fmt::Display for X<T>`, never
   `fmt`.
-- ADR-0645 sweep (37 cases, 8.9.25 vs 8.9.26): the old rule stops and the new one passes only for
+- ADR-0645 sweep (42 cases, 8.9.25 vs 8.9.26): the old rule stops and the new one passes only for
   whole new impl blocks and for the `#135` module-name rows (`a` replaced by the real names).
   Every other row names a superset of the old hits.
 - scope-and-plan, plan-audit and the README state the new rule (role pins move).

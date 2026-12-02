@@ -124,20 +124,52 @@ def defname(lang, line):
     return None
 def indent(line):
     return len(line) - len(line.lstrip(' \t'))
-def new_impl_block(added, i):
-    # 8.9.26 (yaadgaar #134, #158): added[i] is a Rust impl header that opens a WHOLE new block: the
-    # header ends with {, every added line up to its close is deeper, and the close is a lone } at the
-    # header's indent in the same hunk. Anything else is unproven (fail closed: the re-add rule applies)
+# 8.9.26 review B1: text that can hide or fake a brace (a string, a char literal, a comment, a raw
+# string, a macro body) makes a new impl block unprovable. A lifetime ('a) is no char literal
+RS_LIFETIME = re.compile(r"'[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_'])")
+RS_OPAQUE = re.compile(r'["\']|//|/\*|r#|![{(\[]')
+# a column-0 line that starts a Rust item (an attribute and a comment count before a next item)
+RS_ITEM = re.compile(r'(?:pub(?:\([^)]*\))?\s+)?(?:(?:unsafe|async|const|extern|default)\s+)*(?:fn|impl|struct|enum|trait|mod|use|const|static|type|union|macro_rules!)\b')
+def new_impl_block(added, i, prev, nxt, before):
+    # 8.9.26 (yaadgaar #134, #158): added[i] is a Rust impl header that opens a WHOLE new top-level
+    # block. Proof, all of it, else unproven (fail closed: the re-add rule applies):
+    # - context (review B1): the header is at column 0 and is the first non-blank added line of its
+    #   hunk; the nearest non-blank base line before the hunk is none (start of file), a lone `}` /
+    #   `};` at column 0, or a column-0 item line that ends in `;` (`use x;`, `pub struct X;`); the
+    #   nearest non-blank base line after the hunk is none (end of file) or a column-0 item start, an
+    #   attribute or a comment; the base lines before the hunk (`before`) are at brace depth 0, hold an
+    #   even number of `"` (escapes not counted) and close every /* they open (so no open block, string
+    #   or comment can hold the insertion; a brace or quote in text only makes this refuse more);
+    # - brace depth: the header opens depth 1, every later line keeps it at least 1, and it reaches 0
+    #   only at a lone `}` at column 0; every line in between is indented;
+    # - no line from the header to the close holds a quote, a char literal, //, /*, r# or a macro bang
     h = added[i]
-    if not RS_IMPL.match(h) or not h.rstrip().endswith('{'):
+    if not RS_IMPL.match(h) or not h.rstrip().endswith('{') or indent(h) != 0:
         return False
-    hi = indent(h)
-    for t in added[i + 1:]:
+    if any(t.strip() for t in added[:i]):
+        return False
+    if prev is not None and prev.rstrip() not in ('}', '};') and not (RS_ITEM.match(prev) and prev.rstrip().endswith(';')):
+        return False
+    if nxt is not None and not (RS_ITEM.match(nxt) or nxt.startswith(('#[', '#![', '//'))):
+        return False
+    pre = '\n'.join(before)
+    if pre.count('{') != pre.count('}') or (pre.count('"') - pre.count('\\"')) % 2 or pre.count('/*') != pre.count('*/'):
+        return False
+    depth = 0
+    for k, t in enumerate(added[i:]):
         if not t.strip():
             continue
-        if indent(t) > hi:
+        if RS_OPAQUE.search(RS_LIFETIME.sub('', t)):
+            return False
+        depth += t.count('{') - t.count('}')
+        if k == 0:
+            if depth != 1:
+                return False
             continue
-        return indent(t) == hi and t.strip() == '}'
+        if depth <= 0:
+            return depth == 0 and t.rstrip() == '}'
+        if indent(t) == 0:
+            return False
     return False
 HUNK = re.compile(rb'^@@ -([0-9]+)(?:,([0-9]+))? \+[0-9]+(?:,[0-9]+)? @@')
 DECO = re.compile(r'^\s*(?:@[A-Za-z_]|#\[)')
@@ -536,6 +568,10 @@ for status, path, newpath in entries:
         nb = lines[nq] if nq is not None else None
         pq = next((q for q in range(min(start, len(lines) - 1), -1, -1) if lines[q].strip() and not (note and note.match(lines[q]))), None)
         pb = lines[pq] if pq is not None else None
+        # 8.9.26 review B1: the nearest non-blank base lines around the hunk, comments included
+        rq = next((q for q in range(a - 1 + b if b > 0 else a, len(lines)) if lines[q].strip()), None)
+        lq = next((q for q in range(min(start, len(lines) - 1), -1, -1) if lines[q].strip()), None)
+        ctx = (lines[lq] if lq is not None else None, lines[rq] if rq is not None else None, lines[:lq + 1] if lq is not None else [])
         ok = nb is None or bool(dn(nb) or deco(nb) or CLOSE_ONLY.match(nb))
         near = lambda i: (nb is None or indent(nb) <= i) and (pb is None or indent(pb) > i or bool(dn(pb) or deco(pb) or CLOSE_ONLY.match(pb)))
         okat = lambda i: rust and ok and near(i)
@@ -577,7 +613,7 @@ for status, path, newpath in entries:
                 continue
             d = dn(t)
             if d:
-                if not (lang == 'kw' and new_impl_block(added, i)):
+                if not (lang == 'kw' and new_impl_block(added, i, *ctx)):
                     for x in def_names(lang, t):
                         for n in by_name.get(x, []):
                             record(x, n)
