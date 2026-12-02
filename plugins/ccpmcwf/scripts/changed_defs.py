@@ -134,9 +134,18 @@ RS_RAW = re.compile(r'[bc]?r(#*)"')
 RS_CHAR = re.compile(r"'(?:[^'\\\n]|\\(?:[nrt\\0'\"]|x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]{1,8}\}))'")
 RS_LIFE = re.compile(r"'[A-Za-z_][A-Za-z0-9_]*(?!')")
 RS_PAIR = {')': '(', ']': '[', '}': '{'}
-def rs_lex(text, stack=(), mode=None):
+RS_SHEBANG = re.compile(r'#!(?!\s*\[)')
+def rs_lex(text, stack=(), mode=None, top=False):
+    # top: text starts at line 1 of a file. Review B4: rustc skips a first line that starts with #!
+    # not followed by [ (a shebang), so the lexer reads it as a comment. Review N6: an 'err' state
+    # stays 'err' in every later call
     st, i, n = list(stack), 0, len(text)
     low = len(st)
+    if mode == 'err':
+        return st, 'err', low
+    if top and mode is None and RS_SHEBANG.match(text):
+        k = text.find('\n')
+        i = n if k < 0 else k
     while i < n:
         if mode is not None:
             if mode[0] == 's':
@@ -208,7 +217,7 @@ def rs_attr_line(t):
                 rest = t[k + 1:].strip()
                 return not rest or rest.startswith('//')
     return False
-def new_impl_block(added, i, prev, nxt, before):
+def new_impl_block(added, i, prev, nxt, before, new_before):
     # 8.9.26 (yaadgaar #134, #158): added[i] is a Rust impl header that opens a WHOLE new top-level
     # block. Proof, all of it, else unproven (fail closed: the re-add rule applies):
     # - the header is at column 0 and ends with {; the added lines of the hunk before it are blank, or
@@ -231,7 +240,12 @@ def new_impl_block(added, i, prev, nxt, before):
         return False
     if nxt is not None and not (RS_ITEM.match(nxt) or nxt.startswith(('#[', '#![', '//'))):
         return False
-    st, mode, _ = rs_lex('\n'.join(before) + '\n')
+    st, mode, _ = rs_lex('\n'.join(before) + '\n', top=True)
+    if st or mode is not None:
+        return False
+    # review B3: the insertion point's real context is the NEW file (an earlier hunk can open a
+    # string the base never sees): the new file up to the header must end in code too
+    st, mode, _ = rs_lex('\n'.join(new_before()) + '\n', top=True)
     if st or mode is not None:
         return False
     st, mode, _ = rs_lex('\n'.join(added[:i]) + '\n')
@@ -249,7 +263,7 @@ def new_impl_block(added, i, prev, nxt, before):
         if t.strip() and indent(t) == 0:
             return False
     return False
-HUNK = re.compile(rb'^@@ -([0-9]+)(?:,([0-9]+))? \+[0-9]+(?:,[0-9]+)? @@')
+HUNK = re.compile(rb'^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,[0-9]+)? @@')
 DECO = re.compile(r'^\s*(?:@[A-Za-z_]|#\[)')
 MAKE_TARGET = re.compile(r'^([A-Za-z_][A-Za-z0-9_.-]*)\s*::?(?!=)')
 MAKE_VAR = re.compile(r'^(?:override\s+|export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*[:?+!]?=')
@@ -598,10 +612,16 @@ for status, path, newpath in entries:
     for raw in out.split(b'\n'):
         m = HUNK.match(raw)
         if m:
-            hunks.append([int(m.group(1)), 1 if m.group(2) is None else int(m.group(2)), []])
+            hunks.append([int(m.group(1)), 1 if m.group(2) is None else int(m.group(2)), [], int(m.group(3))])
         elif hunks and raw.startswith(b'+') and not raw.startswith(b'+++ '):
             hunks[-1][2].append(raw[1:].decode('utf-8', 'replace'))
-    for a, b, added in hunks:
+    new_lines = []
+    def new_file_lines():
+        # review B3: the lines of the new blob, read once and only when a new impl block needs them
+        if not new_lines:
+            new_lines.append(run('cat-file', 'blob', tree + ':' + (newpath or path)).decode('utf-8', 'replace').split('\n'))
+        return new_lines[0]
+    for a, b, added, c in hunks:
         for L in range(a - 1, a - 1 + b):
             t = lines[L] if L < len(lines) else ''
             if not t.strip():
@@ -691,7 +711,7 @@ for status, path, newpath in entries:
                 continue
             d = dn(t)
             if d:
-                if not (lang == 'kw' and new_impl_block(added, i, *ctx)):
+                if not (lang == 'kw' and new_impl_block(added, i, *ctx, lambda _c=c, _i=i: new_file_lines()[:_c - 1 + _i])):
                     for x in def_names(lang, t):
                         for n in by_name.get(x, []):
                             record(x, n)

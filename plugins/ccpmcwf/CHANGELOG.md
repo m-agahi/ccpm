@@ -27,8 +27,9 @@ new impl block names no base impl.
     (`#[` to its matching `]` as the lexer reads it, then only blanks or a `//` comment). Code
     after an attribute (`#[cfg(x)] let v = 1;`), two attributes on a line, or `#![..]` gets no
     exemption;
-  - a small Rust lexer (`rs_lex`) runs over the whole base file up to the hunk. It must end in
-    code, outside any string, char or comment, with no open `(`, `[` or `{`;
+  - a small Rust lexer (`rs_lex`) runs over the whole base file up to the hunk, and over the whole
+    new file up to the header (review B3: an earlier hunk can open a string the base never shows).
+    Both must end in code, outside any string, char or comment, with no open `(`, `[` or `{`;
   - guards: the nearest non-blank base line before the hunk is the start of the file, a lone `}`
     or `};` at column 0, or a column-0 item line that ends in `;` (`use x;`); the one after the
     hunk is the end of the file, a column-0 item start, an attribute or a comment;
@@ -39,7 +40,9 @@ new impl block names no base impl.
 - `rs_lex` knows `"..."`, `b"..."` and `c"..."` with escapes, raw strings `r#"..."#` (`br`,
   `cr`, any number of `#`), char literals (`'x'`, `'\n'`, `'\u{..}'`, `b'x'`) apart from
   lifetimes (`'a`), `//` and doc comments, and nested `/* */`. A stray `'`, or a mismatched or
-  extra closer, is an error: no exemption.
+  extra closer, is an error: no exemption, and an error stays an error in every later call
+  (review N6). Review B4: a first line that starts with `#!` not followed by `[` (a shebang) is
+  a comment, as rustc reads it.
 - Review B2 of PR #142: a string, a comment or a char in the base (`"\\"` fixing a quote count,
   `// }` in a `macro_rules!` body, `'}'` chars) no longer hides an insertion inside it.
 - Review B1 of PR #142: a column-0 impl header inserted inside a fn body, closed early by a deeper
@@ -48,7 +51,7 @@ new impl block names no base impl.
 - `#135`: plain and generic impl headers go through one pattern (`RS_IMPL`, before `KEYWORD_DEF`),
   so `impl fmt::Display for X` is `Display` and `X` like `impl<T> fmt::Display for X<T>`, never
   `fmt`.
-- ADR-0645 sweep (50 cases, 8.9.25 vs 8.9.26): the old rule stops and the new one passes only for
+- ADR-0645 sweep (53 cases, 8.9.25 vs 8.9.26): the old rule stops and the new one passes only for
   whole new impl blocks and for the `#135` module-name rows (`a` replaced by the real names).
   Every other row names a superset of the old hits.
 - scope-and-plan, plan-audit and the README state the new rule (role pins move).

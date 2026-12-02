@@ -268,6 +268,32 @@ test("8.9.26 review B2: the lexer classifies strings, raw strings, chars, lifeti
   cases.forEach(([t, want], k) => assert.deepEqual(got[k], want, t));
 });
 
+// review B3/B4/N6 of PR #142: the reviewer's cases verbatim; each records what 8.9.25 records
+test("8.9.26 review B3: an earlier hunk that opens a string in the NEW file hides the insertion point", { skip: !HAVE_PY }, () => {
+  const Bs = "pub struct Foo;\nimpl Foo {\n    pub fn n() -> i32 { 1 }\n}\n\nuse std::fmt;\n\nfn tail() {}\n";
+  const Ns = "pub struct Foo;\nimpl Foo {\n    pub fn n() -> i32 { 1 }\n}\nfn zz() {} pub const T: &str = \"\n\nuse std::fmt;\nimpl Foo {\n    fn q() {}\n}\n\nfn tail() {}\nfn yy() {} \"; use std::fmt;\n";
+  assert.deepEqual(defsOf("a.rs", Bs, Ns).defs, ["Foo@a.rs:1", "Foo@a.rs:2"]);
+});
+
+test("8.9.26 review B4: a first-line shebang is a comment to the lexer, so its quote opens nothing", { skip: !HAVE_PY }, () => {
+  const SBb = "#!/usr/bin/env -S run-it \"--flag\n" + "pub struct Foo;\nimpl Foo {\n    pub fn n() -> i32 { 1 }\n}\npub const TEMPLATE: &str = \"\nuse x;\n";
+  const SBa = "fn z() {}\n\";\nfn main() { print!(\"{}\", TEMPLATE.len()); let _ = Foo::n(); }\n";
+  assert.deepEqual(defsOf("a.rs", SBb + SBa, SBb + BLK + SBa).defs, ["Foo@a.rs:2", "Foo@a.rs:3"]);
+  const code =
+    "import json,sys\ns=open(sys.argv[1]).read()\nexec('import re\\n'+s[s.index('RS_RAW ='):s.index('# a column-0 line that starts a Rust item')])\n" +
+    "r=[rs_lex('#!/x \"\\n{', top=True), rs_lex('#!/x \"\\n{'), rs_lex('#![allow(x)] {', top=True), rs_lex('#! [a] {', top=True), rs_lex('{', ['{'], 'err')]\n" +
+    "print(json.dumps([[''.join(x[0]), x[1] if x[1] in (None, 'err') else list(x[1])] for x in r]))";
+  const r = spawnSync("python3", ["-I", "-c", code, PROG], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  // a shebang only on line 1 (top); #![..] and #! [..] are inner attributes; an err state stays err
+  assert.deepEqual(JSON.parse(r.stdout), [["{", null], ["", ["s"]], ["{", null], ["{", null], ["{", "err"]]);
+});
+
+test("8.9.26 review N6: a stray ' inside a new block falls back to the re-add rule, with no exception", { skip: !HAVE_PY }, () => {
+  const base = B("impl Display for A", 1);
+  assert.deepEqual(defsOf("a.rs", base, base + "\nimpl Display for B {\n    fn g() { let _ = 'ab'; }\n    fn h() {}\n}\n"), { defs: ["A@a.rs:1", "Display@a.rs:1"], unattributed: [] });
+});
+
 test("8.9.26 review M8/M10: a self type the lookahead refuses (dyn Fn(u8)) names the trait only", { skip: !HAVE_PY }, () => {
   assert.deepEqual(implName("impl Tr for dyn Fn(u8) {\n"), ["Tr@a.rs:3"]);
 });
