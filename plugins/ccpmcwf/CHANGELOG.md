@@ -41,8 +41,10 @@ new impl block names no base impl.
   `cr`, any number of `#`), char literals (`'x'`, `'\n'`, `'\u{..}'`, `b'x'`) apart from
   lifetimes (`'a`), `//` and doc comments, and nested `/* */`. A stray `'`, or a mismatched or
   extra closer, is an error: no exemption, and an error stays an error in every later call
-  (review N6). Review B4: a first line that starts with `#!` not followed by `[` (a shebang) is
-  a comment, as rustc reads it.
+  (review N6). Reviews B4-B6, line 1 of a file: one leading BOM is stripped, as rustc does; then
+  if the line starts with `#!`, the rest of the line after `#!` decides. It starts with `[`: code
+  (an inner attribute). It is empty or starts with `/` (rustc may skip a comment there, across
+  lines): an error, so no exemption. Anything else: a shebang, skipped as a comment.
 - Review B2 of PR #142: a string, a comment or a char in the base (`"\\"` fixing a quote count,
   `// }` in a `macro_rules!` body, `'}'` chars) no longer hides an insertion inside it.
 - Review B1 of PR #142: a column-0 impl header inserted inside a fn body, closed early by a deeper
@@ -51,7 +53,7 @@ new impl block names no base impl.
 - `#135`: plain and generic impl headers go through one pattern (`RS_IMPL`, before `KEYWORD_DEF`),
   so `impl fmt::Display for X` is `Display` and `X` like `impl<T> fmt::Display for X<T>`, never
   `fmt`.
-- ADR-0645 sweep (53 cases, 8.9.25 vs 8.9.26): the old rule stops and the new one passes only for
+- ADR-0645 sweep (57 cases, 8.9.25 vs 8.9.26): the old rule stops and the new one passes only for
   whole new impl blocks and for the `#135` module-name rows (`a` replaced by the real names).
   Every other row names a superset of the old hits.
 - scope-and-plan, plan-audit and the README state the new rule (role pins move).

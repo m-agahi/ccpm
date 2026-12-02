@@ -408,7 +408,7 @@ last path segment without generics (`impl fmt::Display for &a::X` is `Display` a
 `for Box<X>` gives `Box`); with no readable self type (`for [T]`) or a blanket impl over its own
 generic (`for T`), the trait only. A whole new top-level impl block records nothing for base
 impls of the same names (8.9.26): header and closing `}` at column 0 in the same hunk; a small
-Rust lexer (strings, raw strings, chars, lifetimes, nested comments, a first-line shebang) finds
+Rust lexer (strings, raw strings, chars, lifetimes, nested comments, a BOM and a shebang) finds
 the base up to the hunk and the new file up to the header in code with no open bracket, and the
 block's own brackets closed exactly at its last line; the
 base lines around it are top-level item ends and starts; else the re-add rule applies;

@@ -134,18 +134,26 @@ RS_RAW = re.compile(r'[bc]?r(#*)"')
 RS_CHAR = re.compile(r"'(?:[^'\\\n]|\\(?:[nrt\\0'\"]|x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]{1,8}\}))'")
 RS_LIFE = re.compile(r"'[A-Za-z_][A-Za-z0-9_]*(?!')")
 RS_PAIR = {')': '(', ']': '[', '}': '{'}
-RS_SHEBANG = re.compile(r'#!(?!\s*\[)')
 def rs_lex(text, stack=(), mode=None, top=False):
-    # top: text starts at line 1 of a file. Review B4: rustc skips a first line that starts with #!
-    # not followed by [ (a shebang), so the lexer reads it as a comment. Review N6: an 'err' state
-    # stays 'err' in every later call
+    # top: text starts at line 1 of a file. Review N6: an 'err' state stays 'err' in every later call.
+    # Reviews B4-B6: rustc strips a UTF-8 BOM, then skips a first line that starts with #! as a
+    # shebang unless whitespace and comments after #! lead to [ (an inner attribute). The lexer
+    # strips one BOM and reads the rest of line 1 after #!: it starts with [ -> code; it is empty or
+    # starts with / (a comment rustc may skip across lines) -> err (fail closed); else a shebang
     st, i, n = list(stack), 0, len(text)
     low = len(st)
     if mode == 'err':
         return st, 'err', low
-    if top and mode is None and RS_SHEBANG.match(text):
-        k = text.find('\n')
-        i = n if k < 0 else k
+    if top and mode is None:
+        if text.startswith('\ufeff'):
+            i = 1
+        if text.startswith('#!', i):
+            k = text.find('\n', i)
+            rest = text[i + 2:n if k < 0 else k].strip()
+            if not rest or rest.startswith('/'):
+                return st, 'err', low
+            if not rest.startswith('['):
+                i = n if k < 0 else k
     while i < n:
         if mode is not None:
             if mode[0] == 's':
