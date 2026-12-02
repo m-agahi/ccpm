@@ -142,11 +142,11 @@ const RB = "pub struct Foo;\nimpl Foo {\n    pub fn a(&self) -> i32 {\n        l
 const inFn = (ins) => RB.replace("        let v = 1;\n", "        let v = 1;\n" + ins);
 
 test("8.9.26 review B1: an impl header inserted inside a fn body is no new block (the re-add rule applies, as in 8.9.25)", { skip: !HAVE_PY }, () => {
-  assert.deepEqual(defsOf("a.rs", RB, inFn("impl Foo {\n    fn q() {}\n    }\n    let v = v + 100;\n    {\n}\n")), { defs: ["Foo@a.rs:1", "Foo@a.rs:2"], unattributed: [] });
-  assert.deepEqual(defsOf("a.rs", RB, inFn("impl Foo {\n    fn q() {} } let v = v + 100; {\n}\n")), { defs: ["Foo@a.rs:1", "Foo@a.rs:2"], unattributed: [] });
-  // an unrelated header name: 8.9.25 recorded nothing either (the pre-existing column-0 body hole,
-  // filed apart); 8.9.26 records exactly what 8.9.25 does
-  assert.deepEqual(defsOf("a.rs", RB, inFn("impl Bar {\n    fn q() {}\n    }\n    let v = v + 100;\n    {\n}\n")), { defs: [], unattributed: [] });
+  assert.deepEqual(defsOf("a.rs", RB, inFn("impl Foo {\n    fn q() {}\n    }\n    let v = v + 100;\n    {\n}\n")), { defs: ["Foo@a.rs:1", "Foo@a.rs:2", "a@a.rs:3"], unattributed: [] });
+  assert.deepEqual(defsOf("a.rs", RB, inFn("impl Foo {\n    fn q() {} } let v = v + 100; {\n}\n")), { defs: ["Foo@a.rs:1", "Foo@a.rs:2", "a@a.rs:3"], unattributed: [] });
+  // an unrelated header name: 8.9.25 and 8.9.26 recorded nothing (the column-0 body hole, #159);
+  // 8.9.27 reads the header as a body line of a, the method it is inside
+  assert.deepEqual(defsOf("a.rs", RB, inFn("impl Bar {\n    fn q() {}\n    }\n    let v = v + 100;\n    {\n}\n")), { defs: ["Foo@a.rs:2", "a@a.rs:3"], unattributed: [] });
 });
 
 test("8.9.26 review B1: the context and the body of a new block must prove it whole, else the re-add rule applies", { skip: !HAVE_PY }, () => {
@@ -192,14 +192,20 @@ const B2 = {
   S1: ["pub struct Foo;\nimpl Foo {\n    pub fn n() -> i32 { 1 }\n}\npub const SEP: &str = \"\\\\\";\npub const TEMPLATE: &str = \"\nuse x;\n", "fn z() {}\n\";\n", ["Foo@a.rs:1", "Foo@a.rs:2"]],
   // S2: inside a string in a method, '}' chars fool the depth
   S2: ["pub struct Foo;\nimpl Foo {\n    pub fn a(&self) -> &'static str {\n        let _c = '}';\n        let _d = '}';\n        \"\nuse x;\n", "fn z() {}\n\"\n    }\n}\n", ["Foo@a.rs:1", "Foo@a.rs:2"]],
-  // S3: inside a macro_rules body, // } fools the depth; mk!() would define Foo::q
-  S3: ["pub struct Foo;\n// }\nmacro_rules! mk {\n    () => {\n        // }\nuse x;\n", "fn z() {}\n    };\n}\n", ["Foo@a.rs:1"]],
-  // S4: inside a fn body, two '}' chars fool the depth
-  S4: ["pub struct Foo;\nimpl Foo {\n    pub fn a(&self) -> i32 {\n        let _c = '}';\n        let _d = '}';\nuse x;\n", "// c\n        1\n    }\n}\n", ["Foo@a.rs:1", "Foo@a.rs:2"]],
+  // S3: inside a macro_rules body, // } fools the depth; mk!() would define Foo::q (8.9.27: the
+  // lexer stack also names mk, the macro that owns the arm)
+  S3: ["pub struct Foo;\n// }\nmacro_rules! mk {\n    () => {\n        // }\nuse x;\n", "fn z() {}\n    };\n}\n", ["Foo@a.rs:1", "mk@a.rs:3"]],
+  // S4: inside a fn body, two '}' chars fool the depth (8.9.27: the lexer stack also names a)
+  S4: ["pub struct Foo;\nimpl Foo {\n    pub fn a(&self) -> i32 {\n        let _c = '}';\n        let _d = '}';\nuse x;\n", "// c\n        1\n    }\n}\n", ["Foo@a.rs:1", "Foo@a.rs:2", "a@a.rs:3"]],
 };
 
 test("8.9.26 review B2: a string, a comment or a char in the base cannot hide the insertion point", { skip: !HAVE_PY }, () => {
-  for (const [k, [b, a, want]] of Object.entries(B2)) assert.deepEqual(defsOf("a.rs", b + a, b + BLK + a), { defs: want, unattributed: [] }, k);
+  // 8.9.27 (#160): the new block is inside a string or a body of the NEW file, so it is also unattributed
+  for (const [k, [b, a, want]] of Object.entries(B2)) {
+    const o = defsOf("a.rs", b + a, b + BLK + a);
+    assert.deepEqual(o.defs, want, k);
+    assert.notDeepEqual(o.unattributed, [], k);
+  }
   // an open block comment before the insertion holds item-shaped lines on both sides
   const C = "impl Display for A {\n}\n/*\nuse x;\nfn f() {}\n*/\n";
   assert.ok(defsOf("a.rs", C, C.replace("use x;\n", "use x;\n" + B("impl Display for B", 2))).defs.includes("Display@a.rs:1"));
@@ -219,8 +225,11 @@ test("8.9.26 review B2: honest new blocks with a string, an attribute or a doc c
   // Code after an attribute, two attributes on a line, or an inner #![..] gets no exemption; the
   // base names are recorded, and the lines are attributed as in 8.9.25
   const pre = (l) => defsOf("a.rs", base, base + "\n" + l + "\n" + W);
-  assert.deepEqual(pre("#[cfg(x)] let v = v + 100;"), { defs: ["A@a.rs:1", "Display@a.rs:1"], unattributed: [] });
-  assert.deepEqual(pre("#[a] #[b]"), { defs: ["A@a.rs:1", "Display@a.rs:1"], unattributed: [] });
+  // 8.9.27 (#160): such a line above a column-0 item also leaves the hunk unattributed, and the
+  // item's lines are attributed on their own
+  const U8927 = { defs: ["A@a.rs:1", "Display@a.rs:1", "fmt@a.rs:2"], unattributed: ["a.rs:5"] };
+  assert.deepEqual(pre("#[cfg(x)] let v = v + 100;"), U8927);
+  assert.deepEqual(pre("#[a] #[b]"), U8927);
   assert.deepEqual(pre("#![allow(x)]"), { defs: ["A@a.rs:1", "Display@a.rs:1"], unattributed: ["a.rs:5"] });
   // a ] inside a string does not close the attribute; one attribute and a // comment are proven
   assert.deepEqual(pre('#[doc = "]"]'), { defs: [], unattributed: [] });
@@ -295,7 +304,8 @@ test("8.9.26 review B4: a first-line shebang is a comment to the lexer, so its q
   assert.deepEqual(JSON.parse(r.stdout), [["{", null], ["", ["s"]], ["{", null], ["{", null], ["{", "err"], ["", "err"], ["", "err"], ["{", null], ["{", null], ["", "err"], ["{", null], ["{", null], ["", "err"]]);
   // end to end: #!<U+00A0>[allow(x)] on line 1 makes a new block unprovable (the re-add rule applies)
   const nb = "#! [allow(x)]\n" + B("impl Display for A", 1);
-  assert.deepEqual(defsOf("a.rs", nb, nb + "\n" + B("impl Display for B", 2)).defs, ["A@a.rs:2", "Display@a.rs:2"]);
+  // 8.9.27: an err state leaves the new lines unattributed and attributed on their own
+  assert.deepEqual(defsOf("a.rs", nb, nb + "\n" + B("impl Display for B", 2)), { defs: ["A@a.rs:2", "Display@a.rs:2", "fmt@a.rs:3"], unattributed: ["a.rs:6"] });
 });
 
 // reviews B5/B6 of PR #142: the reviewer's cases verbatim (rustc compiles both); each records what 8.9.25 records
@@ -326,7 +336,7 @@ test("8.9.26 review: a shebang only in the NEW file pins the new-file lex to lin
 
 test("8.9.26 review N6: a stray ' inside a new block falls back to the re-add rule, with no exception", { skip: !HAVE_PY }, () => {
   const base = B("impl Display for A", 1);
-  assert.deepEqual(defsOf("a.rs", base, base + "\nimpl Display for B {\n    fn g() { let _ = 'ab'; }\n    fn h() {}\n}\n"), { defs: ["A@a.rs:1", "Display@a.rs:1"], unattributed: [] });
+  assert.deepEqual(defsOf("a.rs", base, base + "\nimpl Display for B {\n    fn g() { let _ = 'ab'; }\n    fn h() {}\n}\n"), { defs: ["A@a.rs:1", "Display@a.rs:1"], unattributed: ["a.rs:5"] });
 });
 
 test("8.9.26 review M8/M10: a self type the lookahead refuses (dyn Fn(u8)) names the trait only", { skip: !HAVE_PY }, () => {
