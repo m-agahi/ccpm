@@ -211,3 +211,48 @@ test("8.9.27 review: the proof's parts each matter (mutants X7, X8, X9, X16, X17
   const J = "function a() {\n  return 1;\n}\n";
   assert.notDeepEqual(defsOf("a.js", J, J + "\nconst html = `\n  <p>x</p>\n").unattributed, []);
 });
+
+// delta review of PR #143, B3 (c27d.py, verbatim): an added ) or ] closes a base call or array
+// early and a column-0 definition reopens it (Go printed [1 1] for [2], node [1,1] for [2])
+test("8.9.27 review B3: ) or ] then a column-0 definition in Go, JS and Kotlin is unattributed", { skip: !HAVE_PY }, () => {
+  const JS = "function run(...a) { return a.length; }\n\nexport function a() {\n  run(\n    1,\n    2\n  );\n}\n";
+  const GO = "package x\n\nfunc run(a ...int) int { return len(a) }\n\nfunc A() {\n\trun(\n\t\t1,\n\t\t2,\n\t)\n}\n";
+  const KT = "fun run(vararg a: Int): Int = a.size\n\nfun a() {\n    run(\n        1,\n        2\n    )\n}\n";
+  const JSB = "export function a() {\n  const xs = [\n    1,\n    2\n  ];\n  return xs;\n}\n";
+  const C = [
+    ["JSP", "a.js", JS, JS.replace("    1,\n", "    1,\n)\nvar zz = run(\n")],
+    ["GOP", "a.go", GO, GO.replace("\t\t1,\n", "\t\t1,\n)\nvar _ = run(\n")],
+    ["KTP", "a.kt", KT, KT.replace("        1,\n", "        1,\n)\nval zz = run(\n")],
+    ["JSB", "a.js", JSB, JSB.replace("    1,\n", "    1,\n]\nvar q = [\n")],
+  ];
+  for (const [k, p, b, n] of C) assert.notDeepEqual(defsOf(p, b, n).unattributed, [], k);
+  // a whole new call or array at top level closes only what it opened
+  const J = "function a() {\n  return 1;\n}\n";
+  assert.deepEqual(defsOf("a.js", J, J + "\nconst xs = [\n  f(1),\n  2,\n];\n"), PURE);
+});
+
+// delta review of PR #143, B4 (c27e.py RSL3, verbatim): a column-0 `let w = {` is no owner
+test("8.9.27 review B4: only an item owns a block; let/const/static blocks are stepped over", { skip: !HAVE_PY }, () => {
+  const RSL = "fn side() -> i32 { 0 }\npub fn a() -> i32 {\nlet w = {\n    1\n};\n    w\n}\n";
+  assert.deepEqual(defsOf("a.rs", RSL, RSL.replace("    1\n};", "let _z = side();\n    1\n};")), { defs: ["a@a.rs:2"], unattributed: [] });
+  // macro_rules! owns its arms
+  const MC = "macro_rules! m {\n    () => {\n        1\n    };\n}\n";
+  assert.deepEqual(defsOf("a.rs", MC, MC.replace("        1\n", "fn zz() {}\n        1\n")).defs, ["m@a.rs:1"]);
+});
+
+// delta review mutants (mutate7.py) D2, D3, O2, O6
+test("8.9.27 review: the depth is sticky and counts inside a line; the owner walk (D2, D3, O2, O6)", { skip: !HAVE_PY }, () => {
+  const JS = "function setup() {}\nfunction commit() {}\n\nexport function a() {\n  setup();\n  commit();\n}\n";
+  // D2: a block closed early stays closed for the hunk, even after an indented { reopens the depth
+  assert.notDeepEqual(defsOf("a.js", JS, JS.replace("  setup();\n", "  setup();\n}\n  {\n@dec\nfunction zz() {\n")).unattributed, []);
+  // D3: a definition line that closes a block inside the line (net 0) is unproven
+  const U = "function a() {\n  if (x) {\n    s();\nfoo();\n  }\n  c();\n}\n";
+  assert.notDeepEqual(defsOf("a.js", U, U.replace("foo();\n", "foo();\nvar q = 1; } else {\n")).unattributed, []);
+  // O2: a lone { line (a where clause) is no owner, and the impl around it is not named
+  const WH = "impl Foo {\n    fn a<T>(x: T)\n    where\n        T: Clone,\n    {\n        x;\n    }\n}\n";
+  assert.deepEqual(defsOf("a.rs", WH, WH.replace("        x;\n", "        x;\nlet v = 1;\n")), { defs: [], unattributed: ["a.rs:6"] });
+  // O6: a line that closes one block and opens the next owns the new entry (its keyword is not
+  // read, so the owner is unknown); the earlier fn a is not named
+  const PB = "impl Foo {\n    fn a() {\n        1;\n    } fn b() {\n        2;\n    }\n}\n";
+  assert.deepEqual(defsOf("a.rs", PB, PB.replace("        2;\n", "        2;\nlet v = 100;\n")), { defs: [], unattributed: ["a.rs:5"] });
+});

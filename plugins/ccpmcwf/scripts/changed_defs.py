@@ -284,6 +284,8 @@ def new_impl_block(added, i, prev, nxt, before, new_before):
 # 8.9.27 (yaadgaar #159, #160): a column-0 Rust line that starts an item, and the text that may
 # follow the item's end on its last line (blanks, one ; after a }, a // comment)
 RS_DEF_ITEM = re.compile(r'(?:pub(?:\([^)]*\))?\s+)?(?:(?:unsafe|async|const|default|extern(?:\s+"[^"\\]*")?)\s+)*(?:fn|impl|struct|enum|trait|mod|const|static|type|union)\b')
+RS_OWNER = re.compile(r'\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:unsafe|async|const|default|extern(?:\s+"[^"\\]*")?)\s+)*(?:fn|impl|trait|mod|struct|enum|union)\b')
+RS_OWNER_WORD = re.compile(r'\b(?:fn|impl|trait|mod|struct|enum|union|macro_rules)\b')
 RS_TAIL = re.compile(r'\s*;?\s*(?://.*)?\Z')
 def rs_states(text_lines):
     # the lexer state (stack, mode) at the start of each line, and after the last one; and, for each,
@@ -318,7 +320,8 @@ BRACE_NOTE = re.compile(r'\s*(?:\*|/\*|//)')
 BRACE_EXT = {'.go', '.kt', '.kts', '.scala', '.swift', '.php'}
 JS_RX_BEFORE = re.compile(r'(?:^|[=(\[,!&|?:{};+\-*%<>~^]|\b(?:return|typeof|case|in|of|void|delete|throw|new|yield|await))\s*\Z')
 def brace_scan(t, later, js):
-    # (bad, net { } change, lowest running depth on the line), past quotes, comments and JS regexes
+    # (bad, net bracket change, lowest running depth on the line): ( [ { and ) ] } counted as one
+    # depth (review of PR #143, B3), past quotes, comments and JS regexes
     i, n, d, low = 0, len(t), 0, 0
     while i < n:
         if t.startswith('//', i):
@@ -337,7 +340,7 @@ def brace_scan(t, later, js):
             continue
         q = '"""' if t.startswith('"""', i) else t[i] if t[i] in '"\'`' else None
         if q is None:
-            d += (t[i] == '{') - (t[i] == '}')
+            d += (t[i] in '([{') - (t[i] in ')]}')
             low = min(low, d)
             i += 1
             continue
@@ -718,24 +721,32 @@ for status, path, newpath in entries:
         return x[min(j, len(x) - 1)]
     def rs_owner(j):
         # review of PR #143, B2: the base definition that owns the innermost open { at the start of base
-        # line j, read from the lexer stack (never from indentation). A { of a control-flow block, a
-        # closure or a literal is stepped over to the next one out; a lone { (its owner is not on its
-        # line) or no owner at all: None
+        # line j, read from the lexer stack (never from indentation). Only an item owns a block: fn,
+        # impl, trait, mod, struct, enum, union, macro_rules! (review of PR #143, B4). A { of a
+        # control-flow block, a closure, a literal or a let/const/static is stepped over to the next
+        # one out; a lone { (its owner is not on its line), an item keyword the patterns do not read,
+        # or no owner at all: None
         stk, own = rs_state('b', j)[0], rs_state('b', j, True)
         for ch, L in zip(reversed(stk), reversed(own)):
             t = lines[L]
             if ch != '{':
                 continue
             d = dn(t)
-            if d:
+            if d and RS_OWNER.match(t):
                 return (d, L)
+            m = re.match(r'\s*macro_rules!\s*([A-Za-z_][A-Za-z0-9_]*)', t)
+            if m:
+                return (m.group(1), L)
             if OPEN_ONLY.match(t):
                 return None
             if SIG_CLOSE.match(t) and parens(t) < 0:
                 q = opener_of(lines, L)
                 d = sig_name(q, t) if q is not None else None
-                if d:
+                if d and RS_OWNER.match(lines[q]):
                     return (d, q)
+                return None
+            if not d and RS_OWNER_WORD.search(t):
+                # an item keyword the patterns do not read (`} fn b() {`): unknown owner
                 return None
         return None
     for a, b, added, c in hunks:
@@ -787,14 +798,15 @@ for status, path, newpath in entries:
             bq = next((lines[q] for q in range(min(start, len(lines) - 1), -1, -1) if code(lines[q])), None)
             top = lambda i: (lambda x: x is None or (indent(x) == 0 and not x.rstrip().endswith(('{', '(', '[', ',', '=', '=>', ':'))))(
                 next((x for x in reversed(added[:i]) if code(x)), bq))
-            # review of PR #143, B1: the running { } depth over the added lines of the hunk. A line that
-            # closes a block the hunk did not open (an added }, even a lone one the main loop skips)
-            # makes every later column-0 definition of the hunk unproven
+            # review of PR #143, B1, B3: the running bracket depth over the added lines of the hunk. A
+            # line that closes a block, call or array the hunk did not open (an added }, ) or ], even a
+            # lone one the main loop skips) makes that line and every later column-0 definition of the
+            # hunk unproven
             closed, dep, hit = [], 0, False
             for x in added:
-                closed.append(hit)
                 _, dd, lo = brace_scan(x, (), lang == 'js')
                 hit, dep = hit or dep + lo < 0, dep + dd
+                closed.append(hit)
         # review r129: a new member must not take over existing lines (the tail of the method it
         # was inserted into, string text). The base line after the hunk (comments stepped over)
         # must not be deeper than the member, and the base line before it must end a member

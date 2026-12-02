@@ -192,8 +192,9 @@ const B2 = {
   S1: ["pub struct Foo;\nimpl Foo {\n    pub fn n() -> i32 { 1 }\n}\npub const SEP: &str = \"\\\\\";\npub const TEMPLATE: &str = \"\nuse x;\n", "fn z() {}\n\";\n", ["Foo@a.rs:1", "Foo@a.rs:2"]],
   // S2: inside a string in a method, '}' chars fool the depth
   S2: ["pub struct Foo;\nimpl Foo {\n    pub fn a(&self) -> &'static str {\n        let _c = '}';\n        let _d = '}';\n        \"\nuse x;\n", "fn z() {}\n\"\n    }\n}\n", ["Foo@a.rs:1", "Foo@a.rs:2"]],
-  // S3: inside a macro_rules body, // } fools the depth; mk!() would define Foo::q
-  S3: ["pub struct Foo;\n// }\nmacro_rules! mk {\n    () => {\n        // }\nuse x;\n", "fn z() {}\n    };\n}\n", ["Foo@a.rs:1"]],
+  // S3: inside a macro_rules body, // } fools the depth; mk!() would define Foo::q (8.9.27: the
+  // lexer stack also names mk, the macro that owns the arm)
+  S3: ["pub struct Foo;\n// }\nmacro_rules! mk {\n    () => {\n        // }\nuse x;\n", "fn z() {}\n    };\n}\n", ["Foo@a.rs:1", "mk@a.rs:3"]],
   // S4: inside a fn body, two '}' chars fool the depth (8.9.27: the lexer stack also names a)
   S4: ["pub struct Foo;\nimpl Foo {\n    pub fn a(&self) -> i32 {\n        let _c = '}';\n        let _d = '}';\nuse x;\n", "// c\n        1\n    }\n}\n", ["Foo@a.rs:1", "Foo@a.rs:2", "a@a.rs:3"]],
 };

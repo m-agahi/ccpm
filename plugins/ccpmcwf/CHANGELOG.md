@@ -22,8 +22,11 @@ inside `fn a`) changed `a`. Each recorded nothing and left nothing unattributed.
     `end`), and only blanks, one `;` or a `//` comment follow its end on that line.
 - `#159`, Rust: an unproven column-0 line inside a block is a body line. It names the base
   definition that owns the innermost open `{` at the insertion point, read from the lexer stack
-  (`rs_states` keeps the line that opened each entry; `rs_owner`). A `{` of an `if`, a closure or
-  a literal is stepped over to the next one out; a lone `{` line, or no owner, is unattributed.
+  (`rs_states` keeps the line that opened each entry; `rs_owner`). Only an item owns a block:
+  `fn`, `impl`, `trait`, `mod`, `struct`, `enum`, `union`, `macro_rules!`. A `{` of an `if`, a
+  closure, a literal or a `let`/`const`/`static` is stepped over to the next one out (delta review
+  B4: a column-0 `let w = {` was named). A lone `{` line, an item keyword the patterns do not read
+  (`} fn b() {`), or no owner is unattributed.
   P1b records `a`; a column-0 `impl Bar {` inside `fn a` records `a`; `}` then `fn zz() {` inside
   `fn a` records `a`. Review of PR #143, B2: in an unformatted base (a column-0 `fn helper() {}`
   nested in `a`) the indentation walk named `helper`; the stack names `a`. Any other unproven line
@@ -39,15 +42,16 @@ inside `fn a`) changed `a`. Each recorded nothing and left nothing unattributed.
   no later added line of the hunk closes, or when the nearest code line before it in the NEW file
   (added lines of the hunk first, then the base; comment lines stepped over) is indented or ends
   with `{`, `(`, `[`, `,`, `=`, `=>` or `:`. Ruby, Perl and Lua are unchanged.
-- Review of PR #143, B1: in those languages a running `{` `}` depth over the hunk's added lines
-  (past quotes, comments and JS regexes, `brace_scan`) makes every column-0 definition after a
-  point where it drops below 0 unattributed. An added `}` (even a lone one, which the main loop
-  skips) closed the function early, and a column-0 definition after it took over the base tail
-  (Go, JS, TS and Kotlin; `go run` and node showed the changed result).
+- Review of PR #143, B1 and B3: in those languages a running bracket depth over the hunk's added
+  lines (`(` `[` `{` against `)` `]` `}`, past quotes, comments and JS regexes, `brace_scan`) makes
+  the line where it drops below 0, and every later column-0 definition of the hunk, unattributed.
+  An added `}`, `)` or `]` (even a lone one, which the main loop skips) closed a function, call or
+  array early, and a column-0 definition after it took over the base tail (Go, JS, TS and Kotlin;
+  `go run` and node showed the changed result).
 - Every change only adds records or unattributed lines: no case where 8.9.26 stops passes now.
   ADR-0645 sweep, 8.9.26 vs 8.9.27, over the 57 PR #142 cases, the reviewer's cases and 58 honest
   and attack cases (157 rows): 48 rows change, every one a superset; no honest rustfmt row changes.
-  The review's 15 cases of PR #143 (c27a-c): every one a superset of 8.9.26.
+  The reviews' 24 cases of PR #143 (c27a-e): every one a superset of 8.9.26.
   Replay over the last 80 merged PRs of this repo (`M^1..M`): no PR that 8.9.26 passed stops now.
   Simulated honest additions (one item taken out of a real file): Rust (crates.io) 0 new stops in
   300; Go 1 in 300 and C 1 in 150 (both cut items or unformatted files); JS 30 in 300, of which 26
@@ -58,7 +62,8 @@ inside `fn a`) changed `a`. Each recorded nothing and left nothing unattributed.
   after `#!`), where every hunk is unattributed.
 - scope-and-plan, plan-audit and the README state the rule (role pins move).
 - Tests: `v8927_col0_def` (W, P1b and `impl Bar` verbatim; the review's GO1, GO2, JS1, TS1, KT1,
-  RS1 and RS2; mutants X7, X8, X9, X17 of the review); `v8926_impl_self_type` expects the
+  RS1, RS2, GOP, JSP, KTP, JSB and RSL3; mutants X7, X8, X9, X17, D2, D3, O2 and O6 of the
+  reviews); `v8926_impl_self_type` expects the
   added records. The dist stays 514,704 B.
 
 ## [8.9.26] - 2026-12-02
