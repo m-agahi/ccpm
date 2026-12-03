@@ -422,7 +422,16 @@ an operand is a comparison or type arguments, after an operator it opens JSX or 
 generic `<T,>`, `<T = X>` or `<T extends X>`; after `)` or `}`, or `<T>(` in `.tsx`, both
 readings of the rest of the line must agree, else undecidable. C# and PHP have multi-line
 literals (verbatim and raw strings, heredocs) and no scan: there every such definition line is
-unattributed (fail closed).
+unattributed (fail closed). After every hunk in these languages the NEW-file state at the line
+after the hunk must equal the base state at the matching base line (the hunk-end check, like the
+Rust lexer check); a mismatch or an undecidable state on either side makes the hunk unattributed (C# and PHP
+have no scan and fail closed as above). This catches a hunk that opens or closes a template, string or comment around
+unchanged base code, and a scan misread inside the added lines. Undecidable as well: a bare CR,
+U+2028 or U+2029 (JS), a Java `\u` escape that decodes to a line end (other Java `\u` escapes are
+decoded first), and a JS `/` or `<` after `++`, `--`, `!`, a keyword head across a comment or a line
+start, or a reserved word that may be a property (`x.\nin`, `this.#in`) are read both ways. Known
+limit: a decided state can still be wrong when the same misread is already in the base, because
+the hunk-end check compares two readings that share it.
 Ruby, Perl and Lua are unchanged. Any added line at indent > 0, a nested
 definition and its decorators included, names the innermost base definition above it with a
 smaller indent; the one exception is a new member of an existing class, struct, impl, interface or

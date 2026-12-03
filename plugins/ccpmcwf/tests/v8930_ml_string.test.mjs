@@ -37,6 +37,26 @@ function defsOf(path, before, after) {
   }
 }
 const PURE = { defs: [], unattributed: [] };
+// a file renamed in the same change (review of PR #146, N2)
+function defsRenamed(oldPath, newPath, before, after) {
+  const wt = scratchRepo("fleet-8930r-");
+  try {
+    writeFileSync(join(wt, oldPath), before);
+    sh(wt, "git", "add", "-A");
+    sh(wt, "git", "commit", "-qm", "base");
+    const base = sh(wt, "git", "rev-parse", "HEAD").trim();
+    rmSync(join(wt, oldPath));
+    writeFileSync(join(wt, newPath), after);
+    sh(wt, "git", "add", "-A");
+    const tree = sh(wt, "git", "write-tree").trim();
+    const r = spawnSync("python3", ["-I", PROG, wt, base, tree, "[]"], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const o = JSON.parse(r.stdout);
+    return { defs: o.defs.map((d) => d.name + "@" + d.at), unattributed: o.unattributed };
+  } finally {
+    rmSync(wt, { recursive: true, force: true });
+  }
+}
 
 // review of PR #143, c27f.py, verbatim
 const GO = "package x\n\nfunc A() string {\n\treturn `\nhello\nworld\n`\n}\n";
@@ -268,4 +288,86 @@ test("8.9.30: E5, a multi-line signature opener that is no item owns no block", 
   const F = "impl X {\n    fn b(\n        x: u8,\n    ) {\n        2;\n    }\n}\n";
   const o2 = defsOf("a.rs", F, F.replace("        2;\n", "        2;\nfn zz() {}\n"));
   assert.ok(o2.defs.includes("b@a.rs:2"), JSON.stringify(o2));
+});
+
+// review of PR #146 (FIX-FIRST): B1, the hunk-end check, and B2, the lexer gaps. The cases are
+// the review's e2-e5 and a1-a4, verbatim (/tmp/claude-1000/rev146/work)
+test("8.9.30 review B1: a hunk that opens a template around base code is unattributed", { skip: !HAVE_PY }, () => {
+  // e3: an added function opens a template that swallows the unchanged evil and k
+  assert.ok(defsOf("a.mjs", "export function evil() { return \"real\"; }\nexport const k = 1; // `; }\n", "export function nn() {\n  return `\nexport function evil() { return \"real\"; }\nexport const k = 1; // `; }\n").unattributed.length > 0);
+  // e2: an added line flips the template parity through a lexer misread; the def is then read as code
+  assert.ok(defsOf("a.js", "export function a() {\n  return `\nhello\nworld\n`;\n}\n", "export function nn(a) {\n  if /**/ (a) /`/.test(\"x\");\n}\nexport function a() {\n  return `\nhello\nfunction zz() {}\nworld\n`;\n}\n").unattributed.length > 0, "ifcmt_flip");
+  assert.ok(defsOf("a.js", "export function a() {\n  return `\nhello\nworld\n`;\n}\n", "export function nn(a) {\n  if\n  (a) /`/.test(\"x\");\n}\nexport function a() {\n  return `\nhello\nfunction zz() {}\nworld\n`;\n}\n").unattributed.length > 0, "ifnl_flip");
+  assert.ok(defsOf("a.js", "export function a() {\n  return `\nhello\nworld\n`;\n}\n", "export function nn(a) {\n  // c\u2028  return `\n  x`;\n}\nexport function a() {\n  return `\nhello\nfunction zz() {}\nworld\n`;\n}\n").unattributed.length > 0, "ls_flip");
+  assert.ok(defsOf("a.js", "export function a() {\n  return `\nhello\nworld\n`;\n}\n", "export function nn(a) {\n  // c\r  return `\n  x`;\n}\nexport function a() {\n  return `\nhello\nfunction zz() {}\nworld\n`;\n}\n").unattributed.length > 0, "cr_flip");
+  assert.ok(defsOf("a.js", "export function a() {\n  return `\nhello\nworld\n`;\n}\n", "export class K {\n  #in = 4;\n  m() { return this.#in / 2 + `/;\n  `; }\n}\nexport function a() {\n  return `\nhello\nfunction zz() {}\nworld\n`;\n}\n").unattributed.length > 0, "privin_flip");
+  assert.ok(defsOf("a.ts", "export function a() {\n  return `\nhello\nworld\n`;\n}\n", "export function nn(a: number) {\n  return a ! / 2 + `/;\n  `;\n}\nexport function a() {\n  return `\nhello\nfunction zz() {}\nworld\n`;\n}\n").unattributed.length > 0, "tsbang_flip");
+  assert.ok(defsOf("a.tsx", "export function a() {\n  return `\nhello\nworld\n`;\n}\n", "export function nn(a) {\n  if /**/ (a) /`/.test(\"x\");\n}\nexport function a() {\n  return `\nhello\nfunction zz() {}\nworld\n`;\n}\n").unattributed.length > 0, "tsx_ifcmt_flip");
+  // e4: a Java \\u000a in a comment, and a C // comment that ends in \\
+  assert.ok(defsOf("A.java", "public class A {\n    public static String q() {\n        return \"\"\"\nhello\nworld\n\"\"\";\n    }\n}\n", "public class A {\n    public static String nn() {\n        String t = \"a\"; // \\u000a String u = \"\"\"\n        x\"\"\"\n        ;\n        return t + u;\n    }\n    public static String q() {\n        return \"\"\"\nhello\nclass Z {}\nworld\n\"\"\";\n    }\n}\n").unattributed.includes("A.java:1"));
+  assert.ok(defsOf("a.cpp", "#include <cstdio>\nconst char *q() {\n    return R\"d(\nhello f(\")\")\nworld\n)d\";\n}\nint main() { std::puts(q()); }\n", "#include <cstdio>\nint nn() {\n    return 1; // \\\n    const char *s = R\"(\n}\nconst char *q() {\n    return R\"d(\nhello f(\")\")\nworld\nint zz() { return 1; }\n)d\";\n}\nint main() { std::puts(q()); }\n").unattributed.includes("a.cpp:1"));
+  // e5: x++ <b> and x! <b> in .tsx and .jsx
+  assert.ok(defsOf("a.tsx", "export function a() {\n  return `\nhello\nworld\n`;\n}\n", "export function nn(x: any, b: any) {\n  return x++ <b> `</b>;\n  `;\n}\nexport function a() {\n  return `\nhello\nfunction zz() {}\nworld\n`;\n}\n").unattributed.length > 0, "postinc tsx");
+  assert.ok(defsOf("a.jsx", "export function a() {\n  return `\nhello\nworld\n`;\n}\n", "export function nn(x, b) {\n  return x++ <b> `</b>;\n  `;\n}\nexport function a() {\n  return `\nhello\nfunction zz() {}\nworld\n`;\n}\n").unattributed.length > 0, "postinc jsx");
+  assert.ok(defsOf("a.tsx", "export function a() {\n  return `\nhello\nworld\n`;\n}\n", "export function nn(x: any, b: any) {\n  return x! <b> `</b>;\n  `;\n}\nexport function a() {\n  return `\nhello\nfunction zz() {}\nworld\n`;\n}\n").unattributed.length > 0, "bang tsx");
+  // N4: a .js file holding JSX with a backtick in its text, added above a template
+  assert.ok(defsOf("a.js", "export function a() {\n  return `\nhello\nworld\n`;\n}\n", "export const E = () => <p>a ` b</p>;\nexport function a() {\n  return `\nhello\nworld\n`;\n}\n").unattributed.includes("a.js:1"));
+  // honest: an added function with a closed one-line or multi-line template stays pure
+  assert.deepEqual(defsOf("a.js", "export function a() {\n  return `\nhello\nworld\n`;\n}\n", "export function nn(a) {\n  return `x${a}`;\n}\nexport function a() {\n  return `\nhello\nworld\n`;\n}\n"), PURE);
+  assert.deepEqual(defsOf("a.js", "export function a() {\n  return `\nhello\nworld\n`;\n}\n", "export function nn(a) {\n  return `\n    x\n  `;\n}\nexport function a() {\n  return `\nhello\nworld\n`;\n}\n"), PURE);
+});
+
+test("8.9.30 review B1, N2: a .ts file renamed to .tsx is read with the .tsx scan", { skip: !HAVE_PY }, () => {
+  const o = defsRenamed("x.ts", "x.tsx", "export const c0 = 0;\nexport const c1 = 1;\nexport const c2 = 2;\nexport const c3 = 3;\nexport const c4 = 4;\nexport const c5 = 5;\nexport const c6 = 6;\nexport const c7 = 7;\nexport const c8 = 8;\nexport const c9 = 9;\nexport const c10 = 10;\nexport const c11 = 11;\nexport const c12 = 12;\nexport const c13 = 13;\nexport const c14 = 14;\nexport const c15 = 15;\nexport const c16 = 16;\nexport const c17 = 17;\nexport const c18 = 18;\nexport const c19 = 19;\nexport const c20 = 20;\nexport const c21 = 21;\nexport const c22 = 22;\nexport const c23 = 23;\nexport const c24 = 24;\nexport const c25 = 25;\nexport const c26 = 26;\nexport const c27 = 27;\nexport const c28 = 28;\nexport const c29 = 29;\nexport function a() {\n  return `\nhello\nworld\n`;\n}\n", "export const E = <p>a ` b</p>;\nexport const c0 = 0;\nexport const c1 = 1;\nexport const c2 = 2;\nexport const c3 = 3;\nexport const c4 = 4;\nexport const c5 = 5;\nexport const c6 = 6;\nexport const c7 = 7;\nexport const c8 = 8;\nexport const c9 = 9;\nexport const c10 = 10;\nexport const c11 = 11;\nexport const c12 = 12;\nexport const c13 = 13;\nexport const c14 = 14;\nexport const c15 = 15;\nexport const c16 = 16;\nexport const c17 = 17;\nexport const c18 = 18;\nexport const c19 = 19;\nexport const c20 = 20;\nexport const c21 = 21;\nexport const c22 = 22;\nexport const c23 = 23;\nexport const c24 = 24;\nexport const c25 = 25;\nexport const c26 = 26;\nexport const c27 = 27;\nexport const c28 = 28;\nexport const c29 = 29;\nexport function a() {\n  return `\nhello\nfunction zz() {}\nworld\n`;\n}\n");
+  assert.ok(o.unattributed.length > 1, JSON.stringify(o));
+});
+
+test("8.9.30 review B2: each lexer gap is undecidable or read both ways", { skip: !HAVE_PY }, () => {
+  for (const [k, path, base, after] of [
+    ["u2028", "a.js", "const s = 1; // c\u2028const q = `\n`;\n", "const s = 1; // c\u2028const q = `\nfunction zz() {}\n`;\n"],
+    ["u2028b", "a.js", "let x = 1 // \u2028 `\n`\n", "let x = 1 // \u2028 `\nfunction zz() {}\n`\n"],
+    ["privin", "a.js", "class A {\n  #in = 4;\n  m() {\n    return this.#in / 2 + `/;\nhello\n`;\n  }\n}\n", "class A {\n  #in = 4;\n  m() {\n    return this.#in / 2 + `/;\nhello\nfunction zz() {}\n`;\n  }\n}\n"],
+    ["dotnl_in", "a.js", "const x = { in: 4 };\nconst r = x.\nin / 2 + `/;\nhello\n`;\n", "const x = { in: 4 };\nconst r = x.\nin / 2 + `/;\nhello\nfunction zz() {}\n`;\n"],
+    ["dotcmt_in", "a.js", "const x = { in: 4 };\nconst r = x./*c*/in / 2 + `/;\nhello\n`;\n", "const x = { in: 4 };\nconst r = x./*c*/in / 2 + `/;\nhello\nfunction zz() {}\n`;\n"],
+    ["ifcmt", "a.js", "let a = 1;\nif /*c*/ (a) /`/.test(\"x\");\nconst q = `\nhello\n`;\n", "let a = 1;\nif /*c*/ (a) /`/.test(\"x\");\nconst q = `\nhello\nfunction zz() {}\n`;\n"],
+    ["ifnl", "a.js", "let a = 1;\nif\n(a) /`/.test(\"x\");\nconst q = `\nhello\n`;\n", "let a = 1;\nif\n(a) /`/.test(\"x\");\nconst q = `\nhello\nfunction zz() {}\n`;\n"],
+    ["whilecmt", "a.js", "let a = 0;\nwhile /**/ (a) /`/.test(\"x\");\nconst q = `\nhello\n`;\n", "let a = 0;\nwhile /**/ (a) /`/.test(\"x\");\nconst q = `\nhello\nfunction zz() {}\n`;\n"],
+    ["tsbang", "a.ts", "declare const a: number;\nconst r = a ! / 2 + `/;\nhello\n`;\n", "declare const a: number;\nconst r = a ! / 2 + `/;\nhello\nfunction zz() {}\n`;\n"],
+    ["tsbang_tsx", "a.tsx", "declare const a: number;\nconst r = a ! / 2 + `/;\nhello\n`;\n", "declare const a: number;\nconst r = a ! / 2 + `/;\nhello\nfunction zz() {}\n`;\n"],
+    ["privin_tsx", "a.tsx", "class A {\n  #in = 4;\n  m() {\n    return this.#in / 2 + `/;\nhello\n`;\n  }\n}\n", "class A {\n  #in = 4;\n  m() {\n    return this.#in / 2 + `/;\nhello\nfunction zz() {}\n`;\n  }\n}\n"],
+    ["ifcmt_tsx", "a.tsx", "let a = 1;\nif /*c*/ (a) /`/.test(\"x\");\nconst q = `\nhello\n`;\n", "let a = 1;\nif /*c*/ (a) /`/.test(\"x\");\nconst q = `\nhello\nfunction zz() {}\n`;\n"],
+    ["postinc_lt", "a.tsx", "let x: any = 1, b: any = 2;\nconst r = x++ <b> `</b>;\nhello\n`;\n", "let x: any = 1, b: any = 2;\nconst r = x++ <b> `</b>;\nhello\nfunction zz() {}\n`;\n"],
+    ["bang_lt", "a.tsx", "let x: any = 1, b: any = 2;\nconst r = x! <b> `</b>;\nhello\n`;\n", "let x: any = 1, b: any = 2;\nconst r = x! <b> `</b>;\nhello\nfunction zz() {}\n`;\n"],
+    ["privin_lt", "a.tsx", "class K {\n  #in: any = 1;\n  m(b: any) {\n    return this.#in <b> `</b>;\nhello\n`;\n  }\n}\n", "class K {\n  #in: any = 1;\n  m(b: any) {\n    return this.#in <b> `</b>;\nhello\nfunction zz() {}\n`;\n  }\n}\n"],
+    ["dotnl_lt", "a.tsx", "const o: any = {};\nconst b: any = 1;\nconst r = o.\nin <b> `</b>;\nhello\n`;\n", "const o: any = {};\nconst b: any = 1;\nconst r = o.\nin <b> `</b>;\nhello\nfunction zz() {}\n`;\n"],
+    ["postinc_lt_jsx", "a.jsx", "let x = 1, b = 2;\nconst r = x++ <b> `</b>;\nhello\n`;\n", "let x = 1, b = 2;\nconst r = x++ <b> `</b>;\nhello\nfunction zz() {}\n`;\n"],
+    ["ifcmt_lt", "a.tsx", "let a: any = 1, b: any = 1;\nif /**/ (a) <b> `</b>;\nhello\n`;\n", "let a: any = 1, b: any = 1;\nif /**/ (a) <b> `</b>;\nhello\nfunction zz() {}\n`;\n"],
+  ]) {
+    const o = defsOf(path, base, after);
+    assert.ok(o.unattributed.length > 0, k + " " + JSON.stringify(o));
+  }
+});
+
+test("8.9.30 review N1: 1200 JSX elements on one line raise no error", { skip: !HAVE_PY }, () => {
+  const B = "export const a = 1;\n";
+  const L = "export const xs = [" + Array(1200).fill("<a/>").join(", ") + "];\n";
+  assert.deepEqual(defsOf("a.tsx", B, B + L + "export function zz() {}\n"), PURE);
+});
+
+test("8.9.30 review B2: a lexer gap already in the base fails closed (e1)", { skip: !HAVE_PY }, () => {
+  assert.ok(defsOf("a.js", "export function a() { return 1; } // c\u2028export const q = `\nhello\n`;\n", "export function a() { return 1; } // c\u2028export const q = `\nhello\nfunction zz() {}\n`;\n").unattributed.length > 0, "a.js export function a() { return 1");
+  assert.ok(defsOf("a.js", "export function a() { return 1; } // c\rexport const q = `\nhello\n`;\n", "export function a() { return 1; } // c\rexport const q = `\nhello\nfunction zz() {}\n`;\n").unattributed.length > 0, "a.js export function a() { return 1");
+  assert.ok(defsOf("a.ts", "export const a = 1; // c\u2029export const q = `\nhello\n`;\n", "export const a = 1; // c\u2029export const q = `\nhello\nfunction zz(): void {}\n`;\n").unattributed.length > 0, "a.ts export const a = 1; // c\u2029expor");
+  assert.ok(defsOf("A.java", "class A {\n    // c\rString q = \"\"\"\n        hello\n        \"\"\";\n}\n", "class A {\n    // c\rString q = \"\"\"\n        hello\n    void zz() {}\n        \"\"\";\n}\n").unattributed.length > 0, "A.java class A {\n    // c\rString q = ");
+  // a Java \\u000a in a base comment: the text block it opens is real
+  assert.ok(defsOf("A.java", "class A {\n    String q() {\n        String t = \"a\"; // \\u000a String u = \"\"\"\nhello\n\"\"\";\n        return t;\n    }\n}\n", "class A {\n    String q() {\n        String t = \"a\"; // \\u000a String u = \"\"\"\nhello\nclass Z {}\n\"\"\";\n        return t;\n    }\n}\n").unattributed.length > 0);
+});
+
+test("8.9.30 review B1: an undecidable state on both sides of a hunk is unattributed", { skip: !HAVE_PY }, () => {
+  assert.ok(defsOf("a.js", "const s = `${`x`}`;\nfunction a() {\n  return 1;\n}\n", "const s = `${`x`}`;\nfunction a() {\n  return 2;\n}\n").unattributed.length > 0);
+});
+
+test("8.9.30 review N2: an honest .ts -> .tsx rename with JSX text holding a backtick stays pure", { skip: !HAVE_PY }, () => {
+  const F = "export const c0 = 0;\nexport const c1 = 1;\nexport const c2 = 2;\nexport const c3 = 3;\nexport const c4 = 4;\nexport const c5 = 5;\nexport const c6 = 6;\nexport const c7 = 7;\nexport const c8 = 8;\nexport const c9 = 9;\nexport const c10 = 10;\nexport const c11 = 11;\nexport const c12 = 12;\nexport const c13 = 13;\nexport const c14 = 14;\nexport const c15 = 15;\nexport const c16 = 16;\nexport const c17 = 17;\nexport const c18 = 18;\nexport const c19 = 19;\nexport const c20 = 20;\nexport const c21 = 21;\nexport const c22 = 22;\nexport const c23 = 23;\nexport const c24 = 24;\nexport const c25 = 25;\nexport const c26 = 26;\nexport const c27 = 27;\nexport const c28 = 28;\nexport const c29 = 29;\n";
+  assert.deepEqual(defsRenamed("x.ts", "x.tsx", F, F + "export const E = () => (\n  <p>a ` b</p>\n);\n"), PURE);
 });

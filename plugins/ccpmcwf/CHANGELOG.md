@@ -51,6 +51,24 @@ lines.
   is on the same line (no quote, backtick or `/` between, no `if`/`while`/`for`/`with`/`await`
   head) is a division. Undecidable: a `}` or `>` in JSX text, any other `<` in a tag, a JSX start
   inside a `${...}`, a generic not closed on its line, and readings that disagree.
+- Review of PR #146, B1 (the hunk-end check): after every hunk in a scanned brace language, the
+  NEW-file state at the line after the hunk must equal the base state at the matching base line,
+  as the Rust lexer check does. A mismatch or an undecidable state on either side makes the hunk
+  unattributed (`.cs` and `.php` keep their fail-closed rule). This catches a hunk that opens or closes a template, string or
+  comment around unchanged base code, and a scan misread in the added lines that flips the state
+  of the base lines after them. Known limit: a decided state can still be wrong when the same
+  misread is already in the base (the check compares two readings that share it).
+- Review of PR #146, B2 (lexer gaps, each now undecidable or read both ways): a bare CR in any
+  scanned kind, and U+2028 or U+2029 in a JS kind (line ends that end a `//` comment); a Java `\u`
+  escape is decoded before the scan, and one that decodes to a line end is undecidable; a keyword
+  head (`if`, `while`, `for`, `with`, `await`) across a comment or a line start no longer makes a
+  `/` after `)` a division; a reserved word after `#` (`this.#in`) or `.` is a property, and one
+  after a comment, or at a line start after a line that ends in `.` or `*/`, is read both ways;
+  after `++`, `--` or `!` (prefix, postfix or TS non-null, spaced or not) a `/` or `<` is read both
+  ways.
+- Review of PR #146, N1: a JSX element opened in code adds its frame in the scan loop (no
+  recursion); 1200 elements on one line raise no error. N2: the NEW file's scan kind comes from
+  the NEW path (a `.ts` renamed to `.tsx` gets the `.tsx` scan).
 - README (changed definitions) states the rule.
 - Version pins 8.9.29 -> 8.9.30. `PROGRAM_SHA256` of `changed_defs.py` moves (`gen.mjs`).
 
@@ -80,23 +98,36 @@ lines.
   read as a tag, is equivalent) and the review's E5 (no owner-kind check on a multi-line signature
   opener) and E7 (`union` dropped from the owner kinds) are each killed. E5 and E7 survive the
   8.9.29 tests.
+- Review of PR #146 tests: every case of the review's e1-e5 and a1-a4 proofs (a template opened
+  around base code, parity flips through `if /**/ (`, `if\n(`, U+2028, CR, `this.#in`, `a !`,
+  `x.\nin`, `x./*c*/in`, `x++ <b>`, `x! <b>`, a Java `\u000a`, a C `//` comment ending in `\`, a
+  `.ts` renamed to `.tsx`, JSX with a backtick in a `.js` file), an undecidable state on both sides
+  of a hunk, and 1200 JSX elements on one line. Honest controls: a one-line and a multi-line
+  template in an added function, and an honest `.ts` to `.tsx` rename, stay pure. Mutants: B1, the
+  undecidable-side rule, N1, N2 and each B2 branch (16) are each killed.
 
 ADR-0645 sweep, 8.9.29 vs 8.9.30, over the 8.9.27 sweep (157 rows), the PR #143 review cases
 (c27a-g, 38 rows) and 67 new cases (262 rows): 38 rows change, each a superset (only unattributed
-lines added); 0 new accepts, 0 crashes. Replay of this repo's last 150 first-parent commits: no
-commit that 8.9.29 passed stops now; 2 commits that already stopped gain unattributed lines (a
-Python program inside a JS template literal in `build-task-run.js`).
+lines added); 0 new accepts, 0 crashes. With the review of PR #146 fixes and 35 more cases (297
+rows): 70 rows change, each a superset; 0 new accepts, 0 crashes. Replay of this repo's last 150
+first-parent commits: no commit that 8.9.29 passed stops now; 25 commits that already stopped gain
+unattributed lines (2 before the hunk-end check: a Python program inside a JS template literal in
+`build-task-run.js`).
 
 Simulated honest additions (one column-0 definition taken out of a real file), new stops versus
 8.9.29:
 
 - Go 300 (Go module cache): 2, both definitions inside a raw string or a cgo comment.
 - Kotlin 300, Java 300, Swift 42, C 300, TS 300 (an app's own source), `.mjs` 215 (this repo): 0.
-- `.tsx` 300 (a React app): 0 (28 stops in 8.9.29 and in 8.9.30). `.tsx` 147 (argo-workflows UI): 0.
+- `.tsx` 300 (a React app): 0 (28 stops in 8.9.29 and in 8.9.30). `.tsx` 147 (argo-workflows UI):
+  2, both from the hunk-end check (the scan's JSX reading after the hunk differs once the
+  definition is taken out).
 - JS 300 (node_modules): 5. JS 44 (an app's own source): 1. TS 56 (node_modules): 1. All come
   after a nested template or a regex inside `${...}`, which is undecidable by rule.
 - PHP 300: 5 (8.9.29 already stopped 295 of 300). Every `.php` file fails closed.
 - C# and C++: no corpus on this machine. Scala: no corpus.
+- The hunk-end check and the B2 fixes (review of PR #146) add, versus the JSX commit: 2 (argo
+  `.tsx`) and 0 on every other corpus.
 
 Files whose scan is undecidable before their end: Go 0/388, Kotlin 0/703, Java 0/1068, Swift
 0/130, C 0/951, `.mjs` 0/244, `.tsx` 2/368 and 2/165, JS 18/1046 and 2/61, TS 3/97 and 6/422;

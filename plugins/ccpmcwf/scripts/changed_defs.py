@@ -374,6 +374,8 @@ ML_SWIFT_RAW = re.compile(r'#+["/]')
 ML_C_RAW = re.compile(r'(?:u8|u|U|L)?R"([^()\\\s"]{0,16})\(')
 JS_ID = re.compile(r'[A-Za-z0-9_$]')
 ML_FORKS = 64
+# a Java \u escape: its \ is preceded by an even number of backslashes
+ML_JAVA_U = re.compile(r'((?<!\\)(?:\\\\)*)\\u+([0-9A-Fa-f]{4})')
 def js_slash(t, i):
     # a JS / in code at t[i]: 'rx' a regex (after an operator, an opening bracket, a keyword or at
     # the line start), 'div' a division (after a name, a number, a property name or a ]); a ) that
@@ -425,13 +427,30 @@ def js_paren_div(t, i):
             e = k - 1
             while e >= 0 and t[e] in ' \t':
                 e -= 1
+            if e < 0 or t[e] == '/':
+                # review of PR #146, B2: the head keyword may sit on the line before or across a comment
+                return False
             s = e
             while s >= 0 and JS_ID.match(t[s]):
                 s -= 1
             return t[s + 1:e + 1] not in ('if', 'while', 'for', 'with', 'await')
         k -= 1
     return False
-def js_certain_rx(t, i):
+def js_word_class(t, k, j, dot=False):
+    # review of PR #146, B2: t[k + 1:j + 1] is a word: '=' a reserved word that never names a value,
+    # 'a' a name or a property (after . or # or ?.), '?' a reserved word after a comment, or at the
+    # line start when the code line before may end in a . (dot: x.\nin)
+    if k >= 0 and t[k] == '#':
+        return 'a'
+    e = k
+    while e >= 0 and t[e] in ' \t':
+        e -= 1
+    if e >= 0 and t[e] == '.':
+        return 'a'
+    if t[k + 1:j + 1] not in JSX_OPW:
+        return 'a'
+    return '?' if (e < 0 and dot) or (e >= 0 and t[e] == '/') else '='
+def js_certain_rx(t, i, dot=False):
     # a / after an operator, an opening bracket or a reserved word (never after a name, a number, a ), ] or }, a
     # postfix ++ or --, a TS non-null !, a > other than =>, or at the line start): no division parses there
     j = i - 1
@@ -445,19 +464,20 @@ def js_certain_rx(t, i):
         # => only: a > may close a TS generic (Foo<T> / 2)
         return j > 0 and t[j - 1] == '='
     if JS_ID.match(t[j]):
-        # a reserved word that never names a value (return /x/), not a property (x.return / 2)
+        # a reserved word that never names a value (return /x/), not a property (x.return / 2,
+        # this.#in / 2), and not at the line start or after a comment (x.\nin / 2)
         k = j
         while k >= 0 and JS_ID.match(t[k]):
             k -= 1
-        e = k
+        return t[k + 1:j + 1] in JS_RX_RESERVED and js_word_class(t, k, j, dot) == '='
+    if t[j] == '!':
+        # a prefix ! (x && !/x/.test(s)); never a TS non-null ! (a! / 2, a ! / 2), and not at the line start
+        e = j - 1
         while e >= 0 and t[e] in ' \t':
             e -= 1
-        return t[k + 1:j + 1] in JS_RX_RESERVED and not (e >= 0 and t[e] == '.')
-    if t[j] == '!':
-        # a prefix ! (!/x/.test(s)); never a TS non-null ! right after a name, a ) or a ] (a! / 2)
-        return j == 0 or not (JS_ID.match(t[j - 1]) or t[j - 1] in ')]')
+        return e >= 0 and not (JS_ID.match(t[e]) or t[e] in ')]')
     return t[j] in '=(,[&|?:{;*%<~^'
-def ml_line(t, st, kind, first=False):
+def ml_line(t, st, kind, first=False, dot=False):
     # 8.9.30 (yaadgaar #164): the multi-line string state after one line (t ends in \n), from the
     # state st before it: a tuple of frames, ML_TOP is code. ('c', closer, depth) is code (a ${ or
     # \( interpolation: closer } or ), its depth); ('m', depth) a block comment; ('s', q, interp)
@@ -477,7 +497,16 @@ def ml_line(t, st, kind, first=False):
     st, pv = st
     if first and t.startswith('#!'):
         return (tuple(st), pv)
-    return ml_scan(t, 0, list(st), kind, [0], pv)
+    # review of PR #146, B2: a bare CR (a line end to JS, Java, Kotlin and Swift) anywhere, and U+2028
+    # or U+2029 (line ends to JS) in a JS kind, are undecidable. Java reads \u escapes before it
+    # lexes: they are decoded first, and one that decodes to a line end is undecidable
+    if '\r' in t.replace('\r\n', '\n') or (kind in JSK and ('\u2028' in t or '\u2029' in t)):
+        return None
+    if kind == 'java' and '\\u' in t:
+        t = ML_JAVA_U.sub(lambda m: m.group(1) + chr(int(m.group(2), 16)), t)
+        if '\r' in t or '\n' in t[:-1]:
+            return None
+    return ml_scan(t, 0, list(st), kind, [0, dot], pv)
 def jsx_tag(t, i, st, kind, forks, pv):
     # the JSX reading of the < at t[i] in code: an element or a fragment opens
     st.append(('x',) if t.startswith('<>', i) else ('t', 'o'))
@@ -656,7 +685,7 @@ def ml_scan(t, i, st, kind, forks, pv=''):
             closed = j < n and t[j] == '/'
             if not closed and js_slash(t, i) == 'rx':
                 return None
-            if closed and js_certain_rx(t, i):
+            if closed and js_certain_rx(t, i, forks[1]):
                 # after an operator or an opening bracket a / has no left operand: only a regex parses
                 i, pv = j + 1, 'a' if jx else pv
                 continue
@@ -720,26 +749,26 @@ def ml_scan(t, i, st, kind, forks, pv=''):
                 if pv == 'a' or not re.match(r'<[A-Za-z_$>]', t[i:i + 2]):
                     i, pv = i + 1, '='
                     continue
-                if pv in (')', '}') or (kind == 'tsx' and TSX_GENERIC_FN.match(t, i)):
+                if pv in (')', '}', '?') or (kind == 'tsx' and TSX_GENERIC_FN.match(t, i)):
                     # a comparison or an element after ) or }; a generic function type or an element
                     forks[0] += 1
                     if forks[0] > ML_FORKS:
                         return None
-                    k = i + 1 if pv in (')', '}') else ts_generic(t, i)
+                    k = i + 1 if pv in (')', '}', '?') else ts_generic(t, i)
                     if k is None:
                         return None
                     rp = ml_scan(t, k, list(st), kind, forks, '=')
                     rj = jsx_tag(t, i, list(st), kind, forks, pv)
                     return rp if rp == rj else None
-                return jsx_tag(t, i, st, kind, forks, pv)
+                # review of PR #146, N1: a decided JSX start opens its frame here (no recursion)
+                st.append(('x',) if t.startswith('<>', i) else ('t', 'o'))
+                i += 2 if t.startswith('<>', i) else 1
+                continue
             if JS_ID.match(c):
                 k = i
                 while k < n and JS_ID.match(t[k]):
                     k += 1
-                e = i - 1
-                while e >= 0 and t[e] in ' \t':
-                    e -= 1
-                pv = '=' if t[i:k] in JSX_OPW and not (e >= 0 and t[e] == '.') else 'a'
+                pv = js_word_class(t, i - 1, k - 1, forks[1])
                 i = k
                 continue
             if f[1] == 'J' and c in '{}':
@@ -755,17 +784,29 @@ def ml_scan(t, i, st, kind, forks, pv=''):
             if t.startswith('=>', i):
                 i, pv = i + 2, '='
                 continue
+            if t.startswith(('++', '--'), i) or (c == '!' and not t.startswith('!=', i)):
+                # review of PR #146, B2: postfix or prefix ++/--, a prefix ! or a TS non-null !: a < or /
+                # after it is read both ways
+                i, pv = i + (1 if c == '!' else 2), '?'
+                continue
             if c not in ' \t\r\n':
                 pv = 'a' if c == ']' else c if c in ')}' else '='
         i += 1
     return (tuple(st), pv)
+ML_DOT_SKIP = re.compile(r'\s*(?://|/\*|\*|$)')
+ML_DOT_CUT = re.compile(r'\s*//.*$')
 def ml_states(text_lines, kind):
-    # the multi-line string state at the start of each line; None from the first undecidable line on
-    out, s = [], (ML_TOP, '')
+    # the multi-line string state at the start of each line; None from the first undecidable line on.
+    # dot: the last line before that is not blank or a comment line may end in a . (a trailing //
+    # comment cut off) or in */ (review of PR #146, B2: x.\nin is a property)
+    out, s, dot = [], (ML_TOP, ''), False
     for j, t in enumerate(text_lines):
         out.append(s and s[0])
         if s is not None:
-            s = ml_line(t + '\n', s, kind, j == 0)
+            s = ml_line(t + '\n', s, kind, j == 0, dot)
+        if not ML_DOT_SKIP.match(t):
+            x = ML_DOT_CUT.sub('', t).rstrip()
+            dot = x.endswith(('.', '*/'))
     out.append(s and s[0])
     return out
 HUNK = re.compile(rb'^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,[0-9]+)? @@')
@@ -1128,8 +1169,27 @@ for status, path, newpath in entries:
         return new_lines[0]
     rs_st = {}
     ml_st = []
-    ml_ext = os.path.splitext(path)[1].lower()
-    ml_kind = 'none' if ml_ext in ML_NONE else ml_ext[1:] if ml_ext in ('.tsx', '.jsx') else 'js' if lang == 'js' else ML_KIND.get(ml_ext)
+    def ml_kind_of(q):
+        # the scan kind of a path (review of PR #146, N2: the NEW file's kind comes from its own path)
+        e = os.path.splitext(q.rsplit('/', 1)[-1])[1].lower()
+        if e in ML_NONE:
+            return 'none'
+        if e in ('.tsx', '.jsx'):
+            return e[1:]
+        return 'js' if LANG.get(e) == 'js' or (not e and lang == 'js') else ML_KIND.get(e)
+    ml_kind, ml_kind_b = ml_kind_of(newpath or path), ml_kind_of(path)
+    def ml_end_differs(jb, jn):
+        # review of PR #146, B1: the base state at base line jb and the NEW state at line jn differ, or
+        # either is undecidable, or one side has no scan (a rename to or from a scanned kind)
+        if (ml_kind is None) != (ml_kind_b is None):
+            return True
+        if not ml_st:
+            ml_st.append(ml_states(new_file_lines(), ml_kind))
+        if 'b_ml' not in rs_st:
+            rs_st['b_ml'] = ml_states(lines, ml_kind_b)
+        xb, xn = rs_st['b_ml'], ml_st[0]
+        sb, sn = xb[min(jb, len(xb) - 1)], xn[min(jn, len(xn) - 1)]
+        return sb is None or sn is None or sb != sn
     def ml_open(j):
         # 8.9.30 (yaadgaar #164): line j (0-based) of the NEW file starts inside a multi-line string,
         # a comment or an interpolation, or the state there is undecidable
@@ -1221,6 +1281,11 @@ for status, path, newpath in entries:
             if sb != rs_state('n', c - 1 + len(added) if added else c) or sb[1] == 'err':
                 unattributed.add(esc(path) + ':' + str(max(a, 1)))
         brace = not rust and (lang in ('js', 'c') or os.path.splitext(path)[1].lower() in BRACE_EXT)
+        if brace and status != 'D' and (ml_kind or ml_kind_b) and 'none' not in (ml_kind, ml_kind_b) and ml_end_differs(a - 1 + b if b > 0 else a, c - 1 + len(added) if added else c):
+            # review of PR #146, B1 (the rcheck of the languages with no lexer): after the hunk the NEW
+            # file must be in the multi-line string state the base is in, else the hunk opens or closes a
+            # template, string or comment around unchanged base lines: unattributed
+            unattributed.add(esc(path) + ':' + str(max(a, 1)))
         if brace:
             # the nearest code line before added[i] in the NEW file (added lines of the hunk, then the
             # base; comment lines stepped over): none, or at column 0 and opening nothing
