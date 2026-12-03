@@ -75,9 +75,9 @@ lines.
   a string) were decided wrongly before. The rules:
   - Words (`js_word_class`): an operand is a number, a private name, a property (after `.` or `?.`,
     not after the spread `...`) or a name that is no keyword (`this`, `null`, `true`, `false`,
-    `super` included). An expression start is `return`, `typeof`, `case`, `void`, `delete`,
-    `throw`, `new`, `else`, `do`, `instanceof`, `in`, `default` (reserved words, never names, that
-    an expression always follows). Contextual keywords (`of`, `yield`, `await`, `async`, `let`,
+    `super` included). An expression start is `return`, `typeof`, `case`, `delete`, `throw`,
+    `new`, `else`, `do`, `instanceof`, `in`, `default` (reserved words, never names, that an
+    expression always follows; `void` left this list in the round-5 review). Contextual keywords (`of`, `yield`, `await`, `async`, `let`,
     `as`, `satisfies`, `type`, `get`, `set`, `static`, `keyof`, `infer`, ...) and the other
     reserved words decide nothing.
   - Operators (`js_op_end`): `= ( , [ { ; : ? & | ^ ~ % * <`, a `+` or `-` that is not half of
@@ -96,10 +96,19 @@ lines.
     element; the token after the name may be on the next line). After anything else both
     readings. In a `${...}` a `<` that may open JSX (spaces allowed) is undecidable.
   - Delta review N1: a rename between C#/PHP and a scanned kind is a hunk-end mismatch.
+  - Round-5 review: an expression keyword in a type position (`x as void / 2 + ...`,
+    `x satisfies do / ...`) was read as an expression start. `void` is a TS type, so it left
+    JS_EXPR_KW: a `/` or `<` after it is read both ways. Every other JS_EXPR_KW word decides
+    nothing after `as`, `satisfies` or a `:`, or at a line start after a line that ends in one of
+    them. The context fork alone could not cover `void`: as a type it also follows `<`, `,`, `|`,
+    `&`, `=>` and `(` (`Promise<void>`, `() => void`).
   - Known limits: an undecidable point spreads: from it to the end of the file every hunk is
     unattributed, so the corpus counts (one definition taken out per file) under-measure the cost
     for files with many hunks. A decided state can still be wrong when the same misread is already
-    in the base text.
+    in the base text. An expression keyword in a type position that does not follow `as`,
+    `satisfies` or `:` is still decided (the review's keyword fuzz, 84 keywords in 20 contexts,
+    found no such case that parses). A `.tsx` interface generic call signature (`<T>(x: T): T;`)
+    makes the rest of its file undecidable (its two readings disagree): a false stop.
 - README (changed definitions) states the rule.
 - Version pins 8.9.29 -> 8.9.30. `PROGRAM_SHA256` of `changed_defs.py` moves (`gen.mjs`).
 
@@ -142,17 +151,26 @@ lines.
   `[...await <b>`, `[...await / ...`, and a generic arrow split after its name. Honest controls
   stay decided: a shift, a multi-line tag, `< b>`, `async <T,>`, `<const T,>`,
   `<T extends object>`, JSX in a hole and in a block, `this <b`. Mutants: 13 of 15 allowlist
-  mutants are killed. Two survive: a `<` at a line end read as an element is equivalent (the JSX
-  reading of a generic arrow meets `=>` in JSX text and fails closed), and the older
-  interpolation rule (no spaces after `<`) survives the tests (no fail-open case found). Two older
-  mutants are now equivalent: the line-start guard in `js_paren_div` (a line end is no operator
-  either) and the `<T>(` fork taking the JSX reading (it meets `=>` in JSX text and fails closed).
+  mutants are killed. Two survived here: a `<` at a line end read as an element is equivalent
+  (the JSX reading of a generic arrow meets `=>` in JSX text and fails closed), and the older
+  interpolation rule (no spaces after `<`), killed by the round-5 tests. One older mutant is now
+  equivalent: the line-start guard in `js_paren_div` (a line end is no operator either).
+- Round-5 review tests: the review's d3 (`x as void / 2`, `x as void <b>`, `x satisfies void /`,
+  `<b/> satisfies do /`, each also as a template opened around base code), `x as string | void /`,
+  `satisfies`/`as` at a line end before `do /`, a JSX attribute string with `\"` inside `${}`, and
+  a `.tsx` interface generic call signature (no `=>`, so the JSX reading of `<T>(` does not
+  always fail closed; the JSX-only `<T>(` fork mutant is killed now). Honest: `typeof x === "s" ? 1 : void 0` and `return /re/`
+  stay decided. Mutants: `void` back in JS_EXPR_KW, the `as`/`satisfies` fork off, the line-end
+  rule off, the narrower interpolation rule and the JSX-only `<T>(` fork are killed. The `:` fork
+  mutant survives: the keyword fuzz found no parse-clean expression keyword after a type `:`
+  followed by `/` or `<` (kept as the review asked).
 
 ADR-0645 sweep, 8.9.29 vs 8.9.30, over the 8.9.27 sweep (157 rows), the PR #143 review cases
 (c27a-g, 38 rows) and 67 new cases (262 rows): 38 rows change, each a superset (only unattributed
 lines added); 0 new accepts, 0 crashes. With the review of PR #146 fixes and 35 more cases (297
 rows): 70 rows change, each a superset; 0 new accepts, 0 crashes. With the allowlists and 35 more
-cases (332 rows): 93 rows change, each a superset; 0 new accepts, 0 crashes. Replay of this repo's last 150
+cases (332 rows): 93 rows change, each a superset; 0 new accepts, 0 crashes. With the round-5
+fix and 13 more cases (345 rows): 106 rows change, each a superset; 0 new accepts, 0 crashes. Replay of this repo's last 150
 first-parent commits: no commit that 8.9.29 passed stops now; 25 commits that already stopped gain
 unattributed lines (2 before the hunk-end check: a Python program inside a JS template literal in
 `build-task-run.js`).
@@ -171,6 +189,7 @@ Simulated honest additions (one column-0 definition taken out of a real file), n
 - C# and C++: no corpus on this machine. Scala: no corpus.
 - The hunk-end check and the B2 fixes (review of PR #146) add, versus the JSX commit: 2 (argo
   `.tsx`) and 0 on every other corpus.
+- The round-5 type-position fork adds 0 on every corpus versus 6530717.
 - The allowlists (delta review) add, versus cef917f: 1 (`.tsx` React app, now 29 stops), 1
   (argo `.tsx`) and 0 on every other corpus. Files undecidable before their end: `.tsx` 8/368
   and 5/165 (2/368 and 2/165 before).

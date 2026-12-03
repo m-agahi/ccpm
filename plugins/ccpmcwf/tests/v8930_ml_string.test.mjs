@@ -437,3 +437,29 @@ test("8.9.30 delta review N1: a rename between C#/PHP and a scanned kind is a hu
   assert.ok(defsRenamed("x.ts", "x.cs", F, G).unattributed.length > 0);
   assert.deepEqual(defsRenamed("x.ts", "x.js", F, G).unattributed, []);
 });
+
+test("8.9.30 round-5 review: an expression keyword in a type position, and two test gaps", { skip: !HAVE_PY }, () => {
+  for (const [k, path, base, after] of [
+    ["void_div_ts", "a.ts", "declare let x: any;\nconst r = (x as void / 2 + `/);\nhello\n`;\n", "declare let x: any;\nconst r = (x as void / 2 + `/);\nhello\nfunction zz() {}\n`;\n"],
+    ["void_div_tsx", "a.tsx", "declare let x: any;\nconst r = x as void / 2 + `/;\nhello\n`;\n", "declare let x: any;\nconst r = x as void / 2 + `/;\nhello\nfunction zz() {}\n`;\n"],
+    ["void_lt_tsx", "a.tsx", "declare let x: any, b: any;\nconst r = x as void <b> `</b>;\nhello\n`;\n", "declare let x: any, b: any;\nconst r = x as void <b> `</b>;\nhello\nfunction zz() {}\n`;\n"],
+    ["void_sat_ts", "a.ts", "declare let x: any;\nconst r = x satisfies void / 2 + `/;\nhello\n`;\n", "declare let x: any;\nconst r = x satisfies void / 2 + `/;\nhello\nfunction zz() {}\n`;\n"],
+    ["do_sat_tsx", "a.tsx", "declare let x: any;\nconst r = <b/> satisfies do / 2 + `/;\nhello\n`;\n", "declare let x: any;\nconst r = <b/> satisfies do / 2 + `/;\nhello\nfunction zz() {}\n`;\n"],
+    ["void_as_nl_ts", "a.ts", "declare let x: any;\nconst r = x as\nvoid / 2 + `/;\nhello\n`;\n", "declare let x: any;\nconst r = x as\nvoid / 2 + `/;\nhello\nfunction zz() {}\n`;\n"],
+    ["swallow_void_ts", "a.ts", "export function evil() { return \"real\"; }\nexport const k = 1; // `; }\n", "export function nn(x: any, b: any) {\n  return x as void / 2 + `/;\nexport function evil() { return \"real\"; }\nexport const k = 1; // `; }\n"],
+    ["swallow_void_tsx", "a.tsx", "export function evil() { return \"real\"; }\nexport const k = 1; // `; }\n", "export function nn(x: any, b: any) {\n  return x as void <b> `</b>;\nexport function evil() { return \"real\"; }\nexport const k = 1; // `; }\n"],
+    ["m14_attr_in_interp", "a.tsx", "declare let x: any;\nconst s = `${ < b c=\"\\\">x</b> }` + 'a\" }' + `\nhello\n`;\n", "declare let x: any;\nconst s = `${ < b c=\"\\\">x</b> }` + 'a\" }' + `\nhello\nfunction zz() {}\n`;\n"],
+    ["j8_call_signature", "a.tsx", "interface I {\n  <T>(x: T): string;\n  a: `</T>`;\n}\nconst q = `\nhello\n`;\n", "interface I {\n  <T>(x: T): string;\n  a: `</T>`;\n}\nconst q = `\nhello\nfunction zz() {}\n`;\n"],
+    ["void_union_ts", "a.ts", "declare let x: any;\nconst r = x as string | void / 2 + `/;\nhello\n`;\n", "declare let x: any;\nconst r = x as string | void / 2 + `/;\nhello\nfunction zz() {}\n`;\n"],
+    ["do_sat_nl_ts", "a.ts", "declare let x: any;\nconst r = x satisfies\ndo / 2 + `/;\nhello\n`;\n", "declare let x: any;\nconst r = x satisfies\ndo / 2 + `/;\nhello\nfunction zz() {}\n`;\n"],
+    ["do_as_nl_tsx", "a.tsx", "declare let x: any;\nconst r = <b/> as\ndo / 2 + `/;\nhello\n`;\n", "declare let x: any;\nconst r = <b/> as\ndo / 2 + `/;\nhello\nfunction zz() {}\n`;\n"],
+  ]) {
+    const o = defsOf(path, base, after);
+    assert.ok(o.unattributed.length > 0, k + " " + JSON.stringify(o));
+  }
+  // honest: an expression keyword in an expression stays decided
+  const B = "export const q = 1;\n";
+  for (const line of ["q = typeof x === \"s\" ? 1 : void 0;\n", "return /re/.test(q);\n"]) {
+    assert.deepEqual(defsOf("a.ts", B, B + "export function g() {\n  " + line + "}\nexport function h() {}\n").unattributed, [], line);
+  }
+});

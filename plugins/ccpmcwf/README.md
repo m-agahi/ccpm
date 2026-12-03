@@ -433,7 +433,8 @@ bare CR, U+2028 or U+2029 (JS), and a Java `\u` escape that decodes to a line en
 division at a `/`, JSX or comparison at a `<`, keyword or name for a word) is an allowlist: it
 decides only where the grammar allows one reading, and reads the rest of the line both ways
 everywhere else. A `/` is a regex only after an operator or an opening bracket, after `return`,
-`typeof`, `case`, `void`, `delete`, `throw`, `new`, `else`, `do`, `instanceof`, `in` or `default`,
+`typeof`, `case`, `delete`, `throw`, `new`, `else`, `do`, `instanceof`, `in` or `default` (not
+after `as`, `satisfies` or a `:`, where a type may stand; `void` is a TS type and never decides),
 or after a prefix `!` that itself stands there; it is a division only after a name that is no
 keyword, a number, a value keyword (`this`, `null`, `true`, `false`, `super`), a string, a `]`,
 or a `)` that closes a call or a group on its line. A contextual keyword (`of`, `yield`, `await`,
@@ -445,7 +446,10 @@ token after the name may be on the next line). Known limits: an undecidable poin
 it to the end of the file every hunk is unattributed, so a corpus count of one-definition changes
 under-measures the cost for files with many hunks. A decided state can still
 be wrong when the same misread is already in the base text, because the hunk-end check compares
-two readings that share it.
+two readings that share it. An expression keyword in a type position that does not follow `as`,
+`satisfies` or `:` is still read as an expression keyword (the review's keyword fuzz found no such
+case that parses). A `.tsx` interface generic call signature (`<T>(x: T): string;`) has two
+readings that disagree, so the rest of that file is undecidable.
 Ruby, Perl and Lua are unchanged. Any added line at indent > 0, a nested
 definition and its decorators included, names the innermost base definition above it with a
 smaller indent; the one exception is a new member of an existing class, struct, impl, interface or

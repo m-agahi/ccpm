@@ -364,17 +364,18 @@ ML_KIND = {'.go': 'go', '.kt': 'kt', '.kts': 'kt', '.swift': 'swift', '.scala': 
 ML_NONE = {'.cs', '.php'}
 JSK = ('js', 'jsx', 'tsx')
 # delta review of PR #146: the word classes are allowlists. JS_EXPR_KW: reserved words (never a
-# name) that an expression always follows: a / after one is a regex, a < JSX. A value keyword (this,
+# name) that an expression always follows: a / after one is a regex, a < JSX (void is a TS type, so
+# it is not one; round-5 review). A value keyword (this,
 # null, true, false, super) is an operand like a name. Every other reserved word, and every
 # contextual keyword (it may be a name or a keyword: of, yield, await, async, let, as, ...),
 # decides nothing: a / or < after it is read both ways
-JS_EXPR_KW = {'return', 'typeof', 'case', 'void', 'delete', 'throw', 'new', 'else', 'do', 'instanceof', 'in', 'default'}
+JS_EXPR_KW = {'return', 'typeof', 'case', 'delete', 'throw', 'new', 'else', 'do', 'instanceof', 'in', 'default'}
 JS_OTHER_KW = {
     'break', 'catch', 'class', 'const', 'continue', 'debugger', 'enum', 'export', 'extends', 'finally', 'for',
     'function', 'if', 'import', 'switch', 'try', 'var', 'while', 'with', 'implements', 'interface', 'package',
     'private', 'protected', 'public', 'static', 'let', 'yield', 'await', 'of', 'async', 'get', 'set', 'type',
     'as', 'satisfies', 'keyof', 'infer', 'is', 'asserts', 'readonly', 'unique', 'declare', 'abstract',
-    'namespace', 'module', 'global', 'from', 'accessor', 'override', 'out', 'using'}
+    'namespace', 'module', 'global', 'from', 'accessor', 'override', 'out', 'using', 'void'}
 # a .tsx < at an expression start, as TypeScript decides it: < [const] Name, then , or = (a generic
 # arrow), extends not followed by =, > or / (a generic arrow), > ( (an element or, in a type, a
 # generic function type: both), anything else an element
@@ -466,8 +467,9 @@ def js_word_class(t, k, j, dot=False):
     # t[k + 1:j + 1] is a word (delta review of PR #146: allowlists). 'a' an operand: a number, a
     # private name (#x), a property (after . or ?., not after the spread ...) or a name that is no
     # keyword (this, null, true, false and super included). '=' a JS_EXPR_KW word. '?' anything
-    # else: a contextual keyword or another reserved word, and a keyword after a comment or at a
-    # line start after a line that may end in a . (dot: x.\nin is a property)
+    # else: a contextual keyword or another reserved word, and a keyword after a comment, after as,
+    # satisfies or a : (it may be a type there: round-5 review), or at a line start after a line
+    # that may end in one of these or in a . (dot: x.\nin is a property)
     w = t[k + 1:j + 1]
     if w[:1].isdigit() or (k >= 0 and t[k] == '#'):
         return 'a'
@@ -478,9 +480,12 @@ def js_word_class(t, k, j, dot=False):
         return 'a'
     if w not in JS_EXPR_KW and w not in JS_OTHER_KW:
         return 'a'
-    if w in JS_OTHER_KW or (e < 0 and dot) or (e >= 0 and t[e] == '/'):
+    if w in JS_OTHER_KW or (e < 0 and dot) or (e >= 0 and t[e] in '/:'):
         return '?'
-    return '='
+    s = e
+    while s >= 0 and JS_ID.match(t[s]):
+        s -= 1
+    return '?' if t[s + 1:e + 1] in ('as', 'satisfies') else '='
 def js_certain_rx(t, i, dot=False):
     # position i is an expression start by the grammar, so a / there is a regex (delta review of PR
     # #146, an allowlist): after an operator or an opening bracket (js_op_end), after a JS_EXPR_KW
@@ -867,7 +872,8 @@ ML_DOT_CUT = re.compile(r'\s*//.*$')
 def ml_states(text_lines, kind):
     # the multi-line string state at the start of each line; None from the first undecidable line on.
     # dot: the last line before that is not blank or a comment line may end in a . (a trailing //
-    # comment cut off) or in */ (review of PR #146, B2: x.\nin is a property)
+    # comment cut off) or in */ (review of PR #146, B2: x.\nin is a property), or in :, as or
+    # satisfies (a type may follow: round-5 review)
     out, s, dot = [], (ML_TOP, ''), False
     for j, t in enumerate(text_lines):
         out.append(s and s[0])
@@ -875,7 +881,7 @@ def ml_states(text_lines, kind):
             s = ml_line(t + '\n', s, kind, j == 0, dot, text_lines[j + 1] if j + 1 < len(text_lines) else '')
         if not ML_DOT_SKIP.match(t):
             x = ML_DOT_CUT.sub('', t).rstrip()
-            dot = x.endswith(('.', '*/'))
+            dot = x.endswith(('.', '*/', ':')) or re.search(r'(?:^|[^A-Za-z0-9_$])(?:as|satisfies)$', x) is not None
     out.append(s and s[0])
     return out
 HUNK = re.compile(rb'^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,[0-9]+)? @@')
