@@ -220,3 +220,78 @@ test("8.9.28 #163: the hook is no shipped program; it imports only the stdlib an
   assert.ok(!/"deny"|"ask"|updatedInput|sys\.exit\(2\)/.test(src), "no deny, ask, updatedInput or exit 2");
   assert.equal(basename(dirname(HOOK_SRC)), "hooks");
 });
+
+// 8.9.29 (yaadgaar #165 items 1, 2): the review of PR #144 found widening mutants of the hook that no test killed, and an
+// extra tool_input key that still got the allow. Each case below gives no decision on the shipped hook.
+test("8.9.29 #165: tool_input keys outside {command, description, timeout} get no decision, except run_in_background and dangerouslyDisableSandbox set to false", { skip: !HAVE_PY }, () => {
+  const fx = fixture();
+  try {
+    const good = expected(fx);
+    const ti = (extra) => ({ tool_input: Object.assign({ command: good, description: "census" }, extra) });
+    assertAllow(hook(fx, bash(fx, good, { tool_input: { command: good } })), "command alone");
+    assertAllow(hook(fx, bash(fx, good, { tool_input: { command: good, description: "census", timeout: 600000 } })), "command, description, timeout");
+    assertAllow(hook(fx, bash(fx, good, ti({ run_in_background: false }))), "run_in_background false");
+    assertAllow(hook(fx, bash(fx, good, ti({ dangerouslyDisableSandbox: false }))), "dangerouslyDisableSandbox false");
+    assertAllow(hook(fx, bash(fx, good, ti({ run_in_background: false, dangerouslyDisableSandbox: false, timeout: 600000 }))), "both false");
+    const extra = [
+      ["_simulatedSedEdit", { filePath: "/tmp/x", newContent: "y" }],
+      ["run_in_background", true],
+      ["run_in_background", 0],
+      ["run_in_background", ""],
+      ["run_in_background", null],
+      ["dangerouslyDisableSandbox", null],
+      ["dangerouslyDisableSandbox", 0],
+      ["dangerouslyDisableSandbox", ""],
+      ["dangerouslyDisableSandbox", true],
+      ["x", false],
+      ["x", null],
+    ];
+    for (const [k, v] of extra) assertNone(hook(fx, bash(fx, good, ti({ [k]: v }))), "an extra key " + k + "=" + JSON.stringify(v));
+    assertNone(hook(fx, bash(fx, good, ti({ run_in_background: false, _simulatedSedEdit: { filePath: "/tmp/x", newContent: "y" } }))), "a false key plus _simulatedSedEdit");
+  } finally {
+    rmSync(fx.home, { recursive: true, force: true });
+  }
+});
+
+test("8.9.29 #165: repos and cwds that the PR #144 review mutants widened get no decision", { skip: !HAVE_PY }, () => {
+  const fx = fixture();
+  try {
+    const work = join(fx.home, "work");
+    const mk = (p) => (mkdirSync(join(p, ".git"), { recursive: true }), p);
+    assertAllow(hook(fx, bash(fx, expected(fx))), "control");
+    // underprefix: a sibling dir whose name is a prefix of the cwd's dir name
+    const sib = mk(join(work, "my rep"));
+    assertNone(hook(fx, bash(fx, expected(fx, sib))), "repo 'work/my rep' from cwd 'work/my repo'");
+    // canonraw: the cwd is <repo>/../sub, a real dir outside the repo; only its realpath counts
+    mkdirSync(join(work, "sub"), { recursive: true });
+    assertNone(hook(fx, bash(fx, expected(fx), { cwd: fx.repo + "/../sub" })), "cwd <repo>/../sub");
+    assertNone(hook(fx, bash(fx, expected(fx), { cwd: "/" }), { CLAUDE_PROJECT_DIR: fx.repo + "/../sub" }), "project dir <repo>/../sub");
+    // c1: a C1 control char (U+0085) in the repo
+    const c1 = mk(join(work, "c\u0085d"));
+    assertNone(hook(fx, bash(fx, expected(fx, c1), { cwd: c1 })), "a repo holding U+0085");
+    // a backslash in the repo
+    const bs = mk(join(work, "b\\s"));
+    assertNone(hook(fx, bash(fx, expected(fx, bs), { cwd: bs })), "a repo holding a backslash");
+    // quote+finaleq: a real dir whose name closes the quote and runs id; the command carries it raw (no quote escape)
+    const inj = mk(join(fx.repo, "x' && id && 'y"));
+    const f = shq(fx.root + "/scripts/gate_tools.py");
+    const raw = "sha256sum -- " + f + " && python3 -I " + f + " '" + inj + "' " + shq(hookConst("AUDIT_IMAGE"));
+    assertNone(hook(fx, bash(fx, raw, { cwd: inj })), "a raw quote-breaking repo dir, cwd in it");
+    assertNone(hook(fx, bash(fx, raw)), "a raw quote-breaking repo dir, cwd its parent");
+    assertNone(hook(fx, bash(fx, expected(fx, inj), { cwd: inj })), "the same dir, quoted as the engine does");
+  } finally {
+    rmSync(fx.home, { recursive: true, force: true });
+  }
+});
+
+// 8.9.29 (yaadgaar #165 items 3, 4, 7, 9): the README states what is proven and what overrides the hook
+test("8.9.29 #165: the README census hook text claims no untested path and names ask rules, the image pull and the PATH python3", () => {
+  const readme = readFileSync(join(PLUGIN, "README.md"), "utf8").replace(/\s+/g, " ");
+  assert.ok(!/also in Workflow subagents \(tested live/.test(readme), "no Workflow subagent overclaim");
+  assert.match(readme, /The installed-cache path inside a Workflow subagent is not proven yet\. A real `\/ccpmcwf:build-task probe` in auto mode must prove it/);
+  assert.match(readme, /A settings deny rule, a settings ask rule or a deny from another hook overrides the hook allow\./);
+  assert.ok(!/A settings deny rule still wins over it\./.test(readme));
+  assert.match(readme, /no other key than `command`, `description` and `timeout`, except `run_in_background` and `dangerouslyDisableSandbox` with the value exactly `false`/);
+  assert.match(readme, /Plugin users get the pinned-image pull \(about 10 GB\) with no prompt, in default mode too/);
+  assert.match(readme, /Claude Code resolves the hook interpreter `python3` through `PATH` on every Bash call/);
+});

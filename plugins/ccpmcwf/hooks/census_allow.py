@@ -17,6 +17,9 @@ AUDIT_IMAGE = "docker.io/openfantasy/audit-lab@sha256:cc0d88ecfa9c70ab81be01331f
 GATE_TOOLS_SHA256 = "3f492577b49ecbebe80130029573b66faa9f137f717a0e933f0f26a71ee4cee6"
 REASON = "ccpmcwf census (exact command)"
 PREFIX = "sha256sum -- '"
+TOOL_INPUT_KEYS = frozenset(("command", "description", "timeout"))
+# keys allowed only with the value exactly False (JSON false; not 0, "", null)
+TOOL_INPUT_FALSE_KEYS = frozenset(("run_in_background", "dangerouslyDisableSandbox"))
 
 
 # the engine's shQuote
@@ -48,6 +51,9 @@ def decide(data, env):
         return False
     ti = data.get("tool_input")
     if not isinstance(ti, dict):
+        return False
+    # 8.9.29 (yaadgaar #165): a key Claude Code may add later (or a hidden one such as _simulatedSedEdit) gets no allow
+    if not all(k in TOOL_INPUT_KEYS or (k in TOOL_INPUT_FALSE_KEYS and v is False) for k, v in ti.items()):
         return False
     cmd = ti.get("command")
     if not isinstance(cmd, str) or not cmd.startswith(PREFIX):

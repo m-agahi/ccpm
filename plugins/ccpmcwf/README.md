@@ -41,6 +41,12 @@ The commands are `/ccpmcwf:build-task`, `/ccpmcwf:plan-task` and `/ccpmcwf:fleet
 `ccpmcwf:build-engine`. Its agents run under four agent types (8.4.0, see the threat model): the read-only
 `ccpmcwf:judge`, `ccpmcwf:builder`, `ccpmcwf:infra-writer` and `ccpmcwf:yaadgaar-writer`.
 
+**Image pull with no prompt (8.9.28).** The plugin's census hook allows the gate tool census
+command (see "Census hook" under Probe mode). Plugin users get the pinned-image pull (about 10 GB)
+with no prompt, in default mode too. The first preflight census after an install or upgrade
+pulls the pinned audit-lab image when podman or docker is present and the image is missing
+(8.9.29, yaadgaar `#165`).
+
 **Upgrade from fleet (8.0.0).** The plugin was named `fleet` up to 7.4.0. Run
 `/plugin marketplace update maxagahi-marketplace`, uninstall it
 (`/plugin uninstall fleet@maxagahi-marketplace`), then install `ccpmcwf` as above and run
@@ -1573,9 +1579,11 @@ so it is the same literal text on every run of one version.
 **Census hook (8.9.28, yaadgaar `#163`, ADR-1525).** The plugin ships a `PreToolUse` hook on Bash
 (`hooks/hooks.json`, which Claude Code loads from the plugin's default hook path). It runs
 `python3 -I "${CLAUDE_PLUGIN_ROOT}/hooks/census_allow.py"`. A hook that returns `allow` resolves
-the call before the auto-mode classifier, also in Workflow subagents (tested live on Claude Code
-2.1.330). A settings deny rule still wins over it. The hook allows exactly one command, the one
-the census agent runs:
+the call before the auto-mode classifier. The installed-cache path inside a Workflow subagent is
+not proven yet. A real `/ccpmcwf:build-task probe` in auto mode must prove it: the debug log shows
+"Hook approved tool use for Bash" for the census (8.9.29, yaadgaar `#165`). A settings deny rule,
+a settings ask rule or a deny from another hook overrides the hook allow. The hook allows exactly
+one command, the one the census agent runs:
 
 ```
 sha256sum -- '<root>/scripts/gate_tools.py' && python3 -I '<root>/scripts/gate_tools.py' '<repo>' '<AUDIT_IMAGE>'
@@ -1585,7 +1593,11 @@ The hook gives `allow` only when all of these hold. Otherwise it prints nothing 
 Claude Code decides as if no hook ran. It never denies, never exits 2 and never changes the
 command.
 
-- The tool is Bash, the command is a string, and `dangerouslyDisableSandbox` is not set.
+- The tool is Bash, the command is a string, and `dangerouslyDisableSandbox` is not set. The
+  tool input has no other key than `command`, `description` and `timeout`, except
+  `run_in_background` and `dangerouslyDisableSandbox` with the value exactly `false` (8.9.29). Any
+  other key, such as `_simulatedSedEdit`, and any other value of those two keys (`true`, `0`, `""`,
+  `null`) gets no decision.
 - `<root>` is the parent of the hook's own dir (`hooks/`), after realpath, and equals the realpath
   of `CLAUDE_PLUGIN_ROOT`. `<root>` holds no quote, backslash or control character.
 - `<root>/scripts` is a real directory (no symlink). `<root>/scripts/gate_tools.py` is a regular
@@ -1606,16 +1618,21 @@ The hook binds to the install dir it runs from, so it needs no version pin. The 
 `scripts/`, so it is not in `PROGRAM_SHA256` and the preflight does not hash it. The preflight
 runs after the hook has already decided, so a preflight check of the hook would protect nothing.
 
+Claude Code resolves the hook interpreter `python3` through `PATH` on every Bash call, not only on
+the census (8.9.29). So a `python3` planted earlier on `PATH` (for example `~/.local/bin/python3`)
+runs on every Bash call. An attacker who can write there could already run code through every
+other `python3` call, so the hook adds no new capability.
+
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.9.28 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.9.29 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.28/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.28/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.29/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.29/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
