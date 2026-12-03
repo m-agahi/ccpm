@@ -424,14 +424,28 @@ readings of the rest of the line must agree, else undecidable. C# and PHP have m
 literals (verbatim and raw strings, heredocs) and no scan: there every such definition line is
 unattributed (fail closed). After every hunk in these languages the NEW-file state at the line
 after the hunk must equal the base state at the matching base line (the hunk-end check, like the
-Rust lexer check); a mismatch or an undecidable state on either side makes the hunk unattributed (C# and PHP
-have no scan and fail closed as above). This catches a hunk that opens or closes a template, string or comment around
-unchanged base code, and a scan misread inside the added lines. Undecidable as well: a bare CR,
-U+2028 or U+2029 (JS), a Java `\u` escape that decodes to a line end (other Java `\u` escapes are
-decoded first), and a JS `/` or `<` after `++`, `--`, `!`, a keyword head across a comment or a line
-start, or a reserved word that may be a property (`x.\nin`, `this.#in`) are read both ways. Known
-limit: a decided state can still be wrong when the same misread is already in the base, because
-the hunk-end check compares two readings that share it.
+Rust lexer check); a mismatch or an undecidable state on either side makes the hunk
+unattributed, and so does a rename between C#/PHP and a scanned kind (C# and PHP have no scan and
+fail closed as above). This catches a hunk that opens or closes a template, string or comment
+around unchanged base code, and a scan misread inside the added lines. Undecidable as well: a
+bare CR, U+2028 or U+2029 (JS), and a Java `\u` escape that decodes to a line end (other Java
+`\u` escapes are decoded first). In JS, TS, JSX and TSX every rule that picks a reading (regex or
+division at a `/`, JSX or comparison at a `<`, keyword or name for a word) is an allowlist: it
+decides only where the grammar allows one reading, and reads the rest of the line both ways
+everywhere else. A `/` is a regex only after an operator or an opening bracket, after `return`,
+`typeof`, `case`, `void`, `delete`, `throw`, `new`, `else`, `do`, `instanceof`, `in` or `default`,
+or after a prefix `!` that itself stands there; it is a division only after a name that is no
+keyword, a number, a value keyword (`this`, `null`, `true`, `false`, `super`), a string, a `]`,
+or a `)` that closes a call or a group on its line. A contextual keyword (`of`, `yield`, `await`,
+`async`, `let`, `as`, `satisfies`, `type`, `get`, `set`, `static`, ...), another reserved word, a
+`)`, `}`, `>`, `++`, `--`, a TS non-null `!`, a keyword after a comment or a possible `x.` on the
+line before, and a line start decide nothing. In `.tsx` a `<` at an expression start is read as
+TypeScript reads it (`<T,>`, `<T = X>`, `<T extends X>` generic arrows, else an element; the
+token after the name may be on the next line). Known limits: an undecidable point spreads: from
+it to the end of the file every hunk is unattributed, so a corpus count of one-definition changes
+under-measures the cost for files with many hunks. A decided state can still
+be wrong when the same misread is already in the base text, because the hunk-end check compares
+two readings that share it.
 Ruby, Perl and Lua are unchanged. Any added line at indent > 0, a nested
 definition and its decorators included, names the innermost base definition above it with a
 smaller indent; the one exception is a new member of an existing class, struct, impl, interface or

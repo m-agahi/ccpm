@@ -371,3 +371,69 @@ test("8.9.30 review N2: an honest .ts -> .tsx rename with JSX text holding a bac
   const F = "export const c0 = 0;\nexport const c1 = 1;\nexport const c2 = 2;\nexport const c3 = 3;\nexport const c4 = 4;\nexport const c5 = 5;\nexport const c6 = 6;\nexport const c7 = 7;\nexport const c8 = 8;\nexport const c9 = 9;\nexport const c10 = 10;\nexport const c11 = 11;\nexport const c12 = 12;\nexport const c13 = 13;\nexport const c14 = 14;\nexport const c15 = 15;\nexport const c16 = 16;\nexport const c17 = 17;\nexport const c18 = 18;\nexport const c19 = 19;\nexport const c20 = 20;\nexport const c21 = 21;\nexport const c22 = 22;\nexport const c23 = 23;\nexport const c24 = 24;\nexport const c25 = 25;\nexport const c26 = 26;\nexport const c27 = 27;\nexport const c28 = 28;\nexport const c29 = 29;\n";
   assert.deepEqual(defsRenamed("x.ts", "x.tsx", F, F + "export const E = () => (\n  <p>a ` b</p>\n);\n"), PURE);
 });
+
+test("8.9.30 delta review: contextual keywords and a non-null ! after a literal are read both ways", { skip: !HAVE_PY }, () => {
+  for (const [k, path, base, after] of [
+    ["of_lt_tsx", "a.tsx", "let of: any = 1, b: any = 2;\nconst r = of <b> `</b>;\nhello\n`;\n", "let of: any = 1, b: any = 2;\nconst r = of <b> `</b>;\nhello\nfunction zz() {}\n`;\n"],
+    ["of_lt_jsx", "a.jsx", "let of = 1, b = 2;\nconst r = of <b> `</b>;\nhello\n`;\n", "let of = 1, b = 2;\nconst r = of <b> `</b>;\nhello\nfunction zz() {}\n`;\n"],
+    ["yield_lt_jsx", "a.jsx", "var yield_ = 0; var b = 2;\nfunction f(yield) { return yield <b> `</b>;\nhello\n`;\n}\n", "var yield_ = 0; var b = 2;\nfunction f(yield) { return yield <b> `</b>;\nhello\nfunction zz() {}\n`;\n}\n"],
+    ["await_lt_jsx", "a.jsx", "var b = 2;\nfunction f(await) { return await <b> `</b>;\nhello\n`;\n}\n", "var b = 2;\nfunction f(await) { return await <b> `</b>;\nhello\nfunction zz() {}\n`;\n}\n"],
+    ["tpl_bang_ts", "a.ts", "const r = `x`! / 2 + `/;\nhello\n`;\n", "const r = `x`! / 2 + `/;\nhello\nfunction zz() {}\n`;\n"],
+    ["str_bang2_ts", "a.ts", "const r = \"4\"! / 2 + `/;\nhello\n`;\n", "const r = \"4\"! / 2 + `/;\nhello\nfunction zz() {}\n`;\n"],
+    ["num_bang_ts", "a.ts", "const r = 4! / 2 + `/;\nhello\n`;\n", "const r = 4! / 2 + `/;\nhello\nfunction zz() {}\n`;\n"],
+    ["tpl_bang_tsx", "a.tsx", "const r = `x`! / 2 + `/;\nhello\n`;\n", "const r = `x`! / 2 + `/;\nhello\nfunction zz() {}\n`;\n"],
+    ["str_bang2_tsx", "a.tsx", "const r = \"4\"! / 2 + `/;\nhello\n`;\n", "const r = \"4\"! / 2 + `/;\nhello\nfunction zz() {}\n`;\n"],
+    ["num_bang_tsx", "a.tsx", "const r = 4! / 2 + `/;\nhello\n`;\n", "const r = 4! / 2 + `/;\nhello\nfunction zz() {}\n`;\n"],
+    ["swallow_of_tsx", "a.tsx", "export function evil() { return \"real\"; }\nexport const k = 1; // `; }\n", "export function nn(of: any, b: any) {\n  return of <b> `</b>;\nexport function evil() { return \"real\"; }\nexport const k = 1; // `; }\n"],
+    ["swallow_of_jsx", "a.jsx", "export function evil() { return \"real\"; }\nexport const k = 1; // `; }\n", "export function nn(of, b) {\n  return of <b> `</b>;\nexport function evil() { return \"real\"; }\nexport const k = 1; // `; }\n"],
+    ["swallow_strbang_ts", "a.ts", "export function evil() { return \"real\"; }\nexport const k = 1; // `; }\n", "export function nn() {\n  return \"4\"! / 2 + `/;\nexport function evil() { return \"real\"; }\nexport const k = 1; // `; }\n"],
+    ["swallow_tplbang_ts", "a.ts", "export function evil() { return \"real\"; }\nexport const k = 1; // `; }\n", "export function nn() {\n  return `x`! / 2 + `/;\nexport function evil() { return \"real\"; }\nexport const k = 1; // `; }\n"],
+    ["swallow_strbang_tsx", "a.tsx", "export function evil() { return \"real\"; }\nexport const k = 1; // `; }\n", "export function nn() {\n  return \"4\"! / 2 + `/;\nexport function evil() { return \"real\"; }\nexport const k = 1; // `; }\n"],
+    ["swallow_tplbang_tsx", "a.tsx", "export function evil() { return \"real\"; }\nexport const k = 1; // `; }\n", "export function nn() {\n  return `x`! / 2 + `/;\nexport function evil() { return \"real\"; }\nexport const k = 1; // `; }\n"],
+  ]) {
+    const o = defsOf(path, base, after);
+    assert.ok(o.unattributed.length > 0, k + " " + JSON.stringify(o));
+  }
+});
+
+test("8.9.30 delta review: each allowlist decides only where one reading is certain", { skip: !HAVE_PY }, () => {
+  for (const [k, path, base, after] of [
+    ["inst_ts", "a.ts", "function f<T>(x: T) { return 1; }\nconst r = f<number> / 2 + `/;\nhello\n`;\n", "function f<T>(x: T) { return 1; }\nconst r = f<number> / 2 + `/;\nhello\nfunction zz() {}\n`;\n"],
+    ["inst_tsx", "a.tsx", "function f<T>(x: T) { return 1; }\nconst r = f<number> / 2 + `/;\nhello\n`;\n", "function f<T>(x: T) { return 1; }\nconst r = f<number> / 2 + `/;\nhello\nfunction zz() {}\n`;\n"],
+    ["as_tsx", "a.tsx", "type Foo<T> = any; const x: any = 1, b: any = 2;\nconst r = x as Foo<number> <b> `</b>;\nhello\n`;\n", "type Foo<T> = any; const x: any = 1, b: any = 2;\nconst r = x as Foo<number> <b> `</b>;\nhello\nfunction zz() {}\n`;\n"],
+    ["ext_tsx", "a.tsx", "const T = 1;\nconst r = <T extends>`</T>;\nconst s = `\nhello\n`;\n", "const T = 1;\nconst r = <T extends>`</T>;\nconst s = `\nhello\nfunction zz() {}\n`;\n"],
+    ["spread_await", "a.tsx", "async function f(a: any) { return [...await <b>`</b>];\nhello\n`;\n}\n", "async function f(a: any) { return [...await <b>`</b>];\nhello\nfunction zz() {}\n`;\n}\n"],
+    ["spread_div", "a.tsx", "async function f(a: any) { return [...await / `/` + 1];\nhello\n`];\n}\n", "async function f(a: any) { return [...await / `/` + 1];\nhello\nfunction zz() {}\n`];\n}\n"],
+    ["ml_gen_close", "a.tsx", "const f = <T\n,>(x: T) => `</T>;\nhello\n`;\n", "const f = <T\n,>(x: T) => `</T>;\nhello\nfunction zz() {}\n`;\n"],
+  ]) {
+    const o = defsOf(path, base, after);
+    assert.ok(o.unattributed.length > 0, k + " " + JSON.stringify(o));
+  }
+  // honest: a decided reading stays decided (a shift, a multi-line tag, < b>, generic arrows, JSX in a hole)
+  for (const [k, path, line] of [
+    ["shift_tsx", "a.tsx", "q = a <<b;\n"],
+    ["ml_tag_tsx", "a.tsx", "q = <Button\n    title=\"`\"\n  />;\n"],
+    ["space_lt_tsx", "a.tsx", "q = < b>`</b>;\n"],
+    ["shift_jsx", "a.jsx", "q = a <<b;\n"],
+    ["ml_tag_jsx", "a.jsx", "q = <Button\n    title=\"`\"\n  />;\n"],
+    ["space_lt_jsx", "a.jsx", "q = < b>`</b>;\n"],
+    ["async_gen", "a.tsx", "q = async <T,>(x: T) => x;\n"],
+    ["const_gen", "a.tsx", "q = <const T,>(x: T) => x;\n"],
+    ["ext_gen", "a.tsx", "q = <T extends object>(x: T) => x;\n"],
+    ["hole_jsx", "a.tsx", "q = <a>{<b>`</b>}</a>;\n"],
+    ["this_lt", "a.tsx", "q = this <b;\n"],
+    ["block_jsx", "a.tsx", "q = <a>{() => {<b>`</b>}}</a>;\n"],
+  ]) {
+    const B = "export const q = 1;\n";
+    const o = defsOf(path, B, B + "export function g() {\n  " + line + "}\nexport function h() {}\n");
+    assert.deepEqual(o.unattributed, [], k + " " + JSON.stringify(o));
+  }
+});
+
+test("8.9.30 delta review N1: a rename between C#/PHP and a scanned kind is a hunk-end mismatch", { skip: !HAVE_PY }, () => {
+  const F = "function f() {\n  return 1;\n}\n";
+  const G = F.replace("return 1", "return 2");
+  assert.ok(defsRenamed("x.php", "x.ts", F, G).unattributed.length > 0);
+  assert.ok(defsRenamed("x.ts", "x.cs", F, G).unattributed.length > 0);
+  assert.deepEqual(defsRenamed("x.ts", "x.js", F, G).unattributed, []);
+});

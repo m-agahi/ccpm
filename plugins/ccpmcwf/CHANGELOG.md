@@ -69,6 +69,37 @@ lines.
 - Review of PR #146, N1: a JSX element opened in code adds its frame in the scan loop (no
   recursion); 1200 elements on one line raise no error. N2: the NEW file's scan kind comes from
   the NEW path (a `.ts` renamed to `.tsx` gets the `.tsx` scan).
+- Delta review of PR #146 (allowlists): in JS, TS, JSX and TSX every rule that picks a reading now
+  decides only where the grammar allows one reading, and reads the rest of the line both ways
+  everywhere else. `of <b> ...` (`of` may be a name) and `"4"! / 2 + ...` (a TS non-null `!` after
+  a string) were decided wrongly before. The rules:
+  - Words (`js_word_class`): an operand is a number, a private name, a property (after `.` or `?.`,
+    not after the spread `...`) or a name that is no keyword (`this`, `null`, `true`, `false`,
+    `super` included). An expression start is `return`, `typeof`, `case`, `void`, `delete`,
+    `throw`, `new`, `else`, `do`, `instanceof`, `in`, `default` (reserved words, never names, that
+    an expression always follows). Contextual keywords (`of`, `yield`, `await`, `async`, `let`,
+    `as`, `satisfies`, `type`, `get`, `set`, `static`, `keyof`, `infer`, ...) and the other
+    reserved words decide nothing.
+  - Operators (`js_op_end`): `= ( , [ { ; : ? & | ^ ~ % * <`, a `+` or `-` that is not half of
+    `++`/`--`, and `=>` are expression starts. A `>` other than `=>` (it may close type arguments:
+    `x as Foo<T> <b>`), `.`, `!`, `++`, `--`, `)`, `}` decide nothing.
+  - A regex at `/` (`js_certain_rx`): only after an operator, an expression-start word, or a prefix
+    `!` that itself stands at an expression start (`x && !/x/`). A `!` after a string, template,
+    number, name, `)` or `]` is a TS non-null.
+  - A division at `/`: after an operand (in `.tsx`/`.jsx`), or after a `)` whose `(` is a call or a
+    group by the grammar (`js_paren_div`): after a name that is no keyword, `)`, `]` or an operator.
+    A keyword, a line start, a comment or a `}` before the `(` decides nothing.
+  - A `<` (`.tsx`/`.jsx`): after an operand a comparison, a shift (`<<`, `<<=`, `<=` taken whole) or
+    type arguments; at an expression start it is read as TypeScript reads it (`tsx_lt`: `<` and
+    spaces, `[const]` a name, then `,` or `=` a generic arrow, `extends` not followed by `=`, `>`
+    or `/` a generic arrow, `>(` an element or a generic function type (both readings), else an
+    element; the token after the name may be on the next line). After anything else both
+    readings. In a `${...}` a `<` that may open JSX (spaces allowed) is undecidable.
+  - Delta review N1: a rename between C#/PHP and a scanned kind is a hunk-end mismatch.
+  - Known limits: an undecidable point spreads: from it to the end of the file every hunk is
+    unattributed, so the corpus counts (one definition taken out per file) under-measure the cost
+    for files with many hunks. A decided state can still be wrong when the same misread is already
+    in the base text.
 - README (changed definitions) states the rule.
 - Version pins 8.9.29 -> 8.9.30. `PROGRAM_SHA256` of `changed_defs.py` moves (`gen.mjs`).
 
@@ -105,11 +136,23 @@ lines.
   of a hunk, and 1200 JSX elements on one line. Honest controls: a one-line and a multi-line
   template in an added function, and an honest `.ts` to `.tsx` rename, stay pure. Mutants: B1, the
   undecidable-side rule, N1, N2 and each B2 branch (16) are each killed.
+- Delta review tests: the review's d1 (`of <b>` in `.tsx` and `.jsx`, `yield <b>` and `await <b>`
+  in `.jsx`) and d2 (`"4"!`, `` `x`! `` and `4!` before `/` in `.ts` and `.tsx`), each also as a
+  template opened around base code; `f<number> / 2`, `x as Foo<number> <b>`, `<T extends>`,
+  `[...await <b>`, `[...await / ...`, and a generic arrow split after its name. Honest controls
+  stay decided: a shift, a multi-line tag, `< b>`, `async <T,>`, `<const T,>`,
+  `<T extends object>`, JSX in a hole and in a block, `this <b`. Mutants: 13 of 15 allowlist
+  mutants are killed. Two survive: a `<` at a line end read as an element is equivalent (the JSX
+  reading of a generic arrow meets `=>` in JSX text and fails closed), and the older
+  interpolation rule (no spaces after `<`) survives the tests (no fail-open case found). Two older
+  mutants are now equivalent: the line-start guard in `js_paren_div` (a line end is no operator
+  either) and the `<T>(` fork taking the JSX reading (it meets `=>` in JSX text and fails closed).
 
 ADR-0645 sweep, 8.9.29 vs 8.9.30, over the 8.9.27 sweep (157 rows), the PR #143 review cases
 (c27a-g, 38 rows) and 67 new cases (262 rows): 38 rows change, each a superset (only unattributed
 lines added); 0 new accepts, 0 crashes. With the review of PR #146 fixes and 35 more cases (297
-rows): 70 rows change, each a superset; 0 new accepts, 0 crashes. Replay of this repo's last 150
+rows): 70 rows change, each a superset; 0 new accepts, 0 crashes. With the allowlists and 35 more
+cases (332 rows): 93 rows change, each a superset; 0 new accepts, 0 crashes. Replay of this repo's last 150
 first-parent commits: no commit that 8.9.29 passed stops now; 25 commits that already stopped gain
 unattributed lines (2 before the hunk-end check: a Python program inside a JS template literal in
 `build-task-run.js`).
@@ -119,18 +162,21 @@ Simulated honest additions (one column-0 definition taken out of a real file), n
 
 - Go 300 (Go module cache): 2, both definitions inside a raw string or a cgo comment.
 - Kotlin 300, Java 300, Swift 42, C 300, TS 300 (an app's own source), `.mjs` 215 (this repo): 0.
-- `.tsx` 300 (a React app): 0 (28 stops in 8.9.29 and in 8.9.30). `.tsx` 147 (argo-workflows UI):
-  2, both from the hunk-end check (the scan's JSX reading after the hunk differs once the
-  definition is taken out).
+- `.tsx` 300 (a React app): 1 (28 stops in 8.9.29, 29 in 8.9.30; from the allowlists). `.tsx` 147
+  (argo-workflows UI): 3, 2 from the hunk-end check (the scan's JSX reading after the hunk
+  differs once the definition is taken out) and 1 from the allowlists.
 - JS 300 (node_modules): 5. JS 44 (an app's own source): 1. TS 56 (node_modules): 1. All come
   after a nested template or a regex inside `${...}`, which is undecidable by rule.
 - PHP 300: 5 (8.9.29 already stopped 295 of 300). Every `.php` file fails closed.
 - C# and C++: no corpus on this machine. Scala: no corpus.
 - The hunk-end check and the B2 fixes (review of PR #146) add, versus the JSX commit: 2 (argo
   `.tsx`) and 0 on every other corpus.
+- The allowlists (delta review) add, versus cef917f: 1 (`.tsx` React app, now 29 stops), 1
+  (argo `.tsx`) and 0 on every other corpus. Files undecidable before their end: `.tsx` 8/368
+  and 5/165 (2/368 and 2/165 before).
 
 Files whose scan is undecidable before their end: Go 0/388, Kotlin 0/703, Java 0/1068, Swift
-0/130, C 0/951, `.mjs` 0/244, `.tsx` 2/368 and 2/165, JS 18/1046 and 2/61, TS 3/97 and 6/422;
+0/130, C 0/951, `.mjs` 0/244, `.tsx` 8/368 and 5/165, JS 18/1046 and 2/61, TS 3/97 and 6/422;
 `.php` 469/469 by rule. The simulation takes out column-0 definitions only; for indented
 definitions the undecidable-file count is the measure.
 
