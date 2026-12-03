@@ -407,7 +407,50 @@ JS, outside regex literals), leaves a `"` or `'` open, or leaves a multi-line st
 later added line of the hunk closes, or when the nearest code line before it in the NEW file
 (comment lines stepped over) is indented or ends with `{`, `(`, `[`, `,`, `=` or `:`, or when an
 added line above it, or the line itself, closes a block, call or array the hunk did not open (a
-running depth over `(` `[` `{` and `)` `]` `}`, past quotes, comments and JS regexes, drops below 0). Any added line at indent > 0, a nested
+running depth over `(` `[` `{` and `)` `]` `}`, past quotes, comments and JS regexes, drops below 0).
+In Go, JS/TS, Kotlin, Swift, Scala, Java, C and C++ a definition line, at column 0 or indented, is
+also unattributed when the NEW file before it is not in plain code (8.9.30): a scan over that
+prefix tracks Go raw strings, JS templates, `"""` strings, Java text blocks, C++ `R"d(...)d"` raw
+strings and continued C strings, past `//` and `/* */` comments, normal strings, chars and JS
+regexes. A line inside such a string or a comment, or after text the scan cannot decide, is
+unattributed. Undecidable: a nested template or a `/` in a `${...}`, a Swift raw string, a
+one-line string or char left open, and a JS `/` whose regex reading and division reading of the
+rest of its line end in different states (a `/` after an operator or an opening bracket is a
+regex only). `.tsx` and `.jsx` add JSX state to the JS scan: tags (attribute strings, `{}`
+holes, `/>`, `</Tag>`), JSX text (where quotes and backticks are text) and fragments. A `<` after
+an operand is a comparison or type arguments, after an operator it opens JSX or (in `.tsx`) a
+generic `<T,>`, `<T = X>` or `<T extends X>`; after `)` or `}`, or `<T>(` in `.tsx`, both
+readings of the rest of the line must agree, else undecidable. C# and PHP have multi-line
+literals (verbatim and raw strings, heredocs) and no scan: there every such definition line is
+unattributed (fail closed). After every hunk in these languages the NEW-file state at the line
+after the hunk must equal the base state at the matching base line (the hunk-end check, like the
+Rust lexer check); a mismatch or an undecidable state on either side makes the hunk
+unattributed, and so does a rename between C#/PHP and a scanned kind (C# and PHP have no scan and
+fail closed as above). This catches a hunk that opens or closes a template, string or comment
+around unchanged base code, and a scan misread inside the added lines. Undecidable as well: a
+bare CR, U+2028 or U+2029 (JS), and a Java `\u` escape that decodes to a line end (other Java
+`\u` escapes are decoded first). In JS, TS, JSX and TSX every rule that picks a reading (regex or
+division at a `/`, JSX or comparison at a `<`, keyword or name for a word) is an allowlist: it
+decides only where the grammar allows one reading, and reads the rest of the line both ways
+everywhere else. A `/` is a regex only after an operator or an opening bracket, after `return`,
+`typeof`, `case`, `delete`, `throw`, `new`, `else`, `do`, `instanceof`, `in` or `default` (not
+after `as`, `satisfies` or a `:`, where a type may stand; `void` is a TS type and never decides),
+or after a prefix `!` that itself stands there; it is a division only after a name that is no
+keyword, a number, a value keyword (`this`, `null`, `true`, `false`, `super`), a string, a `]`,
+or a `)` that closes a call or a group on its line. A contextual keyword (`of`, `yield`, `await`,
+`async`, `let`, `as`, `satisfies`, `type`, `get`, `set`, `static`, ...), another reserved word, a
+`)`, `}`, `>`, `++`, `--`, a TS non-null `!`, a keyword after a comment or a possible `x.` on the
+line before, and a line start decide nothing. In `.tsx` a `<` at an expression start is read as
+TypeScript reads it (`<T,>`, `<T = X>`, `<T extends X>` generic arrows, else an element; the
+token after the name may be on the next line). Known limits: an undecidable point spreads: from
+it to the end of the file every hunk is unattributed, so a corpus count of one-definition changes
+under-measures the cost for files with many hunks. A decided state can still
+be wrong when the same misread is already in the base text, because the hunk-end check compares
+two readings that share it. An expression keyword in a type position that does not follow `as`,
+`satisfies` or `:` is still read as an expression keyword (the review's keyword fuzz found no such
+case that parses). A `.tsx` interface generic call signature (`<T>(x: T): string;`) has two
+readings that disagree, so the rest of that file is undecidable.
+Ruby, Perl and Lua are unchanged. Any added line at indent > 0, a nested
 definition and its decorators included, names the innermost base definition above it with a
 smaller indent; the one exception is a new member of an existing class, struct, impl, interface or
 trait (a new method), which records nothing (known limit: it may override an inherited method). A
@@ -1626,13 +1669,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.9.29 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.9.30 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.29/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.29/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.30/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.30/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
