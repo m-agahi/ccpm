@@ -1,5 +1,35 @@
 # Changelog
 
+## [8.9.29] - 2026-12-03
+
+ccpmcwf 8.9.29 (yaadgaar `#165` items 1, 2, 3, 4, 7 and 9; review of PR #144): the census hook
+refuses extra `tool_input` keys, new tests kill the review's surviving widening mutants, and the
+README stops claiming an untested path. Items 5, 6 and 8 stay open in `#165`.
+
+### Changed
+
+- `hooks/census_allow.py`: a `tool_input` key other than `command`, `description` and `timeout`
+  (for example `_simulatedSedEdit`) gets no decision. `run_in_background` and
+  `dangerouslyDisableSandbox` are accepted only with the value exactly `false`; any other value
+  (`true`, `0`, `""`, `null`) gets no decision. The explicit sandbox check stays.
+- README "Census hook": the installed-cache path inside a Workflow subagent is not proven yet; a
+  real `/ccpmcwf:build-task probe` in auto mode must prove it ("also in Workflow subagents (tested
+  live)" is removed). A settings ask rule, as well as a deny rule or another hook's deny, overrides
+  the hook allow. The hook interpreter `python3` is resolved through `PATH` on every Bash call.
+- README Install: plugin users get the pinned-image pull (about 10 GB) with no prompt, in default
+  mode too.
+- README interim allow rules name 8.9.29.
+
+### Added
+
+- `tests/v8928_census_hook.test.mjs`: three 8.9.29 tests. Extra `tool_input` keys get no
+  decision; `run_in_background: false` and `dangerouslyDisableSandbox: false`, alone or together,
+  still allow. A sibling repo `work/my rep` from cwd `work/my repo`, a cwd or project dir
+  `<repo>/../sub`, a repo holding U+0085, a repo holding a backslash, and a real dir named
+  `x' && id && 'y` sent raw get no decision. The README text is checked. Each widening mutant of
+  the review (underprefix, canonraw, c1, backslash, quote+finaleq) and the removal of the key check
+  survive the 8.9.28 tests and are killed by these.
+
 ## [8.9.28] - 2026-12-02
 
 ccpmcwf 8.9.28 (yaadgaar `#163`, ADR-1525): the plugin ships a `PreToolUse` hook on Bash that allows
