@@ -102,7 +102,8 @@ test("8.9.30: a delimiter in a comment, a normal string, a char or a regex is no
     ["js string", "a.js", "const q = 'a ` b';\n\nfunction a() {}\n", "\nfunction zz() {}\n"],
     ["js regex", "a.js", "const q = /`/;\n\nfunction a() {}\n", "\nfunction zz() {}\n"],
     ["js // comment", "a.js", "// see `x\n\nfunction a() {}\n", "\nfunction zz() {}\n"],
-    ["js regex after an if head", "a.js", "if (a) /`/.test(s);\n\nfunction a() {}\n", "\nfunction zz() {}\n"],
+    ["js regex after return", "a.js", "function f(s) {\n  return /`/.test(s);\n}\n\nfunction a() {}\n", "\nfunction zz() {}\n"],
+    ["js prefix ! regex", "a.js", "const q = s && !/`/.test(s);\n\nfunction a() {}\n", "\nfunction zz() {}\n"],
     ["js division then string", "a.js", "const r = f(x) / 2 + 'a';\n\nfunction a() {}\n", "\nfunction zz() {}\n"],
     ["kt // comment", "a.kt", '// see """\n\nfun a() {}\n', "\nfun zz() {}\n"],
     ["kt string", "a.kt", 'val q = "a\\"\\"\\"b"\nval r = "x \\"\\"\\" y"\n\nfun a() {}\n', "\nfun zz() {}\n"],
@@ -155,12 +156,53 @@ test("8.9.30: a one-line string inside an interpolation is read as a string, not
   assert.ok(o.unattributed.length > 0, JSON.stringify(o));
 });
 
-test("8.9.30: .tsx and .jsx get no scan (JSX is no JS); they keep the 8.9.29 result", { skip: !HAVE_PY }, () => {
-  // known residual (yaadgaar #166): a def-shaped line inside a template literal in a .tsx file
-  assert.deepEqual(defsOf("a.tsx", JS, inStr(JS, "function zz() {}\n")), PURE);
-  // an honest definition after JSX closing tags stays a pure addition
+// review of PR #146, finding 2: a brace-language file with multi-line literals and no scan fails closed
+test("8.9.30: .tsx, .jsx, C# and PHP have no scan: a definition line there is unattributed", { skip: !HAVE_PY }, () => {
+  assert.ok(defsOf("a.tsx", JS, inStr(JS, "function zz() {}\n")).unattributed.length > 0);
+  assert.ok(defsOf("a.jsx", JS, inStr(JS, "function zz() {}\n")).unattributed.length > 0);
+  // the known false stop: an honest definition after JSX
   const X = "export const A = () => (\n  <div>\n    <B x={1} />\n  </div>\n);\n";
-  assert.deepEqual(defsOf("a.tsx", X, X + "\nexport const Z = () => null;\n"), PURE);
+  assert.ok(defsOf("a.tsx", X, X + "\nexport const Z = () => null;\n").unattributed.length > 0);
+  const CS = 'class A {\n    string Q = @"\nhello\nworld\n";\n}\n';
+  assert.ok(defsOf("a.cs", CS, CS + "\nclass Z {}\n").unattributed.length > 0);
+  const PH = '<?php\nfunction a() {\n  return "\nhello\n";\n}\n';
+  assert.ok(defsOf("a.php", PH, inStr(PH, "function zz() {}\n")).unattributed.length > 0);
+  assert.ok(defsOf("a.php", PH, PH + "\nfunction zz() {}\n").unattributed.length > 0);
+});
+
+test("8.9.30: C and C++ raw strings and continued strings are tracked", { skip: !HAVE_PY }, () => {
+  const CP = 'const char* q = R"x(\nhello\n)" world\n)x";\n';
+  const D = "\nint zz(void) {\n    return 2;\n}\n";
+  // 8.9.29 recorded nothing here: the closing )x" is two lines below a )"
+  const o = defsOf("a.cpp", CP, inStr(CP, D.slice(1)));
+  assert.ok(o.unattributed.length > 0, JSON.stringify(o));
+  for (const [k, path, base] of [
+    ["c++ raw", "a.cpp", 'const char* q = R"x(\nhello `"\n)x";\n\nint a(void) {\n    return 1;\n}\n'],
+    ["c continued string", "a.c", 'const char* q = "a\\\nb";\n\nint a(void) {\n    return 1;\n}\n'],
+    ["c chars and comments", "a.c", "char q = '\"'; /* \" */ // \"\n\nint a(void) {\n    return 1;\n}\n"],
+  ]) {
+    assert.deepEqual(defsOf(path, base, base + D), PURE, k);
+  }
+});
+
+// review of PR #146, finding 1: a JS / is read as a regex and as a division; differing states fail closed
+test("8.9.30: a JS / whose regex and division readings differ is undecidable", { skip: !HAVE_PY }, () => {
+  // x.return is a property: the old regex reading skipped the backtick that opens the template
+  const J = "const r = x.return / 2, s = `a/b\nhello\n`;\n";
+  const o = defsOf("a.js", J, inStr(J, "function zz() {}\n"));
+  assert.ok(o.unattributed.length > 0, JSON.stringify(o));
+  // a division with a quote later on the line between two slashes: the readings differ
+  const K = "const r = a / 2 + '/' + `\nhello\n`;\n";
+  assert.ok(defsOf("a.js", K, inStr(K, "function zz() {}\n")).unattributed.length > 0);
+  // a property division and a plain division with no delimiter between: a pure addition after them
+  const H = "const r = x.return / 2;\nconst w = a / b / c;\n\nfunction a() {}\n";
+  assert.deepEqual(defsOf("a.js", H, H + "\nfunction zz() {}\n"), PURE);
+  // after a ) the / may be a regex (an if head) or a division: a backtick between the slashes fails closed
+  const I = "if (a) /`/.test(s);\n\nfunction a() {}\n";
+  assert.ok(defsOf("a.js", I, I + "\nfunction zz() {}\n").unattributed.length > 0);
+  // the division reading alone ends in code; the regex reading opens a template: undecidable
+  const R = "if (a) /`/.test(`\nhello\n`);\n";
+  assert.ok(defsOf("a.js", R, inStr(R, "function zz() {}\n")).unattributed.length > 0);
 });
 
 // review of PR #143, mutants E5 and E7 (mutate8.py): both survived the 8.9.27 tests

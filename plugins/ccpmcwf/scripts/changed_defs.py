@@ -354,16 +354,25 @@ def brace_scan(t, later, js):
 def brace_line_bad(t, later, js):
     return brace_scan(t, later, js)[0]
 # 8.9.30 (yaadgaar #164): the multi-line string kind of a file with no lexer, by extension (a JS
-# shebang file: js). Go: ` raw strings. JS/TS: ` templates. Kotlin, Swift, Scala, Java: """ strings
-ML_KIND = {'.go': 'go', '.kt': 'kt', '.kts': 'kt', '.swift': 'swift', '.scala': 'scala', '.java': 'java'}
+# shebang file: js). Go: ` raw strings. JS/TS: ` templates. Kotlin, Swift, Scala, Java: """ strings.
+# C and C++: R"d(...)d" raw strings and \ line continuations in strings
+ML_KIND = {'.go': 'go', '.kt': 'kt', '.kts': 'kt', '.swift': 'swift', '.scala': 'scala', '.java': 'java',
+           '.c': 'c', '.h': 'c', '.cc': 'c', '.cpp': 'c', '.cxx': 'c', '.hpp': 'c'}
+# review of PR #146: a brace-language file with multi-line literals and no scan (JSX in .tsx and .jsx,
+# C# verbatim and raw strings, PHP heredocs and multi-line strings) fails closed: undecidable
+ML_NONE = {'.tsx', '.jsx', '.cs', '.php'}
 ML_NEST = {'kt', 'swift', 'scala'}
 JS_RX_KW = {'return', 'typeof', 'case', 'in', 'of', 'void', 'delete', 'throw', 'new', 'yield', 'await', 'else', 'do', 'instanceof'}
+JS_RX_RESERVED = {'return', 'typeof', 'case', 'void', 'delete', 'throw', 'new', 'else', 'do', 'instanceof', 'in'}
 ML_TOP = (('c', '', 0),)
 ML_SWIFT_RAW = re.compile(r'#+["/]')
+ML_C_RAW = re.compile(r'(?:u8|u|U|L)?R"([^()\\\s"]{0,16})\(')
 JS_ID = re.compile(r'[A-Za-z0-9_$]')
+ML_FORKS = 64
 def js_slash(t, i):
     # a JS / in code at t[i]: 'rx' a regex (after an operator, an opening bracket, a keyword or at
-    # the line start), 'div' a division (after a name, a number or a ]), 'maybe' (after a ))
+    # the line start), 'div' a division (after a name, a number, a property name or a ]); a ) that
+    # closes an if, while, for or with head on the same line: 'rx'; another ): 'div'
     j = i - 1
     while j >= 0 and t[j] in ' \t':
         j -= 1
@@ -373,14 +382,15 @@ def js_slash(t, i):
         k = j
         while k >= 0 and JS_ID.match(t[k]):
             k -= 1
-        return 'rx' if t[k + 1:j + 1] in JS_RX_KW else 'div'
+        # review of PR #146: a name after . or ?. is a property (x.return / 2), never a keyword
+        while k >= 0 and t[k] in ' \t':
+            k -= 1
+        if k >= 0 and t[k] == '.':
+            return 'div'
+        return 'rx' if t[k + 1:j + 1].strip() in JS_RX_KW else 'div'
     if t[j] == ')':
-        # a ) that closes an if, while, for or with head: a regex follows; a ) of a call or a group on the
-        # same line with no quote inside: a division; else 'maybe'
         d, k = 0, j
         while k >= 0 and j - k < 2000:
-            if t[k] in '"\'`':
-                return 'maybe'
             d += (t[k] == ')') - (t[k] == '(')
             if d == 0:
                 e = k - 1
@@ -391,8 +401,34 @@ def js_slash(t, i):
                     s -= 1
                 return 'rx' if t[s + 1:e + 1] in ('if', 'while', 'for', 'with') else 'div'
             k -= 1
-        return 'maybe'
+        return 'div'
     return 'div' if t[j] == ']' else 'rx'
+def js_certain_rx(t, i):
+    # a / after an operator, an opening bracket or a reserved word (never after a name, a number, a ), ] or }, a
+    # postfix ++ or --, a TS non-null !, a > other than =>, or at the line start): no division parses there
+    j = i - 1
+    while j >= 0 and t[j] in ' \t':
+        j -= 1
+    if j < 0:
+        return False
+    if t[j] in '+-':
+        return not (j > 0 and t[j - 1] == t[j])
+    if t[j] == '>':
+        # => only: a > may close a TS generic (Foo<T> / 2)
+        return j > 0 and t[j - 1] == '='
+    if JS_ID.match(t[j]):
+        # a reserved word that never names a value (return /x/), not a property (x.return / 2)
+        k = j
+        while k >= 0 and JS_ID.match(t[k]):
+            k -= 1
+        e = k
+        while e >= 0 and t[e] in ' \t':
+            e -= 1
+        return t[k + 1:j + 1] in JS_RX_RESERVED and not (e >= 0 and t[e] == '.')
+    if t[j] == '!':
+        # a prefix ! (!/x/.test(s)); never a TS non-null ! right after a name, a ) or a ] (a! / 2)
+        return j == 0 or not (JS_ID.match(t[j - 1]) or t[j - 1] in ')]')
+    return t[j] in '=(,[&|?:{;*%<~^'
 def ml_line(t, st, kind, first=False):
     # 8.9.30 (yaadgaar #164): the multi-line string state after one line (t ends in \n), from the
     # state st before it: a tuple of frames, ML_TOP is code. ('c', closer, depth) is code (a ${ or
@@ -400,13 +436,14 @@ def ml_line(t, st, kind, first=False):
     # a string with delimiter q. None: undecidable (fail closed): a one-line string or char left
     # open at the line end, a nested comment, a backtick (a nested template), a """, a / or a
     # comment inside an interpolation, a Swift raw string or regex, a run of 4 or more quotes, a
-    # Java or Swift """ with text after it, a JS / that may be a regex or a division with a quote
-    # or a /* after it on the line
-    st, i, n = list(st), 0, len(t)
+    # Java or Swift """ with text after it, a C++ raw string with a bad delimiter. A JS / is read
+    # both as a regex and as a division (review of PR #146): when the two readings of the rest of
+    # the line end in different states, or there are more than ML_FORKS such forks, undecidable
     if first and t.startswith('#!'):
         return tuple(st)
-    # the last quote and the last /* on the line (a JS / that may be a regex)
-    lq, lc = max(t.rfind('"'), t.rfind("'"), t.rfind('`')), t.rfind('/*')
+    return ml_scan(t, 0, list(st), kind, [0])
+def ml_scan(t, i, st, kind, forks):
+    n = len(t)
     while i < n:
         f, c = st[-1], t[i]
         if f[0] == 'm':
@@ -420,7 +457,8 @@ def ml_line(t, st, kind, first=False):
             continue
         if f[0] == 's':
             q, ip = f[1], f[2]
-            esc_ok = q in ('"', "'") or (q == '`' and kind == 'js') or (q == '"""' and kind in ('java', 'swift'))
+            raw = q[0] == ')'
+            esc_ok = not raw and (q in ('"', "'") or (q == '`' and kind == 'js') or (q == '"""' and kind in ('java', 'swift')))
             if c == '\\' and esc_ok:
                 if ip == 'scala' and t.startswith('"', i + 1):
                     return None
@@ -430,7 +468,7 @@ def ml_line(t, st, kind, first=False):
                     continue
                 if t.startswith('#', i + 1) and kind == 'swift':
                     return None
-                if t.startswith('\n', i + 1) and q in ('"', "'") and kind != 'js':
+                if t.startswith('\n', i + 1) and q in ('"', "'") and kind not in ('js', 'c'):
                     return None
                 i += 2
                 continue
@@ -450,11 +488,11 @@ def ml_line(t, st, kind, first=False):
                 else:
                     i += 1
                 continue
-            if t.startswith(q[0], i):
+            if t.startswith(q, i):
                 st.pop()
-                i += 1
+                i += len(q)
                 continue
-            if c == '\n' and q != '`':
+            if c == '\n' and q != '`' and not raw:
                 return None
             i += 1
             continue
@@ -482,20 +520,27 @@ def ml_line(t, st, kind, first=False):
             i += 2
             continue
         if c == '/' and kind == 'js':
-            rx = js_slash(t, i)
-            if rx == 'rx':
-                j, cls = i + 1, False
-                while j < n and t[j] != '\n' and (cls or t[j] != '/'):
-                    cls = (cls or t[j] == '[') and t[j] != ']'
-                    j += 2 if t[j] == '\\' else 1
-                if j >= n or t[j] != '/':
-                    return None
+            # review of PR #146: both readings of the rest of the line, a regex to its closing / and a
+            # division; a regex cannot span lines
+            forks[0] += 1
+            if forks[0] > ML_FORKS:
+                return None
+            j, cls = i + 1, False
+            while j < n and t[j] != '\n' and (cls or t[j] != '/'):
+                cls = (cls or t[j] == '[') and t[j] != ']'
+                j += 2 if t[j] == '\\' else 1
+            closed = j < n and t[j] == '/'
+            if not closed and js_slash(t, i) == 'rx':
+                return None
+            if closed and js_certain_rx(t, i):
+                # after an operator or an opening bracket a / has no left operand: only a regex parses
                 i = j + 1
                 continue
-            if rx == 'maybe' and max(lq, lc) > i:
-                return None
-            i += 1
-            continue
+            rd = ml_scan(t, i + 1, list(st), kind, forks)
+            if not closed:
+                return rd
+            rr = ml_scan(t, j + 1, list(st), kind, forks)
+            return rd if rd == rr else None
         if c == '#' and kind == 'swift' and ML_SWIFT_RAW.match(t, i):
             return None
         if c == '`':
@@ -510,6 +555,17 @@ def ml_line(t, st, kind, first=False):
             i += 1
             continue
         if c == '"':
+            if kind == 'c':
+                k = i - 1
+                while k >= 0 and JS_ID.match(t[k]) and t[k] != '$':
+                    k -= 1
+                if t[k + 1:i] in ('R', 'u8R', 'uR', 'UR', 'LR'):
+                    m = ML_C_RAW.match(t, k + 1)
+                    if not m:
+                        return None
+                    st.append(('s', ')' + m.group(1) + '"', None))
+                    i = m.end()
+                    continue
             ip = {'kt': '${', 'swift': 'swift'}.get(kind)
             if kind == 'scala' and i > 0 and (t[i - 1].isalnum() or t[i - 1] == '_'):
                 ip = 'scala'
@@ -899,15 +955,16 @@ for status, path, newpath in entries:
         return new_lines[0]
     rs_st = {}
     ml_st = []
-    # .tsx and .jsx get no scan: JSX tags (</a>, />) and JSX text (it's) are no JS, and the scan would
-    # be undecidable in nearly every such file (346 of 368 in a React corpus)
     ml_ext = os.path.splitext(path)[1].lower()
-    ml_kind = None if ml_ext in ('.tsx', '.jsx') else 'js' if lang == 'js' else ML_KIND.get(ml_ext)
+    ml_kind = 'none' if ml_ext in ML_NONE else 'js' if lang == 'js' else ML_KIND.get(ml_ext)
     def ml_open(j):
         # 8.9.30 (yaadgaar #164): line j (0-based) of the NEW file starts inside a multi-line string,
         # a comment or an interpolation, or the state there is undecidable
         if ml_kind is None:
             return False
+        if ml_kind == 'none':
+            # review of PR #146: multi-line literals and no scan: undecidable (fail closed)
+            return True
         if not ml_st:
             ml_st.append(ml_states(new_file_lines(), ml_kind))
         x = ml_st[0]

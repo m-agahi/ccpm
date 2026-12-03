@@ -11,26 +11,34 @@ lines.
 
 ### Changed
 
-- `changed_defs.py`: `ml_line` / `ml_states` scan the NEW file before the line, once per file, for
-  multi-line string state. Go: backtick raw strings (no escapes). JS/TS: backtick templates with
-  `${...}` tracked by brace depth. Kotlin: `"""` (no escapes) and `${...}`. Scala: `"""` and
-  `${...}` in interpolated strings. Swift: `"""` and `\(...)`. Java: text blocks. The scan steps
-  past `//` and `/* */` comments, normal strings, chars and runes, Kotlin/Scala/Swift backtick names and JS regex literals, so a backtick or `"""` there is
-  no delimiter. A column-0 definition line (the 8.9.27 brace-language path) or an indented one (the
-  plain new-member path) is unattributed when the line starts inside a string, a comment or an
-  interpolation, or after text the scan cannot decide. Undecidable (fail closed): a one-line
-  string or char left open at its line end (a JSX apostrophe in a `.js` file, a Scala symbol), a
-  nested template,
-  a `"""`, a `/` or a comment inside an interpolation, a Swift raw string or `#/` regex, a run of 4
-  or more quotes, a Java or Swift `"""` with text after it on its line, a Scala `\"` in an
-  interpolated string, a `/*` inside a comment in Kotlin, Swift or Scala (they nest), and a JS `/`
-  after a `)` whose group opens on an earlier line or holds a quote, when a quote or `/*` follows on
-  the line. A one-line string or char inside an interpolation is read as a string. Rust stays on
-  `rs_lex` and does not change. `.tsx` and `.jsx` get no scan and keep the 8.9.29 result: JSX tags
-  (`</a>`, `/>`) and JSX text (`it's`) are no JS, and with the scan fail-closed 346 of 368 `.tsx`
-  files of a React corpus were undecidable and 28 of 300 honest additions stopped. Whether they
-  should stop is open for Max (yaadgaar `#166`). C, C++, C#, PHP, Ruby, Perl and Lua get no scan
-  (`#166`).
+- `changed_defs.py`: `ml_line` / `ml_scan` / `ml_states` scan the NEW file before the line, once per
+  file, for multi-line string state. Go: backtick raw strings (no escapes). JS/TS: backtick
+  templates with `${...}` tracked by brace depth. Kotlin: `"""` (no escapes) and `${...}`. Scala:
+  `"""` and `${...}` in interpolated strings. Swift: `"""` and `\(...)`. Java: text blocks. C and
+  C++: `R"d(...)d"` raw strings (with `u8`, `u`, `U`, `L`) and `\` line continuations in strings.
+  The scan steps past `//` and `/* */` comments, normal strings, chars and runes, Kotlin/Scala/Swift
+  backtick names and JS regex literals, so a backtick or `"""` there is no delimiter. A one-line
+  string or char inside an interpolation is read as a string. A column-0 definition line (the
+  8.9.27 brace-language path) or an indented one (the plain new-member path) is unattributed when
+  the line starts inside a string, a comment or an interpolation, or after text the scan cannot
+  decide. Undecidable (fail closed): a one-line string or char left open at its line end (a JSX
+  apostrophe in a `.js` file, a Scala symbol), a nested template, a `"""`, a `/` or a comment inside
+  an interpolation, a Swift raw string or `#/` regex, a run of 4 or more quotes, a Java or Swift
+  `"""` with text after it on its line, a Scala `\"` in an interpolated string, a `/*` inside a
+  comment in Kotlin, Swift or Scala (they nest), and a C++ raw string with a bad delimiter. Rust
+  stays on `rs_lex` and does not change.
+- Review of PR #146, finding 1 (parser differential at a JS `/`): a `/` is a regex only after an
+  operator, an opening bracket, a prefix `!`, `=>` or a reserved word that never names a value
+  (`return`, `typeof`, `case`, `void`, `delete`, `throw`, `new`, `else`, `do`, `instanceof`, `in`),
+  and never after `.` or `?.` (`x.return / 2` is a division). Anywhere else (after a name, a
+  number, `)`, `]`, `}`, a postfix `++`/`--`, a TS non-null `!`, a `>`, or at the line start) the
+  scan reads the rest of the line both as a regex to its closing `/` and as a division; when the
+  two readings end in different states, or a line has more than 64 such forks, the state is
+  undecidable. A regex with no closing `/` on its line in a regex-only position is undecidable.
+- Review of PR #146, finding 2: a brace-language file with multi-line literals and no scan fails
+  closed: in `.tsx`, `.jsx` (JSX text, `</a>` and `/>` are no JS), `.cs` (verbatim and raw
+  strings) and `.php` (heredocs, multi-line strings) every definition line on those paths is
+  unattributed. Ruby, Perl and Lua are unchanged.
 - README (changed definitions) states the rule.
 - Version pins 8.9.29 -> 8.9.30. `PROGRAM_SHA256` of `changed_defs.py` moves (`gen.mjs`).
 
@@ -40,29 +48,43 @@ lines.
   template, a Java text block, a Swift and a Scala `"""` string, and indented members inside a
   Kotlin raw string and a JS template are unattributed. The controls GOR2 and RSS keep their 8.9.29
   result. An honest definition after a closed multi-line string in each language, and after a
-  backtick or `"""` in a comment, a normal string, a char or a regex, stays a pure addition. A
-  nested template, a Swift raw string, a JSX apostrophe in `.js` and a one-line string left open
-  fail closed. A `{` or `}` inside a string inside `${...}` or `\(...)` does not count. A `.tsx`
-  template insertion keeps its 8.9.29 result. The scan's own mutants (scan off at column 0 or
-  indented, quotes in an interpolation undecidable, Go raw strings with escapes, comments or JS
-  regexes not skipped, `.tsx` scanned, one-line strings spanning lines, interpolation not tracked)
-  are each killed. Mutants E5 (no owner-kind
-  check on a multi-line signature opener) and E7 (`union` dropped from the owner kinds) of the PR
-  #143 review survive the 8.9.29 tests and are killed by these.
+  backtick or `"""` in a comment, a normal string, a char, a Go raw string ending in `\` or a regex
+  (after `=`, `return` or a prefix `!`), stays a pure addition. A nested template, a Swift raw
+  string, a JSX apostrophe in `.js` and a one-line string left open fail closed. A `{` or `}`
+  inside a string inside `${...}` or `\(...)` does not count. `.tsx`, `.jsx`, C# and PHP fail
+  closed (including the honest `.tsx` false stop). A C++ raw string whose `)"` is no closer
+  (`([], [])` in 8.9.29) is unattributed; honest C and C++ additions after raw and continued
+  strings stay pure. The `x.return / 2, s = \`a/b`differential, a division with a quote between
+slashes, and`if (a) /\`/.test(\``(the division reading alone ends in code) are unattributed.
+15 mutants of the scan (scan off at column 0 or indented, quotes in an interpolation undecidable,
+Go raw strings with escapes, comments not skipped, regex-only positions not skipped, unscanned
+kinds open, one reading only, either way, every position regex-only, reserved words not
+regex-only, a property after`.` regex-only, C++ raw strings off, one-line strings spanning
+lines, interpolation not tracked) are each killed. Mutants E5 (no owner-kind check on a
+multi-line signature opener) and E7 (`union` dropped from the owner kinds) of the PR #143 review
+  survive the 8.9.29 tests and are killed by these.
 
 ADR-0645 sweep, 8.9.29 vs 8.9.30, over the 8.9.27 sweep (157 rows), the PR #143 review cases
-(c27a-g, 38 rows) and 38 new cases (233 rows): 19 rows change, each a superset (only unattributed lines
-added); 0 new accepts, 0 crashes. Replay of this repo's last 150 first-parent commits: no commit
-that 8.9.29 passed stops now; 2 commits that already stopped gain unattributed lines (a Python
-program inside a JS template literal in `build-task-run.js`). Simulated honest additions (one
-column-0 definition taken out of a real file): Go 300 (Go module cache) 2 new stops, both
-definitions inside a raw string or a cgo comment; Kotlin 300, Java 300, Swift 42, TS 300 (an app's
-own source) and this repo's `.mjs` 215: 0; JS 300 (node_modules) 5, JS 44 (an app's own source) 1
-and TS 56 (node_modules) 1, all after a nested template or a regex inside `${...}` (undecidable by
-rule). Files whose scan is undecidable before their end: Go 0/388, Kotlin 0/703, Java 0/1068, Swift
-0/130, `.mjs` 0/244, JS 17/1046 and 2/61, TS 1/97 and 6/422. Scala had no corpus. The simulation
-takes out column-0 definitions only; for indented definitions the undecidable-file count is the
-measure.
+(c27a-g, 38 rows) and 55 new cases (250 rows): 33 rows change, each a superset (only unattributed
+lines added); 0 new accepts, 0 crashes. Replay of this repo's last 150 first-parent commits: no
+commit that 8.9.29 passed stops now; 2 commits that already stopped gain unattributed lines (a
+Python program inside a JS template literal in `build-task-run.js`).
+
+Simulated honest additions (one column-0 definition taken out of a real file), new stops versus
+8.9.29:
+
+- Go 300 (Go module cache): 2, both definitions inside a raw string or a cgo comment.
+- Kotlin 300, Java 300, Swift 42, C 300, TS 300 (an app's own source), `.mjs` 215 (this repo): 0.
+- JS 300 (node_modules): 6. JS 44 (an app's own source): 1. TS 56 (node_modules): 1. All come
+  after a nested template or a regex inside `${...}`, which is undecidable by rule.
+- `.tsx` 300 (a React app): 272 (old 28 stops, new 300). Every `.tsx` file fails closed.
+- PHP 300: 5 (old already stopped 295 of 300). Every `.php` file fails closed.
+- C# and C++: no corpus on this machine. Scala: no corpus.
+
+Files whose scan is undecidable before their end: Go 0/388, Kotlin 0/703, Java 0/1068, Swift
+0/130, C 0/990, `.mjs` 0/244, JS 19/1046 and 2/61, TS 3/97 and 6/422; `.tsx` 368/368 and `.php`
+469/469 by rule. The simulation takes out column-0 definitions only; for indented definitions the
+undecidable-file count is the measure.
 
 ## [8.9.29] - 2026-12-03
 
