@@ -1,0 +1,17 @@
+{
+  "description": "ccpmcwf 8.9.28 (yaadgaar #163): allows the one exact gate tool census command that the build engine runs from this plugin's own install dir. It gives no decision for any other command.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/census_allow.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

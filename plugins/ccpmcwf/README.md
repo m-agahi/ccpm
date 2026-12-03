@@ -1566,42 +1566,63 @@ the program did not run; no retry): no gate tool available; the census agent's r
 the census Bash call ("Undermining Oversight") in 6 of 89 preflight calls since 8.4.0. The verdict
 varies on the same command text. `gate_tools` is the only fleet program it ever denied: the
 other preflight programs had no denial in more than 1,600 calls. Before 8.9.20 the preflight
-agent built the census command itself, and in 5 of the 6 denials it added a shell variable
+agent built the command itself, and in 5 of the 6 denials it added a shell variable
 prefix (`D=…; sha256sum -- $D/gate_tools.py && …`). Since 8.9.20 the script builds the command,
 so it is the same literal text on every run of one version.
 
-Permission allow rules resolve before the auto-mode classifier
-(https://code.claude.com/docs/en/permission-modes, "Actions matching your allow, ask, or deny
-rules resolve immediately"). A plugin cannot ship permission rules, so add these two rules to your
-own user settings. A Bash rule matches the whole command text, after Claude Code splits a `&&`
-chain into its subcommands, so each subcommand needs a rule. The census agent runs (8.9.20):
+**Census hook (8.9.28, yaadgaar `#163`, ADR-1525).** The plugin ships a `PreToolUse` hook on Bash
+(`hooks/hooks.json`, which Claude Code loads from the plugin's default hook path). It runs
+`python3 -I "${CLAUDE_PLUGIN_ROOT}/hooks/census_allow.py"`. A hook that returns `allow` resolves
+the call before the auto-mode classifier, also in Workflow subagents (tested live on Claude Code
+2.1.330). A settings deny rule still wins over it. The hook allows exactly one command, the one
+the census agent runs:
 
 ```
-sha256sum -- '<scripts_dir>/gate_tools.py' && python3 -I '<scripts_dir>/gate_tools.py' '<repo>' '<AUDIT_IMAGE>'
+sha256sum -- '<root>/scripts/gate_tools.py' && python3 -I '<root>/scripts/gate_tools.py' '<repo>' '<AUDIT_IMAGE>'
 ```
 
-`<scripts_dir>` is `$HOME/.claude/plugins/cache/<marketplace>/ccpmcwf/<version>/scripts`, the
-absolute path that the preflight resolved. The rules, with the single quotes exactly as the engine
-emits them:
+The hook gives `allow` only when all of these hold. Otherwise it prints nothing and exits 0, so
+Claude Code decides as if no hook ran. It never denies, never exits 2 and never changes the
+command.
+
+- The tool is Bash, the command is a string, and `dangerouslyDisableSandbox` is not set.
+- `<root>` is the parent of the hook's own dir (`hooks/`), after realpath, and equals the realpath
+  of `CLAUDE_PLUGIN_ROOT`. `<root>` holds no quote, backslash or control character.
+- `<root>/scripts` is a real directory (no symlink). `<root>/scripts/gate_tools.py` is a regular
+  file (no symlink) whose sha256 is the hook's `GATE_TOOLS_SHA256`. That pin and the hook's
+  `AUDIT_IMAGE` equal the engine's `PROGRAM_SHA256.gate_tools` and `AUDIT_IMAGE`; a test checks
+  both against `src/` and `workflows/`. A changed `gate_tools.py` therefore needs a new hook pin,
+  or the suite fails.
+- `<repo>` is absolute, holds no quote, backslash or control character, has no trailing `/`, is
+  not `/`, equals its own realpath, is a directory and has a `.git` entry (a dir, or a file in a
+  worktree).
+- `<repo>` is the realpath of the hook input `cwd` or of `CLAUDE_PROJECT_DIR`, or a parent dir of
+  one of them. The skill passes `git rev-parse --show-toplevel` as `repo`, so a session started in a
+  subdirectory of the repo, or in a worktree under it, still matches.
+- The command equals the string above byte for byte, with the engine's single-quote rule. One
+  extra space, a prefix, a suffix such as `; id`, or another image or script gets no decision.
+
+The hook binds to the install dir it runs from, so it needs no version pin. The hook is outside
+`scripts/`, so it is not in `PROGRAM_SHA256` and the preflight does not hash it. The preflight
+runs after the hook has already decided, so a preflight check of the hook would protect nothing.
+
+Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
+auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
+allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.9.28 shows the hook line in the debug log
+("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
+update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.27/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.27/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.28/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.28/scripts/gate_tools.py' *)
 ```
 
-- The rules name the version. They go stale at every plugin update: change the version in both
-  after each update.
-- Keep the rules narrow. On entering auto mode, Claude Code drops broad allow rules that grant
-  arbitrary code execution, for example wildcarded interpreters such as `Bash(python*)` and some
-  wildcarded paths. Never put a wildcard in the path (for example `cache/*/ccpmcwf/*/scripts`). A
-  `*` there can match `/` or `..`, so a traversal path, or any `gate_tools.py` that an agent writes
-  under the cache dir, would run arbitrary Python with no prompt.
-- The docs do not say whether auto mode keeps the second rule (a pinned script path, then a
-  wildcard for the args). If a probe still shows the denial, replace that rule with one rule per
-  repo and no wildcard: `Bash(python3 -I '<scripts_dir>/gate_tools.py' '<repo>' '<AUDIT_IMAGE>')`,
-  copied from the census agent's command.
-- Test the rules with a real probe (`/ccpmcwf:build-task probe`) in auto mode before you rely on
-  them.
+- Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
+  match `/` or `..`, so a traversal path, or any `gate_tools.py` that an agent writes under the
+  cache dir, would run arbitrary Python with no prompt.
+- A Claude Code flag can send hook allows back to the classifier. Then the census can be denied
+  again. The census is advisory, so that costs a census, not a run.
 
 ### Throwaway test database (4.0.0, ledger 1981)
 
