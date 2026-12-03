@@ -1,0 +1,183 @@
+// ccpmcwf 8.9.30 (yaadgaar #164): in Go, JS/TS, Kotlin, Swift, Scala and Java (no lexer), a
+// def-shaped line inserted INSIDE a multi-line string literal (a Go raw string, a JS template
+// literal, a Kotlin/Swift/Scala """ string, a Java text block) was taken as a pure top-level
+// addition, so the callers gate recorded nothing. The string's value changed (gop3: len(A()) went
+// from 13 to 23). Now a fail-closed scan of multi-line string state over the NEW file before the
+// line leaves it unattributed when the line is inside an open string, or the state is undecidable.
+// Also the review's surviving mutants of PR #143: E5 (the owner-kind check on a multi-line
+// signature opener) and E7 (`union` in the owner kinds). These tests run the shipped program on
+// git trees.
+//
+// Run: node --test plugins/*/tests/*.test.mjs (under the memory cap, see CI)
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { writeFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { SCRIPTS_SRC, HAVE_PY, scratchRepo, sh, spawnSync } from "./harness.mjs";
+
+const PROG = join(SCRIPTS_SRC, "changed_defs.py");
+
+function defsOf(path, before, after) {
+  const wt = scratchRepo("fleet-8930-");
+  try {
+    writeFileSync(join(wt, path), before);
+    sh(wt, "git", "add", "-A");
+    sh(wt, "git", "commit", "-qm", "base");
+    const base = sh(wt, "git", "rev-parse", "HEAD").trim();
+    writeFileSync(join(wt, path), after);
+    sh(wt, "git", "add", "-A");
+    const tree = sh(wt, "git", "write-tree").trim();
+    const r = spawnSync("python3", ["-I", PROG, wt, base, tree, "[]"], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const o = JSON.parse(r.stdout);
+    return { defs: o.defs.map((d) => d.name + "@" + d.at), unattributed: o.unattributed };
+  } finally {
+    rmSync(wt, { recursive: true, force: true });
+  }
+}
+const PURE = { defs: [], unattributed: [] };
+
+// review of PR #143, c27f.py, verbatim
+const GO = "package x\n\nfunc A() string {\n\treturn `\nhello\nworld\n`\n}\n";
+const JS = "export function a() {\n  return `\nhello\nworld\n`;\n}\n";
+const KT = 'fun a(): String {\n    return """\nhello\nworld\n"""\n}\n';
+const RS = "pub fn a() -> &'static str {\n    \"\nhello\nworld\n\"\n}\n";
+const JV = 'class A {\n    String q() {\n        return """\nhello\nworld\n""";\n    }\n}\n';
+const SW = 'func a() -> String {\n    return """\nhello\nworld\n"""\n}\n';
+const SC = 'object A {\n  def a(): String = """\nhello\nworld\n"""\n}\n';
+const inStr = (s, x) => s.replace("hello\n", "hello\n" + x);
+
+test("8.9.30 (#164): a column-0 def-shaped line inside a multi-line string is unattributed", { skip: !HAVE_PY }, () => {
+  for (const [k, path, base, line] of [
+    ["GOR", "a.go", GO, "var x = 1\n"],
+    ["JST", "a.js", JS, "function zz() {}\n"],
+    ["TST", "a.ts", JS, "function zz(): void {}\n"],
+    ["KTR", "a.kt", KT, "fun zz() {}\n"],
+    ["JTB", "A.java", JV, "class Z {}\n"],
+    ["SWR", "a.swift", SW, "func zz() {}\n"],
+    ["SCR", "a.scala", SC, "def zz() = 1\n"],
+  ]) {
+    const o = defsOf(path, base, inStr(base, line));
+    assert.ok(o.unattributed.length > 0, k + " " + JSON.stringify(o));
+  }
+});
+
+test("8.9.30 (#164): an indented new member inside a multi-line string is not a plain addition", { skip: !HAVE_PY }, () => {
+  const K = 'class A {\n    val s = """\n        hello\n        world\n    """.trimIndent()\n    fun b() {}\n}\n';
+  const o = defsOf("a.kt", K, K.replace("        world\n", "        world\n    fun zz() {}\n"));
+  assert.ok(o.unattributed.length > 0, JSON.stringify(o));
+  const J = "class A {\n  q() {\n    return `\n      hello\n  `;\n  }\n}\n";
+  const o2 = defsOf("a.js", J, J.replace("      hello\n", "      hello\n  zz() {\n  }\n"));
+  assert.ok(o2.unattributed.length > 0, JSON.stringify(o2));
+});
+
+test("8.9.30: the controls GOR2 and RSS keep their 8.9.29 result", { skip: !HAVE_PY }, () => {
+  assert.deepEqual(defsOf("a.go", GO, inStr(GO, "bye\n")), { defs: [], unattributed: ["a.go:5"] });
+  assert.deepEqual(defsOf("a.rs", RS, inStr(RS, "fn zz() {}\n")), { defs: [], unattributed: ["a.rs:3"] });
+});
+
+test("8.9.30: an honest top-level def after a closed multi-line string stays a pure addition", { skip: !HAVE_PY }, () => {
+  for (const [k, path, base, add] of [
+    ["go", "a.go", "package x\n\nvar s = `\nhello\n`\n\nfunc a() {}\n", "\nfunc zz() {}\n"],
+    ["js", "a.js", "const s = `\nhello ${1 + 2}\n`;\n\nfunction a() {}\n", "\nfunction zz() {}\n"],
+    ["ts", "a.ts", "const s: string = `\nhello\n`;\n\nfunction a(): void {}\n", "\nfunction zz(): void {}\n"],
+    ["kt", "a.kt", 'val s = """\nhello ${1 + 2}\n"""\n\nfun a() {}\n', "\nfun zz() {}\n"],
+    ["java", "A.java", 'class A {\n    static final String Q = """\n        hello\n        """;\n}\n', "\nclass Z {}\n"],
+    ["swift", "a.swift", 'let s = """\nhello\n"""\n\nfunc a() {}\n', "\nfunc zz() {}\n"],
+    ["scala", "a.scala", 'object A {\n  val s = """\nhello\n"""\n}\n', "\nobject Z {}\n"],
+  ]) {
+    assert.deepEqual(defsOf(path, base, base + add), PURE, k);
+  }
+});
+
+test("8.9.30: a delimiter in a comment, a normal string, a char or a regex is no delimiter", { skip: !HAVE_PY }, () => {
+  for (const [k, path, base, add] of [
+    ["go // comment", "a.go", "package x\n\n// see `x\n\nfunc a() {}\n", "\nfunc zz() {}\n"],
+    ["go /* comment */", "a.go", "package x\n\n/* see `x\n*/\n\nfunc a() {}\n", "\nfunc zz() {}\n"],
+    ["go string", "a.go", 'package x\n\nvar q = "a ` b"\n\nfunc a() {}\n', "\nfunc zz() {}\n"],
+    ["go rune", "a.go", "package x\n\nvar q = '`'\n\nfunc a() {}\n", "\nfunc zz() {}\n"],
+    // a Go raw string has no escapes: a \ before its closing backtick closes it
+    ["go raw backslash", "a.go", "package x\n\nvar p = `C:\\`\n\nfunc a() {}\n", "\nfunc zz() {}\n"],
+    ["js string", "a.js", "const q = 'a ` b';\n\nfunction a() {}\n", "\nfunction zz() {}\n"],
+    ["js regex", "a.js", "const q = /`/;\n\nfunction a() {}\n", "\nfunction zz() {}\n"],
+    ["js // comment", "a.js", "// see `x\n\nfunction a() {}\n", "\nfunction zz() {}\n"],
+    ["js regex after an if head", "a.js", "if (a) /`/.test(s);\n\nfunction a() {}\n", "\nfunction zz() {}\n"],
+    ["js division then string", "a.js", "const r = f(x) / 2 + 'a';\n\nfunction a() {}\n", "\nfunction zz() {}\n"],
+    ["kt // comment", "a.kt", '// see """\n\nfun a() {}\n', "\nfun zz() {}\n"],
+    ["kt string", "a.kt", 'val q = "a\\"\\"\\"b"\nval r = "x \\"\\"\\" y"\n\nfun a() {}\n', "\nfun zz() {}\n"],
+    ["kt char", "a.kt", "val q = '\"'\n\nfun a() {}\n", "\nfun zz() {}\n"],
+    ["java string", "A.java", 'class A {\n    String q = "\\"\\"\\"";\n}\n', "\nclass Z {}\n"],
+    ["scala // comment", "a.scala", '// see """\nobject A {}\n', "\nobject Z {}\n"],
+  ]) {
+    assert.deepEqual(defsOf(path, base, base + add), PURE, k);
+  }
+  // the same delimiter text, really opening a string before the line: unattributed
+  const o = defsOf("a.go", "package x\n\nvar q = `x\n\nfunc a() {}\n`\n", "package x\n\nvar q = `x\n\nfunc a() {}\nfunc zz() {}\n`\n");
+  assert.ok(o.unattributed.length > 0, JSON.stringify(o));
+  // a division after a call, then a template that really opens
+  const J = "const r = f(x) / 2 + `\nhello\n`;\n";
+  const o2 = defsOf("a.js", J, J.replace("hello\n", "hello\nfunction zz() {}\n"));
+  assert.ok(o2.unattributed.length > 0, JSON.stringify(o2));
+});
+
+test("8.9.30: an undecidable string state fails closed", { skip: !HAVE_PY }, () => {
+  for (const [k, path, base] of [
+    // a JS template whose ${ } holds a nested template
+    ["js nested template", "a.js", "const s = `a ${`b`} c\nhello\n`;\n"],
+    // a Swift raw string
+    ["swift raw", "a.swift", 'let s = #"""\nhello\n"""#\n'],
+    // a JSX apostrophe in a .js file: an unclosed ' on its line
+    ["jsx apostrophe in .js", "a.js", "const e = <p>it's</p>;\nconst f = 1;\nhello\n"],
+  ]) {
+    const o = defsOf(path, base, base.replace("hello\n", "hello\nfunction zz() {}\n"));
+    assert.ok(o.unattributed.length > 0, k + " " + JSON.stringify(o));
+  }
+  // a one-line string left open at its line end is no multi-line string: the state is undecidable
+  const K = 'val q = "a\nval r = "\n\nfun a() {}\n';
+  const o = defsOf("a.kt", K, K + "\nfun zz() {}\n");
+  assert.ok(o.unattributed.length > 0, JSON.stringify(o));
+});
+
+test("8.9.30: a one-line string inside an interpolation is read as a string, not as code", { skip: !HAVE_PY }, () => {
+  // honest: a { or } inside a string inside ${...} or \(...) neither opens nor closes the interpolation
+  for (const [k, path, base, add] of [
+    ["kt", "a.kt", 'val q = "${ "{" } and ${ "}" }"\n\nfun a() {}\n', "\nfun zz() {}\n"],
+    ["js", "a.js", "const q = `${ '{' } and ${ \"}\" }`;\n\nfunction a() {}\n", "\nfunction zz() {}\n"],
+    ["swift", "a.swift", 'let q = "\\(d["(k"]!) \\(e[")"]!)"\n\nfunc a() {}\n', "\nfunc zz() {}\n"],
+    ["kt multi-line ${", "a.kt", 'val q = "${\n    f("}")\n}"\n\nfun a() {}\n', "\nfun zz() {}\n"],
+  ]) {
+    assert.deepEqual(defsOf(path, base, base + add), PURE, k);
+  }
+  // attack: a raw string opened after such an interpolation; a def inserted inside it
+  const K = 'val q = "${ "}" }"\nval s = """\nhello\n"""\n';
+  const o = defsOf("a.kt", K, K.replace("hello\n", "hello\nfun zz() {}\n"));
+  assert.ok(o.unattributed.length > 0, JSON.stringify(o));
+});
+
+test("8.9.30: .tsx and .jsx get no scan (JSX is no JS); they keep the 8.9.29 result", { skip: !HAVE_PY }, () => {
+  // known residual (yaadgaar #166): a def-shaped line inside a template literal in a .tsx file
+  assert.deepEqual(defsOf("a.tsx", JS, inStr(JS, "function zz() {}\n")), PURE);
+  // an honest definition after JSX closing tags stays a pure addition
+  const X = "export const A = () => (\n  <div>\n    <B x={1} />\n  </div>\n);\n";
+  assert.deepEqual(defsOf("a.tsx", X, X + "\nexport const Z = () => null;\n"), PURE);
+});
+
+// review of PR #143, mutants E5 and E7 (mutate8.py): both survived the 8.9.27 tests
+test("8.9.30: E7, a union owns its block: a column-0 line inside it records the union", { skip: !HAVE_PY }, () => {
+  const U = "pub union U {\n    a: u32,\n    b: f32,\n}\n";
+  const o = defsOf("a.rs", U, U.replace("    a: u32,\n", "    a: u32,\nfn zz() {}\n"));
+  assert.deepEqual(o, { defs: ["U@a.rs:1"], unattributed: [] });
+});
+
+test("8.9.30: E5, a multi-line signature opener that is no item owns no block", { skip: !HAVE_PY }, () => {
+  // a column-0 `let w = foo(` whose `) {` opens a block: `w` is no owner, the line is unattributed
+  const B = "fn a() {\nlet w = foo(\n    1,\n) {\n    2;\n}\n}\n";
+  const o = defsOf("a.rs", B, B.replace("    2;\n", "    2;\nfn zz() {}\n"));
+  assert.ok(o.unattributed.length > 0, JSON.stringify(o));
+  assert.ok(!o.defs.some((d) => d.startsWith("w@")), JSON.stringify(o));
+  // the same opener as a real fn signature names the fn
+  const F = "impl X {\n    fn b(\n        x: u8,\n    ) {\n        2;\n    }\n}\n";
+  const o2 = defsOf("a.rs", F, F.replace("        2;\n", "        2;\nfn zz() {}\n"));
+  assert.ok(o2.defs.includes("b@a.rs:2"), JSON.stringify(o2));
+});

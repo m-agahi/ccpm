@@ -407,7 +407,15 @@ JS, outside regex literals), leaves a `"` or `'` open, or leaves a multi-line st
 later added line of the hunk closes, or when the nearest code line before it in the NEW file
 (comment lines stepped over) is indented or ends with `{`, `(`, `[`, `,`, `=` or `:`, or when an
 added line above it, or the line itself, closes a block, call or array the hunk did not open (a
-running depth over `(` `[` `{` and `)` `]` `}`, past quotes, comments and JS regexes, drops below 0). Any added line at indent > 0, a nested
+running depth over `(` `[` `{` and `)` `]` `}`, past quotes, comments and JS regexes, drops below 0).
+In Go, JS/TS, Kotlin, Swift, Scala and Java a definition line, at column 0 or indented, is also
+unattributed when the NEW file before it is not in plain code (8.9.30): a scan over that prefix
+tracks Go raw strings, JS templates, `"""` strings and Java text blocks, past `//` and `/* */`
+comments, normal strings, chars and JS regexes. A line inside such a string or a comment, or
+after text the scan cannot decide (a nested template or a `/` in a `${...}`, a Swift raw string,
+a one-line string or char left open, a JS `/` after a `)` whose group opens on an earlier line or
+holds a quote, with a quote or `/*` later on its line), is
+unattributed. `.tsx`, `.jsx`, C, C++, C#, PHP, Ruby, Perl and Lua get no such scan (JSX is no JS). Any added line at indent > 0, a nested
 definition and its decorators included, names the innermost base definition above it with a
 smaller indent; the one exception is a new member of an existing class, struct, impl, interface or
 trait (a new method), which records nothing (known limit: it may override an inherited method). A
@@ -1626,13 +1634,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.9.29 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.9.30 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.29/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.29/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.30/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.30/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can

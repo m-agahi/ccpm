@@ -353,6 +353,192 @@ def brace_scan(t, later, js):
     return False, d, low
 def brace_line_bad(t, later, js):
     return brace_scan(t, later, js)[0]
+# 8.9.30 (yaadgaar #164): the multi-line string kind of a file with no lexer, by extension (a JS
+# shebang file: js). Go: ` raw strings. JS/TS: ` templates. Kotlin, Swift, Scala, Java: """ strings
+ML_KIND = {'.go': 'go', '.kt': 'kt', '.kts': 'kt', '.swift': 'swift', '.scala': 'scala', '.java': 'java'}
+ML_NEST = {'kt', 'swift', 'scala'}
+JS_RX_KW = {'return', 'typeof', 'case', 'in', 'of', 'void', 'delete', 'throw', 'new', 'yield', 'await', 'else', 'do', 'instanceof'}
+ML_TOP = (('c', '', 0),)
+ML_SWIFT_RAW = re.compile(r'#+["/]')
+JS_ID = re.compile(r'[A-Za-z0-9_$]')
+def js_slash(t, i):
+    # a JS / in code at t[i]: 'rx' a regex (after an operator, an opening bracket, a keyword or at
+    # the line start), 'div' a division (after a name, a number or a ]), 'maybe' (after a ))
+    j = i - 1
+    while j >= 0 and t[j] in ' \t':
+        j -= 1
+    if j < 0:
+        return 'rx'
+    if JS_ID.match(t[j]):
+        k = j
+        while k >= 0 and JS_ID.match(t[k]):
+            k -= 1
+        return 'rx' if t[k + 1:j + 1] in JS_RX_KW else 'div'
+    if t[j] == ')':
+        # a ) that closes an if, while, for or with head: a regex follows; a ) of a call or a group on the
+        # same line with no quote inside: a division; else 'maybe'
+        d, k = 0, j
+        while k >= 0 and j - k < 2000:
+            if t[k] in '"\'`':
+                return 'maybe'
+            d += (t[k] == ')') - (t[k] == '(')
+            if d == 0:
+                e = k - 1
+                while e >= 0 and t[e] in ' \t':
+                    e -= 1
+                s = e
+                while s >= 0 and JS_ID.match(t[s]):
+                    s -= 1
+                return 'rx' if t[s + 1:e + 1] in ('if', 'while', 'for', 'with') else 'div'
+            k -= 1
+        return 'maybe'
+    return 'div' if t[j] == ']' else 'rx'
+def ml_line(t, st, kind, first=False):
+    # 8.9.30 (yaadgaar #164): the multi-line string state after one line (t ends in \n), from the
+    # state st before it: a tuple of frames, ML_TOP is code. ('c', closer, depth) is code (a ${ or
+    # \( interpolation: closer } or ), its depth); ('m', depth) a block comment; ('s', q, interp)
+    # a string with delimiter q. None: undecidable (fail closed): a one-line string or char left
+    # open at the line end, a nested comment, a backtick (a nested template), a """, a / or a
+    # comment inside an interpolation, a Swift raw string or regex, a run of 4 or more quotes, a
+    # Java or Swift """ with text after it, a JS / that may be a regex or a division with a quote
+    # or a /* after it on the line
+    st, i, n = list(st), 0, len(t)
+    if first and t.startswith('#!'):
+        return tuple(st)
+    # the last quote and the last /* on the line (a JS / that may be a regex)
+    lq, lc = max(t.rfind('"'), t.rfind("'"), t.rfind('`')), t.rfind('/*')
+    while i < n:
+        f, c = st[-1], t[i]
+        if f[0] == 'm':
+            if t.startswith('*/', i):
+                st.pop()
+                i += 2
+            elif t.startswith('/*', i) and kind in ML_NEST:
+                return None
+            else:
+                i += 1
+            continue
+        if f[0] == 's':
+            q, ip = f[1], f[2]
+            esc_ok = q in ('"', "'") or (q == '`' and kind == 'js') or (q == '"""' and kind in ('java', 'swift'))
+            if c == '\\' and esc_ok:
+                if ip == 'scala' and t.startswith('"', i + 1):
+                    return None
+                if ip == 'swift' and t.startswith('(', i + 1):
+                    st.append(('c', ')', 0))
+                    i += 2
+                    continue
+                if t.startswith('#', i + 1) and kind == 'swift':
+                    return None
+                if t.startswith('\n', i + 1) and q in ('"', "'") and kind != 'js':
+                    return None
+                i += 2
+                continue
+            if ip in ('${', 'scala') and t.startswith('${', i):
+                st.append(('c', '}', 0))
+                i += 2
+                continue
+            if ip == 'scala' and t.startswith(('$$', '$"'), i):
+                i += 2
+                continue
+            if q == '"""':
+                if t.startswith('"""', i):
+                    if t.startswith('""""', i):
+                        return None
+                    st.pop()
+                    i += 3
+                else:
+                    i += 1
+                continue
+            if t.startswith(q[0], i):
+                st.pop()
+                i += 1
+                continue
+            if c == '\n' and q != '`':
+                return None
+            i += 1
+            continue
+        if f[1]:
+            # an interpolation: code counted to its closer. A one-line string or char in it is read as in
+            # code; a backtick (a nested template), a """, a / (a comment or a regex) is undecidable
+            if c in '`/' or t.startswith('"""', i):
+                return None
+            o = '{' if f[1] == '}' else '('
+            if c == o:
+                st[-1] = ('c', f[1], f[2] + 1)
+            elif c == f[1]:
+                st.pop()
+                if f[2]:
+                    st.append(('c', f[1], f[2] - 1))
+            if c not in '"\'#':
+                i += 1
+                continue
+        if t.startswith('//', i):
+            k = t.find('\n', i)
+            i = n if k < 0 else k
+            continue
+        if t.startswith('/*', i):
+            st.append(('m', 1))
+            i += 2
+            continue
+        if c == '/' and kind == 'js':
+            rx = js_slash(t, i)
+            if rx == 'rx':
+                j, cls = i + 1, False
+                while j < n and t[j] != '\n' and (cls or t[j] != '/'):
+                    cls = (cls or t[j] == '[') and t[j] != ']'
+                    j += 2 if t[j] == '\\' else 1
+                if j >= n or t[j] != '/':
+                    return None
+                i = j + 1
+                continue
+            if rx == 'maybe' and max(lq, lc) > i:
+                return None
+            i += 1
+            continue
+        if c == '#' and kind == 'swift' and ML_SWIFT_RAW.match(t, i):
+            return None
+        if c == '`':
+            if kind not in ('go', 'js'):
+                # a backtick identifier: one line
+                k = t.find('`', i + 1)
+                if k < 0:
+                    return None
+                i = k + 1
+                continue
+            st.append(('s', '`', '${' if kind == 'js' else None))
+            i += 1
+            continue
+        if c == '"':
+            ip = {'kt': '${', 'swift': 'swift'}.get(kind)
+            if kind == 'scala' and i > 0 and (t[i - 1].isalnum() or t[i - 1] == '_'):
+                ip = 'scala'
+            if kind in ('kt', 'swift', 'scala', 'java') and t.startswith('"""', i):
+                if kind in ('java', 'swift') and t[i + 3:].strip(' \t\r\n'):
+                    return None
+                st.append(('s', '"""', ip))
+                i += 3
+                continue
+            st.append(('s', '"', ip))
+            i += 1
+            continue
+        if c == "'":
+            if kind == 'swift':
+                return None
+            st.append(('s', "'", None))
+            i += 1
+            continue
+        i += 1
+    return tuple(st)
+def ml_states(text_lines, kind):
+    # the multi-line string state at the start of each line; None from the first undecidable line on
+    out, s = [], ML_TOP
+    for j, t in enumerate(text_lines):
+        out.append(s)
+        if s is not None:
+            s = ml_line(t + '\n', s, kind, j == 0)
+    out.append(s)
+    return out
 HUNK = re.compile(rb'^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,[0-9]+)? @@')
 DECO = re.compile(r'^\s*(?:@[A-Za-z_]|#\[)')
 MAKE_TARGET = re.compile(r'^([A-Za-z_][A-Za-z0-9_.-]*)\s*::?(?!=)')
@@ -712,6 +898,20 @@ for status, path, newpath in entries:
             new_lines.append(run('cat-file', 'blob', tree + ':' + (newpath or path)).decode('utf-8', 'replace').split('\n'))
         return new_lines[0]
     rs_st = {}
+    ml_st = []
+    # .tsx and .jsx get no scan: JSX tags (</a>, />) and JSX text (it's) are no JS, and the scan would
+    # be undecidable in nearly every such file (346 of 368 in a React corpus)
+    ml_ext = os.path.splitext(path)[1].lower()
+    ml_kind = None if ml_ext in ('.tsx', '.jsx') else 'js' if lang == 'js' else ML_KIND.get(ml_ext)
+    def ml_open(j):
+        # 8.9.30 (yaadgaar #164): line j (0-based) of the NEW file starts inside a multi-line string,
+        # a comment or an interpolation, or the state there is undecidable
+        if ml_kind is None:
+            return False
+        if not ml_st:
+            ml_st.append(ml_states(new_file_lines(), ml_kind))
+        x = ml_st[0]
+        return x[min(j, len(x) - 1)] != ML_TOP
     def rs_state(side, j, owners=False):
         # 8.9.27: the lexer state at the start of line j (0-based) of the base ('b') or NEW ('n') file;
         # owners: the lines that opened its stack entries instead
@@ -897,14 +1097,19 @@ for status, path, newpath in entries:
                         pending, notes, cur = [], [], None
                         continue
                     pe = e
-                elif ind == 0 and brace and (brace_line_bad(t, added[i + 1:], lang == 'js') or not top(i) or closed[i]):
+                elif ind == 0 and brace and (brace_line_bad(t, added[i + 1:], lang == 'js') or not top(i) or closed[i] or ml_open(c - 1 + i)):
                     # 8.9.27 (yaadgaar #160): no lexer; the cheap line rule (brace_line_bad), the nearest
-                    # code line before it at column 0, opening nothing, and no block closed early above it
+                    # code line before it at column 0, opening nothing, and no block closed early above it.
+                    # 8.9.30 (yaadgaar #164): and the NEW file before it is in code (ml_open)
                     unattributed.add(esc(path) + ':' + str(max(a, 1)))
                     for x in notes:
                         attribute(start, indent(x), max(a, 1))
                     pending, notes, cur = [], [], None
                     continue
+                if ind > 0 and brace and ml_open(c - 1 + i):
+                    # 8.9.30 (yaadgaar #164): an indented definition line inside a multi-line string (or
+                    # an undecidable state) is unattributed; the lines are still attributed as before
+                    unattributed.add(esc(path) + ':' + str(max(a, 1)))
                 if ind == 0:
                     skip = True
                     for x in notes:
