@@ -358,9 +358,14 @@ def brace_line_bad(t, later, js):
 # C and C++: R"d(...)d" raw strings and \ line continuations in strings
 ML_KIND = {'.go': 'go', '.kt': 'kt', '.kts': 'kt', '.swift': 'swift', '.scala': 'scala', '.java': 'java',
            '.c': 'c', '.h': 'c', '.cc': 'c', '.cpp': 'c', '.cxx': 'c', '.hpp': 'c'}
-# review of PR #146: a brace-language file with multi-line literals and no scan (JSX in .tsx and .jsx,
-# C# verbatim and raw strings, PHP heredocs and multi-line strings) fails closed: undecidable
-ML_NONE = {'.tsx', '.jsx', '.cs', '.php'}
+# review of PR #146: a brace-language file with multi-line literals and no scan (C# verbatim and raw
+# strings, PHP heredocs and multi-line strings) fails closed: undecidable. Max 2026-12-03: .tsx and
+# .jsx get the JS scan plus JSX tag and text state (kinds 'tsx', 'jsx')
+ML_NONE = {'.cs', '.php'}
+JSK = ('js', 'jsx', 'tsx')
+JSX_OPW = {'return', 'typeof', 'case', 'void', 'delete', 'throw', 'new', 'else', 'do', 'instanceof', 'in', 'of', 'yield', 'await', 'default'}
+TSX_GENERIC = re.compile(r'<\s*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:,|=|extends\b)')
+TSX_GENERIC_FN = re.compile(r'<\s*[A-Za-z_$][A-Za-z0-9_$]*\s*>\s*\(')
 ML_NEST = {'kt', 'swift', 'scala'}
 JS_RX_KW = {'return', 'typeof', 'case', 'in', 'of', 'void', 'delete', 'throw', 'new', 'yield', 'await', 'else', 'do', 'instanceof'}
 JS_RX_RESERVED = {'return', 'typeof', 'case', 'void', 'delete', 'throw', 'new', 'else', 'do', 'instanceof', 'in'}
@@ -403,6 +408,29 @@ def js_slash(t, i):
             k -= 1
         return 'div'
     return 'div' if t[j] == ']' else 'rx'
+def js_paren_div(t, i):
+    # a / right after a ) whose ( is on the same line with no quote, backtick or / between, and is no
+    # if, while, for or with head: a division only
+    j = i - 1
+    while j >= 0 and t[j] in ' \t':
+        j -= 1
+    if j < 0 or t[j] != ')':
+        return False
+    d, k = 0, j
+    while k >= 0:
+        if t[k] in '"\'`/':
+            return False
+        d += (t[k] == ')') - (t[k] == '(')
+        if d == 0:
+            e = k - 1
+            while e >= 0 and t[e] in ' \t':
+                e -= 1
+            s = e
+            while s >= 0 and JS_ID.match(t[s]):
+                s -= 1
+            return t[s + 1:e + 1] not in ('if', 'while', 'for', 'with', 'await')
+        k -= 1
+    return False
 def js_certain_rx(t, i):
     # a / after an operator, an opening bracket or a reserved word (never after a name, a number, a ), ] or }, a
     # postfix ++ or --, a TS non-null !, a > other than =>, or at the line start): no division parses there
@@ -439,11 +467,43 @@ def ml_line(t, st, kind, first=False):
     # Java or Swift """ with text after it, a C++ raw string with a bad delimiter. A JS / is read
     # both as a regex and as a division (review of PR #146): when the two readings of the rest of
     # the line end in different states, or there are more than ML_FORKS such forks, undecidable
+    # JSX (Max 2026-12-03): ('t', 'o' or 'c') an open or a closing tag, ('x',) JSX text, ('c', 'J',
+    # depth) a {} hole in JSX (full code). pv: the last code token class before a < ('a' an operand,
+    # ')' or '}', else an operator): after an operand a < compares, after an operator it opens JSX
+    # (or a .tsx generic <T,> / <T = X> / <T extends X>), after ) or } (or <T>( in .tsx) both
+    # readings of the rest of the line must agree, else undecidable. A } or > in JSX text, a < in a
+    # tag other than type arguments right after its name, a JSX start inside a ${...}, or a generic
+    # that does not close on its line: undecidable
+    st, pv = st
     if first and t.startswith('#!'):
-        return tuple(st)
-    return ml_scan(t, 0, list(st), kind, [0])
-def ml_scan(t, i, st, kind, forks):
+        return (tuple(st), pv)
+    return ml_scan(t, 0, list(st), kind, [0], pv)
+def jsx_tag(t, i, st, kind, forks, pv):
+    # the JSX reading of the < at t[i] in code: an element or a fragment opens
+    st.append(('x',) if t.startswith('<>', i) else ('t', 'o'))
+    return ml_scan(t, i + (2 if t.startswith('<>', i) else 1), st, kind, forks, pv)
+def ts_generic(t, i):
+    # the index after the > that closes the type parameter list at t[i], or None (not on this line,
+    # or a backtick, brace, => or an open quote inside; a quoted literal type is skipped)
+    d, j = 0, i
+    while j < len(t):
+        c = t[j]
+        if c in '"\'':
+            k = t.find(c, j + 1)
+            if k < 0:
+                return None
+            j = k + 1
+            continue
+        if c in '`{}\n' or t.startswith('=>', j):
+            return None
+        d += (c == '<') - (c == '>')
+        if d == 0:
+            return j + 1
+        j += 1
+    return None
+def ml_scan(t, i, st, kind, forks, pv=''):
     n = len(t)
+    jx = kind in ('jsx', 'tsx')
     while i < n:
         f, c = st[-1], t[i]
         if f[0] == 'm':
@@ -455,10 +515,69 @@ def ml_scan(t, i, st, kind, forks):
             else:
                 i += 1
             continue
+        if f[0] == 't':
+            # a JSX tag: names, attribute strings (no escapes), {} holes, comments, type arguments
+            # right after an open tag's name (<Select<T>), /> or >
+            if t.startswith('//', i):
+                i = t.find('\n', i)
+            elif t.startswith('/*', i):
+                st.append(('m', 1))
+                i += 2
+            elif c == '<' and f[1] == 'o' and JS_ID.match(t[i - 1]):
+                i = ts_generic(t, i)
+                if i is None:
+                    return None
+            elif c == '{':
+                st.append(('c', 'J', 0))
+                pv = '='
+                i += 1
+            elif c in '"\'':
+                st.append(('s', c, 'jsxa'))
+                i += 1
+            elif t.startswith('/>', i) and f[1] == 'o':
+                st.pop()
+                pv = 'a'
+                i += 2
+            elif c == '>':
+                st.pop()
+                if f[1] == 'o':
+                    st.append(('x',))
+                elif st[-1] == ('x',):
+                    st.pop()
+                    pv = 'a'
+                else:
+                    return None
+                i += 1
+            elif c in '<`}/':
+                return None
+            else:
+                i += 1
+            continue
+        if f[0] == 'x':
+            # JSX text: quotes and backticks are text; { opens a hole, < a tag
+            if c == '{':
+                st.append(('c', 'J', 0))
+                pv = '='
+                i += 1
+            elif c == '<':
+                if t.startswith('</', i):
+                    st.append(('t', 'c'))
+                    i += 2
+                elif t.startswith('<>', i):
+                    st.append(('x',))
+                    i += 2
+                else:
+                    st.append(('t', 'o'))
+                    i += 1
+            elif c in '}>':
+                return None
+            else:
+                i += 1
+            continue
         if f[0] == 's':
             q, ip = f[1], f[2]
-            raw = q[0] == ')'
-            esc_ok = not raw and (q in ('"', "'") or (q == '`' and kind == 'js') or (q == '"""' and kind in ('java', 'swift')))
+            raw = q[0] == ')' or ip == 'jsxa'
+            esc_ok = not raw and (q in ('"', "'") or (q == '`' and kind in JSK) or (q == '"""' and kind in ('java', 'swift')))
             if c == '\\' and esc_ok:
                 if ip == 'scala' and t.startswith('"', i + 1):
                     return None
@@ -468,7 +587,7 @@ def ml_scan(t, i, st, kind, forks):
                     continue
                 if t.startswith('#', i + 1) and kind == 'swift':
                     return None
-                if t.startswith('\n', i + 1) and q in ('"', "'") and kind not in ('js', 'c'):
+                if t.startswith('\n', i + 1) and q in ('"', "'") and kind not in JSK + ('c',):
                     return None
                 i += 2
                 continue
@@ -490,16 +609,17 @@ def ml_scan(t, i, st, kind, forks):
                 continue
             if t.startswith(q, i):
                 st.pop()
+                pv = 'a' if jx else pv
                 i += len(q)
                 continue
             if c == '\n' and q != '`' and not raw:
                 return None
             i += 1
             continue
-        if f[1]:
+        if f[1] and f[1] != 'J':
             # an interpolation: code counted to its closer. A one-line string or char in it is read as in
             # code; a backtick (a nested template), a """, a / (a comment or a regex) is undecidable
-            if c in '`/' or t.startswith('"""', i):
+            if c in '`/' or t.startswith('"""', i) or (jx and c == '<' and re.match(r'<[A-Za-z>/]', t[i:i + 2])):
                 return None
             o = '{' if f[1] == '}' else '('
             if c == o:
@@ -519,9 +639,13 @@ def ml_scan(t, i, st, kind, forks):
             st.append(('m', 1))
             i += 2
             continue
-        if c == '/' and kind == 'js':
+        if c == '/' and kind in JSK:
             # review of PR #146: both readings of the rest of the line, a regex to its closing / and a
-            # division; a regex cannot span lines
+            # division; a regex cannot span lines. In .tsx/.jsx a / after an operand (a name that is no
+            # keyword, a number, a string, a ]) is a division only
+            if (jx and pv == 'a') or js_paren_div(t, i):
+                i, pv = i + 1, '=' if jx else pv
+                continue
             forks[0] += 1
             if forks[0] > ML_FORKS:
                 return None
@@ -534,24 +658,24 @@ def ml_scan(t, i, st, kind, forks):
                 return None
             if closed and js_certain_rx(t, i):
                 # after an operator or an opening bracket a / has no left operand: only a regex parses
-                i = j + 1
+                i, pv = j + 1, 'a' if jx else pv
                 continue
-            rd = ml_scan(t, i + 1, list(st), kind, forks)
+            rd = ml_scan(t, i + 1, list(st), kind, forks, '=' if jx else pv)
             if not closed:
                 return rd
-            rr = ml_scan(t, j + 1, list(st), kind, forks)
+            rr = ml_scan(t, j + 1, list(st), kind, forks, 'a' if jx else pv)
             return rd if rd == rr else None
         if c == '#' and kind == 'swift' and ML_SWIFT_RAW.match(t, i):
             return None
         if c == '`':
-            if kind not in ('go', 'js'):
+            if kind not in ('go',) + JSK:
                 # a backtick identifier: one line
                 k = t.find('`', i + 1)
                 if k < 0:
                     return None
                 i = k + 1
                 continue
-            st.append(('s', '`', '${' if kind == 'js' else None))
+            st.append(('s', '`', '${' if kind in JSK else None))
             i += 1
             continue
         if c == '"':
@@ -584,16 +708,65 @@ def ml_scan(t, i, st, kind, forks):
             st.append(('s', "'", None))
             i += 1
             continue
+        if jx:
+            if c == '<':
+                if kind == 'tsx' and pv not in ('a', ')', '}') and TSX_GENERIC.match(t, i):
+                    # a .tsx generic arrow <T,> or <T extends X>
+                    k = ts_generic(t, i)
+                    if k is None:
+                        return None
+                    i, pv = k, '='
+                    continue
+                if pv == 'a' or not re.match(r'<[A-Za-z_$>]', t[i:i + 2]):
+                    i, pv = i + 1, '='
+                    continue
+                if pv in (')', '}') or (kind == 'tsx' and TSX_GENERIC_FN.match(t, i)):
+                    # a comparison or an element after ) or }; a generic function type or an element
+                    forks[0] += 1
+                    if forks[0] > ML_FORKS:
+                        return None
+                    k = i + 1 if pv in (')', '}') else ts_generic(t, i)
+                    if k is None:
+                        return None
+                    rp = ml_scan(t, k, list(st), kind, forks, '=')
+                    rj = jsx_tag(t, i, list(st), kind, forks, pv)
+                    return rp if rp == rj else None
+                return jsx_tag(t, i, st, kind, forks, pv)
+            if JS_ID.match(c):
+                k = i
+                while k < n and JS_ID.match(t[k]):
+                    k += 1
+                e = i - 1
+                while e >= 0 and t[e] in ' \t':
+                    e -= 1
+                pv = '=' if t[i:k] in JSX_OPW and not (e >= 0 and t[e] == '.') else 'a'
+                i = k
+                continue
+            if f[1] == 'J' and c in '{}':
+                if c == '{':
+                    st[-1] = ('c', 'J', f[2] + 1)
+                elif f[2]:
+                    st[-1] = ('c', 'J', f[2] - 1)
+                else:
+                    st.pop()
+                pv = c
+                i += 1
+                continue
+            if t.startswith('=>', i):
+                i, pv = i + 2, '='
+                continue
+            if c not in ' \t\r\n':
+                pv = 'a' if c == ']' else c if c in ')}' else '='
         i += 1
-    return tuple(st)
+    return (tuple(st), pv)
 def ml_states(text_lines, kind):
     # the multi-line string state at the start of each line; None from the first undecidable line on
-    out, s = [], ML_TOP
+    out, s = [], (ML_TOP, '')
     for j, t in enumerate(text_lines):
-        out.append(s)
+        out.append(s and s[0])
         if s is not None:
             s = ml_line(t + '\n', s, kind, j == 0)
-    out.append(s)
+    out.append(s and s[0])
     return out
 HUNK = re.compile(rb'^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,[0-9]+)? @@')
 DECO = re.compile(r'^\s*(?:@[A-Za-z_]|#\[)')
@@ -956,7 +1129,7 @@ for status, path, newpath in entries:
     rs_st = {}
     ml_st = []
     ml_ext = os.path.splitext(path)[1].lower()
-    ml_kind = 'none' if ml_ext in ML_NONE else 'js' if lang == 'js' else ML_KIND.get(ml_ext)
+    ml_kind = 'none' if ml_ext in ML_NONE else ml_ext[1:] if ml_ext in ('.tsx', '.jsx') else 'js' if lang == 'js' else ML_KIND.get(ml_ext)
     def ml_open(j):
         # 8.9.30 (yaadgaar #164): line j (0-based) of the NEW file starts inside a multi-line string,
         # a comment or an interpolation, or the state there is undecidable

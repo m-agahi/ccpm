@@ -416,8 +416,13 @@ regexes. A line inside such a string or a comment, or after text the scan cannot
 unattributed. Undecidable: a nested template or a `/` in a `${...}`, a Swift raw string, a
 one-line string or char left open, and a JS `/` whose regex reading and division reading of the
 rest of its line end in different states (a `/` after an operator or an opening bracket is a
-regex only). `.tsx`, `.jsx`, C# and PHP have multi-line literals (JSX text, verbatim and raw
-strings, heredocs) and no scan: there every such definition line is unattributed (fail closed).
+regex only). `.tsx` and `.jsx` add JSX state to the JS scan: tags (attribute strings, `{}`
+holes, `/>`, `</Tag>`), JSX text (where quotes and backticks are text) and fragments. A `<` after
+an operand is a comparison or type arguments, after an operator it opens JSX or (in `.tsx`) a
+generic `<T,>`, `<T = X>` or `<T extends X>`; after `)` or `}`, or `<T>(` in `.tsx`, both
+readings of the rest of the line must agree, else undecidable. C# and PHP have multi-line
+literals (verbatim and raw strings, heredocs) and no scan: there every such definition line is
+unattributed (fail closed).
 Ruby, Perl and Lua are unchanged. Any added line at indent > 0, a nested
 definition and its decorators included, names the innermost base definition above it with a
 smaller indent; the one exception is a new member of an existing class, struct, impl, interface or

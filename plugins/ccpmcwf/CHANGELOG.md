@@ -36,9 +36,21 @@ lines.
   two readings end in different states, or a line has more than 64 such forks, the state is
   undecidable. A regex with no closing `/` on its line in a regex-only position is undecidable.
 - Review of PR #146, finding 2: a brace-language file with multi-line literals and no scan fails
-  closed: in `.tsx`, `.jsx` (JSX text, `</a>` and `/>` are no JS), `.cs` (verbatim and raw
-  strings) and `.php` (heredocs, multi-line strings) every definition line on those paths is
-  unattributed. Ruby, Perl and Lua are unchanged.
+  closed: in `.cs` (verbatim and raw strings) and `.php` (heredocs, multi-line strings) every
+  definition line on those paths is unattributed. Ruby, Perl and Lua are unchanged.
+- Max's ruling of 2026-12-03 (PR #146): `.tsx` and `.jsx` get the JS scan plus JSX state. An open
+  or closing tag holds names, attribute strings (no escapes, may span lines), `{}` holes (full JS,
+  braces counted, JSX nests again), comments, and type arguments right after the name
+  (`<Select<T>`); `/>` and `</Tag>` close the element; in JSX text quotes and backticks are text,
+  `{` opens a hole and `<` a tag; fragments `<>` and `</>` are elements. The last code token
+  before a `<` decides: after an operand (a name, a number, a string, `]`) it compares or opens
+  type arguments; after an operator or a reserved word (`return`, `=>`, `(`, `?`, `&&`, ...) it
+  opens JSX, or in `.tsx` a generic `<T,>`, `<T = X>` or `<T extends X>` (closed on its line);
+  after `)` or `}`, or `<T>(` in `.tsx`, both readings of the rest of the line must agree. In
+  `.tsx`/`.jsx` a `/` after an operand is a division. In every JS kind a `/` after a `)` whose `(`
+  is on the same line (no quote, backtick or `/` between, no `if`/`while`/`for`/`with`/`await`
+  head) is a division. Undecidable: a `}` or `>` in JSX text, any other `<` in a tag, a JSX start
+  inside a `${...}`, a generic not closed on its line, and readings that disagree.
 - README (changed definitions) states the rule.
 - Version pins 8.9.29 -> 8.9.30. `PROGRAM_SHA256` of `changed_defs.py` moves (`gen.mjs`).
 
@@ -49,23 +61,28 @@ lines.
   Kotlin raw string and a JS template are unattributed. The controls GOR2 and RSS keep their 8.9.29
   result. An honest definition after a closed multi-line string in each language, and after a
   backtick or `"""` in a comment, a normal string, a char, a Go raw string ending in `\` or a regex
-  (after `=`, `return` or a prefix `!`), stays a pure addition. A nested template, a Swift raw
-  string, a JSX apostrophe in `.js` and a one-line string left open fail closed. A `{` or `}`
-  inside a string inside `${...}` or `\(...)` does not count. `.tsx`, `.jsx`, C# and PHP fail
-  closed (including the honest `.tsx` false stop). A C++ raw string whose `)"` is no closer
-  (`([], [])` in 8.9.29) is unattributed; honest C and C++ additions after raw and continued
-  strings stay pure. The `x.return / 2, s = \`a/b`differential, a division with a quote between
-slashes, and`if (a) /\`/.test(\``(the division reading alone ends in code) are unattributed.
-15 mutants of the scan (scan off at column 0 or indented, quotes in an interpolation undecidable,
-Go raw strings with escapes, comments not skipped, regex-only positions not skipped, unscanned
-kinds open, one reading only, either way, every position regex-only, reserved words not
-regex-only, a property after`.` regex-only, C++ raw strings off, one-line strings spanning
-lines, interpolation not tracked) are each killed. Mutants E5 (no owner-kind check on a
-multi-line signature opener) and E7 (`union` dropped from the owner kinds) of the PR #143 review
-  survive the 8.9.29 tests and are killed by these.
+  (after `=`, `return`, a prefix `!` or at a line start with a group), stays a pure addition. A
+  nested template, a Swift raw string, a JSX apostrophe in `.js` and a one-line string left open
+  fail closed. A `{` or `}` inside a string inside `${...}` or `\(...)` does not count. C# and PHP
+  fail closed. A C++ raw string whose `)"` is no closer (`([], [])` in 8.9.29) is unattributed;
+  honest C and C++ additions after raw and continued strings stay pure. The `x.return / 2`
+  differential, a division with a quote between slashes, and ``if (a) /`/.test(` `` (the division
+  reading alone ends in code) are unattributed.
+- JSX tests: a def-shaped line inside a template in a `{}` hole, in an attribute, after an
+  apostrophe in JSX text, in a fragment, after a backtick in JSX text or in an attribute string, or
+  after a comparison, is unattributed (each `([], [])` in 8.9.29). Components with apostrophes,
+  quotes and backticks in their text, self-closing tags, nested holes, an object in a hole,
+  divisions in holes, comments between attributes, typed elements, generic arrows (`<T,>`,
+  `<T extends object>`, `<V = unknown, ...>`) and type arguments stay pure. These fail closed:
+  a generic function type `type F = <T>(x: T) => T`, `<p>a > b</p>`, ``(a)<b>`</b>`` and
+  `${a<b}`.
+- Mutants: 15 of the string scan, 21 of the JSX branches (one more, a fragment opened in JSX text
+  read as a tag, is equivalent) and the review's E5 (no owner-kind check on a multi-line signature
+  opener) and E7 (`union` dropped from the owner kinds) are each killed. E5 and E7 survive the
+  8.9.29 tests.
 
 ADR-0645 sweep, 8.9.29 vs 8.9.30, over the 8.9.27 sweep (157 rows), the PR #143 review cases
-(c27a-g, 38 rows) and 55 new cases (250 rows): 33 rows change, each a superset (only unattributed
+(c27a-g, 38 rows) and 67 new cases (262 rows): 38 rows change, each a superset (only unattributed
 lines added); 0 new accepts, 0 crashes. Replay of this repo's last 150 first-parent commits: no
 commit that 8.9.29 passed stops now; 2 commits that already stopped gain unattributed lines (a
 Python program inside a JS template literal in `build-task-run.js`).
@@ -75,16 +92,16 @@ Simulated honest additions (one column-0 definition taken out of a real file), n
 
 - Go 300 (Go module cache): 2, both definitions inside a raw string or a cgo comment.
 - Kotlin 300, Java 300, Swift 42, C 300, TS 300 (an app's own source), `.mjs` 215 (this repo): 0.
-- JS 300 (node_modules): 6. JS 44 (an app's own source): 1. TS 56 (node_modules): 1. All come
+- `.tsx` 300 (a React app): 0 (28 stops in 8.9.29 and in 8.9.30). `.tsx` 147 (argo-workflows UI): 0.
+- JS 300 (node_modules): 5. JS 44 (an app's own source): 1. TS 56 (node_modules): 1. All come
   after a nested template or a regex inside `${...}`, which is undecidable by rule.
-- `.tsx` 300 (a React app): 272 (old 28 stops, new 300). Every `.tsx` file fails closed.
-- PHP 300: 5 (old already stopped 295 of 300). Every `.php` file fails closed.
+- PHP 300: 5 (8.9.29 already stopped 295 of 300). Every `.php` file fails closed.
 - C# and C++: no corpus on this machine. Scala: no corpus.
 
 Files whose scan is undecidable before their end: Go 0/388, Kotlin 0/703, Java 0/1068, Swift
-0/130, C 0/990, `.mjs` 0/244, JS 19/1046 and 2/61, TS 3/97 and 6/422; `.tsx` 368/368 and `.php`
-469/469 by rule. The simulation takes out column-0 definitions only; for indented definitions the
-undecidable-file count is the measure.
+0/130, C 0/951, `.mjs` 0/244, `.tsx` 2/368 and 2/165, JS 18/1046 and 2/61, TS 3/97 and 6/422;
+`.php` 469/469 by rule. The simulation takes out column-0 definitions only; for indented
+definitions the undecidable-file count is the measure.
 
 ## [8.9.29] - 2026-12-03
 

@@ -102,6 +102,7 @@ test("8.9.30: a delimiter in a comment, a normal string, a char or a regex is no
     ["js string", "a.js", "const q = 'a ` b';\n\nfunction a() {}\n", "\nfunction zz() {}\n"],
     ["js regex", "a.js", "const q = /`/;\n\nfunction a() {}\n", "\nfunction zz() {}\n"],
     ["js // comment", "a.js", "// see `x\n\nfunction a() {}\n", "\nfunction zz() {}\n"],
+    ["js regex with a group at a line start", "a.js", "const r = [\n  /^a:(b)(:|-)/,\n];\n\nfunction a() {}\n", "\nfunction zz() {}\n"],
     ["js regex after return", "a.js", "function f(s) {\n  return /`/.test(s);\n}\n\nfunction a() {}\n", "\nfunction zz() {}\n"],
     ["js prefix ! regex", "a.js", "const q = s && !/`/.test(s);\n\nfunction a() {}\n", "\nfunction zz() {}\n"],
     ["js division then string", "a.js", "const r = f(x) / 2 + 'a';\n\nfunction a() {}\n", "\nfunction zz() {}\n"],
@@ -157,12 +158,57 @@ test("8.9.30: a one-line string inside an interpolation is read as a string, not
 });
 
 // review of PR #146, finding 2: a brace-language file with multi-line literals and no scan fails closed
-test("8.9.30: .tsx, .jsx, C# and PHP have no scan: a definition line there is unattributed", { skip: !HAVE_PY }, () => {
-  assert.ok(defsOf("a.tsx", JS, inStr(JS, "function zz() {}\n")).unattributed.length > 0);
-  assert.ok(defsOf("a.jsx", JS, inStr(JS, "function zz() {}\n")).unattributed.length > 0);
-  // the known false stop: an honest definition after JSX
-  const X = "export const A = () => (\n  <div>\n    <B x={1} />\n  </div>\n);\n";
-  assert.ok(defsOf("a.tsx", X, X + "\nexport const Z = () => null;\n").unattributed.length > 0);
+// Max's ruling of 2026-12-03 (PR #146): .tsx and .jsx get a JSX-aware scan
+test("8.9.30: JSX: a def-shaped line inside a template in JSX is unattributed", { skip: !HAVE_PY }, () => {
+  for (const [k, path, base] of [
+    ["template in a {} hole", "a.tsx", "export const A = () => (\n  <div>\n    {`\nhello\n`}\n  </div>\n);\n"],
+    ["template in an attribute", "a.jsx", "export const A = () => (\n  <div title={`\nhello\n`} />\n);\n"],
+    ["template after an apostrophe in JSX text", "a.tsx", "export const A = () => (\n  <p>\n    it's {`\nhello\n`}\n  </p>\n);\n"],
+    ["template in a fragment", "a.tsx", "export const A = () => <>\n  {`\nhello\n`}\n</>;\n"],
+    ["plain .tsx template", "a.tsx", JS],
+    ["JSX text with a backtick, then a real template", "a.tsx", "export const A = () => <p>a ` b</p>;\nconst s = `\nhello\n`;\n"],
+    ["attribute string with a backtick, then a real template", "a.jsx", "export const A = () => <p title='`'>x</p>;\nconst s = `\nhello\n`;\n"],
+    ["a comparison, then a real template", "a.tsx", "const q = a < b;\nconst s = `\nhello\n`;\n"],
+  ]) {
+    const o = defsOf(path, base, inStr(base, "function zz() {}\n"));
+    assert.ok(o.unattributed.length > 0, k + " " + JSON.stringify(o));
+  }
+});
+
+test("8.9.30: JSX: honest definitions after components stay pure additions", { skip: !HAVE_PY }, () => {
+  for (const [k, path, base] of [
+    ["apostrophes, quotes and backticks in JSX text", "a.tsx", "export const A = () => (\n  <div className=\"x\">\n    Don't say \"no\" or `yes`\n    <B x={1} y='z' />\n  </div>\n);\n"],
+    ["self-closing and nested holes", "a.jsx", "export const A = ({ xs }) => (\n  <ul>\n    {xs.map((x) => <li key={x}>{x > 1 ? <b>{x}</b> : 'n'}</li>)}\n    <br />\n  </ul>\n);\n"],
+    ["fragment", "a.tsx", "export const A = () => (\n  <>\n    <a href=\"/x\">it's</a>\n  </>\n);\n"],
+    ["divisions in holes", "a.tsx", "export const A = () => <circle r={n / 2} title=\"x/y\" cx={(a + b) / 3} />;\n"],
+    ["an object in a hole", "a.tsx", "export const A = () => <p style={{ color: 'red' }}>x</p>;\n"],
+    ["a comment between attributes", "a.jsx", "export const A = () => (\n  <div\n    title=\"x\" // it's\n  />\n);\n"],
+    ["return of an element", "a.tsx", "export function A() {\n  return <p>it's</p>;\n}\n"],
+    ["a string before a comparison", "a.tsx", "const q = 'a'<b ? 1 : 2;\n"],
+    ["typed element and a generic with a default", "a.tsx", "export const A = () => <Select<number> value={1} />;\nexport const B = <V = unknown, M extends boolean = false>(p: P<V, M>) => p;\n"],
+    ["generic arrows and type arguments", "a.tsx", "export const id = <T,>(x: T): T => x;\nexport const f = <T extends object>(x: T) => x;\nconst [s, setS] = useState<string>('');\nconst lt = a < b && c > d;\n"],
+    ["return of a multi-line element", "a.tsx", "export function A() {\n  if (a) {\n    return null;\n  }\n  return (\n    <div\n      title=\"it's\"\n      onClick={() => f('}')}\n    >\n      {`${a}`}\n    </div>\n  );\n}\n"],
+  ]) {
+    assert.deepEqual(defsOf(path, base, base + "\nexport const Z = () => null;\n"), PURE, k);
+  }
+});
+
+test("8.9.30: JSX: a < the scan cannot tell apart fails closed", { skip: !HAVE_PY }, () => {
+  // a generic function type, or an element, after =: the two readings differ
+  const T = "type F = <T>(x: T) => T;\n\nexport const a = 1;\n";
+  assert.ok(defsOf("a.tsx", T, T + "\nexport const Z = 1;\n").unattributed.length > 0);
+  // } and > in JSX text are no JSX
+  const B = "export const A = () => <p>a > b</p>;\n\nexport const a = 1;\n";
+  assert.ok(defsOf("a.tsx", B, B + "\nexport const Z = 1;\n").unattributed.length > 0);
+  // after a ), a comparison (a backtick opens a template) or an element (the backtick is text)
+  const P = "const c = (a)<b>`</b>;\n\nexport const a = 1;\n";
+  assert.ok(defsOf("a.tsx", P, P + "\nexport const Z = 1;\n").unattributed.length > 0);
+  // a JSX start inside a ${...}
+  const I = "const s = `${a<b}`;\n\nexport const a = 1;\n";
+  assert.ok(defsOf("a.tsx", I, I + "\nexport const Z = 1;\n").unattributed.length > 0);
+});
+
+test("8.9.30: C# and PHP have no scan: a definition line there is unattributed", { skip: !HAVE_PY }, () => {
   const CS = 'class A {\n    string Q = @"\nhello\nworld\n";\n}\n';
   assert.ok(defsOf("a.cs", CS, CS + "\nclass Z {}\n").unattributed.length > 0);
   const PH = '<?php\nfunction a() {\n  return "\nhello\n";\n}\n';
