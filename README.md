@@ -1,6 +1,6 @@
 # ccpm — Claude Code Plugin Marketplace
 
-![plugins](https://img.shields.io/badge/plugins-8-blue)
+![plugins](https://img.shields.io/badge/plugins-9-blue)
 
 Personal plugin marketplace for [Claude Code](https://claude.ai/code).
 
@@ -169,6 +169,16 @@ ccpm coding workflow (the plugin was named fleet before 8.0.0): a role fleet for
 - PRs open ready for review (a draft only for a plan `merge_after` or policy `pr_ready: false`); a human merges unless the per-owner policy allows a merge
 
 **Requirements:** Workflow tool, `gh`, `git`, `python3` >= 3.11. No MCP server is required: a yadgar or yaadgaar ledger is used when present.
+
+### prompt-master (v0.1.0)
+
+Claude Code mod that rewrites a rough prompt into a clear, structured one before you send it.
+
+- **Prompt Master button** — a band above the prompt box; reads your draft, rewrites it with Sonnet, and puts the result back in the box for review
+- **Undo button** — restores your original draft
+- `/prompt-master <rough prompt>` — the same rewrite from a slash command
+
+The rewrite keeps your intent, paths, code and identifiers and adds no new requirements. Tune `SYSTEM` and `MODEL` in `plugins/prompt-master/hooks/register.tsx`.
 
 ## Installation
 
