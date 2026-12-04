@@ -1,5 +1,67 @@
 # Changelog
 
+## [8.9.31] - 2026-12-04
+
+ccpmcwf 8.9.31 (yaadgaar `#136`, found by the PR #129 non-weakening sweep): in Python, a
+column-0 `def y():` inserted between two lines of an existing top-level function (`def x():` holds
+`a = 1`, then `return tail()`) was a pure addition. The existing tail then reads as y's body, so
+x's behaviour changed and the callers gate recorded `([], [])`. Now the hunk names `x`. This is a
+gate tightening (ADR-0645): it only adds recorded definitions and unattributed lines.
+
+### Changed
+
+- `changed_defs.py`: `py_line` / `py_states` scan a Python file (base and NEW, once per file) for
+  string, bracket and `\` continuation state. Strings: `'`, `"`, `'''`, `"""` with any prefix and
+  escapes (raw strings too); f- and t-string fields are read as nested code (strings nest in them,
+  Python 3.12 quote reuse included), `{{` / `}}` as text, and a format spec after `:` with nested
+  fields. Undecidable (fail closed): a one-line string open at a line end with no `\`, a line end
+  inside a field or spec, a lone `}` in an f-string, a `\` in a format spec or in code before the
+  line end, a mismatched closer, a bare CR (a CRLF line end is fine).
+- A column-0 new definition in a Python file is an addition only when `py_proven` holds: the NEW
+  file at the line and the base after the hunk are in plain code; the nearest base line after the
+  hunk that is not blank or a comment is no `else`, `elif`, `except` or `finally`, and is at column
+  0 (or the file ends) or in the body of a base definition whose header line the hunk removes (a
+  changed signature; the removed header already names it); and the statement before the line in
+  the NEW file (blank and comment lines and its own added decorators stepped over) does not end
+  with `:` and is no base decorator, unless that decorator's definition has its header removed by
+  the hunk. No blank line is required before the new def (this repo puts none between defs: the
+  replay showed that rule as a false stop, and it adds no proof, because the base after the hunk
+  decides what a new def can take over). Else the hunk names the column-0 base definition that encloses
+  it (`enclosing(start, 1)`), when the base line after the hunk agrees on it; else it is
+  unattributed. Covers decorated, `async`, `class` and assignment variants, nested defs (the tail
+  of a nested def is still x's), methods (names the class), `if __name__` blocks and a column-0
+  comment inside the body (unattributed), and `.pyi` and Python shebang files.
+- The hunk-end check (ADR-1552 (3)) now runs for every Python hunk: the NEW-file scan state at the
+  line after the hunk must equal the base state, else the hunk is unattributed. This catches a
+  hunk that opens a string or bracket around unchanged base code (a new def whose body opens a
+  `"""` that swallows the next base def). Brackets compare by depth only (a dict literal rewritten
+  as a call keeps the same lines in one statement). When only blank base lines lie between a hunk
+  and the next one, the check moves to the next hunk's end: diff splits many rewrites at a blank
+  line inside a docstring. A blank line holds no code, and the string around it opens and closes
+  in lines of the two hunks, which are attributed. Both were
+  false stops in the yadgar replay.
+- README: the Python rule, and the open Perl/shell case (yaadgaar `#168`).
+
+### Proof
+
+- `tests/v8931_col0_tail.test.mjs` (9 tests): the `#136` case and its decorator, `async`, `class`,
+  `.pyi`, shebang, blank-line, nested-def and method variants; `if __name__`, column-0 comment and
+  `else` owners; a def-shaped line inside a base `"""` / `'''` string; the hunk-end check;
+  brackets and `\` continuations; each before-side condition; undecidable text; honest controls
+  (a new def between two defs, at EOF, at the start of the file, decorated, after `if __name__`,
+  after a column-0 statement, call or lambda, after a comment, in a CRLF file, after f-string-heavy
+  code, a new class). RED on 8.9.30 (8 of 9 tests failed; the honest-controls test passed), GREEN on 8.9.31.
+- ADR-0645 sweep (8.9.30 vs 8.9.31) over the S160, REV143, S164 and R129 rows plus new Python
+  rows: 570 rows, 52 changed, 0 not-superset rows, 0 crashes.
+- Corpus (honest one-definition additions, 300 cases each): Python 3.14 stdlib, yadgar and this
+  repo (58 cases): 0 new false stops. Over 254,504 `.py` files (stdlib, yadgar and its venvs) the
+  scan leaves 96 (0.04%) undecidable before their end, all a line end inside a triple-quoted
+  f-string field.
+- 51 mutants of the new branches: all killed.
+- Replay: the last 150 first-parent commits of this repo: 0 changed. The 232 Python-touching
+  commits of this repo: 0 changed. The last 100 Python-touching commits of yadgar: 6 changed, all
+  of them commits that 8.9.30 already stopped (0 commits that 8.9.30 passed now stop).
+
 ## [8.9.30] - 2026-12-03
 
 ccpmcwf 8.9.30 (yaadgaar `#164`; final review of PR #143): in Go, JS/TS, Kotlin, Swift, Scala and
