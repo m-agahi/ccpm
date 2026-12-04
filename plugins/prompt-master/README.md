@@ -6,6 +6,6 @@ Rewrites a rough prompt into a clear, structured one before you send it.
 - **Undo** button restores your original draft.
 - `/prompt-master <rough prompt>` does the same from a slash command.
 
-The rewrite keeps your intent, paths, code and identifiers. It adds no new requirements. Edit `SYSTEM` and `MODEL` in `hooks/register.tsx` to tune it.
+The rewrite keeps your intent, paths, code and identifiers. It adds no new requirements. When it had to guess (scope, files, definition of done), it ends the prompt with an `Assumptions (edit or delete before sending):` block of up to 5 lines. Fix or delete a wrong line before you press Enter. Claude sees what you leave in. Edit `SYSTEM` and `MODEL` in `hooks/register.tsx` to tune it.
 
 Install: `/plugin install prompt-master --marketplace m-agahi/ccpm`
