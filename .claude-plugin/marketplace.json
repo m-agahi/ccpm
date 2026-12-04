@@ -138,6 +138,18 @@
       "license": "Apache-2.0",
       "category": "productivity",
       "keywords": ["workflow", "tdd", "agents", "fleet", "ccpmcwf", "pr"]
+    },
+    {
+      "name": "prompt-master",
+      "description": "Claude Code mod that rewrites a rough prompt into a clear, structured one in one click, before you send it. Adds a Prompt Master button and an Undo button above the prompt box, and a /prompt-master slash command. Uses Sonnet through the model API.",
+      "source": "./plugins/prompt-master",
+      "version": "0.1.0",
+      "author": {
+        "name": "Max Agahi"
+      },
+      "license": "Apache-2.0",
+      "category": "productivity",
+      "keywords": ["prompt", "mod", "rewrite", "slash-command"]
     }
   ]
 }

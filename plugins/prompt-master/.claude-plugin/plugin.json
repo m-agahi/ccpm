@@ -1,0 +1,11 @@
+{
+  "name": "prompt-master",
+  "description": "Rewrite a rough prompt into a clear one in one click, before you send it",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "Max Agahi"
+  },
+  "repository": "https://github.com/m-agahi/ccpm",
+  "license": "Apache-2.0",
+  "keywords": ["prompt", "mod", "rewrite", "slash-command"]
+}
