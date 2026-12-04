@@ -143,7 +143,7 @@
       "name": "prompt-master",
       "description": "Claude Code mod that rewrites a rough prompt into a clear, structured one in one click, before you send it. Adds a Prompt Master button and an Undo button above the prompt box, and a /prompt-master slash command. Uses Sonnet through the model API.",
       "source": "./plugins/prompt-master",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "author": {
         "name": "Max Agahi"
       },

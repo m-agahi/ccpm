@@ -1,4 +1,4 @@
-export type Status = 'idle' | 'busy'
+export type Status = 'idle' | 'context' | 'asking' | 'rewriting'
 
 declare module 'claude-code' {
   interface PluginState {
