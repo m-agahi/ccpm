@@ -170,7 +170,7 @@ ccpm coding workflow (the plugin was named fleet before 8.0.0): a role fleet for
 
 **Requirements:** Workflow tool, `gh`, `git`, `python3` >= 3.11. No MCP server is required: a yadgar or yaadgaar ledger is used when present.
 
-### prompt-master (v0.1.0)
+### prompt-master (v0.1.1)
 
 Claude Code mod that rewrites a rough prompt into a clear, structured one before you send it.
 

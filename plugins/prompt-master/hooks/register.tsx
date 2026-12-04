@@ -17,7 +17,12 @@ Rules:
 - Add structure only where it helps: context, the task, constraints, the expected output, how to verify done.
 - Keep file paths, code, commands, identifiers, URLs and @mentions exactly as written.
 - If something is ambiguous, keep it open as a short question in the prompt; never invent facts.
+- Questions are for things the author must decide. Assumptions are for things you guessed. Never put the same point in both.
 - Keep it concise. A one-line ask stays short.
+- If your rewrite inferred anything the author did not state (scope, target files, intent, constraints, the definition of done), end the rewritten prompt with this block, exactly:
+Assumptions (edit or delete before sending):
+- <one assumption per line>
+At most 5 lines, one assumption per line. Omit the block entirely when nothing was inferred. A short, clear one-line ask stays one line with no block. The block is part of the prompt text.
 Reply with the rewritten prompt only: no preamble, no quotes, no code fence around it.`
 
 async function rewrite($: Api, text: string): Promise<string> {
