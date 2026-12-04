@@ -1,5 +1,76 @@
 # Changelog
 
+## [8.9.32] - 2026-12-04
+
+ccpmcwf 8.9.32 (yaadgaar `#170`, found by the review of PR #148): two Python fail-opens in
+`changed_defs.py`. (1) `enclosing()` was string-blind: in `def f1(): t = '''` holding a column-0
+`def fake():` line, a changed string line below it named `fake` and not `f1`. (2) A new column-0
+`def zz` after `from m import zz` changes what the module's callers of `zz` run, but recorded
+`([], [])`. Both are fixed, and the review's ast fuzz oracle found one more pre-existing shape,
+also fixed: a removed `def` header whose body stays joins the block before it.
+
+### Changed
+
+- `changed_defs.py`, Python only (`py_mid`, `py_str`): a def-shaped line, a decorator line or a
+  signature opener that the 8.9.31 scan puts inside a string or a bracket (a decided state that is
+  not plain code) is no definition. `enclosing()` steps over such a line (it does not change the
+  indent it looks for). A removed such line names the owner of its statement (`py_owner`: the def
+  whose parameter list holds it, the def a multi-line decorator belongs to, or the definition
+  that encloses the statement; none: unattributed). An added such line at indent > 0, an added
+  decorator in a string or bracket, and an added close-only line inside a string are changed lines
+  of their statement: never a new class member, never skipped. `next_base_def` and the
+  re-added-name lookup (`by_name`) skip such lines. An undecidable scan keeps the 8.9.31 reading
+  (the hunk-end check already makes that hunk unattributed).
+- A new column-0 Python `def` or `class` whose name the base binds at module scope records each
+  base binding line of that name (`py_binds`, read with the stdlib `ast` parser: imports with the
+  statement's first line, `import a as x`, `import x.y`, assignment, tuple, `for`, `with`,
+  `except`, `match` and walrus targets, and `global` names in any function; function, class and
+  lambda bodies are not module scope). A new column-0 assignment records only an import of its
+  name. A star import, or a base that does not parse and holds the name as a word or a star
+  import: unattributed. Why record and not unattributed: the callers gate passes an unattributed
+  line in any file the plan names, and a plan that adds the def names its file, so only a recorded
+  name makes the gate ask for the shadowed name's callers.
+- The #170 fuzz: a hunk that removes a definition's header line while its body goes on after the
+  hunk, and adds no complete statement ending in `:` above that body's indent, also names the base
+  definition the body now joins (`enclosing(start, body indent)`; none: unattributed). A changed
+  header (the 8.9.31 exception) is unchanged.
+- Comments: at `rep`, the changed-signature exception is safe only while the base-side loop
+  records every removed def header line (#170.3); at `indent()`, Python resets the column at a form
+  feed and this count does not (#170.4).
+- README: the 8.9.32 Python rules and their known limits (a new def that shadows a builtin, names
+  bound only through `globals()` or `exec`).
+
+### Proof
+
+- `tests/v8932_py_strings_shadow.test.mjs` (9 tests): the `#170.1` repro and its method, signature
+  closer, removed-line, bracket keyword, decorator and added-line variants; every `#170.2` binding
+  kind, the star import and the base that does not parse; the removed-header fuzz shape; controls
+  (real methods and multi-line signatures, an undecidable scan, names bound only in a function or a
+  class, a new assignment over a non-import binding, a lone closer of a bracket, a JS method in an
+  object literal). RED on 8.9.31 (7 of 9 tests failed; the two control tests passed), GREEN on
+  8.9.32. The 8.9.31 test file still passes unchanged.
+- The review's ast fuzz oracle (`pyfuzz3.py`), seeds 1-16, 350 cases each: 0 fail-opens, 0 crashes
+  (8.9.31: 6 fail-opens: two string owners, on seeds 7 and 13, and four removed headers, on seeds
+  1, 3, 7 and 16).
+- ADR-0645 sweep (8.9.31 vs 8.9.32) over the S160, REV143, S164, R129 and #136 rows plus 82 new
+  Python rows: 652 rows, 59 changed, 0 crashes. 18 rows are not supersets: in each, 8.9.31
+  recorded a name read from a def-shaped line inside a string or bracket (`fake`, `example`,
+  `shown`, a keyword argument `a`), and 8.9.32 names the real owner instead or makes the line
+  unattributed. No row lost an unattributed line.
+- Corpus (honest one-definition additions, 300 cases each; 8.9.31 vs 8.9.32): this repo 0 new
+  false stops (58 cases); yadgar 1 (a stdlib venv file with a star import); the Python 3.14 stdlib
+  18, every one a file with a star import (`from _operator import *`, `from tkinter import *`),
+  where a new column-0 def is now unattributed. The callers gate passes an unattributed line in a
+  file the plan names. One row each in the stdlib and yadgar is not a superset: a def-shaped line
+  inside a docstring or source string (`class excel:` in the `csv` docstring) is no longer recorded.
+- 42 mutants of the new branches: all killed. Branches no mutant could kill were removed.
+- Replay: the last 150 first-parent commits of this repo and its 233 Python-touching commits: 0
+  changed. The last 100 Python-touching commits of yadgar: 19 changed; 96 recorded names were
+  dropped, and a check confirms every one sits on a base line inside a string or bracket (systemd
+  unit text such as `ExecStart=`, docstring words such as `the`, `into`) in a file 8.9.32 still
+  names. One commit that 8.9.31 passed with a bogus name (`allow_module_level`, a module docstring
+  line) is now unattributed.
+
 ## [8.9.31] - 2026-12-04
 
 ccpmcwf 8.9.31 (yaadgaar `#136`, found by the PR #129 non-weakening sweep): in Python, a
