@@ -884,6 +884,105 @@ def ml_states(text_lines, kind):
             dot = x.endswith(('.', '*/', ':')) or re.search(r'(?:^|[^A-Za-z0-9_$])(?:as|satisfies)$', x) is not None
     out.append(s and s[0])
     return out
+# 8.9.31 (yaadgaar #136): a Python scan, fail closed. State at a line start: (frames, cont); frames
+# ('b', c) an open bracket, ('s', q, f) a string (q ' " ''' or """; f: an f- or t-string), ('F',) an
+# f-string field (code, strings nest in it as in Python 3.12), ('S',) its format spec; cont: the
+# line before ended in a \ in code. PY_TOP is plain code. None (undecidable): a single-quoted string
+# open at a line end with no \, a line end inside an f-string field or spec, a lone } in an
+# f-string, a \ in a format spec, a \ in code before the line end, a stray closer, a bare CR
+PY_TOP = ((), False)
+PY_FPFX = {'f', 't', 'fr', 'rf', 'tr', 'rt'}
+PY_PAIR = {')': '(', ']': '[', '}': '{'}
+def py_line(t, st):
+    fr, i, last, esc, cont = list(st[0]), 0, '', False, False
+    if t.endswith('\r'):
+        t = t[:-1]
+    if '\r' in t:
+        return None, ''
+    n = len(t)
+    while i < n:
+        f, c = fr[-1] if fr else ('',), t[i]
+        if f[0] == 's':
+            q, fs = f[1:]
+            if c == '\\':
+                # an escape (raw strings too: r"\"" is one string); in an f-string \{ is a \ and a field
+                if i + 1 >= n:
+                    esc = True
+                    break
+                i += 1 if fs and t[i + 1] in '{}' else 2
+            elif fs and c in '{}':
+                if t.startswith(c * 2, i):
+                    i += 2
+                elif c == '}':
+                    return None, ''
+                else:
+                    fr.append(('F',))
+                    i += 1
+            elif t.startswith(q, i):
+                fr.pop()
+                i, last = i + len(q), c
+            else:
+                i += 1
+            continue
+        if f[0] == 'S':
+            if c == '{':
+                fr.append(('F',))
+            elif c == '}':
+                fr.pop()
+            elif c == '\\':
+                return None, ''
+            i += 1
+            continue
+        if c == '#':
+            # a comment (one inside an f-string field leaves the field open at the line end: None)
+            break
+        if c == '\\':
+            if i + 1 < n:
+                return None, ''
+            cont = True
+            break
+        if c in '\'"':
+            k = i
+            while k > 0 and (t[k - 1].isalnum() or t[k - 1] == '_'):
+                k -= 1
+            q = c * 3 if t.startswith(c * 3, i) else c
+            fr.append(('s', q, t[k:i].lower() in PY_FPFX))
+            i += len(q)
+            continue
+        if c in '([{':
+            fr.append(('b', c))
+        elif c in ')]}':
+            if fr and fr[-1] == ('b', PY_PAIR[c]):
+                fr.pop()
+            elif c == '}' and f == ('F',):
+                fr.pop()
+            else:
+                return None, ''
+        elif c == ':' and f == ('F',):
+            fr[-1] = ('S',)
+        if c not in ' \t\x0c':
+            last = c
+        i += 1
+    if fr and fr[-1][0] == 's' and len(fr[-1][1]) == 1 and not esc:
+        return None, ''
+    if ('F',) in fr or ('S',) in fr:
+        return None, ''
+    return (tuple(fr), cont), last
+def py_states(text_lines):
+    # the scan state at the start of each line (and after the last), and each line's last code char
+    out, lastc, s = [], [], PY_TOP
+    for t in text_lines:
+        out.append(s)
+        x = ''
+        if s is not None:
+            s, x = py_line(t, s)
+        lastc.append(x)
+    out.append(s)
+    return out, lastc
+def py_shape(s):
+    # a scan state with each bracket reduced to its depth
+    return (tuple(('b',) if f[0] == 'b' else f for f in s[0]), s[1])
+PY_CONT_KW = re.compile(r'(?:else|elif|except|finally)\b')
 HUNK = re.compile(rb'^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,[0-9]+)? @@')
 DECO = re.compile(r'^\s*(?:@[A-Za-z_]|#\[)')
 MAKE_TARGET = re.compile(r'^([A-Za-z_][A-Za-z0-9_.-]*)\s*::?(?!=)')
@@ -1285,6 +1384,36 @@ for status, path, newpath in entries:
             rs_st[side] = rs_states(lines if side == 'b' else new_file_lines())
         x = rs_st[side][1 if owners else 0]
         return x[min(j, len(x) - 1)]
+    def py_state(side, j, last=False):
+        # 8.9.31: the Python scan state at the start of line j of the base ('b') or NEW ('n') file;
+        # last: that line's last code character instead
+        if 'p' + side not in rs_st:
+            rs_st['p' + side] = py_states(lines if side == 'b' else new_file_lines())
+        x = rs_st['p' + side][1 if last else 0]
+        return x[min(j, len(x) - 1)]
+    def py_next(q):
+        # the nearest base line from q on that starts a statement (plain code at its start, not blank,
+        # not a comment line), or None (end of file)
+        return next((k for k in range(q, len(lines)) if lines[k].strip() and not lines[k].lstrip().startswith('#') and py_state('b', k) == PY_TOP), None)
+    def py_n2b(s):
+        # the base line that NEW line s is, or None when s is an added line of some hunk
+        off = 0
+        for ha, hb, hadd, hc in hunks:
+            ns = hc - 1 if hadd else hc
+            if s < ns:
+                break
+            if s < ns + len(hadd):
+                return None
+            off += hb - len(hadd)
+        return s + off
+    def py_deco_def(L):
+        # the base definition the decorator statement at base line L belongs to (multi-line decorators
+        # stepped over by the scan), or None
+        k = L
+        while k is not None and lines[k].lstrip().startswith('@'):
+            k = py_next(k + 1)
+        d = k is not None and dn(lines[k])
+        return (d, k) if d else None
     def rs_owner(j):
         # review of PR #143, B2: the base definition that owns the innermost open { at the start of base
         # line j, read from the lexer stack (never from indentation). Only an item owns a block: fn,
@@ -1315,7 +1444,8 @@ for status, path, newpath in entries:
                 # an item keyword the patterns do not read (`} fn b() {`): unknown owner
                 return None
         return None
-    for a, b, added, c in hunks:
+    py_carry = []
+    for hi, (a, b, added, c) in enumerate(hunks):
         for L in range(a - 1, a - 1 + b):
             t = lines[L] if L < len(lines) else ''
             if not t.strip():
@@ -1362,6 +1492,56 @@ for status, path, newpath in entries:
             # file must be in the multi-line string state the base is in, else the hunk opens or closes a
             # template, string or comment around unchanged base lines: unattributed
             unattributed.add(esc(path) + ':' + str(max(a, 1)))
+        qa = a - 1 + b if b > 0 else a
+        if lang == 'py' and status != 'D':
+            # 8.9.31 (yaadgaar #136, ADR-1552 (3)): after every Python hunk the NEW-file scan state must
+            # equal the base state (a hunk that opens or closes a string, bracket or \ around base lines).
+            # Brackets compare by depth (a { that becomes a ( keeps the same lines in one statement).
+            # Only blank base lines up to the next hunk: the check moves to that hunk's end (diff often
+            # splits a rewrite at a blank line inside a docstring)
+            sb, sn = py_state('b', qa), py_state('n', c - 1 + len(added) if added else c)
+            py_carry.append(esc(path) + ':' + str(max(a, 1)))
+            if sb is None or sn is None or py_shape(sb) != py_shape(sn):
+                nxt = hunks[hi + 1] if hi + 1 < len(hunks) else None
+                if not (nxt and all(not x.strip() for x in lines[qa:nxt[0] - (1 if nxt[1] else 0)])):
+                    unattributed.update(py_carry)
+            else:
+                py_carry = []
+        # 8.9.31: a base definition whose header line this hunk removes (a changed signature): its base
+        # lines after the hunk may become the new header's body, as it is recorded by its removed line
+        rep = lambda e: bool(e) and a - 1 <= e[1] < a - 1 + b
+        def py_proven(i):
+            # 8.9.31 (yaadgaar #136): a column-0 Python definition at added[i] is whole and top-level: the
+            # NEW file at it and the base after the hunk are in plain code; the nearest base code line
+            # after the hunk is at column 0 (or none) and no else/elif/except/finally, or is the body of
+            # a base definition whose header the hunk removes; and the statement before it in the NEW
+            # file (blank and comment lines and its own added decorators stepped over) does not end
+            # with : (a block header), and is no base decorator, unless that decorator belongs to a base
+            # definition whose header the hunk removes
+            jn = c - 1 + i
+            if py_state('n', jn) != PY_TOP or (py_state('b', qa) != PY_TOP and not rep(enclosing(qa, 1))):
+                return False
+            q = py_next(qa)
+            if q is not None and (PY_CONT_KW.match(lines[q]) or (indent(lines[q]) and not rep(enclosing(q, 1)))):
+                return False
+            N, k = new_file_lines(), jn - 1
+            while k >= 0:
+                if not N[k].strip() or N[k].lstrip().startswith('#'):
+                    k -= 1
+                    continue
+                s = k
+                while s > 0 and py_state('n', s) != PY_TOP:
+                    s -= 1
+                if N[s].lstrip().startswith('@'):
+                    # an added decorator is new code; a base one may move to the new def only when the
+                    # header of its base definition is removed here
+                    L = py_n2b(s)
+                    if L is not None and not rep(py_deco_def(L)):
+                        return False
+                    k = s - 1
+                    continue
+                return py_state('n', k, True) != ':'
+            return True
         if brace:
             # the nearest code line before added[i] in the NEW file (added lines of the hunk, then the
             # base; comment lines stepped over): none, or at column 0 and opening nothing
@@ -1481,6 +1661,18 @@ for status, path, newpath in entries:
                     # 8.9.30 (yaadgaar #164): an indented definition line inside a multi-line string (or
                     # an undecidable state) is unattributed; the lines are still attributed as before
                     unattributed.add(esc(path) + ':' + str(max(a, 1)))
+                if ind == 0 and lang == 'py' and not py_proven(i):
+                    # 8.9.31 (yaadgaar #136): not proven whole and top-level, so it may take over base lines
+                    # (the tail of the function it was inserted into): the hunk names the column-0 base
+                    # definition that encloses it, when the base before and after the hunk agree on it
+                    q = py_next(qa)
+                    e = enclosing(start, 1)
+                    if e and not (q is not None and indent(lines[q]) and enclosing(q, 1) != e):
+                        record(*e)
+                    else:
+                        unattributed.add(esc(path) + ':' + str(max(a, 1)))
+                    pending, notes, cur = [], [], None
+                    continue
                 if ind == 0:
                     skip = True
                     for x in notes:

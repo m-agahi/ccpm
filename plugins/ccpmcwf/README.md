@@ -450,7 +450,28 @@ two readings that share it. An expression keyword in a type position that does n
 `satisfies` or `:` is still read as an expression keyword (the review's keyword fuzz found no such
 case that parses). A `.tsx` interface generic call signature (`<T>(x: T): string;`) has two
 readings that disagree, so the rest of that file is undecidable.
-Ruby, Perl and Lua are unchanged. Any added line at indent > 0, a nested
+In Python (8.9.31, yaadgaar `#136`) a column-0 new definition is an addition only when it is
+proven whole and top-level, else a `def y():` inserted between two lines of `def x():` takes over
+x's tail. A fail-closed scan of the base and the NEW file tracks strings (`'`, `"`, `'''`, `"""`,
+any prefix), f-string fields as nested code (Python 3.12 quote reuse included) and their format
+specs, brackets and `\` continuations. The proof: the NEW file at the line and the base after the
+hunk are in plain code; the nearest base line after the hunk that is not blank or a comment is no
+`else`, `elif`, `except` or `finally`, and is at column 0 (or the file ends there) or is in the
+body of a base definition whose header line the hunk removes (a changed signature: the removed
+header names that definition); and the statement before the line in the NEW file (blank and
+comment lines and the line's own added decorators stepped over) does not end with `:` and is no
+base decorator, unless that decorator's definition has its header removed by the hunk.
+Unproven, the hunk names the column-0 base definition that encloses it, when the base before the
+hunk and the next base statement after it agree on that definition; else it is unattributed.
+After every Python hunk the NEW-file scan state must equal the base state (the hunk-end check;
+brackets compare by depth, so a `{` that becomes a `(` passes), else the hunk is unattributed. When
+only blank base lines lie between a hunk and the next one, the check moves to the next hunk's end
+(diff often splits a rewrite at a blank line inside a docstring). Undecidable: a one-line string open at a line end with no `\`, a line end inside
+an f-string field or format spec, a lone `}` in an f-string, a `\` in a format spec or in code
+before the line end, a mismatched closer and a bare CR. Known limit: a misread already in the base
+text is read the same way on both sides.
+Ruby, Perl, Lua and shell are unchanged (yaadgaar `#168`: a `}` plus a new `sub` or shell
+function inserted mid-body still names nothing in Perl and shell). Any added line at indent > 0, a nested
 definition and its decorators included, names the innermost base definition above it with a
 smaller indent; the one exception is a new member of an existing class, struct, impl, interface or
 trait (a new method), which records nothing (known limit: it may override an inherited method). A
@@ -1669,13 +1690,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.9.30 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.9.31 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.30/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.30/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.31/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.31/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
