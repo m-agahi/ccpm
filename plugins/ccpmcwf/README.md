@@ -478,7 +478,9 @@ encloses the statement; none: unattributed), and an added such line, or a lone c
 string, is a changed line of its statement (never a new member): when that statement starts on a
 base line it names the same owner, else the line's enclosing definition. Any line of a multi-line
 decorator (`@app.route(` ... `)`) names the decorated definition, and a decorator's own bracket
-lines are stepped over to its definition. An undecidable scan keeps the 8.9.31 reading. A hunk that removes a definition's header line while its body goes on after the
+lines are stepped over to its definition. The `)` that closes a multi-line decorator is no
+signature closer: the owner search names the decorated definition (a new def inserted after such a
+decorator takes it, so that definition changed). An undecidable scan keeps the 8.9.31 reading. A hunk that removes a definition's header line while its body goes on after the
 hunk, and adds no complete block header above that body's indent, also names the base definition
 the body now joins (the one that owns the line before the hunk at the body's indent; none:
 unattributed). A new column-0 `def` or `class` whose name the base module binds at module scope

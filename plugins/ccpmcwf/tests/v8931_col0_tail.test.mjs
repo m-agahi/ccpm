@@ -153,7 +153,9 @@ test("8.9.31: the statement before the new def must not open a block or be a bas
   const DC = "@dec\n# c\n\ndef z():\n    return 1\n";
   assert.deepEqual(defsOf("m.py", DC, ins(DC, "# c", "def y():\n    pass")), { defs: [], unattributed: ["m.py:2"] });
   const D2 = "@dec(\n    1,\n)\n\ndef z():\n    return 1\n";
-  assert.deepEqual(defsOf("m.py", D2, ins(D2, ")", "\ndef y():\n    pass")), { defs: [], unattributed: ["m.py:4"] });
+  // 8.9.32 (re-review of PR #150): the decorator's `)` names the def it belonged to, z (8.9.31:
+  // unattributed, which the callers check passes in a file the plan names)
+  assert.deepEqual(defsOf("m.py", D2, ins(D2, ")", "\ndef y():\n    pass")), { defs: ["z@m.py:5"], unattributed: [] });
   // a column-0 block header (a def with no body yet) right before
   const H = "def x():\n\ndef z():\n    return 1\n";
   assert.deepEqual(defsOf("m.py", H, ins(H, "def x():", "def y():\n    pass")), { defs: ["x@m.py:1"], unattributed: [] });

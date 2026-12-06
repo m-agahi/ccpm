@@ -22,7 +22,11 @@ also fixed: a removed `def` header whose body stays joins the block before it.
   base line, such an added line names the statement's owner (`py_owner`), else its enclosing
   definition. Any changed line of a multi-line decorator (`@app.route(` ... `)`) names the decorated
   definition. `next_base_def` steps over a decorator's own bracket and string lines to its
-  definition, and the re-added-name lookup (`by_name`) skips such lines. An undecidable scan keeps the 8.9.31 reading
+  definition, and the re-added-name lookup (`by_name`) skips such lines. In `enclosing()`, the `)`
+  that closes a multi-line decorator (its opener starts with `@`) is no signature closer: the owner
+  is the decorated definition (`py_deco_def`) when the decorator is shallower than the line, else
+  none. A new def inserted right after `@(` ... `)` took the decorator, and 8.9.31 named the def
+  before the decorator (re-review of PR #150). An undecidable scan keeps the 8.9.31 reading
   (the hunk-end check already makes that hunk unattributed).
 - A new column-0 Python `def` or `class` whose name the base binds at module scope records each
   base binding line of that name (`py_binds`, read with the stdlib `ast` parser: imports with the

@@ -230,3 +230,48 @@ test("8.9.32 (#170.4): a form feed counts as no indent (pinned, conservative)", 
   // a form feed before an indented line: f is named and the hunk is unattributed
   assert.deepEqual(defsOf("m.py", B, "def f():\n    a = 1\n\x0c    return 2\n"), { defs: ["f@m.py:1"], unattributed: ["m.py:3"] }, "INDENT");
 });
+
+test("8.9.32 (re-review of PR #150): the `)` that closes a multi-line decorator is no signature closer", { skip: !HAVE_PY }, () => {
+  // a new def inserted right after a multi-line decorator takes it from f1: f1 is named, not the
+  // def before the decorator
+  const H = "def dec(f):\n    return lambda *a: 99\n\n\ndef f0(a=0):\n    return 0\n\n\n";
+  for (const [k, deco] of [
+    ["PAREN", "@(\n    dec\n)\n"],
+    ["CALL", "@dec(\n    1,\n)\n"],
+  ]) {
+    const base = H + deco + "def f1(a=0):\n    return 5\n";
+    const after = H + deco + "\nasync def cfg(a=0):\n    return 7\n\ndef f1(a=0):\n    return 5\n";
+    assert.deepEqual(defsOf("m.py", base, after), only("f1@m.py:12"), k);
+  }
+  // control: a one-line decorator (8.9.31: unattributed)
+  const base = H + "@dec\ndef f1(a=0):\n    return 5\n";
+  assert.deepEqual(defsOf("m.py", base, base.replace("@dec\n", "@dec\n\nasync def cfg(a=0):\n    return 7\n\n")), { defs: [], unattributed: ["m.py:9"] }, "SINGLE");
+  // the pyfuzz6 shapes: each multi-line decorator, each kind of new def, tight or with blank lines
+  const H2 = "def dec(f):\n    return f\n\ndef dec2(*a):\n    return lambda f: f\n\ndef f0(a=0):\n    return 0\n\n\n";
+  for (const [dk, deco] of [
+    ["CALL", "@dec2(\n    1,\n)\n"],
+    ["PAREN", "@(\n    dec\n)\n"],
+  ]) {
+    for (const [nk, nd] of [
+      ["DEF", "def zz(a=0):\n    return 7\n"],
+      ["ASYNC", "async def zz(a=0):\n    return 7\n"],
+      ["CLASS", "class Zz:\n    pass\n"],
+      ["DECORATED", "@dec\ndef zz(a=0):\n    pass\n"],
+    ]) {
+      for (const [bk, pre, post] of [
+        ["TIGHT", "", ""],
+        ["BLANK", "\n", "\n"],
+      ]) {
+        const b2 = H2 + deco + "def f1(a=0):\n    return 5\n";
+        const a2 = H2 + deco + pre + nd + post + "def f1(a=0):\n    return 5\n";
+        assert.deepEqual(defsOf("m.py", b2, a2), only("f1@m.py:14"), dk + " " + nk + " " + bk);
+      }
+    }
+  }
+  // a decorator no shallower than the changed line owns nothing (as any enclosing owner)
+  const PYD = "class A:\n    def m0(self):\n        return 0\n    @dec(\n1,\n)\n  # note\n    def m1(self):\n        return 5\n";
+  assert.deepEqual(defsOf("m.py", PYD, PYD.replace("# note", "# notes")), { defs: [], unattributed: ["m.py:7"] }, "DEDENTED_CLOSER");
+  // other languages keep the signature-closer reading of a decorator's `)`
+  const TS = "class C {\n  m0() {\n  }\n  @Dec(\n    1,\n  )\n    // note\n  m1() {}\n}\n";
+  assert.deepEqual(defsOf("a.ts", TS, TS.replace("// note", "// notes")), only("C@a.ts:1"), "TS");
+});

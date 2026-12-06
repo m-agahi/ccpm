@@ -1357,6 +1357,10 @@ for status, path, newpath in entries:
                 return (d, k)
             if SIG_CLOSE.match(t) and parens(t) < 0:
                 q = opener_of(lines, k)
+                if q is not None and lang == 'py' and lines[q].lstrip().startswith('@'):
+                    # 8.9.32 (re-review of PR #150): the ) that closes a multi-line Python decorator
+                    # closes no signature: the owner is the definition that decorator belongs to
+                    return py_deco_def(q) if indent(lines[q]) < ind else None
                 if q is not None:
                     d = sig_name(q, t)
                     if d and py_mid('b', q):
