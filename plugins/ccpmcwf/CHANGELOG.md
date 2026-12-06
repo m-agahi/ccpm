@@ -49,20 +49,27 @@ also fixed: a removed `def` header whose body stays joins the block before it.
 
 ### Proof
 
-- `tests/v8932_py_strings_shadow.test.mjs` (11 tests): the `#170.1` repro and its method, signature
+- `tests/v8932_py_strings_shadow.test.mjs` (12 tests): the `#170.1` repro and its method, signature
   closer, removed-line, bracket keyword, decorator and added-line variants; every `#170.2` binding
   kind, the star import and the base that does not parse; the removed-header fuzz shape; the
   multi-line decorator and the form feed (pinned); controls (real methods and multi-line
   signatures, an undecidable scan, names bound only in a function or a class, a new assignment
   over a non-import binding, a lone closer of a bracket, a JS method in an object literal). RED on
   8.9.31 (7 of the first 9 tests failed; the two control tests passed). The review of PR #150 rows
-  (641, 577, 651, the decorator arguments) failed on its first 8.9.32 head (3 tests). GREEN on
-  8.9.32. The 8.9.31 test file still passes unchanged.
-- The review's ast fuzz oracles, 350 cases per seed: `pyfuzz3.py` seeds 1-16, `pyfuzz4.py` and
-  `pyfuzz5.py` seeds 1-40: 0 fail-opens, 0 crashes (8.9.31 on `pyfuzz3`: 6 fail-opens: two string
-  owners, on seeds 7 and 13, and four removed headers, on seeds 1, 3, 7 and 16).
-- ADR-0645 sweep (8.9.31 vs 8.9.32) over the S160, REV143, S164, R129 and #136 rows plus 91 new
-  Python rows: 661 rows, 68 changed, 0 crashes. 25 rows are not supersets. In 21, 8.9.31 recorded a
+  (641, 577, 651, the decorator arguments) failed on its first 8.9.32 head (3 tests), and the
+  multi-line decorator `)` test (the `pyfuzz6` shapes: `@dec2(...)` and `@(...)` before each kind of
+  new def) failed on its second head. GREEN on 8.9.32. The 8.9.31 test file passes, with one
+  expectation changed: a new def inserted after a multi-line decorator names the def that
+  decorator belonged to (`z`), where 8.9.31 left the line unattributed.
+- The review's ast fuzz oracles, 350 cases per seed: `pyfuzz3.py` seeds 1-16: 0 fail-opens (8.9.31:
+  6: two string owners, on seeds 7 and 13, and four removed headers, on seeds 1, 3, 7 and 16).
+  Seeds 1-52: `pyfuzz4.py` 0 fail-opens in 7,636 cases; `pyfuzz5.py` 1 in 7,124; `pyfuzz6.py` 2 in
+  7,073; 0 crashes. The 3 remaining are known residuals filed apart: a blank line added inside a
+  docstring, and a body that joins a def above a removed column-0 statement (a dead tail).
+- ADR-0645 sweep (8.9.31 vs 8.9.32) over the S160, REV143, S164, R129 and #136 rows plus 121 new
+  Python rows: 691 rows, 87 changed, 0 crashes. 44 rows are not supersets. In 19, a new def
+  inserted after a multi-line decorator took it: 8.9.31 named the def before the decorator (18) or
+  left the line unattributed (1), and 8.9.32 names the def the decorator belonged to. In 21, 8.9.31 recorded a
   name read from a def-shaped line inside a string or bracket (`fake`, `example`, `shown`, a
   keyword argument `a`), and 8.9.32 records the real owner instead (one, a def-shaped line in a
   `print('''...''')` statement, has no owner and is unattributed). In 4, 8.9.31 had an unattributed
@@ -73,7 +80,7 @@ also fixed: a removed `def` header whose body stays joins the block before it.
   where a new column-0 def is now unattributed. The callers gate passes an unattributed line in a
   file the plan names. One row each in the stdlib and yadgar is not a superset: a def-shaped line
   inside a docstring or source string (`class excel:` in the `csv` docstring) is no longer recorded.
-- 47 mutants of the new branches: all killed. Branches no mutant could kill were removed.
+- 52 mutants of the new branches: all killed. Branches no mutant could kill were removed.
 - Replay: the last 150 first-parent commits of this repo and its 233 Python-touching commits: 0
   changed. The last 100 Python-touching commits of yadgar: 24 changed. 96 of the 97 dropped names
   sit on a base line inside a string or bracket (systemd unit text such as `ExecStart=`, docstring
