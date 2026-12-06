@@ -422,7 +422,7 @@ an operand is a comparison or type arguments, after an operator it opens JSX or 
 generic `<T,>`, `<T = X>` or `<T extends X>`; after `)` or `}`, or `<T>(` in `.tsx`, both
 readings of the rest of the line must agree, else undecidable. C# and PHP have multi-line
 literals (verbatim and raw strings, heredocs) and no scan: there every such definition line is
-unattributed (fail closed). After every hunk in these languages the NEW-file state at the line
+unattributed (fail closed; caveat: an unattributed line in a file the plan names passes the callers check (`buildCallerFindings` flags it only outside the plan's files), so unattributed is weaker than a recorded name there). After every hunk in these languages the NEW-file state at the line
 after the hunk must equal the base state at the matching base line (the hunk-end check, like the
 Rust lexer check); a mismatch or an undecidable state on either side makes the hunk
 unattributed, and so does a rename between C#/PHP and a scanned kind (C# and PHP have no scan and
@@ -475,8 +475,10 @@ the scan puts inside a string or a bracket is no definition: the search for the 
 line steps over it, a removed such line names the definition its statement belongs to (the def
 whose parameter list holds it, the def a multi-line decorator belongs to, or the definition that
 encloses the statement; none: unattributed), and an added such line, or a lone closer inside a
-string, is a changed line of its statement (never a new member). An undecidable scan keeps the
-8.9.31 reading. A hunk that removes a definition's header line while its body goes on after the
+string, is a changed line of its statement (never a new member): when that statement starts on a
+base line it names the same owner, else the line's enclosing definition. Any line of a multi-line
+decorator (`@app.route(` ... `)`) names the decorated definition, and a decorator's own bracket
+lines are stepped over to its definition. An undecidable scan keeps the 8.9.31 reading. A hunk that removes a definition's header line while its body goes on after the
 hunk, and adds no complete block header above that body's indent, also names the base definition
 the body now joins (the one that owns the line before the hunk at the body's indent; none:
 unattributed). A new column-0 `def` or `class` whose name the base module binds at module scope
@@ -484,7 +486,8 @@ unattributed). A new column-0 `def` or `class` whose name the base module binds 
 `with`, `except`, `match` or walrus target, or a `global` in any function; read with the stdlib
 `ast` parser) records each base binding line of that name, so the callers gate needs that name
 mapped; a new column-0 assignment records only an import of its name. A star import, or a base
-that does not parse and holds the name as a word (or a star import): the hunk is unattributed.
+that does not parse and holds the name as a word (or a star import): the hunk is unattributed (fail
+closed; caveat: an unattributed line in a file the plan names passes the callers check (`buildCallerFindings` flags it only outside the plan's files), so unattributed is weaker than a recorded name there).
 Known limits: a new definition that shadows a builtin (`def open(...)`) records nothing, and a
 name bound only by `globals()[...]`, `exec` or a `del` is not seen.
 Ruby, Perl, Lua and shell are unchanged (yaadgaar `#168`: a `}` plus a new `sub` or shell

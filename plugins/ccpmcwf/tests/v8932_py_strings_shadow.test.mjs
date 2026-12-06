@@ -80,8 +80,9 @@ test("8.9.32 (#170.1): an added def-shaped, decorator or closer line inside a st
   assert.deepEqual(defsOf("m.py", CS, CS.replace("    hello\n", "    hello\n    def m2(self):\n")), only("C@m.py:1"));
   // a lone `)` inside a string changes the string
   assert.deepEqual(defsOf("m.py", PY1, PY1.replace("    pass\n", "    pass\n    )\n")), only("f1@m.py:1"));
-  // a `@dec` inside the string does not belong to the def-shaped line after it: no owner (column 0)
-  assert.deepEqual(defsOf("m.py", PY1, PY1.replace("def fake", "@dec\ndef fake")), { defs: [], unattributed: ["m.py:2"] });
+  // a `@dec` inside the string does not belong to the def-shaped line after it: it names the
+  // owner of the string's statement (review of PR #150, row 577)
+  assert.deepEqual(defsOf("m.py", PY1, PY1.replace("def fake", "@dec\ndef fake")), only("f1@m.py:1"));
 });
 
 test("8.9.32 (#170.1): controls: real definitions, signatures and undecidable scans read as before", { skip: !HAVE_PY }, () => {
@@ -193,12 +194,13 @@ test("8.9.32 (#170.1): statement owners, decorators and other languages", { skip
   // a statement with no owner: unattributed
   const P = "print('''\ndef shown():\n''')\n";
   assert.deepEqual(defsOf("m.py", P, P.replace("def shown():\n", "")), { defs: [], unattributed: ["m.py:2"] }, "NO_OWNER");
-  // a decorator's next line inside a bracket is no definition
+  // a decorator's own bracket lines are stepped over to its definition (review of PR #150, row 641)
   const DA = "@dec(\nA=1,\n)\ndef f():\n    return 1\n";
-  assert.deepEqual(defsOf("m.py", DA, DA.replace("@dec(", "@deco(")), { defs: [], unattributed: ["m.py:1"] }, "DECO_NEXT");
-  // an added `@dec` inside a string is no decorator of the def after a decorator-shaped closer
+  assert.deepEqual(defsOf("m.py", DA, DA.replace("@dec(", "@deco(")), only("f@m.py:4"), "DECO_NEXT");
+  // an added `@dec` inside a string is no decorator of the def after a decorator-shaped closer: it
+  // names the string's statement, t (review of PR #150, row 651)
   const T2 = "t = '''\nabc\n@x'''\ndef g():\n    pass\n";
-  assert.deepEqual(defsOf("m.py", T2, T2.replace("abc\n", "abc\n@dec\n")), { defs: [], unattributed: ["m.py:2"] }, "ADDED_DECO");
+  assert.deepEqual(defsOf("m.py", T2, T2.replace("abc\n", "abc\n@dec\n")), only("t@m.py:1"), "ADDED_DECO");
   // a def-shaped line inside a string shadows nothing
   const SH = "from m import zz\n\n\ndef f1():\n    t = '''\n    x\n'''\n    return t\n";
   assert.deepEqual(defsOf("a.py", SH, SH.replace("    x\n", "    x\ndef zz():\n")), { defs: [], unattributed: ["a.py:6"] }, "STRING_SHADOW");
@@ -211,4 +213,20 @@ test("8.9.32 (#170.1): statement owners, decorators and other languages", { skip
   // other languages are not read with the Python scan: a JS method inside an object literal
   const JS = "const o = {\n  m() {\n    return 1;\n  },\n};\n";
   assert.deepEqual(defsOf("a.js", JS, JS.replace("return 1", "return 2")), only("m@a.js:2"), "JS");
+});
+
+test("8.9.32 (review of PR #150): a line inside a multi-line decorator names the decorated def", { skip: !HAVE_PY }, () => {
+  const R = '@app.route(\n    "/x",\n)\ndef handler():\n    return 1\n';
+  const R2 = R.replace('    "/x",\n', '    "/x",\n    methods=["GET"],\n');
+  assert.deepEqual(defsOf("m.py", R, R.replace('"/x"', '"/y"')), only("handler@m.py:4"), "EDIT");
+  assert.deepEqual(defsOf("m.py", R, R2), only("handler@m.py:4"), "ADDED");
+  assert.deepEqual(defsOf("m.py", R2, R), only("handler@m.py:5"), "REMOVED");
+});
+
+test("8.9.32 (#170.4): a form feed counts as no indent (pinned, conservative)", { skip: !HAVE_PY }, () => {
+  const B = "def f():\n    a = 1\n    return a\n";
+  // Python reads `\x0cdef g():` at column 0: g takes over `return a`, and f is named
+  assert.deepEqual(defsOf("m.py", B, "def f():\n    a = 1\n\x0cdef g():\n    return a\n"), only("f@m.py:1"), "DEF");
+  // a form feed before an indented line: f is named and the hunk is unattributed
+  assert.deepEqual(defsOf("m.py", B, "def f():\n    a = 1\n\x0c    return 2\n"), { defs: ["f@m.py:1"], unattributed: ["m.py:3"] }, "INDENT");
 });

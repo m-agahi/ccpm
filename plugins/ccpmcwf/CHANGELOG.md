@@ -18,8 +18,11 @@ also fixed: a removed `def` header whose body stays joins the block before it.
   whose parameter list holds it, the def a multi-line decorator belongs to, or the definition
   that encloses the statement; none: unattributed). An added such line at indent > 0, an added
   decorator in a string or bracket, and an added close-only line inside a string are changed lines
-  of their statement: never a new class member, never skipped. `next_base_def` and the
-  re-added-name lookup (`by_name`) skip such lines. An undecidable scan keeps the 8.9.31 reading
+  of their statement: never a new class member, never skipped. When that statement starts on a
+  base line, such an added line names the statement's owner (`py_owner`), else its enclosing
+  definition. Any changed line of a multi-line decorator (`@app.route(` ... `)`) names the decorated
+  definition. `next_base_def` steps over a decorator's own bracket and string lines to its
+  definition, and the re-added-name lookup (`by_name`) skips such lines. An undecidable scan keeps the 8.9.31 reading
   (the hunk-end check already makes that hunk unattributed).
 - A new column-0 Python `def` or `class` whose name the base binds at module scope records each
   base binding line of that name (`py_binds`, read with the stdlib `ast` parser: imports with the
@@ -27,7 +30,7 @@ also fixed: a removed `def` header whose body stays joins the block before it.
   `except`, `match` and walrus targets, and `global` names in any function; function, class and
   lambda bodies are not module scope). A new column-0 assignment records only an import of its
   name. A star import, or a base that does not parse and holds the name as a word or a star
-  import: unattributed. Why record and not unattributed: the callers gate passes an unattributed
+  import: unattributed (fail closed; caveat: an unattributed line in a file the plan names passes the callers check (`buildCallerFindings` flags it only outside the plan's files), so unattributed is weaker than a recorded name there). Why record and not unattributed: the callers gate passes an unattributed
   line in any file the plan names, and a plan that adds the def names its file, so only a recorded
   name makes the gate ask for the shadowed name's callers.
 - The #170 fuzz: a hunk that removes a definition's header line while its body goes on after the
@@ -423,7 +426,7 @@ inside `fn a`) changed `a`. Each recorded nothing and left nothing unattributed.
   P1b records `a`; a column-0 `impl Bar {` inside `fn a` records `a`; `}` then `fn zz() {` inside
   `fn a` records `a`. Review of PR #143, B2: in an unformatted base (a column-0 `fn helper() {}`
   nested in `a`) the indentation walk named `helper`; the stack names `a`. Any other unproven line
-  is unattributed (fail closed). An item whose block runs past the
+  is unattributed (fail closed; caveat added in 8.9.32: an unattributed line in a file the plan names passes the callers check (`buildCallerFindings` flags it only outside the plan's files), so unattributed is weaker than a recorded name there). An item whose block runs past the
   hunk (a signature edit, `pub fn a(x: i32) {` for `pub fn a() {`) keeps the 8.9.26 answer.
 - `#160`, Rust: after every hunk, the NEW-file lexer state must equal the base lexer state at the
   next base line, and neither may be an error. Else the hunk is unattributed: it opens or closes a

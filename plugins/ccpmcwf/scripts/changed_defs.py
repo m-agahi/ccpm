@@ -1318,8 +1318,9 @@ for status, path, newpath in entries:
             if not t.strip() or deco(t):
                 continue
             if py_mid('b', q):
-                # 8.9.32 (yaadgaar #170.1): a line inside a Python string or bracket is no definition
-                return None
+                # 8.9.32 (yaadgaar #170.1): a line inside a Python string or bracket is no definition;
+                # it is a line of the decorator's own statement (review of PR #150, row 641)
+                continue
             d = dn(t)
             return (d, q) if d else None
         return None
@@ -1468,13 +1469,16 @@ for status, path, newpath in entries:
         # 8.9.32: line j of a Python file starts inside a string (decided)
         s = py_state(side, j) if lang == 'py' else None
         return s is not None and any(f[0] == 's' for f in s[0])
+    def py_start(side, j):
+        # 8.9.32: the line where the Python statement holding line j of that side starts
+        while j > 0 and py_mid(side, j):
+            j -= 1
+        return j
     def py_owner(L):
         # 8.9.32 (yaadgaar #170.1): the definition that owns base line L, a line inside a Python string
         # or bracket: the one the first line of its statement is (a def header), the one that
         # decorator belongs to, or the one that encloses that line; None when there is none
-        s = L
-        while s > 0 and py_mid('b', s):
-            s -= 1
+        s = py_start('b', L)
         t = lines[s]
         d = dn(t)
         if d:
@@ -1561,9 +1565,10 @@ for status, path, newpath in entries:
             if not t.strip():
                 continue
             d = dn(t)
-            if (d or deco(t)) and py_mid('b', L):
+            if py_mid('b', L) and (d or deco(t) or lines[py_start('b', L)].lstrip().startswith('@')):
                 # 8.9.32 (yaadgaar #170.1): a def-shaped or decorator line inside a Python string or
-                # bracket is a line of its statement
+                # bracket is a line of its statement; so is any line of a multi-line decorator (review
+                # of PR #150: it names the decorated definition)
                 e = py_owner(L)
                 if e:
                     record(*e)
@@ -1740,11 +1745,18 @@ for status, path, newpath in entries:
                 cur = (cur[0], cur[1], False) if opens_block(t) else None
                 continue
             cur = None
-            if lang == 'py' and (py_str('n', c - 1 + i) if CLOSE_ONLY.match(t) else (deco(t) or (ind > 0 and dn(t))) and py_mid('n', c - 1 + i)):
+            jst = py_start('n', c - 1 + i) if lang == 'py' and py_mid('n', c - 1 + i) else None
+            if jst is not None and (py_str('n', c - 1 + i) if CLOSE_ONLY.match(t) else deco(t) or (ind > 0 and dn(t)) or new_file_lines()[jst].lstrip().startswith('@')):
                 # 8.9.32 (yaadgaar #170.1): a close-only line inside a Python string, or a decorator or
-                # an indented def-shaped line inside a string or bracket, is a changed line of its
-                # statement (no new member, no skip)
-                for x in pending + notes + [t]:
+                # an indented def-shaped line inside a string or bracket, or any line of a multi-line
+                # decorator, is a changed line of its statement (no new member, no skip). Review of PR
+                # #150: when that statement starts on a base line, it names that statement's owner
+                # (py_owner); a statement the hunk adds: the line's enclosing definition, as before
+                sb = py_n2b(jst)
+                e = py_owner(sb) if sb is not None else None
+                if e:
+                    record(*e)
+                for x in pending + notes + ([] if e else [t]):
                     attribute(start, indent(x), max(a, 1))
                 pending, notes = [], []
                 continue
