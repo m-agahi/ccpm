@@ -268,9 +268,9 @@ test("8.9.32 (re-review of PR #150): the `)` that closes a multi-line decorator 
       }
     }
   }
-  // a decorator no shallower than the changed line owns nothing (as any enclosing owner)
+  // a decorator no shallower than the changed line is stepped over to an outer owner, as in 8.9.31
   const PYD = "class A:\n    def m0(self):\n        return 0\n    @dec(\n1,\n)\n  # note\n    def m1(self):\n        return 5\n";
-  assert.deepEqual(defsOf("m.py", PYD, PYD.replace("# note", "# notes")), { defs: [], unattributed: ["m.py:7"] }, "DEDENTED_CLOSER");
+  assert.deepEqual(defsOf("m.py", PYD, PYD.replace("# note", "# notes")), only("A@m.py:1"), "DEDENTED_CLOSER");
   // other languages keep the signature-closer reading of a decorator's `)`
   const TS = "class C {\n  m0() {\n  }\n  @Dec(\n    1,\n  )\n    // note\n  m1() {}\n}\n";
   assert.deepEqual(defsOf("a.ts", TS, TS.replace("// note", "// notes")), only("C@a.ts:1"), "TS");
