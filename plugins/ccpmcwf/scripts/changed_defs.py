@@ -34,7 +34,7 @@ try:
         _PROG = {'name': _o.path.basename(_fh.name)[:-3], 'sha256': _hl.sha256(_fh.read(1 << 22)).hexdigest()}
 except Exception:
     _PROG = {'name': None, 'sha256': None}
-import hashlib, json, os, re, subprocess, sys
+import ast, hashlib, json, os, re, subprocess, sys
 os.environ['GIT_CONFIG_NOSYSTEM'] = '1'
 wt, base, tree, excl = sys.argv[1], sys.argv[2], sys.argv[3], set(json.loads(sys.argv[4]))
 G = ['git', '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-C', wt]
@@ -123,6 +123,10 @@ def defname(lang, line):
         return n
     return None
 def indent(line):
+    # yaadgaar #170.4: Python resets the column at a form feed (\x0c); this count does not (a \x0c is
+    # no indent here, and the text after it is measured from the line start). The outcomes seen
+    # are conservative: the line reads as deeper or shallower than Python reads it, and the hunk
+    # names an outer definition or is unattributed
     return len(line) - len(line.lstrip(' \t'))
 # 8.9.26 review B2 (Max 2026-12-02): a small Rust lexer. It knows strings ("..", b"..", c".." with
 # escapes), raw strings (r#".."#, br, cr, any number of #), char literals ('x', '\n', '\u{..}', b'x')
@@ -982,6 +986,53 @@ def py_states(text_lines):
 def py_shape(s):
     # a scan state with each bracket reduced to its depth
     return (tuple(('b',) if f[0] == 'b' else f for f in s[0]), s[1])
+# 8.9.32 (yaadgaar #170.2): the names a Python module binds at module scope, each with the 0-based
+# lines of its binding statements: imports (the statement's first line; `import a.b` binds a),
+# assignment, for, with, except and match targets, walrus targets and `global` names (from any
+# function). Def and class names are not listed: by_name already holds every def line. Function,
+# class and lambda bodies are not module scope. '*': a star import. None: the text does not parse
+# (or is too deep for the parser). An import binding is listed again as 'import:<name>'
+def py_binds(text):
+    out = {}
+    add = lambda n, ln: out.setdefault(n, set()).add(ln - 1)
+    match = tuple(getattr(ast, x) for x in ('MatchAs', 'MatchStar', 'MatchMapping') if hasattr(ast, x))
+    def visit(n):
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            sub = n.decorator_list + (n.bases + [k.value for k in n.keywords] if isinstance(n, ast.ClassDef) else
+                                      n.args.defaults + [x for x in n.args.kw_defaults if x is not None])
+            for x in sub:
+                visit(x)
+            return
+        if isinstance(n, ast.Lambda):
+            for x in n.args.defaults + [x for x in n.args.kw_defaults if x is not None]:
+                visit(x)
+            return
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            for x in n.names:
+                y = '*' if x.name == '*' else x.asname or x.name.split('.')[0]
+                add(y, n.lineno)
+                add('import:' + y, n.lineno)
+            return
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+            add(n.id, n.lineno)
+        elif isinstance(n, ast.ExceptHandler) and n.name:
+            add(n.name, n.lineno)
+        elif match and isinstance(n, match):
+            for x in (getattr(n, 'name', None), getattr(n, 'rest', None)):
+                if x:
+                    add(x, n.lineno)
+        for x in ast.iter_child_nodes(n):
+            visit(x)
+    try:
+        tree = ast.parse(text[1:] if text.startswith('\ufeff') else text)
+        visit(tree)
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Global):
+                for x in n.names:
+                    add(x, n.lineno)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
+    return out
 PY_CONT_KW = re.compile(r'(?:else|elif|except|finally)\b')
 HUNK = re.compile(rb'^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,[0-9]+)? @@')
 DECO = re.compile(r'^\s*(?:@[A-Za-z_]|#\[)')
@@ -1266,6 +1317,10 @@ for status, path, newpath in entries:
             t = lines[q]
             if not t.strip() or deco(t):
                 continue
+            if py_mid('b', q):
+                # 8.9.32 (yaadgaar #170.1): a line inside a Python string or bracket is no definition;
+                # it is a line of the decorator's own statement (review of PR #150, row 641)
+                continue
             d = dn(t)
             return (d, q) if d else None
         return None
@@ -1293,12 +1348,28 @@ for status, path, newpath in entries:
                 k -= 1
                 continue
             d = dn(t)
+            if d and py_mid('b', k):
+                # 8.9.32 (yaadgaar #170.1): a Python def-shaped line inside a string or a bracket is no
+                # definition (an undecidable scan keeps the 8.9.31 reading: the hunk-end check fails it)
+                k -= 1
+                continue
             if d:
                 return (d, k)
             if SIG_CLOSE.match(t) and parens(t) < 0:
                 q = opener_of(lines, k)
+                if q is not None and lang == 'py' and lines[q].lstrip().startswith('@'):
+                    # 8.9.32 (re-review of PR #150): the ) that closes a multi-line Python decorator
+                    # closes no signature: the owner is the definition that decorator belongs to; a
+                    # decorator no shallower than the line is stepped over, as before
+                    if indent(lines[q]) < ind:
+                        return py_deco_def(q)
+                    k = q - 1
+                    continue
                 if q is not None:
                     d = sig_name(q, t)
+                    if d and py_mid('b', q):
+                        # 8.9.32: its opener inside a Python string or bracket is no definition line
+                        d = None
                     if d and indent(lines[q]) < ind:
                         return (d, q)
                     k = q - 1
@@ -1395,6 +1466,57 @@ for status, path, newpath in entries:
         # the nearest base line from q on that starts a statement (plain code at its start, not blank,
         # not a comment line), or None (end of file)
         return next((k for k in range(q, len(lines)) if lines[k].strip() and not lines[k].lstrip().startswith('#') and py_state('b', k) == PY_TOP), None)
+    def py_mid(side, j):
+        # 8.9.32 (yaadgaar #170.1): line j of a Python file starts inside a string or a bracket, or after
+        # a \ (a decided state that is not plain code). False for other languages and when undecidable
+        if lang != 'py':
+            return False
+        s = py_state(side, j)
+        return s is not None and s != PY_TOP
+    def py_str(side, j):
+        # 8.9.32: line j of a Python file starts inside a string (decided)
+        s = py_state(side, j) if lang == 'py' else None
+        return s is not None and any(f[0] == 's' for f in s[0])
+    def py_start(side, j):
+        # 8.9.32: the line where the Python statement holding line j of that side starts
+        while j > 0 and py_mid(side, j):
+            j -= 1
+        return j
+    def py_owner(L):
+        # 8.9.32 (yaadgaar #170.1): the definition that owns base line L, a line inside a Python string
+        # or bracket: the one the first line of its statement is (a def header), the one that
+        # decorator belongs to, or the one that encloses that line; None when there is none
+        s = py_start('b', L)
+        t = lines[s]
+        d = dn(t)
+        if d:
+            return (d, s)
+        if t.lstrip().startswith('@'):
+            return py_deco_def(s)
+        return enclosing(s - 1, indent(t))
+    def py_shadow(t, at_line):
+        # 8.9.32 (yaadgaar #170.2): a new column-0 Python def or class rebinds its name for every
+        # caller in the module: each base binding of that name at module scope is recorded (so the
+        # callers gate needs the name mapped). A new column-0 assignment: only an import of that name
+        # is recorded (a module variable assigned in two places is no shadowing; the corpus showed it
+        # as false stops). A star import, or a base that does not parse and
+        # has the name as a word or a star import anywhere in its text: no way to tell, so the hunk
+        # is unattributed
+        if 'pyb' not in rs_st:
+            rs_st['pyb'] = py_binds('\n'.join(lines))
+        b = rs_st['pyb']
+        if b is None:
+            txt = '\n'.join(lines)
+            if re.search(r'\bimport\s*\*', txt) or any(re.search(r'(?<![A-Za-z0-9_])' + re.escape(x) + r'(?![A-Za-z0-9_])', txt) for x in def_names(lang, t)):
+                unattributed.add(esc(path) + ':' + str(at_line))
+            return
+        if '*' in b:
+            unattributed.add(esc(path) + ':' + str(at_line))
+            return
+        kwd = bool(KEYWORD_DEF.match(t))
+        for x in def_names(lang, t):
+            for n in sorted(b.get(x if kwd else 'import:' + x, ())):
+                record(x, n)
     def py_n2b(s):
         # the base line that NEW line s is, or None when s is an added line of some hunk
         off = 0
@@ -1451,7 +1573,16 @@ for status, path, newpath in entries:
             if not t.strip():
                 continue
             d = dn(t)
-            if d:
+            if py_mid('b', L) and (d or deco(t) or lines[py_start('b', L)].lstrip().startswith('@')):
+                # 8.9.32 (yaadgaar #170.1): a def-shaped or decorator line inside a Python string or
+                # bracket is a line of its statement; so is any line of a multi-line decorator (review
+                # of PR #150: it names the decorated definition)
+                e = py_owner(L)
+                if e:
+                    record(*e)
+                else:
+                    unattributed.add(esc(path) + ':' + str(L + 1))
+            elif d:
                 record(d, L)
             elif deco(t):
                 nd = next_base_def(L + 1)
@@ -1508,8 +1639,29 @@ for status, path, newpath in entries:
             else:
                 py_carry = []
         # 8.9.31: a base definition whose header line this hunk removes (a changed signature): its base
-        # lines after the hunk may become the new header's body, as it is recorded by its removed line
+        # lines after the hunk may become the new header's body, as it is recorded by its removed line.
+        # yaadgaar #170.3: this exception is safe only because the base-side loop above records every
+        # removed def header line (d = dn(t) -> record). If that loop ever skips one, the tail passes
+        # to the new header unnamed
         rep = lambda e: bool(e) and a - 1 <= e[1] < a - 1 + b
+        if lang == 'py' and status != 'D' and b > 0:
+            # 8.9.32 (the #170 fuzz): a hunk that removes the header line of a base definition whose
+            # body goes on after the hunk, and adds no complete statement ending in `:` above that
+            # body's indent: the body joins the block before the hunk, so the base definition that
+            # owns the line before the hunk at the body's indent changed too (none: unattributed)
+            q = py_next(qa)
+            if q is not None and indent(lines[q]) and rep(enclosing(q, indent(lines[q]))):
+                N = new_file_lines()
+                opener = any(
+                    N[c - 1 + i].strip() and py_state('n', c + i) == PY_TOP and py_state('n', c - 1 + i, True) == ':' and
+                    indent(N[next(s for s in range(c - 1 + i, -1, -1) if not py_mid('n', s))]) < indent(lines[q])
+                    for i in range(len(added)))
+                if not opener:
+                    e = enclosing(start, indent(lines[q]))
+                    if e:
+                        record(*e)
+                    else:
+                        unattributed.add(esc(path) + ':' + str(max(a, 1)))
         def py_proven(i):
             # 8.9.31 (yaadgaar #136): a column-0 Python definition at added[i] is whole and top-level: the
             # NEW file at it and the base after the hunk are in plain code; the nearest base code line
@@ -1601,6 +1753,21 @@ for status, path, newpath in entries:
                 cur = (cur[0], cur[1], False) if opens_block(t) else None
                 continue
             cur = None
+            jst = py_start('n', c - 1 + i) if lang == 'py' and py_mid('n', c - 1 + i) else None
+            if jst is not None and (py_str('n', c - 1 + i) if CLOSE_ONLY.match(t) else deco(t) or (ind > 0 and dn(t)) or new_file_lines()[jst].lstrip().startswith('@')):
+                # 8.9.32 (yaadgaar #170.1): a close-only line inside a Python string, or a decorator or
+                # an indented def-shaped line inside a string or bracket, or any line of a multi-line
+                # decorator, is a changed line of its statement (no new member, no skip). Review of PR
+                # #150: when that statement starts on a base line, it names that statement's owner
+                # (py_owner); a statement the hunk adds: the line's enclosing definition, as before
+                sb = py_n2b(jst)
+                e = py_owner(sb) if sb is not None else None
+                if e:
+                    record(*e)
+                for x in pending + notes + ([] if e else [t]):
+                    attribute(start, indent(x), max(a, 1))
+                pending, notes = [], []
+                continue
             if lang != 'mk' and CLOSE_ONLY.match(t):
                 # a line that only closes a block adds no behaviour; the lines it
                 # moves in or out of a block are changed lines of their own
@@ -1619,10 +1786,15 @@ for status, path, newpath in entries:
                 continue
             d = dn(t)
             if d:
+                if ind == 0 and lang == 'py' and py_state('n', c - 1 + i) == PY_TOP:
+                    py_shadow(t, max(a, 1))
                 if not (lang == 'kw' and new_impl_block(added, i, *ctx, lambda _c=c, _i=i: new_file_lines()[:_c - 1 + _i])):
                     for x in def_names(lang, t):
                         for n in by_name.get(x, []):
-                            record(x, n)
+                            # 8.9.32 (yaadgaar #170.1): a def-shaped base line inside a Python string or
+                            # bracket is no definition of that name
+                            if not py_mid('b', n):
+                                record(x, n)
                 if ind == 0 and rcheck:
                     # 8.9.27 (yaadgaar #159, #160): a column-0 Rust item is an addition only at top level in
                     # the NEW file and in the base (lexer: code, no open bracket), never a let, with clean

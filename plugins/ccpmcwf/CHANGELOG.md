@@ -1,5 +1,94 @@
 # Changelog
 
+## [8.9.32] - 2026-12-04
+
+ccpmcwf 8.9.32 (yaadgaar `#170`, found by the review of PR #148): two Python fail-opens in
+`changed_defs.py`. (1) `enclosing()` was string-blind: in `def f1(): t = '''` holding a column-0
+`def fake():` line, a changed string line below it named `fake` and not `f1`. (2) A new column-0
+`def zz` after `from m import zz` changes what the module's callers of `zz` run, but recorded
+`([], [])`. Both are fixed, and the review's ast fuzz oracle found one more pre-existing shape,
+also fixed: a removed `def` header whose body stays joins the block before it.
+
+### Changed
+
+- `changed_defs.py`, Python only (`py_mid`, `py_str`): a def-shaped line, a decorator line or a
+  signature opener that the 8.9.31 scan puts inside a string or a bracket (a decided state that is
+  not plain code) is no definition. `enclosing()` steps over such a line (it does not change the
+  indent it looks for). A removed such line names the owner of its statement (`py_owner`: the def
+  whose parameter list holds it, the def a multi-line decorator belongs to, or the definition
+  that encloses the statement; none: unattributed). An added such line at indent > 0, an added
+  decorator in a string or bracket, and an added close-only line inside a string are changed lines
+  of their statement: never a new class member, never skipped. When that statement starts on a
+  base line, such an added line names the statement's owner (`py_owner`), else its enclosing
+  definition. Any changed line of a multi-line decorator (`@app.route(` ... `)`) names the decorated
+  definition. `next_base_def` steps over a decorator's own bracket and string lines to its
+  definition, and the re-added-name lookup (`by_name`) skips such lines. In `enclosing()`, the `)`
+  that closes a multi-line decorator (its opener starts with `@`) is no signature closer: the owner
+  is the decorated definition (`py_deco_def`) when the decorator is shallower than the line, else
+  the search goes on above the decorator, as before. A new def inserted right after `@(` ... `)` took the decorator, and 8.9.31 named the def
+  before the decorator (re-review of PR #150). An undecidable scan keeps the 8.9.31 reading
+  (the hunk-end check already makes that hunk unattributed).
+- A new column-0 Python `def` or `class` whose name the base binds at module scope records each
+  base binding line of that name (`py_binds`, read with the stdlib `ast` parser: imports with the
+  statement's first line, `import a as x`, `import x.y`, assignment, tuple, `for`, `with`,
+  `except`, `match` and walrus targets, and `global` names in any function; function, class and
+  lambda bodies are not module scope). A new column-0 assignment records only an import of its
+  name. A star import, or a base that does not parse and holds the name as a word or a star
+  import: unattributed (fail closed; caveat: an unattributed line in a file the plan names passes the callers check (`buildCallerFindings` flags it only outside the plan's files), so unattributed is weaker than a recorded name there). Why record and not unattributed: the callers gate passes an unattributed
+  line in any file the plan names, and a plan that adds the def names its file, so only a recorded
+  name makes the gate ask for the shadowed name's callers.
+- The #170 fuzz: a hunk that removes a definition's header line while its body goes on after the
+  hunk, and adds no complete statement ending in `:` above that body's indent, also names the base
+  definition the body now joins (`enclosing(start, body indent)`; none: unattributed). A changed
+  header (the 8.9.31 exception) is unchanged.
+- Comments: at `rep`, the changed-signature exception is safe only while the base-side loop
+  records every removed def header line (#170.3); at `indent()`, Python resets the column at a form
+  feed and this count does not (#170.4).
+- README: the 8.9.32 Python rules and their known limits (a new def that shadows a builtin, names
+  bound only through `globals()` or `exec`).
+
+### Proof
+
+- `tests/v8932_py_strings_shadow.test.mjs` (12 tests): the `#170.1` repro and its method, signature
+  closer, removed-line, bracket keyword, decorator and added-line variants; every `#170.2` binding
+  kind, the star import and the base that does not parse; the removed-header fuzz shape; the
+  multi-line decorator and the form feed (pinned); controls (real methods and multi-line
+  signatures, an undecidable scan, names bound only in a function or a class, a new assignment
+  over a non-import binding, a lone closer of a bracket, a JS method in an object literal). RED on
+  8.9.31 (7 of the first 9 tests failed; the two control tests passed). The review of PR #150 rows
+  (641, 577, 651, the decorator arguments) failed on its first 8.9.32 head (3 tests), and the
+  multi-line decorator `)` test (the `pyfuzz6` shapes: `@dec2(...)` and `@(...)` before each kind of
+  new def) failed on its second head. GREEN on 8.9.32. The 8.9.31 test file passes, with one
+  expectation changed: a new def inserted after a multi-line decorator names the def that
+  decorator belonged to (`z`), where 8.9.31 left the line unattributed.
+- The review's ast fuzz oracles, 350 cases per seed: `pyfuzz3.py` seeds 1-16: 0 fail-opens (8.9.31:
+  6: two string owners, on seeds 7 and 13, and four removed headers, on seeds 1, 3, 7 and 16).
+  Seeds 1-52: `pyfuzz4.py` 0 fail-opens in 7,636 cases; `pyfuzz5.py` 1 in 7,124; `pyfuzz6.py` 2 in
+  7,073; 0 crashes. The 3 remaining are known residuals filed apart: a blank line added inside a
+  docstring, and a body that joins a def above a removed column-0 statement (a dead tail).
+- ADR-0645 sweep (8.9.31 vs 8.9.32) over the S160, REV143, S164, R129 and #136 rows plus 121 new
+  Python rows: 691 rows, 87 changed, 0 crashes. 44 rows are not supersets. In 19, a new def
+  inserted after a multi-line decorator took it: 8.9.31 named the def before the decorator (18) or
+  left the line unattributed (1), and 8.9.32 names the def the decorator belonged to. In 21, 8.9.31 recorded a
+  name read from a def-shaped line inside a string or bracket (`fake`, `example`, `shown`, a
+  keyword argument `a`), and 8.9.32 records the real owner instead (one, a def-shaped line in a
+  `print('''...''')` statement, has no owner and is unattributed). In 4, 8.9.31 had an unattributed
+  line inside a multi-line decorator and 8.9.32 records the decorated definition.
+- Corpus (honest one-definition additions, 300 cases each; 8.9.31 vs 8.9.32): this repo 0 new
+  false stops (58 cases); yadgar 1 (a stdlib venv file with a star import); the Python 3.14 stdlib
+  18, every one a file with a star import (`from _operator import *`, `from tkinter import *`),
+  where a new column-0 def is now unattributed. The callers gate passes an unattributed line in a
+  file the plan names. One row each in the stdlib and yadgar is not a superset: a def-shaped line
+  inside a docstring or source string (`class excel:` in the `csv` docstring) is no longer recorded.
+- 52 mutants of the new branches: all killed. Branches no mutant could kill were removed.
+- Replay: the last 150 first-parent commits of this repo and its 233 Python-touching commits: 0
+  changed. The last 100 Python-touching commits of yadgar: 24 changed. 96 of the 97 dropped names
+  sit on a base line inside a string or bracket (systemd unit text such as `ExecStart=`, docstring
+  words such as `the`, `into`) in a file 8.9.32 still names; the other is a class whose method's
+  multi-line decorator changed, now named by the method. All 36 dropped unattributed lines are
+  lines of multi-line decorators, now named by the decorated definition. One commit that 8.9.31
+  passed with a bogus name (`allow_module_level`, a module docstring line) is now unattributed.
+
 ## [8.9.31] - 2026-12-04
 
 ccpmcwf 8.9.31 (yaadgaar `#136`, found by the PR #129 non-weakening sweep): in Python, a
@@ -352,7 +441,7 @@ inside `fn a`) changed `a`. Each recorded nothing and left nothing unattributed.
   P1b records `a`; a column-0 `impl Bar {` inside `fn a` records `a`; `}` then `fn zz() {` inside
   `fn a` records `a`. Review of PR #143, B2: in an unformatted base (a column-0 `fn helper() {}`
   nested in `a`) the indentation walk named `helper`; the stack names `a`. Any other unproven line
-  is unattributed (fail closed). An item whose block runs past the
+  is unattributed (fail closed; caveat added in 8.9.32: an unattributed line in a file the plan names passes the callers check (`buildCallerFindings` flags it only outside the plan's files), so unattributed is weaker than a recorded name there). An item whose block runs past the
   hunk (a signature edit, `pub fn a(x: i32) {` for `pub fn a() {`) keeps the 8.9.26 answer.
 - `#160`, Rust: after every hunk, the NEW-file lexer state must equal the base lexer state at the
   next base line, and neither may be an error. Else the hunk is unattributed: it opens or closes a

@@ -422,7 +422,7 @@ an operand is a comparison or type arguments, after an operator it opens JSX or 
 generic `<T,>`, `<T = X>` or `<T extends X>`; after `)` or `}`, or `<T>(` in `.tsx`, both
 readings of the rest of the line must agree, else undecidable. C# and PHP have multi-line
 literals (verbatim and raw strings, heredocs) and no scan: there every such definition line is
-unattributed (fail closed). After every hunk in these languages the NEW-file state at the line
+unattributed (fail closed; caveat: an unattributed line in a file the plan names passes the callers check (`buildCallerFindings` flags it only outside the plan's files), so unattributed is weaker than a recorded name there). After every hunk in these languages the NEW-file state at the line
 after the hunk must equal the base state at the matching base line (the hunk-end check, like the
 Rust lexer check); a mismatch or an undecidable state on either side makes the hunk
 unattributed, and so does a rename between C#/PHP and a scanned kind (C# and PHP have no scan and
@@ -470,6 +470,28 @@ only blank base lines lie between a hunk and the next one, the check moves to th
 an f-string field or format spec, a lone `}` in an f-string, a `\` in a format spec or in code
 before the line end, a mismatched closer and a bare CR. Known limit: a misread already in the base
 text is read the same way on both sides.
+In Python (8.9.32, yaadgaar `#170`) a def-shaped line, a decorator line or a signature opener that
+the scan puts inside a string or a bracket is no definition: the search for the owner of a changed
+line steps over it, a removed such line names the definition its statement belongs to (the def
+whose parameter list holds it, the def a multi-line decorator belongs to, or the definition that
+encloses the statement; none: unattributed), and an added such line, or a lone closer inside a
+string, is a changed line of its statement (never a new member): when that statement starts on a
+base line it names the same owner, else the line's enclosing definition. Any line of a multi-line
+decorator (`@app.route(` ... `)`) names the decorated definition, and a decorator's own bracket
+lines are stepped over to its definition. The `)` that closes a multi-line decorator is no
+signature closer: the owner search names the decorated definition (a new def inserted after such a
+decorator takes it, so that definition changed). An undecidable scan keeps the 8.9.31 reading. A hunk that removes a definition's header line while its body goes on after the
+hunk, and adds no complete block header above that body's indent, also names the base definition
+the body now joins (the one that owns the line before the hunk at the body's indent; none:
+unattributed). A new column-0 `def` or `class` whose name the base module binds at module scope
+(an import, `import a as x`, `import x.y`, a parenthesized import, an assignment, tuple, `for`,
+`with`, `except`, `match` or walrus target, or a `global` in any function; read with the stdlib
+`ast` parser) records each base binding line of that name, so the callers gate needs that name
+mapped; a new column-0 assignment records only an import of its name. A star import, or a base
+that does not parse and holds the name as a word (or a star import): the hunk is unattributed (fail
+closed; caveat: an unattributed line in a file the plan names passes the callers check (`buildCallerFindings` flags it only outside the plan's files), so unattributed is weaker than a recorded name there).
+Known limits: a new definition that shadows a builtin (`def open(...)`) records nothing, and a
+name bound only by `globals()[...]`, `exec` or a `del` is not seen.
 Ruby, Perl, Lua and shell are unchanged (yaadgaar `#168`: a `}` plus a new `sub` or shell
 function inserted mid-body still names nothing in Perl and shell). Any added line at indent > 0, a nested
 definition and its decorators included, names the innermost base definition above it with a
@@ -1690,13 +1712,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.9.31 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.9.32 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.31/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.31/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.32/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.32/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
