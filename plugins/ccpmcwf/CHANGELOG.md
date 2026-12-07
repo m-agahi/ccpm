@@ -1,5 +1,98 @@
 # Changelog
 
+## [8.9.33] - 2026-12-07
+
+ccpmcwf 8.9.33 (yaadgaar `#174`, ADR-1575, found by the review of PR #150): `buildCallerFindings`
+gave no finding for an `unattributed` changed_defs line in a file the plan names
+(`allowed_additions.files` or a repo obligation's `files`). Every "fail closed: unattributed" path
+of 8.9.27-8.9.32 (the ML and Python hunk-end checks, `ml_open`, C#/PHP with no scan, `py_proven`,
+the Rust lexer check, the tail steals) was therefore open inside planned files. Now
+`changed_defs.py` prints two lists. `unattributed` holds only lines proven to be module-level code
+and keeps the plan-scope rule. `unproven` holds every line the program cannot attribute safely, and
+the build caller check stops on it whether or not the plan names its file. This is a gate
+tightening (ADR-0645): it adds unproven lines and recorded definitions, and drops none.
+
+### Changed
+
+- `changed_defs.py`: the new output list `unproven`. Every fail-closed site writes there, never to
+  `unattributed`: the Python star-import or unparsable-base shadow check, a Python decorator
+  statement of no definition, the Rust lexer check after a hunk, the multi-line string check after
+  a hunk, the Python scan check after a hunk, a removed Python header whose body joins no
+  definition, a column-0 Rust item not proven whole, a column-0 brace-language definition line not
+  proven top-level (C# and PHP included), an indented definition line inside a multi-line string,
+  and a column-0 Python definition `py_proven` refuses with no agreeing owner.
+- `attribute()` (the module-level site) now needs a proof. A line that starts inside a string,
+  comment or bracket is a line of the statement that opened it: that statement's definition is
+  named, next to the one its indent names (the 8.9.32 reading, so no name is lost). An undecidable
+  scan there: unproven. Python: a continuation line at a smaller indent ends no block in the owner
+  search (`enclosing(..., mid=True)`), and a form feed in the indent is unproven. Rust: an open `{`
+  on the lexer stack names its base owner (`rs_owner`), else unproven; a changed line with an item
+  keyword the patterns do not read is unproven. Other brace languages: the column-0 line the walk
+  stops at must be proven top-level (`brace_top`), a column-0 line after an added closer that
+  closed a block the hunk did not open is unproven (the REV143 C1 tail steal), and C#/PHP files
+  with a multi-line literal opener prove nothing.
+- Python: a removed header of any block (`if`, `for`, `with`, `try`, ...) whose body goes on after
+  the hunk names the definition the body joins (8.9.32: def headers only). `DECO` reads `@(` (PEP 614) as a decorator, so a decorator added above `@( ... )` names the decorated definition.
+- Engine: `unproven` is a digested `changed_defs` key (PROGRAM_KEYS, both relay schemas, the list
+  check). `buildCallerFindings` adds one finding for any unproven line, whatever the plan scope:
+  "changed lines the gate cannot attribute to a definition: <path>:<line>, ..." with the first 20
+  lines named and the rest counted. The program list is not capped (`unattributed` never was); a
+  relay that drops or shortens it fails the digest and halts. No new stop class: the finding goes
+  through the `callers` stop, and stop class row 98 names the new list.
+- README and `docs/build-engine-notes.md`: the two lists, the proof rules and the residual. The
+  "fail closed; caveat ..." wording added in 8.9.32 is gone: those lines are now unproven.
+
+### Proof
+
+- `tests/v8933_unproven.test.mjs` (8 tests): one case per escape site asserting `unproven` (and an
+  empty `unattributed`); the attribute proofs per language (each part of the brace proof, the C1
+  tail steal, the Rust unread header, the form feed, an undecidable scan, the continuation line,
+  the removed block header, the `@(` decorator); honest module-level code (imports, a top-level
+  call, a module docstring, a module-level string statement, Rust `use`, a Go import block, a
+  column-0 comment) asserting `unattributed`; the engine: an unproven line stops in a planned and
+  in an unplanned file, an honest line passes in a planned file and stops outside it, the 20-line
+  cap, and the relay (prompt keys, schema type, a dropped key halts, a dropped entry fails the
+  digest). RED on 8.9.32 by a test run: 7 of 8 failed (the honest-line engine test passed).
+- The older changed_defs suites (v8913, v8926, v8927, v8930, v8931, v8932) read `unattributed`
+  plus `unproven` as their old `unattributed` (the pre-8.9.33 meaning); which list each line goes
+  to is asserted in v8933. Five expectations moved, each to a recorded owner: lines inside a Rust
+  string const name `S` and `TEMPLATE`, a line in a Rust method's string names `a`, a Go raw
+  string line names `A`, an added `]` names `X`.
+- ADR-0645 sweep (8.9.32 vs 8.9.33) over the S160, REV143, S164, R129 and #136 rows: 691 rows, 0
+  crashes, 0 definitions lost, 0 rows where 8.9.32 stopped outside plan scope and 8.9.33 does not.
+  264 lines move from unattributed to unproven, 41 stay unattributed (in 20 rows with no unproven
+  line, each read: module-level code, a doc comment or attribute, or the closer of a new
+  signature, with the owner recorded where a tail moves), 7 move from unattributed to a recorded owner (lines inside
+  multi-line strings: they stop unless the plan maps that definition), 16 definitions are added.
+- Planned-file fuzz (`pyfuzz4/5/6`, seeds 1-20, 350 cases per seed; a row stops only on unproven
+  lines or an unclassified file, an honest module-level change is excused only by a non-empty
+  `unattributed`): 0 fail-opens in 8,222 parsed cases, 0 crashes. 8.9.32 under the same predicate:
+  533 fail-opens (214, 178, 141). Python only: the brace rules have per-language tests and mutants,
+  no fuzz.
+- Mutants on the classification: 32. Each of the 17 `unproven` sites flipped to `unattributed`,
+  `lit_start` off, the Python continuation walk off, the removed-block-header rule off, `@(` off,
+  each of the 6 parts of the brace proof off, the kept 8.9.32 name off; and in the engine the
+  unproven finding off, the finding limited to unplanned files, the list check without
+  `unproven`, the 20-line cap off. 31 killed. The survivor flips the undecidable-base branch of the
+  Python continuation walk: equivalent, as the Python hunk-end check always makes that hunk
+  unproven first (a decided line has a decided base before it; an undecidable base reaches the
+  hunk end). Kept as a fail-closed guard.
+- False stops (the plan names every changed file; a false stop is a commit with unproven lines,
+  which 8.9.32 passed there). ADR-1575's revisit trigger (over 1% on app corpora) fires. This
+  repo, last 150 first-parent commits: 117 (0 crashes, 0 definitions lost). 99 of them come only
+  from a `tests/build_task_run.test.mjs` (the ccpmcwf one holds a literal U+2028 on line 6369,
+  which makes the JS scan undecidable from there, so every later hunk is unproven; this commit's
+  own version-pin edits there are unproven too: yaadgaar `#177`) or from a `workflows/` dist
+  (collapsed code, every line at column 0; a fresh ccpmcwf dist is skipped as generated). 18
+  commits have unproven lines elsewhere: `src/build-engine.js` in 6, the old fleet plugin's
+  src, scripts and tests in 8, other files in 4; by site: a column-0 brace definition line not
+  proven 13 entries, an undecidable scan 9, the ML hunk-end check 9, the tail-steal check 7,
+  `py_proven` 6, the brace module-level proof 6. Each of the 117 already stopped outside plan
+  scope in 8.9.32. yadgar, last 100 Python-touching commits: 23 (17 with unproven Python lines:
+  `py_proven` in 9, a removed header in 7, the hunk-end check in 5; 6 with unproven JS lines). Each
+  of them also already stopped outside plan scope. The Python stdlib corpus was not run.
+- Dist: 515,175 bytes (8.9.32: 514,704; guard 520,000, ADR-1353).
+
 ## [8.9.32] - 2026-12-04
 
 ccpmcwf 8.9.32 (yaadgaar `#170`, found by the review of PR #148): two Python fail-opens in

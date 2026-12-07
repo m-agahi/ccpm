@@ -34,7 +34,9 @@ function defsOf(path, before, after) {
     const r = spawnSync("python3", ["-I", PROG, wt, base, tree, "[]"], { encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
     const o = JSON.parse(r.stdout);
-    return { defs: o.defs.map((d) => d.name + "@" + d.at), unattributed: o.unattributed };
+    // 8.9.33 (yaadgaar #174): unattributed here is the pre-8.9.33 list, unattributed plus unproven (which
+    // list each line goes to: v8933_unproven.test.mjs)
+    return { defs: o.defs.map((d) => d.name + "@" + d.at), unattributed: [...new Set(o.unattributed.concat(o.unproven))].sort() };
   } finally {
     rmSync(wt, { recursive: true, force: true });
   }
@@ -118,8 +120,9 @@ test("8.9.31: continuation lines: a column-0 def inside brackets or after a \\ i
   const B = "X = 1 + \\\n2\n";
   assert.deepEqual(defsOf("m.py", B, ins(B, "X = 1 + \\", "def y():\n    pass")), { defs: ["X@m.py:1"], unattributed: ["m.py:1"] });
   // an added close-only ] ends the base list early, y opens a new one: the base after the hunk is
-  // inside a bracket, so the def is not proven (X's value changed)
-  assert.deepEqual(defsOf("m.py", X, ins(X, "1,", "]\ndef y():\n    z = [")), { defs: [], unattributed: ["m.py:2"] });
+  // inside a bracket, so the def is not proven (X's value changed; 8.9.33: the added ] is a line of
+  // X's statement, so X is named too)
+  assert.deepEqual(defsOf("m.py", X, ins(X, "1,", "]\ndef y():\n    z = [")), { defs: ["X@m.py:1"], unattributed: ["m.py:2"] });
   const P = "def x():\n    a = (1 +\n2)\n    return tail()\n";
   assert.deepEqual(defsOf("m.py", P, ins(P, "    a = (1 +", "def y():")), { defs: [], unattributed: ["m.py:2"] });
 });

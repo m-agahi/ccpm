@@ -1,4 +1,4 @@
-# Stop classes of build-engine.js (ccpmcwf 8.9.32)
+# Stop classes of build-engine.js (ccpmcwf 8.9.33)
 
 yaadgaar #108 step 5, ADR-1397. Every stop site of `src/build-engine.js` names its stop class in
 script code, as the first argument of `halt`, `stop` or `planFindingsStop`. No LLM sets or
@@ -135,7 +135,7 @@ three stops that return without `halt` are listed after the table.
 | 95 | `callerReadParts` | - | safety | rl + ": " + OTHER_ARGS + " (" + JSON.stringify(r.args === undefined ? null : r.args) + ")" | relay digest or args mismatch: the copy may be altered |
 | 96 | `callerReadParts` | - | safety | rl + ": the read page does not match the request (part " + part + ", page " + k + " of " + pages + ", symbols  | relay digest or args mismatch: the copy may be altered |
 | 97 | `callerCheck` | - | safety | label + ": the program listed " + JSON.stringify(h) + " as auto dont_care for " + n + ", which the script's do | a program's output breaks the script's own rules (program contract) |
-| 98 | `buildCallerCheck` | - | safety | label + " returned no defs, excluded, unclassified or unattributed list" | a program's output breaks the script's own rules (program contract) |
+| 98 | `buildCallerCheck` | - | safety | label + " returned no defs, excluded, unclassified, unattributed or unproven list" | a program's output breaks the script's own rules (program contract) |
 | 99 | `buildCallerCheck` | - | safety | label + " returned no generated list (an array of path strings)" | a program's output breaks the script's own rules (program contract) |
 | 100 | `buildCallerCheck` | - | safety | label + ": the relayed lists do not match the program's digest (a definition was dropped or changed in the cop | a program's output breaks the script's own rules (program contract) |
 | 101 | `buildCallerCheck` | - | safety | label + ": generated names " + p + ", not the fleet dist " + GENERATED_DIST | a program's output breaks the script's own rules (program contract) |

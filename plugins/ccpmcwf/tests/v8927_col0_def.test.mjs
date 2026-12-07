@@ -31,7 +31,9 @@ function defsOf(path, before, after) {
     const r = spawnSync("python3", ["-I", PROG, wt, base, tree, "[]"], { encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
     const o = JSON.parse(r.stdout);
-    return { defs: o.defs.map((d) => d.name + "@" + d.at), unattributed: o.unattributed };
+    // 8.9.33 (yaadgaar #174): unattributed here is the pre-8.9.33 list, unattributed plus unproven (which
+    // list each line goes to: v8933_unproven.test.mjs)
+    return { defs: o.defs.map((d) => d.name + "@" + d.at), unattributed: [...new Set(o.unattributed.concat(o.unproven))].sort() };
   } finally {
     rmSync(wt, { recursive: true, force: true });
   }

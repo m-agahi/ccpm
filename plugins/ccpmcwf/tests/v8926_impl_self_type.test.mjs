@@ -31,7 +31,9 @@ function defsOf(path, before, after) {
     const r = spawnSync("python3", ["-I", PROG, wt, base, tree, "[]"], { encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
     const o = JSON.parse(r.stdout);
-    return { defs: o.defs.map((d) => d.name + "@" + d.at), unattributed: o.unattributed };
+    // 8.9.33 (yaadgaar #174): unattributed here is the pre-8.9.33 list, unattributed plus unproven (which
+    // list each line goes to: v8933_unproven.test.mjs)
+    return { defs: o.defs.map((d) => d.name + "@" + d.at), unattributed: [...new Set(o.unattributed.concat(o.unproven))].sort() };
   } finally {
     rmSync(wt, { recursive: true, force: true });
   }
@@ -154,7 +156,8 @@ test("8.9.26 review B1: the context and the body of a new block must prove it wh
   const add = (pre, blk) => defsOf("a.rs", pre, pre + blk).defs;
   // a raw string that holds item-shaped lines on both sides of the insertion (quote parity is odd)
   const S = 'const S: &str = r#"\nuse x;\nfn f() {}\n"#;\nimpl Display for A {\n}\n';
-  assert.deepEqual(defsOf("a.rs", S, S.replace("use x;\n", "use x;\nimpl Display for B {\n    fn g() {}\n}\n")).defs, ["A@a.rs:5", "Display@a.rs:5"]);
+  // (8.9.33, yaadgaar #174: the changed lines inside the string are lines of the const S, so S is named too)
+  assert.deepEqual(defsOf("a.rs", S, S.replace("use x;\n", "use x;\nimpl Display for B {\n    fn g() {}\n}\n")).defs, ["S@a.rs:1", "A@a.rs:5", "Display@a.rs:5"]);
   // after a column-0 attribute (it would attach to the new block) or a column-0 comment
   assert.ok(add(base + "#[cfg(test)]\n", B("impl Display for B", 2)).includes("Display@a.rs:1"));
   assert.ok(add(base + "// tail\n", B("impl Display for B", 2)).includes("Display@a.rs:1"));
@@ -189,9 +192,11 @@ test("8.9.26 review B1: the context and the body of a new block must prove it wh
 const BLK = "impl Foo {\n    fn q() {}\n}\n";
 const B2 = {
   // S1: inside a top-level multi-line string ("\\" fixes the quote parity); TEMPLATE.len() 18 -> 45
-  S1: ["pub struct Foo;\nimpl Foo {\n    pub fn n() -> i32 { 1 }\n}\npub const SEP: &str = \"\\\\\";\npub const TEMPLATE: &str = \"\nuse x;\n", "fn z() {}\n\";\n", ["Foo@a.rs:1", "Foo@a.rs:2"]],
+  // (8.9.33, yaadgaar #174: the lines inside the string are lines of the const TEMPLATE: it is named)
+  S1: ["pub struct Foo;\nimpl Foo {\n    pub fn n() -> i32 { 1 }\n}\npub const SEP: &str = \"\\\\\";\npub const TEMPLATE: &str = \"\nuse x;\n", "fn z() {}\n\";\n", ["Foo@a.rs:1", "Foo@a.rs:2", "TEMPLATE@a.rs:6"]],
   // S2: inside a string in a method, '}' chars fool the depth
-  S2: ["pub struct Foo;\nimpl Foo {\n    pub fn a(&self) -> &'static str {\n        let _c = '}';\n        let _d = '}';\n        \"\nuse x;\n", "fn z() {}\n\"\n    }\n}\n", ["Foo@a.rs:1", "Foo@a.rs:2"]],
+  // (8.9.33, yaadgaar #174: the lines inside the string are lines of the method a: it is named)
+  S2: ["pub struct Foo;\nimpl Foo {\n    pub fn a(&self) -> &'static str {\n        let _c = '}';\n        let _d = '}';\n        \"\nuse x;\n", "fn z() {}\n\"\n    }\n}\n", ["Foo@a.rs:1", "Foo@a.rs:2", "a@a.rs:3"]],
   // S3: inside a macro_rules body, // } fools the depth; mk!() would define Foo::q (8.9.27: the
   // lexer stack also names mk, the macro that owns the arm)
   S3: ["pub struct Foo;\n// }\nmacro_rules! mk {\n    () => {\n        // }\nuse x;\n", "fn z() {}\n    };\n}\n", ["Foo@a.rs:1", "mk@a.rs:3"]],

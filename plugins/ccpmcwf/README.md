@@ -398,22 +398,22 @@ each hold exactly one closed attribute; and the item must end in the same hunk w
 the old answer. A column-0 line inside a block names the base definition that owns the innermost
 open `{` at that point, read from the lexer stack. Only an item owns a block (`fn`, `impl`, `trait`,
 `mod`, `struct`, `enum`, `union`, `macro_rules!`); a control-flow, closure, literal or
-`let`/`const`/`static` `{` is stepped over. With no owner the line is unattributed, like any other
+`let`/`const`/`static` `{` is stepped over. With no owner the line is unproven, like any other
 unproven line. After every `.rs` hunk the NEW-file lexer state must equal
 the base state (a hunk that opens or closes a comment, string or block around base lines), else
-the hunk is unattributed. Go, Kotlin, Scala, Swift, PHP and the JS and C families have no lexer: a
-column-0 definition line there is unattributed when it holds `/*` or `*/` outside quotes (and, in
+the hunk is unproven. Go, Kotlin, Scala, Swift, PHP and the JS and C families have no lexer: a
+column-0 definition line there is unproven when it holds `/*` or `*/` outside quotes (and, in
 JS, outside regex literals), leaves a `"` or `'` open, or leaves a multi-line string open that no
 later added line of the hunk closes, or when the nearest code line before it in the NEW file
 (comment lines stepped over) is indented or ends with `{`, `(`, `[`, `,`, `=` or `:`, or when an
 added line above it, or the line itself, closes a block, call or array the hunk did not open (a
 running depth over `(` `[` `{` and `)` `]` `}`, past quotes, comments and JS regexes, drops below 0).
 In Go, JS/TS, Kotlin, Swift, Scala, Java, C and C++ a definition line, at column 0 or indented, is
-also unattributed when the NEW file before it is not in plain code (8.9.30): a scan over that
+also unproven when the NEW file before it is not in plain code (8.9.30): a scan over that
 prefix tracks Go raw strings, JS templates, `"""` strings, Java text blocks, C++ `R"d(...)d"` raw
 strings and continued C strings, past `//` and `/* */` comments, normal strings, chars and JS
 regexes. A line inside such a string or a comment, or after text the scan cannot decide, is
-unattributed. Undecidable: a nested template or a `/` in a `${...}`, a Swift raw string, a
+unproven. Undecidable: a nested template or a `/` in a `${...}`, a Swift raw string, a
 one-line string or char left open, and a JS `/` whose regex reading and division reading of the
 rest of its line end in different states (a `/` after an operator or an opening bracket is a
 regex only). `.tsx` and `.jsx` add JSX state to the JS scan: tags (attribute strings, `{}`
@@ -422,10 +422,10 @@ an operand is a comparison or type arguments, after an operator it opens JSX or 
 generic `<T,>`, `<T = X>` or `<T extends X>`; after `)` or `}`, or `<T>(` in `.tsx`, both
 readings of the rest of the line must agree, else undecidable. C# and PHP have multi-line
 literals (verbatim and raw strings, heredocs) and no scan: there every such definition line is
-unattributed (fail closed; caveat: an unattributed line in a file the plan names passes the callers check (`buildCallerFindings` flags it only outside the plan's files), so unattributed is weaker than a recorded name there). After every hunk in these languages the NEW-file state at the line
+unproven (fail closed). After every hunk in these languages the NEW-file state at the line
 after the hunk must equal the base state at the matching base line (the hunk-end check, like the
 Rust lexer check); a mismatch or an undecidable state on either side makes the hunk
-unattributed, and so does a rename between C#/PHP and a scanned kind (C# and PHP have no scan and
+unproven, and so does a rename between C#/PHP and a scanned kind (C# and PHP have no scan and
 fail closed as above). This catches a hunk that opens or closes a template, string or comment
 around unchanged base code, and a scan misread inside the added lines. Undecidable as well: a
 bare CR, U+2028 or U+2029 (JS), and a Java `\u` escape that decodes to a line end (other Java
@@ -443,7 +443,7 @@ or a `)` that closes a call or a group on its line. A contextual keyword (`of`, 
 line before, and a line start decide nothing. In `.tsx` a `<` at an expression start is read as
 TypeScript reads it (`<T,>`, `<T = X>`, `<T extends X>` generic arrows, else an element; the
 token after the name may be on the next line). Known limits: an undecidable point spreads: from
-it to the end of the file every hunk is unattributed, so a corpus count of one-definition changes
+it to the end of the file every hunk is unproven, so a corpus count of one-definition changes
 under-measures the cost for files with many hunks. A decided state can still
 be wrong when the same misread is already in the base text, because the hunk-end check compares
 two readings that share it. An expression keyword in a type position that does not follow `as`,
@@ -462,9 +462,9 @@ header names that definition); and the statement before the line in the NEW file
 comment lines and the line's own added decorators stepped over) does not end with `:` and is no
 base decorator, unless that decorator's definition has its header removed by the hunk.
 Unproven, the hunk names the column-0 base definition that encloses it, when the base before the
-hunk and the next base statement after it agree on that definition; else it is unattributed.
+hunk and the next base statement after it agree on that definition; else it is unproven.
 After every Python hunk the NEW-file scan state must equal the base state (the hunk-end check;
-brackets compare by depth, so a `{` that becomes a `(` passes), else the hunk is unattributed. When
+brackets compare by depth, so a `{` that becomes a `(` passes), else the hunk is unproven. When
 only blank base lines lie between a hunk and the next one, the check moves to the next hunk's end
 (diff often splits a rewrite at a blank line inside a docstring). Undecidable: a one-line string open at a line end with no `\`, a line end inside
 an f-string field or format spec, a lone `}` in an f-string, a `\` in a format spec or in code
@@ -474,7 +474,7 @@ In Python (8.9.32, yaadgaar `#170`) a def-shaped line, a decorator line or a sig
 the scan puts inside a string or a bracket is no definition: the search for the owner of a changed
 line steps over it, a removed such line names the definition its statement belongs to (the def
 whose parameter list holds it, the def a multi-line decorator belongs to, or the definition that
-encloses the statement; none: unattributed), and an added such line, or a lone closer inside a
+encloses the statement; none: module-level, and a decorator of no definition: unproven), and an added such line, or a lone closer inside a
 string, is a changed line of its statement (never a new member): when that statement starts on a
 base line it names the same owner, else the line's enclosing definition. Any line of a multi-line
 decorator (`@app.route(` ... `)`) names the decorated definition, and a decorator's own bracket
@@ -483,15 +483,29 @@ signature closer: the owner search names the decorated definition (a new def ins
 decorator takes it, so that definition changed). An undecidable scan keeps the 8.9.31 reading. A hunk that removes a definition's header line while its body goes on after the
 hunk, and adds no complete block header above that body's indent, also names the base definition
 the body now joins (the one that owns the line before the hunk at the body's indent; none:
-unattributed). A new column-0 `def` or `class` whose name the base module binds at module scope
+unproven). Since 8.9.33 the same holds for the header of any block (`if`, `for`, `with`, `try`, ...). A new column-0 `def` or `class` whose name the base module binds at module scope
 (an import, `import a as x`, `import x.y`, a parenthesized import, an assignment, tuple, `for`,
 `with`, `except`, `match` or walrus target, or a `global` in any function; read with the stdlib
 `ast` parser) records each base binding line of that name, so the callers gate needs that name
 mapped; a new column-0 assignment records only an import of its name. A star import, or a base
-that does not parse and holds the name as a word (or a star import): the hunk is unattributed (fail
-closed; caveat: an unattributed line in a file the plan names passes the callers check (`buildCallerFindings` flags it only outside the plan's files), so unattributed is weaker than a recorded name there).
+that does not parse and holds the name as a word (or a star import): the hunk is unproven (fail
+closed).
 Known limits: a new definition that shadows a builtin (`def open(...)`) records nothing, and a
 name bound only by `globals()[...]`, `exec` or a `del` is not seen.
+Unproven or module-level (8.9.33, yaadgaar `#174`, ADR-1575): a changed line with no enclosing
+definition is `unattributed` only with a proof that it is module-level code, else `unproven`. A
+line that starts inside a string, comment or bracket (the scans above) is a line of the statement
+that opened it: that statement's definition is named (and the definition its indent names, as
+before); an undecidable scan there: unproven. Python: a continuation line at a smaller indent ends
+no block in the owner search, and a form feed in the indent is unproven. Rust: a line with an open
+`{` on the lexer stack names the base owner of that `{`, else unproven. The other brace languages
+(no lexer): the column-0 line the indent walk stops at must be proven top-level (the code line
+before it is none, or at column 0 and opening nothing, or indented while the column-0 line starts
+with a closer such as `} catch {`, then the same proof one block up), and a changed column-0 line
+must not be followed by a column-0 closer; C# and PHP (no scan): and the file holds no `@"`,
+`"""` or `<<<`. Known residual: a run of column-0 statements inside an unformatted body (or C
+preprocessor runs after a column-0 statement) can still read as module-level; Ruby, Perl, Lua and
+shell keep the indent walk.
 Ruby, Perl, Lua and shell are unchanged (yaadgaar `#168`: a `}` plus a new `sub` or shell
 function inserted mid-body still names nothing in Perl and shell). Any added line at indent > 0, a nested
 definition and its decorators included, names the innermost base definition above it with a
@@ -532,8 +546,10 @@ new blob at the base path, so only its real changes count. Each definition is pr
 program does this itself instead of reading git's hunk header: without a `diff=` attribute git
 names the nearest column-0 line, the class rather than its method. It also prints `excluded`
 (the criterion test files and the plan doc), `unclassified` (files no definition pattern covers,
-and binary diffs) and `unattributed` (`<path>:<line>` of a change with no enclosing definition,
-such as an added import). Path names are printed with non-printable characters escaped. The
+and binary diffs), `unattributed` (`<path>:<line>` of a change proven to be module-level code,
+such as an added import) and `unproven` (8.9.33, yaadgaar `#174`, ADR-1575: `<path>:<line>` of a
+change the program cannot attribute safely: every fail-closed path above writes there, never to
+`unattributed`). Path names are printed with non-printable characters escaped. The
 relayed lists must match the program's digest. The program also prints `generated`, the fleet dist `plugins/ccpmcwf/workflows/build-engine.js` when its blob equals the build of `plugins/ccpmcwf/src/build-engine.js` at both the base and the tree; that dist is not scanned (a stale base dist is scanned), and the workflow logs it as skipped (generated from src).
 
 The fixer program (3.0.0) runs the hooks in a scratch checkout of HEAD under `scratch_dir`
@@ -572,6 +588,8 @@ committed:
 - a definition whose name is no symbol of the sealed `changed_symbols`, or whose symbol has no
   occurrence in the same file inside the definition's lines (a same-named function in another file
   is not covered: "mapped only elsewhere");
+- an unproven change (8.9.33, yaadgaar `#174`), always, whatever files the plan lists: one finding
+  names the first 20 lines and counts the rest;
 - an unclassified file, an unattributed (module-level) change, or a definition whose name is no
   identifier (a hyphenated Makefile target, which `changed_symbols` cannot name), in a file the
   plan does not list explicitly: in `allowed_additions.files` or a repo obligation's `files`. An
@@ -1712,13 +1730,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.9.32 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.9.33 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.32/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.32/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.33/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.33/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can

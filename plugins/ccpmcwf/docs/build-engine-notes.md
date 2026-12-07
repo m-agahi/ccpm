@@ -1423,9 +1423,11 @@ attribute it names the nearest column-0 line (a class, not its method).
 excluded: the frozen tests and the plan doc. unclassified: files no
 definition pattern covers (by extension, Makefile name or shebang) and
 binary diffs. unattributed: "<path>:<line>" of a change in a classified
-file with no definition above it (module-level code). Path names are
+file proven to be module-level code (no definition above it). unproven
+(8.9.33, yaadgaar #174, ADR-1575): "<path>:<line>" of a change the
+program cannot attribute safely (every fail-closed escape). Path names are
 printed with non-printable characters escaped. digest: sha256 over
-{defs, excluded, unclassified, unattributed}. Read only.
+{defs, excluded, unclassified, unattributed, unproven, generated}. Read only.
 program: scripts/changed_defs.py (PROGRAM_SHA256 holds its sha256)
 ```
 
@@ -2759,7 +2761,8 @@ covers, a module-level change in a classified file, and a definition whose
 name is no identifier (changed_symbols cannot name it) pass only when the
 plan lists that file explicitly (allowed_additions.files or a repo
 obligation's files; an occurrence of a mapped symbol there does not
-count). Anything else stops the run before the commit:
+count). An unproven line (8.9.33) never passes, whatever the plan lists.
+Anything else stops the run before the commit:
 the script cannot tell a coder's scope creep from a planner's miss, and the
 actions#211 B1 weakening was exactly such an unmodelled definition.
 ```

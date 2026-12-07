@@ -1,0 +1,214 @@
+// ccpmcwf 8.9.33 (yaadgaar #174, ADR-1575): changed_defs.py prints two lists of changed lines that
+// no definition owns. `unattributed`: lines proven to be module-level code (an import, a top-level
+// statement); they keep the plan-scope rule (a finding only in a file the plan does not name).
+// `unproven`: every line the program cannot attribute safely (each fail-closed escape: a hunk-end
+// state mismatch, an undecidable scan, a column-0 definition not proven whole and top-level, a
+// column-0 statement in a brace-language body, ...); the build caller check stops on any unproven
+// line, whether or not the plan names its file. Until 8.9.32 both went to unattributed, which
+// passed in a planned file, so each fail-closed path was open there.
+// Also: a line that starts inside a string, comment or bracket is a line of the statement that
+// opened it (its indent says nothing), so its owner is that statement's definition.
+// These tests run the shipped program on git trees, and the workflow on scripted relays.
+//
+// Run: node --test plugins/*/tests/*.test.mjs (under the memory cap, see CI)
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { writeFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { SCRIPTS_SRC, HAVE_PY, scratchRepo, sh, spawnSync, happy, run, call, ARGS, defsOut } from "./harness.mjs";
+
+const PROG = join(SCRIPTS_SRC, "changed_defs.py");
+
+// the program's lists for one file changed from `before` to `after` (after null: the file is deleted)
+function defsOf(path, before, after) {
+  const wt = scratchRepo("fleet-8933-");
+  try {
+    writeFileSync(join(wt, path), before);
+    sh(wt, "git", "add", "-A");
+    sh(wt, "git", "commit", "-qm", "base");
+    const base = sh(wt, "git", "rev-parse", "HEAD").trim();
+    if (after === null) rmSync(join(wt, path));
+    else writeFileSync(join(wt, path), after);
+    sh(wt, "git", "add", "-A");
+    const tree = sh(wt, "git", "write-tree").trim();
+    const r = spawnSync("python3", ["-I", PROG, wt, base, tree, "[]"], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const o = JSON.parse(r.stdout);
+    return { defs: o.defs.map((d) => d.name + "@" + d.at), unattributed: o.unattributed, unproven: o.unproven };
+  } finally {
+    rmSync(wt, { recursive: true, force: true });
+  }
+}
+const up = (defs, ...lines) => ({ defs, unattributed: [], unproven: lines });
+const honest = (...lines) => ({ defs: [], unattributed: lines, unproven: [] });
+
+const T = "\n\ndef g():\n    return zz()\n";
+const DZ = "\n\ndef zz():\n    return 1\n";
+const F2 = "def x():\n    return 1\n\n\ndef z():\n    return 2\n";
+const JSF = "function a() {\n  let v = 1;\n  return v;\n}\n";
+const ins = (base, after, text) => {
+  const L = base.split("\n");
+  const i = L.indexOf(after) + 1;
+  assert.ok(i > 0, after);
+  return [...L.slice(0, i), ...text.replace(/\n$/, "").split("\n"), ...L.slice(i)].join("\n");
+};
+
+// one case per escape site of changed_defs.py (each was unattributed in 8.9.32)
+test("8.9.33 (#174): each fail-closed escape writes its line to unproven, never to unattributed", { skip: !HAVE_PY }, () => {
+  // py_shadow: a star import, or a base that does not parse and holds the name
+  assert.deepEqual(defsOf("a.py", "from m import *\n" + T, "from m import *\n" + T + DZ), up([], "a.py:5"), "SHADOW_STAR");
+  assert.deepEqual(defsOf("a.py", 'print "x"\n' + T, 'print "x"\n' + T + DZ), up([], "a.py:5"), "SHADOW_NO_PARSE");
+  // a removed decorator-shaped line inside the bracket of a decorator that belongs to no definition
+  assert.deepEqual(defsOf("m.py", "@dec(\n    1,\n    @x,\n)\nprint(1)\n", "@dec(\n    1,\n)\nprint(1)\n"), up([], "m.py:3"), "DECO_NO_DEF");
+  // an added line of such a decorator statement
+  assert.deepEqual(defsOf("m.py", "@dec(\n    1,\n)\nprint(1)\n", "@dec(\n    1,\n    2,\n)\nprint(1)\n"), up([], "m.py:2"), "DECO_NO_DEF_ADDED");
+  // Rust: the lexer state after the hunk differs from the base (rcheck)
+  assert.deepEqual(defsOf("a.rs", "fn a() -> i32 {\n    1\n}\n\nfn b() {}\n", "fn a() -> i32 {\n    1\n}\nconst S: &str = \"\n\nfn b() {}\n"), up([], "a.rs:3"), "RCHECK");
+  // JS: the multi-line string state after the hunk differs (the review's e3: a template swallows evil and k)
+  assert.deepEqual(
+    defsOf("a.mjs", 'export function evil() { return "real"; }\nexport const k = 1; // `; }\n', 'export function nn() {\n  return `\nexport function evil() { return "real"; }\nexport const k = 1; // `; }\n'),
+    up([], "a.mjs:1"),
+    "ML_HUNK_END",
+  );
+  // Python: the scan state after the hunk differs (a string opened around def z)
+  assert.deepEqual(defsOf("m.py", F2, ins(F2, "    return 1", '\n\ndef y():\n    return """')), up([], "m.py:4"), "PY_HUNK_END");
+  // Python: a removed def header whose body joins a module-level block
+  const IF = "if X:\n    a = 1\n\ndef f():\n    s = 1\n";
+  assert.deepEqual(defsOf("m.py", IF, IF.replace("def f():\n", "")), up(["f@m.py:4"], "m.py:4"), "PY_HEADER_REMOVED");
+  // Python: a column-0 def not proven whole and top-level (py_proven), no column-0 base def around it
+  const M = 'if __name__ == "__main__":\n    main()\n    tail()\n';
+  assert.deepEqual(defsOf("m.py", M, ins(M, "    main()", "def y():")), up([], "m.py:2"), "PY_PROVEN");
+  // Rust: a column-0 item with text after its end
+  assert.deepEqual(defsOf("a.rs", "fn x() {}\n", "fn x() {}\nfn y() {} fn z() {}\n"), up([], "a.rs:1"), "RS_COLUMN0");
+  // the languages with no lexer: a column-0 definition line in a body; C# (no scan)
+  assert.deepEqual(defsOf("a.js", JSF, JSF.replace("  let v = 1;\n", "  let v = 1;\nlet w = v + 100;\n")), up([], "a.js:2"), "BRACE_COLUMN0");
+  const CS = 'class A {\n    string Q = @"\nhello\nworld\n";\n}\n';
+  assert.deepEqual(defsOf("a.cs", CS, CS + "\nclass Z {}\n"), up([], "a.cs:6"), "CSHARP_NONE");
+  // an indented definition line inside a multi-line string (ml_open)
+  const K = 'class A {\n    val s = """\n        hello\n        world\n    """.trimIndent()\n    fun b() {}\n}\n';
+  assert.deepEqual(defsOf("a.kt", K, K.replace("        world\n", "        world\n    fun zz() {}\n")), up([], "a.kt:4"), "ML_OPEN_INDENTED");
+});
+
+test("8.9.33 (#174): a line with no enclosing definition is module-level only with a proof; else unproven", { skip: !HAVE_PY }, () => {
+  // brace languages: a column-0 statement inside a body (added or removed), a C preprocessor line
+  assert.deepEqual(defsOf("a.js", JSF, JSF.replace("  let v = 1;\n", "  let v = 1;\nfoo(v);\n")), up([], "a.js:2"), "JS_CALL_IN_BODY");
+  assert.deepEqual(defsOf("a.js", JSF.replace("  let v = 1;\n", "  let v = 1;\nfoo(v);\n"), JSF), up([], "a.js:3"), "JS_CALL_REMOVED");
+  const C = "int a() {\n  int v = 1;\n  return v;\n}\n";
+  assert.deepEqual(defsOf("a.c", C, C.replace("  int v = 1;\n", "  int v = 1;\n#ifdef X\n  v = 2;\n#endif\n")), up(["a@a.c:1"], "a.c:2"), "C_PREPROCESSOR");
+  // the line after it is a column-0 closer
+  assert.deepEqual(defsOf("a.go", "package a\n\nfunc a() {\nx()\n}\n", "package a\n\nfunc a() {\ny()\n}\n"), up([], "a.go:4"), "GO_BEFORE_CLOSER");
+  // Rust: an open { on the lexer stack: the base owner (rs_owner) is named, an added line is unproven
+  assert.deepEqual(defsOf("a.rs", "fn a() {\n    let v = 1;\nfoo(v);\n}\n", "fn a() {\n    let v = 1;\nfoo(w);\n}\n"), up(["a@a.rs:1"], "a.rs:3"), "RS_BLOCK");
+  // each part of the brace proof: the line after is a column-0 closer; the line before opens a
+  // block; C# with a multi-line literal (no scan)
+  const GB = "package a\n\nfunc a() {\nx()\ny()\n}\n";
+  assert.deepEqual(defsOf("a.go", GB, GB.replace("y()", "z()")), up([], "a.go:5"), "GO_NEXT_CLOSER");
+  assert.deepEqual(defsOf("a.go", GB, GB.replace("x()", "w()")), up([], "a.go:4"), "GO_PREV_OPENER");
+  const CL = 'class A {\n    string Q = @"\nhello\nworld\n";\n}\n';
+  assert.deepEqual(defsOf("a.cs", CL, CL.replace("world", "earth")), up([], "a.cs:4"), "CSHARP_LITERAL");
+  // an added } closes a early, and a column-0 line the patterns do not read as a definition
+  // (`void` is no name) takes over a's tail (REV143 C1)
+  const C1 = "void setup(void) {}\n\nvoid a(void) {\n    setup();\n    commit();\n}\n";
+  assert.deepEqual(defsOf("a.c", C1, C1.replace("    setup();\n", "    setup();\n}\n\nvoid zz(void) {\n")).unproven, ["a.c:4"], "C_TAIL_STEAL");
+  // Rust: a changed item header the patterns do not read (-> in its generics)
+  const RG = "use x;\n\nimpl<F: Fn(i32) -> i32> X<F> {\n    fn a(&self) -> i32 {\n        1\n    }\n}\n";
+  assert.deepEqual(defsOf("a.rs", RG, RG.replace("X<F> {", "X<F> /*x*/ {")), up([], "a.rs:3"), "RS_UNREAD_HEADER");
+  // Python: a form feed in the indent; an undecidable scan (a deleted file: no hunk-end check)
+  assert.deepEqual(defsOf("m.py", "def f():\n    a = 1\n\x0c    b = 2\n", "def f():\n    a = 1\n\x0c    b = 3\n"), up([], "m.py:3"), "FORM_FEED");
+  assert.deepEqual(defsOf("m.py", 'S = f"{x\n}"\nprint(1)\n', null), up(["S@m.py:1"], "m.py:2", "m.py:3"), "UNDECIDABLE");
+  // Python (the planned-file fuzz): a continuation line at column 0 ends no block, so the removed
+  // line names f1 (8.9.32: unattributed); a removed module-level block header whose body stays
+  // makes that body join class A, so A is named (8.9.32: unattributed)
+  assert.deepEqual(defsOf("m.py", "def f1(a=0):\n    lam = (a +\n1)\n    return lam\n", "def f1(a=0):\n    lam = (a +\n1)\n"), { defs: ["f1@m.py:1"], unattributed: [], unproven: [] }, "PY_CONTINUATION");
+  assert.deepEqual(defsOf("m.py", "class A:\n    x = 1\n\n\nif X:\n    import os\n", "class A:\n    x = 1\n\n\n    import os\n"), { defs: ["A@m.py:1"], unattributed: ["m.py:5"], unproven: [] }, "PY_BLOCK_HEADER_REMOVED");
+  // an added decorator above an @( ... ) decorator (PEP 614) decorates the def below both
+  const PD = "import os\n\n@(\n    dec\n)\ndef f1():\n    return 1\n";
+  assert.deepEqual(defsOf("m.py", PD, PD.replace("import os\n", "import os\n@dec\n")), { defs: ["f1@m.py:6"], unattributed: [], unproven: [] }, "PY_PAREN_DECORATOR");
+});
+
+test("8.9.33 (#174): honest module-level code stays unattributed", { skip: !HAVE_PY }, () => {
+  assert.deepEqual(defsOf("m.py", "import os\n\n\ndef f():\n    return os\n", "import os\nimport sys\n\n\ndef f():\n    return os\n"), honest("m.py:1"), "PY_IMPORT");
+  assert.deepEqual(defsOf("m.py", "def f():\n    return 1\n\n\nf()\n", "def f():\n    return 1\n\n\nf()\nprint(f())\n"), honest("m.py:5"), "PY_CALL");
+  assert.deepEqual(defsOf("m.py", '"""Mod.\n\nMore.\n"""\nimport os\n', '"""Mod.\n\nMore text.\n"""\nimport os\n'), honest("m.py:3"), "PY_MODULE_DOCSTRING");
+  // a def-shaped line inside a module-level string that no definition owns
+  assert.deepEqual(defsOf("m.py", 'print("""\ndef q():\n""")\n', 'print("""\n""")\n'), honest("m.py:2"), "PY_STRING_STATEMENT");
+  assert.deepEqual(
+    defsOf("a.js", 'import x from "y";\n\nfunction a() {\n  return 1;\n}\n', 'import x from "y";\nimport z from "w";\n\nfunction a() {\n  return 1;\n}\nfoo();\n'),
+    honest("a.js:1", "a.js:5"),
+    "JS_IMPORT_AND_CALL",
+  );
+  assert.deepEqual(defsOf("a.rs", "use a::b;\n\nfn x() {}\n", "use a::b;\nuse a::c;\n\nfn x() {}\n"), honest("a.rs:1"), "RS_USE");
+  assert.deepEqual(defsOf("a.go", 'package a\n\nimport "os"\n\nfunc a() {}\n', 'package a\n\nimport (\n\t"os"\n\t"io"\n)\n\nfunc a() {}\n'), honest("a.go:3"), "GO_IMPORT");
+  // a column-0 comment line between top-level items
+  assert.deepEqual(defsOf("a.js", "const a = 1;\n// c\nconst b = 2;\n", "const a = 1;\n// d\nconst b = 2;\n"), honest("a.js:2"), "JS_COMMENT");
+});
+
+test("8.9.33 (#174): a line inside a multi-line string is a line of the statement that opened it", { skip: !HAVE_PY }, () => {
+  // 8.9.32: unattributed (its column-0 indent read as module level)
+  assert.deepEqual(defsOf("m.py", 'def f():\n    x = """\nabc\n"""\n    return x\n', 'def f():\n    x = """\nabd\n"""\n    return x\n'), { defs: ["f@m.py:1"], unattributed: [], unproven: [] }, "PY_DOCSTRING_LINE");
+  const GO = "package x\n\nfunc A() string {\n\treturn `\nhello\nworld\n`\n}\n";
+  assert.deepEqual(defsOf("a.go", GO, GO.replace("hello\n", "hello\nbye\n")), { defs: ["A@a.go:3"], unattributed: [], unproven: [] }, "GO_RAW_STRING");
+  // the definition the indent walk names (the 8.9.32 reading: fake, a line inside the template) is
+  // still recorded next to the statement's owner (a), so no name 8.9.32 recorded is lost
+  const TF = "function a() {\n  return `\nfunction fake() {\n    inner\n}\n`;\n}\n";
+  assert.deepEqual(defsOf("a.js", TF, TF.replace("inner", "outer")), { defs: ["a@a.js:1", "fake@a.js:3"], unattributed: [], unproven: [] }, "KEEPS_8932_NAME");
+  // an added string the hunk opens in f: f is named, nothing else
+  assert.deepEqual(defsOf("m.py", "def f():\n    return 1\n", 'def f():\n    x = """\nabc\n"""\n    return 1\n'), { defs: ["f@m.py:1"], unattributed: [], unproven: [] }, "PY_ADDED_STRING");
+});
+
+// the workflow side: buildCallerFindings and the relay
+function planned(files, more) {
+  const s = happy();
+  s["role:scope-and-plan"].allowed_additions = { files, symbols: [], deps: [], settings: [] };
+  s["infra:changed-defs:r1"] = defsOut([], more);
+  return s;
+}
+
+test("8.9.33 (#174): an unproven line stops the build caller check in a planned file and in an unplanned one", async () => {
+  for (const files of [["chart/c.py"], []]) {
+    const out = await run(planned(files, { unproven: ["chart/c.py:3"] }), ARGS);
+    assert.equal(out.result.status, "needs_human", out.result.reason);
+    assert.equal(out.result.stop_gate, "callers", out.result.reason);
+    assert.match(out.result.reason, /changed lines the gate cannot attribute to a definition: chart\/c\.py:3 \(/);
+    assert.ok(!out.labels.includes("infra:commit:r1"));
+  }
+});
+
+test("8.9.33 (#174): an honest unattributed line passes in a planned file and stops in an unplanned one, as before", async () => {
+  const ok = await run(planned(["chart/c.py"], { unattributed: ["chart/c.py:1"] }), ARGS);
+  assert.equal(ok.result.status, "ok", ok.result.reason);
+  const no = await run(planned([], { unattributed: ["chart/c.py:1"] }), ARGS);
+  assert.equal(no.result.stop_gate, "callers", no.result.reason);
+  assert.match(no.result.reason, /module-level change at chart\/c\.py:1/);
+});
+
+test("8.9.33 (#174): a long unproven list is one finding: 20 lines named, the rest counted, and it still stops", async () => {
+  const lines = Array.from({ length: 25 }, (_, i) => "chart/c.py:" + (i + 1));
+  const out = await run(planned(["chart/c.py"], { unproven: lines }), ARGS);
+  assert.equal(out.result.stop_gate, "callers", out.result.reason);
+  assert.match(out.result.reason, /chart\/c\.py:20 and 5 more \(/);
+  assert.ok(!/chart\/c\.py:21\b/.test(out.result.reason), out.result.reason);
+});
+
+test("8.9.33 (#174): the unproven key is printed, typed and digested in the changed_defs relay", async () => {
+  const out = await run(happy(), ARGS);
+  assert.equal(out.result.status, "ok", out.result.reason);
+  const c = call(out, "infra:surfaces:r1");
+  assert.match(c.prompt, /\{defs, excluded, unclassified, unattributed, unproven, generated, program, digest\}/);
+  const schema = JSON.stringify(c.opts.schema);
+  assert.match(schema, /"unproven":\{"type":"array"/);
+  // a relay that drops the key halts; one that drops an entry fails the digest
+  const s = happy();
+  const r = defsOut([]);
+  delete r.unproven;
+  s["infra:changed-defs:r1"] = r;
+  const o2 = await run(s, ARGS);
+  assert.equal(o2.result.status, "failed");
+  assert.match(o2.result.reason, /returned no defs, excluded, unclassified, unattributed or unproven list/);
+  const t = happy();
+  t["infra:changed-defs:r1"] = Object.assign(defsOut([], { unproven: ["chart/c.py:3"] }), { unproven: [] });
+  const o3 = await run(t, ARGS);
+  assert.equal(o3.result.status, "failed");
+  assert.match(o3.result.reason, /the relayed lists do not match the program's digest/);
+});

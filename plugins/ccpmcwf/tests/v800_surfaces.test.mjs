@@ -243,13 +243,13 @@ test("8.0.0 B2 (review): an ok step with a null slot reaches that program's own 
   b["infra:surfaces:r1"] = (p) => ({ status: "ok", reason: "x", hook_surface: hsRelay(p), changed_defs: null });
   const o3 = await run(b, ARGS);
   assert.equal(o3.result.status, "failed", o3.result.reason);
-  assert.match(o3.result.reason, /infra:surfaces:r1 changed_defs returned no defs, excluded, unclassified or unattributed list/);
+  assert.match(o3.result.reason, /infra:surfaces:r1 changed_defs returned no defs, excluded, unclassified, unattributed or unproven list/);
   assert.ok(!o3.labels.includes("infra:commit:r1"));
 });
 
 test("8.0.0 B2 (review): a failed status no slot explains halts before the obligations route skips the later slots", async () => {
   const cd = (p) => {
-    const o = { defs: [], excluded: [], unclassified: [], unattributed: [], generated: [], args: undefined };
+    const o = { defs: [], excluded: [], unclassified: [], unattributed: [], unproven: [], generated: [], args: undefined };
     delete o.args;
     return relay("changed_defs", o);
   };

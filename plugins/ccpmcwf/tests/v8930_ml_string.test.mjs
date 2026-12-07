@@ -31,7 +31,9 @@ function defsOf(path, before, after) {
     const r = spawnSync("python3", ["-I", PROG, wt, base, tree, "[]"], { encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
     const o = JSON.parse(r.stdout);
-    return { defs: o.defs.map((d) => d.name + "@" + d.at), unattributed: o.unattributed };
+    // 8.9.33 (yaadgaar #174): unattributed here is the pre-8.9.33 list, unattributed plus unproven (which
+    // list each line goes to: v8933_unproven.test.mjs)
+    return { defs: o.defs.map((d) => d.name + "@" + d.at), unattributed: [...new Set(o.unattributed.concat(o.unproven))].sort() };
   } finally {
     rmSync(wt, { recursive: true, force: true });
   }
@@ -52,7 +54,9 @@ function defsRenamed(oldPath, newPath, before, after) {
     const r = spawnSync("python3", ["-I", PROG, wt, base, tree, "[]"], { encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
     const o = JSON.parse(r.stdout);
-    return { defs: o.defs.map((d) => d.name + "@" + d.at), unattributed: o.unattributed };
+    // 8.9.33 (yaadgaar #174): unattributed here is the pre-8.9.33 list, unattributed plus unproven (which
+    // list each line goes to: v8933_unproven.test.mjs)
+    return { defs: o.defs.map((d) => d.name + "@" + d.at), unattributed: [...new Set(o.unattributed.concat(o.unproven))].sort() };
   } finally {
     rmSync(wt, { recursive: true, force: true });
   }
@@ -93,7 +97,9 @@ test("8.9.30 (#164): an indented new member inside a multi-line string is not a 
 });
 
 test("8.9.30: the controls GOR2 and RSS keep their 8.9.29 result", { skip: !HAVE_PY }, () => {
-  assert.deepEqual(defsOf("a.go", GO, inStr(GO, "bye\n")), { defs: [], unattributed: ["a.go:5"] });
+  // 8.9.33 (yaadgaar #174): a line inside the raw string is a line of the statement that opened it,
+  // so A is named (8.9.29 to 8.9.32: unattributed, as if it were module-level code)
+  assert.deepEqual(defsOf("a.go", GO, inStr(GO, "bye\n")), { defs: ["A@a.go:3"], unattributed: [] });
   assert.deepEqual(defsOf("a.rs", RS, inStr(RS, "fn zz() {}\n")), { defs: [], unattributed: ["a.rs:3"] });
 });
 
