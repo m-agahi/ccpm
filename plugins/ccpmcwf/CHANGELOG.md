@@ -79,6 +79,19 @@ Lines leave `unproven` only when a proof places them; no check is weakened.
   escapes (3 lines, 18 string literals evaluated before and after: the same UTF-8 bytes). The
   scan of that file is decidable to its end now. The replayed history keeps the old copies.
 
+### Changed (review of PR #152 at e49ce61: depth changed past the hunk)
+
+- Brace languages (not Rust, whose lexer check covers it): after each hunk the running bracket
+  depth, added minus removed over every hunk so far, must be zero. Else the base code lines up to
+  the next hunk changed their block (a function left open swallows the next ones; a moved closer
+  takes a statement into or out of a block): a definition line names itself, an indented line
+  names its owner, any other line is unproven. A depth that cannot be counted is unproven too
+  (two literal delimiters on a line, a JSX or interpolation edge, an undecidable scan, PHP, C#
+  with `@"` or `"""`). Before this, such a hunk named nothing (the reviewer's proof A: exports
+  `[f, h]` became `[]` with an empty output). `brace_count` counts a line in plain code and steps
+  over a one-line `/* ... */`; a line inside a string, template or comment counts nothing; a
+  literal opener or closer line counts its code part. The tail-steal proof uses the same count.
+
 ### Proof
 
 - `tests/v8933_unproven.test.mjs` (8 tests): one case per escape site asserting `unproven` (and an
@@ -152,6 +165,16 @@ Lines leave `unproven` only when a proof places them; no check is weakened.
   (x named), v8930 B1 (the undecidable case is now a line separator: a nested template is
   decidable), v8931 (S, x, X, m named; the hunk-end stop names q, the line that turns into
   code), v8932 STRING_SHADOW (f1 named).
+- Depth rule proof: a JS block-nesting oracle (node runs both versions; a base top-level function
+  whose source text changes or that stops being top-level must be named or covered by an unproven
+  line; generated column-0 functions with and without closers, moved closers, split ifs, functions
+  added at the end of another, brackets in strings, regexes and comments): 1,164 parsed cases,
+  fail-opens 8.9.32 338, e49ce61 (round 2) 223, this head 0. Its false stops: the replays are
+  unchanged (yadgar 1 of 100; ccpm 115 of 150, 12 without the test file and the dists). The rule
+  fires in 106 ccpm commits, all in historical copies of `build_task_run.test.mjs` or a dist
+  (already stopping); an edit to the escaped HEAD copy stays clean. Sweep: 691 rows, 0 losses,
+  0 outside-plan loosenings; 70 definitions added. Fuzz pyfuzz4-7: 0 fail-opens in 10,931; JS scan
+  oracle unchanged (0 wrong). Full suite: 3,249 pass.
 - Dist: 515,175 bytes (8.9.32: 514,704; guard 520,000, ADR-1353).
 
 ## [8.9.32] - 2026-12-04

@@ -68,7 +68,7 @@ test("8.9.33 (#174): each fail-closed escape writes its line to unproven, never 
   // JS: the multi-line string state after the hunk differs (the review's e3: a template swallows evil and k)
   assert.deepEqual(
     defsOf("a.mjs", 'export function evil() { return "real"; }\nexport const k = 1; // `; }\n', 'export function nn() {\n  return `\nexport function evil() { return "real"; }\nexport const k = 1; // `; }\n'),
-    up([], "a.mjs:1"),
+    up(["evil@a.mjs:1", "k@a.mjs:2"], "a.mjs:1"), // review of PR #152: the depth check names the swallowed lines too
     "ML_HUNK_END",
   );
   // Python: the scan state after the hunk differs (a string opened around def z)
@@ -106,7 +106,7 @@ test("8.9.33 (#174): a line with no enclosing definition is module-level only wi
   assert.deepEqual(defsOf("a.go", GB, GB.replace("y()", "z()")), up([], "a.go:5"), "GO_NEXT_CLOSER");
   assert.deepEqual(defsOf("a.go", GB, GB.replace("x()", "w()")), up([], "a.go:4"), "GO_PREV_OPENER");
   const CL = 'class A {\n    string Q = @"\nhello\nworld\n";\n}\n';
-  assert.deepEqual(defsOf("a.cs", CL, CL.replace("world", "earth")), up([], "a.cs:4"), "CSHARP_LITERAL");
+  assert.deepEqual(defsOf("a.cs", CL, CL.replace("world", "earth")), up([], "a.cs:4", "a.cs:5"), "CSHARP_LITERAL"); // a.cs:5: a C# depth with @" cannot be counted
   // an added } closes a early, and a column-0 line the patterns do not read as a definition
   // (`void` is no name) takes over a's tail (REV143 C1)
   const C1 = "void setup(void) {}\n\nvoid a(void) {\n    setup();\n    commit();\n}\n";
@@ -203,7 +203,7 @@ test("8.9.33 (#174): a JS function added at the end of another is proven when it
   const B = "function a(p) {\n  const b = p;\n  return b;\n}\n\nfunction z() {\n  return 0;\n}\n";
   assert.deepEqual(defsOf("a.js", B, B.replace("  return b;\n", "  return b + 1;\n}\nfunction c(q) {\n  return q;\n")), { defs: ["a@a.js:1"], unattributed: [], unproven: [] }, "NONE");
   assert.deepEqual(defsOf("a.js", B, B.replace("  const b = p;\n", "  const b = p;\n}\nfunction c(q) {\n")), up([], "a.js:2"), "MOVED");
-  assert.deepEqual(defsOf("a.js", B, B.replace("  return b;\n", "  return b + 1;\n}\nfunction c(q) {\n  if (q) {\n")), up(["a@a.js:1"], "a.js:3"), "DEPTH");
+  assert.deepEqual(defsOf("a.js", B, B.replace("  return b;\n", "  return b + 1;\n}\nfunction c(q) {\n  if (q) {\n")), up(["a@a.js:1", "z@a.js:6"], "a.js:3"), "DEPTH"); // z is swallowed: the depth check names it
   // indented close-only base lines before the column-0 closer are closers too
   const R = "function a(p) {\n  run(() => {\n    go(p);\n  });\n}\n";
   assert.deepEqual(defsOf("a.js", R, R.replace("    go(p);\n", "    go(p + 1);\n  });\n}\nfunction c(q) {\n  run(() => {\n    go(q);\n")), { defs: ["a@a.js:1"], unattributed: [], unproven: [] }, "CLOSERS");
@@ -218,6 +218,34 @@ test("8.9.33 (#174): a JS function added at the end of another is proven when it
 test("8.9.33 (#174): a JS / after a name is a division, and a later changed line is attributed", { skip: !HAVE_PY }, () => {
   const B = "function a(o) {\n  const n = Math.floor(o.half / RING); // tiers each side\n  return n;\n}\n\nfunction b() {\n  return typeof /x/;\n}\n";
   assert.deepEqual(defsOf("a.js", B, B.replace("  return n;\n", "  return n + 1;\n")), { defs: ["a@a.js:1"], unattributed: [], unproven: [] });
+});
+
+// review of PR #152 (blocker): a brace-language hunk can leave the bracket depth changed past its
+// end, so unchanged base lines move into or out of a block. After each hunk the running depth
+// (added minus removed, over every hunk so far) must be zero, else each base code line up to the
+// next hunk changed its block: a definition line names itself, an indented line its owner, a
+// column-0 line unproven; a depth the scan cannot count: unproven
+test("8.9.33 (#174): a brace hunk that leaves the bracket depth changed names or unproves the base lines after it", { skip: !HAVE_PY }, () => {
+  // proof A: a function left open swallows h and the exports; a } added at the end closes it
+  const A = "function a() { return 0; }\nfunction f() {\n  a();\n}\nfunction h() { return 1; }\nmodule.exports = { f, h };\n";
+  const AN = "function a() { return 0; }\nfunction f() {\n  a();\n}\nfunction g(y) {\n  if (y) {\n    a();\n  }\n\nfunction h() { return 1; }\nmodule.exports = { f, h };\n}\n";
+  const ra = defsOf("a.js", A, AN);
+  assert.ok(ra.defs.includes("h@a.js:5"), JSON.stringify(ra));
+  assert.ok(ra.unproven.includes("a.js:6"), JSON.stringify(ra));
+  // the Kotlin form
+  const K = "fun f(): Int {\n    return 1\n}\n\nfun h(): Int {\n    return 2\n}\n";
+  const KN = "fun f(): Int {\n    return 1\n}\n\nfun g(): Int {\n    return 0\n\nfun h(): Int {\n    return 2\n}\n}\n";
+  assert.ok(defsOf("a.kt", K, KN).defs.includes("h@a.kt:5"), "KOTLIN");
+  // proof B: a module-level } moved below a statement: that statement is unproven
+  const B = "export let n = 0;\nif (process.env.X) {\n  n = 1;\n}\nn = 2;\n";
+  assert.ok(defsOf("a.js", B, "export let n = 0;\nif (process.env.X) {\n  n = 1;\nn = 2;\n}\n").unproven.length > 0, "MOVED_CLOSER");
+  // an honest split edit inside a function: the function is named, nothing unproven
+  const S = "function f(x) {\n  a();\n  b();\n  c();\n  d();\n  e();\n}\n";
+  assert.deepEqual(defsOf("a.js", S, "function f(x) {\n  if (x) {\n  a();\n  b();\n  c();\n  d();\n  }\n  e();\n}\n"), { defs: ["f@a.js:1"], unattributed: [], unproven: [] }, "SPLIT");
+  // a removed function with a one-line /** ... { */ comment: the comment counts no bracket, the
+  // depth stays zero, nothing after it is unproven
+  const D = "/** A. */\nexport function a() {\n  return 1;\n}\n\n/** B { */\nexport function b() {\n  return 2;\n}\n\nexport const c = 3;\n";
+  assert.deepEqual(defsOf("a.ts", D, "/** A. */\nexport function a() {\n  return 1;\n}\n\nexport const c = 3;\n").unproven, [], "ONE_LINE_COMMENT");
 });
 
 test("8.9.33 (#174): an unproven line stops the build caller check in a planned file and in an unplanned one", async () => {

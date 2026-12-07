@@ -519,7 +519,15 @@ under a header that a later hunk adds before that body (or a changed first line 
 signature) names no other definition; and a JS function added after the tail of another is
 proven when the base lines after the hunk up to the first column-0 line are close-only, that
 line is a closer, and every hunk up to it keeps the bracket depth (comment text counts no
-bracket).
+bracket). Depth changed past the hunk (8.9.33, review of PR #152): in a brace language (not Rust,
+whose lexer check covers it) the running bracket depth, added minus removed over every hunk so
+far, must be zero after each hunk. Else the base code lines up to the next hunk changed their
+block (a function left open swallows the next ones; a moved closer takes a statement into or out
+of a block): a definition line names itself, an indented line names its owner, any other line is
+unproven. A depth that cannot be counted is unproven too: a line with two literal delimiters, a
+JSX or interpolation edge, an undecidable scan, a PHP file, or a C# file with `@"` or `"""`
+(brackets inside a string, template or comment count nothing; an opener or closer line counts
+its code part).
 Ruby, Perl, Lua and shell are unchanged (yaadgaar `#168`: a `}` plus a new `sub` or shell
 function inserted mid-body still names nothing in Perl and shell). Any added line at indent > 0, a nested
 definition and its decorators included, names the innermost base definition above it with a

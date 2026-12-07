@@ -355,6 +355,43 @@ def brace_scan(t, later, js):
             return len(q) == 1 and q != '`' or not any(q in x for x in later), d, low
         i += len(q)
     return False, d, low
+def brace_count(t, js):
+    # 8.9.33 (review of PR #152): the net bracket change of a line that starts and ends in plain code
+    # (the multi-line scan says so), or None: brace_scan's reading, where a /* ... */ comment closed
+    # on the line is stepped over (an unclosed one, or a string or regex left open: None)
+    i, n, d = 0, len(t), 0
+    while i < n:
+        if t.startswith('//', i):
+            break
+        if t.startswith('/*', i):
+            e = t.find('*/', i + 2)
+            if e < 0:
+                return None
+            i = e + 2
+            continue
+        if t.startswith('*/', i):
+            return None
+        if js and t[i] == '/' and JS_RX_BEFORE.search(t, 0, i):
+            i, cls = i + 1, False
+            while i < n and (cls or t[i] != '/'):
+                cls = (cls or t[i] == '[') and t[i] != ']'
+                i += 2 if t[i] == '\\' else 1
+            if i >= n:
+                return None
+            i += 1
+            continue
+        q = '"""' if t.startswith('"""', i) else t[i] if t[i] in '"\'`' else None
+        if q is None:
+            d += (t[i] in '([{') - (t[i] in ')]}')
+            i += 1
+            continue
+        i += len(q)
+        while i < n and not t.startswith(q, i):
+            i += 2 if t[i] == '\\' else 1
+        if i >= n:
+            return None
+        i += len(q)
+    return d
 def brace_line_bad(t, later, js):
     return brace_scan(t, later, js)[0]
 # 8.9.30 (yaadgaar #164): the multi-line string kind of a file with no lexer, by extension (a JS
@@ -1602,6 +1639,48 @@ for status, path, newpath in entries:
         xb, xn = rs_st['b_ml'], ml_st[0]
         sb, sn = xb[min(jb, len(xb) - 1)], xn[min(jn, len(xn) - 1)]
         return sb is None or sn is None or sb != sn
+    def bdepth(side, k0, n):
+        # 8.9.33 (review of PR #152): the bracket depth change over lines k0 .. k0 + n - 1 of the base
+        # ('b') or NEW ('n') file of a brace language, or None when it cannot be counted. A line that
+        # starts and ends in plain code is counted whole (brace_scan). A line that starts and ends in
+        # the same string, template or comment state counts nothing (its brackets are text). A line
+        # that opens one (code, then the literal to the line end) or closes one (the literal, then
+        # code) holds its delimiter once: the code part is counted. Any other line (two delimiters,
+        # a JSX or interpolation edge, an undecidable scan) cannot be counted
+        k = ml_kind if side == 'n' else ml_kind_b
+        X = new_file_lines() if side == 'n' else lines
+        if k == 'none' and os.path.splitext((newpath or path) if side == 'n' else path)[1].lower() == '.cs':
+            # C# (no scan): only a verbatim or raw string spans lines; a file side with neither
+            # opener is counted line by line (PHP strings may span lines: not counted)
+            if any('@"' in t or '"""' in t for t in X):
+                return None
+            dd = [brace_count(t, False) for t in X[k0:k0 + n]]
+            return None if None in dd else sum(dd)
+        if k is None or k == 'none':
+            return None
+        st = ml_side('n') if side == 'n' else ml_side('b')
+        CM = ML_TOP + (('m', 1),)
+        lit = '`' if k in JSK + ('go',) else '"""' if k in ('kt', 'scala', 'swift', 'java') else None
+        part = lambda t: brace_count(t, lang == 'js')
+        d = 0
+        for x in range(k0, k0 + n):
+            u, v, t = st[x], st[x + 1], X[x]
+            if u is None or v is None:
+                return None
+            if u == v:
+                dd = part(t) if u == ML_TOP else 0
+            elif u == ML_TOP and len(v) == 2:
+                q = '/*' if v == CM else lit
+                dd = part(t[:t.index(q)]) if q and t.count(q) == 1 else None
+            elif v == ML_TOP and len(u) == 2:
+                q = '*/' if u == CM else lit
+                dd = part(t[t.index(q) + len(q):]) if q and t.count(q) == 1 else None
+            else:
+                dd = None
+            if dd is None:
+                return None
+            d += dd
+        return d
     def ml_open(j):
         # 8.9.30 (yaadgaar #164): line j (0-based) of the NEW file starts inside a multi-line string,
         # a comment or an interpolation, or the state there is undecidable
@@ -1733,6 +1812,16 @@ for status, path, newpath in entries:
                 return None
         return None
     py_carry = []
+    drun = {}
+    def depth_run(hi):
+        # 8.9.33: the running bracket depth after hunk hi (added minus removed over hunks 0..hi), or
+        # None when a hunk's lines cannot be counted
+        if hi not in drun:
+            p = 0 if hi == 0 else depth_run(hi - 1)
+            h = hunks[hi]
+            db, dn_ = bdepth('b', h[0] - 1, h[1]), bdepth('n', h[3] - 1, len(h[2]))
+            drun[hi] = None if p is None or db is None or dn_ is None else p + dn_ - db
+        return drun[hi]
     for hi, (a, b, added, c) in enumerate(hunks):
         for L in range(a - 1, a - 1 + b):
             t = lines[L] if L < len(lines) else ''
@@ -1795,27 +1884,7 @@ for status, path, newpath in entries:
             # the comment, its /* opener line or its */ closer line, which counts nothing)
             if ml_kind not in JSK or ml_kind_b not in JSK:
                 return False
-            CM = ML_TOP + (('m', 1),)
-            def depth(X, st, k0, n):
-                d = 0
-                for x in range(k0, k0 + n):
-                    u, v, t = st[x], st[x + 1], X[x]
-                    if u == v == ML_TOP:
-                        bad, dd, _ = brace_scan(t, (), lang == 'js')
-                        if bad:
-                            return None
-                        d += dd
-                    elif not (u == v == CM or (u == CM and v == ML_TOP and t.rstrip().endswith('*/') and t.count('*/') == 1) or
-                              (u == ML_TOP and v == CM and t.lstrip().startswith('/*') and '*/' not in t)):
-                        return None
-                return d
-            tot = 0
-            for h in hunks[:hi + 1]:
-                db, dn_ = depth(lines, ml_side('b'), h[0] - 1, h[1]), depth(new_file_lines(), ml_side('n'), h[3] - 1, len(h[2]))
-                if db is None or dn_ is None:
-                    return False
-                tot += dn_ - db
-            if tot:
+            if depth_run(hi):
                 return False
             e = enclosing(q - 1, 1)
             if e:
@@ -1844,6 +1913,24 @@ for status, path, newpath in entries:
             # template, string or comment around unchanged base lines: unproven
             unprove(max(a, 1))
         qa = a - 1 + b if b > 0 else a
+        if brace and status != 'D':
+            # 8.9.33 (review of PR #152, the bracket-depth hunk-end check): the running bracket depth
+            # (added minus removed, over every hunk so far) must be zero after the hunk, else the base
+            # lines up to the next hunk changed their block (a function left open swallows the next
+            # ones; a moved closer takes a statement into or out of a block). Each base code line
+            # there: a definition line names itself, an indented line names the definition that owns
+            # it, any other line is unproven; a depth that cannot be counted: unproven too
+            nx = hunks[hi + 1][0] - (1 if hunks[hi + 1][1] else 0) if hi + 1 < len(hunks) else len(lines)
+            reg = [L for L in range(qa, min(nx, len(lines))) if lines[L].strip() and not BRACE_NOTE.match(lines[L]) and not CLOSE_ONLY.match(lines[L])]
+            if reg and depth_run(hi) != 0:
+                for L in reg:
+                    tl = lines[L]
+                    dl = dn(tl)
+                    e = (dl, L) if dl else enclosing(L - 1, indent(tl)) if indent(tl) else None
+                    if e:
+                        record(*e)
+                    else:
+                        unprove(L + 1)
         if lang == 'py' and status != 'D':
             # 8.9.31 (yaadgaar #136, ADR-1552 (3)): after every Python hunk the NEW-file scan state must
             # equal the base state (a hunk that opens or closes a string, bracket or \ around base lines).
