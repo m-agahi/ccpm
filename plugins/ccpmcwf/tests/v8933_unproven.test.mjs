@@ -248,6 +248,43 @@ test("8.9.33 (#174): a brace hunk that leaves the bracket depth changed names or
   assert.deepEqual(defsOf("a.ts", D, "/** A. */\nexport function a() {\n  return 1;\n}\n\nexport const c = 3;\n").unproven, [], "ONE_LINE_COMMENT");
 });
 
+// delta review of PR #152 at 1223a26: the depth count reads a JS / with the scan's own regex and
+// division rules; an undecided / is counted both ways, and two counts that differ are uncountable
+test("8.9.33 (#174): the JS depth count reads / as the scan does (a / after } is no regex)", { skip: !HAVE_PY }, () => {
+  const A = "function a() { return 0; }\nfunction f() {\n  a();\n}\nfunction h() { return 1; }\nmodule.exports = { f, h };\n";
+  for (const body of [
+    "  let q = function () {} / 1; if (y) { let z = 1 / 1;",
+    "  let q = {} / 1; if (y) { let z = 1 / 1;",
+    "  let q = (a) / 2; if (y) { let z = 3 / 1;",
+    "  let q = [1][0] / 2; if (y) { let z = 1 / (2);",
+  ]) {
+    const r = defsOf("a.js", A, A.replace("}\nfunction h", "}\nfunction g(y) {\n" + body + "\n}\nfunction h") + "}\n");
+    assert.ok(r.defs.includes("h@a.js:5") || r.unproven.length > 0, body + " " + JSON.stringify(r));
+  }
+  // `return /re/` at a line start after a line that cannot end in a . is a regex (the scan's dot
+  // rule): the depth is counted, nothing is unproven
+  const R = 'function r(label) {\n  return /^a:/.test(label) ? new RegExp("^" + label.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&")) : label;\n}\nfunction s() {\n  return 1;\n}\n';
+  const RN = R.replace(/  return \/\^a.*\n/, () => '  const esc = label.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&");\n  if (/^a:/.test(label)) return new RegExp("^" + esc);\n  return label;\n');
+  assert.deepEqual(defsOf("a.js", R, RN), { defs: ["r@a.js:1"], unattributed: [], unproven: [] }, "RETURN_REGEX");
+});
+
+// PHP and C# depth is counted per line: only a heredoc, nowdoc or ?> line (PHP) or a verbatim or raw
+// string line (C#) is uncountable, so an honest one-line edit in a method names that method only
+test("8.9.33 (#174): PHP and C# depth is counted per line; an honest one-line edit names one method", { skip: !HAVE_PY }, () => {
+  const P = "<?php\nclass A {\n    public function f($x) {\n        $s = 'a{';\n        return $x;\n    }\n\n    public function g() {\n        return \"}\";\n    }\n}\n";
+  assert.deepEqual(defsOf("a.php", P, P.replace("return $x;", "return $x + 1;")), { defs: ["f@a.php:3"], unattributed: [], unproven: [] }, "PHP_ONE_LINE");
+  // a PHP method left open swallows the next one: that one is named
+  const PN = P.replace("        return $x;\n    }\n", "        return $x;\n    }\n    public function k() {\n        if ($x) {\n");
+  assert.ok(defsOf("a.php", P, PN.replace(/}\n$/, "}\n}\n}\n")).defs.includes("g@a.php:8"), "PHP_OPEN");
+  // a heredoc line in the hunk: uncountable
+  const H = "<?php\nfunction f() {\n    $a = 1;\n}\nfunction g() {\n    return 2;\n}\n";
+  assert.ok(defsOf("a.php", H, H.replace("    $a = 1;\n", "    $a = <<<EOT\n  x {\nEOT;\n")).unproven.length > 0, "PHP_HEREDOC");
+  // C#: a verbatim string elsewhere in the file makes only its own lines uncountable (1223a26:
+  // the whole file, so B was named and its string line unproven)
+  const C = 'class A {\n    void F() {\n        x();\n    }\n}\nclass B {\n    string Q = @"\nhello";\n}\n';
+  assert.deepEqual(defsOf("a.cs", C, C.replace("x();", "x(1);")), { defs: ["A@a.cs:1"], unattributed: [], unproven: [] }, "CSHARP_ONE_LINE");
+});
+
 test("8.9.33 (#174): an unproven line stops the build caller check in a planned file and in an unplanned one", async () => {
   for (const files of [["chart/c.py"], []]) {
     const out = await run(planned(files, { unproven: ["chart/c.py:3"] }), ARGS);

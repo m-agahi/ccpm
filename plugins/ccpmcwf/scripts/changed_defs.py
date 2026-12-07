@@ -392,6 +392,199 @@ def brace_count(t, js):
             return None
         i += len(q)
     return d
+def js_count(t, dot=True):
+    # 8.9.33 (delta review of PR #152): the net bracket change of a JS line that starts and ends in
+    # plain code, or None. A / is read as the multi-line scan reads it: a division after a ) of a
+    # call or group, a name, a number, a property or a ] (js_paren_div, js_name_div); a regex at an
+    # expression start (js_certain_rx); else both readings are counted (a regex to its closing /,
+    # and a division), and two counts that differ are None. dot: the line before may end in a . (as
+    # in ml_states: a keyword at the line start decides nothing then). A one-line template is stepped over (a
+    # / or a comment inside its ${...}: None); a comment closed on the line is stepped over
+    n, forks = len(t), [0]
+    def skip_q(i, q):
+        while i < n and t[i] != q:
+            i += 2 if t[i] == '\\' else 1
+        return i + 1 if i < n else None
+    def tpl(i):
+        while i is not None and i < n:
+            if t[i] == '\\':
+                i += 2
+            elif t[i] == '`':
+                return i + 1
+            elif t.startswith('${', i):
+                i, dep = i + 2, 0
+                while i is not None and i < n:
+                    c = t[i]
+                    if c == '/':
+                        return None
+                    if c in '"\'':
+                        i = skip_q(i + 1, c)
+                    elif c == '`':
+                        i = tpl(i + 1)
+                    elif c == '{':
+                        dep, i = dep + 1, i + 1
+                    elif c == '}':
+                        if not dep:
+                            break
+                        dep, i = dep - 1, i + 1
+                    else:
+                        i += 1
+                if i is None or i >= n:
+                    return None
+                i += 1
+            else:
+                i += 1
+        return None
+    def code(i, d):
+        while i < n:
+            c = t[i]
+            if t.startswith('//', i):
+                return d
+            if t.startswith('/*', i):
+                e = t.find('*/', i + 2)
+                if e < 0:
+                    return None
+                i = e + 2
+                continue
+            if c == '/':
+                if js_paren_div(t, i) or js_name_div(t, i):
+                    i += 1
+                    continue
+                j, cls = i + 1, False
+                while j < n and (cls or t[j] != '/'):
+                    cls = (cls or t[j] == '[') and t[j] != ']'
+                    j += 2 if t[j] == '\\' else 1
+                closed = j < n
+                if js_certain_rx(t, i, dot):
+                    if not closed:
+                        return None
+                    i = j + 1
+                    continue
+                if not closed:
+                    if js_slash(t, i) == 'rx':
+                        return None
+                    i += 1
+                    continue
+                forks[0] += 1
+                if forks[0] > ML_FORKS:
+                    return None
+                a, b = code(j + 1, d), code(i + 1, d)
+                return a if a == b else None
+            if c in '"\'':
+                i = skip_q(i + 1, c)
+                if i is None:
+                    return None
+                continue
+            if c == '`':
+                i = tpl(i + 1)
+                if i is None:
+                    return None
+                continue
+            d += (c in '([{') - (c in ')]}')
+            i += 1
+        return d
+    return code(0, 0)
+PHP_LABEL = re.compile(r'<<<\s*[\'"]?([A-Za-z_][A-Za-z0-9_]*)')
+def php_counts(X):
+    # 8.9.33 (delta review of PR #152): the net bracket change of each line of a PHP file, or None
+    # for a line that opens, closes or is inside a heredoc or nowdoc (<<<), holds ?> in code, or is
+    # outside <?php. '...' and "..." strings (they may span lines), //, # and /* */ comments carry
+    # their state to the next line; #[ is an attribute (code)
+    out, st, label = [], 'html', None
+    for t in X:
+        if label is not None:
+            out.append(None)
+            if re.match(r'\s*' + re.escape(label) + r'\b', t):
+                label = None
+            continue
+        d, i, n, bad = 0, 0, len(t), st == 'html' and '<?' not in t
+        while i < n and not bad:
+            if st == 'html':
+                k = t.find('<?', i)
+                if k < 0:
+                    bad = True
+                    break
+                st, i = 'code', k + (5 if t.startswith('<?php', k) else 3 if t.startswith('<?=', k) else 2)
+                continue
+            if st in ("'", '"'):
+                while i < n and t[i] != st:
+                    i += 2 if t[i] == '\\' else 1
+                if i < n:
+                    st, i = 'code', i + 1
+                continue
+            if st == 'm':
+                k = t.find('*/', i)
+                if k < 0:
+                    break
+                st, i = 'code', k + 2
+                continue
+            c = t[i]
+            if t.startswith('?>', i) or t.startswith('<<<', i):
+                bad = True
+                if t.startswith('<<<', i):
+                    m = PHP_LABEL.match(t, i)
+                    label = m.group(1) if m else ''
+                break
+            if t.startswith('//', i) or (c == '#' and not t.startswith('#[', i)):
+                break
+            if t.startswith('/*', i):
+                st, i = 'm', i + 2
+                continue
+            if c in '\'"':
+                st, i = c, i + 1
+                continue
+            d += (c in '([{') - (c in ')]}')
+            i += 1
+        out.append(None if bad else d)
+    return out
+def cs_counts(X):
+    # 8.9.33 (delta review of PR #152): the net bracket change of each line of a C# file, or None for
+    # a line inside or touching a verbatim (@"...") or raw ("""...) string. "..." and '...' are one
+    # line ($"..." holes stepped over); /* */ comments carry their state to the next line
+    out, st = [], 'code'
+    for t in X:
+        d, i, n, bad = 0, 0, len(t), st == 'v'
+        while i < n:
+            if st == 'v':
+                k = t.find(st_end[0], i)
+                if k < 0:
+                    break
+                if st_end[0] == '"' and t.startswith('""', k):
+                    i = k + 2
+                    continue
+                st, i = 'code', k + len(st_end[0])
+                continue
+            if st == 'm':
+                k = t.find('*/', i)
+                if k < 0:
+                    break
+                st, i = 'code', k + 2
+                continue
+            c = t[i]
+            if t.startswith('//', i):
+                break
+            if t.startswith('/*', i):
+                st, i = 'm', i + 2
+                continue
+            m = re.compile(r'(?:\$*@\$*"|@\$+"|\$*"""+)').match(t, i)
+            if m:
+                bad, st = True, 'v'
+                st_end = ['"' if '@' in m.group(0) else '"' * m.group(0).count('"')]
+                i = m.end()
+                continue
+            if c in '"\'':
+                j = i + 1
+                while j < n and t[j] != c:
+                    j += 2 if t[j] == '\\' else 1
+                if j >= n:
+                    bad = True
+                    break
+                i = j + 1
+                continue
+            d += (c in '([{') - (c in ')]}')
+            i += 1
+        out.append(None if bad else d)
+    return out
 def brace_line_bad(t, later, js):
     return brace_scan(t, later, js)[0]
 # 8.9.30 (yaadgaar #164): the multi-line string kind of a file with no lexer, by extension (a JS
@@ -1649,32 +1842,39 @@ for status, path, newpath in entries:
         # a JSX or interpolation edge, an undecidable scan) cannot be counted
         k = ml_kind if side == 'n' else ml_kind_b
         X = new_file_lines() if side == 'n' else lines
-        if k == 'none' and os.path.splitext((newpath or path) if side == 'n' else path)[1].lower() == '.cs':
-            # C# (no scan): only a verbatim or raw string spans lines; a file side with neither
-            # opener is counted line by line (PHP strings may span lines: not counted)
-            if any('@"' in t or '"""' in t for t in X):
-                return None
-            dd = [brace_count(t, False) for t in X[k0:k0 + n]]
+        if k == 'none':
+            # C# and PHP (no scan): their own per-line counts (cs_counts, php_counts)
+            e = os.path.splitext((newpath or path) if side == 'n' else path)[1].lower()
+            key = 'cnt_' + side
+            if key not in rs_st:
+                rs_st[key] = cs_counts(X) if e == '.cs' else php_counts(X) if e == '.php' else [None] * len(X)
+            dd = rs_st[key][k0:k0 + n]
             return None if None in dd else sum(dd)
-        if k is None or k == 'none':
+        if k is None:
             return None
         st = ml_side('n') if side == 'n' else ml_side('b')
         CM = ML_TOP + (('m', 1),)
         lit = '`' if k in JSK + ('go',) else '"""' if k in ('kt', 'scala', 'swift', 'java') else None
-        part = lambda t: brace_count(t, lang == 'js')
+        def dotat(x):
+            # the ml_states dot of line x: the last line before it that is no blank or comment line
+            # may end in a . (or */, :, as, satisfies)
+            y = next((X[j] for j in range(x - 1, -1, -1) if not ML_DOT_SKIP.match(X[j])), None)
+            y = '' if y is None else ML_DOT_CUT.sub('', y).rstrip()
+            return y.endswith(('.', '*/', ':')) or re.search(r'(?:^|[^A-Za-z0-9_$])(?:as|satisfies)$', y) is not None
+        part = (lambda t, x, w=True: js_count(t, dotat(x) if w else True)) if k in JSK else (lambda t, x, w=True: brace_count(t, False))
         d = 0
         for x in range(k0, k0 + n):
             u, v, t = st[x], st[x + 1], X[x]
             if u is None or v is None:
                 return None
             if u == v:
-                dd = part(t) if u == ML_TOP else 0
+                dd = part(t, x) if u == ML_TOP else 0
             elif u == ML_TOP and len(v) == 2:
                 q = '/*' if v == CM else lit
-                dd = part(t[:t.index(q)]) if q and t.count(q) == 1 else None
+                dd = part(t[:t.index(q)], x) if q and t.count(q) == 1 else None
             elif v == ML_TOP and len(u) == 2:
                 q = '*/' if u == CM else lit
-                dd = part(t[t.index(q) + len(q):]) if q and t.count(q) == 1 else None
+                dd = part(t[t.index(q) + len(q):], x, False) if q and t.count(q) == 1 else None
             else:
                 dd = None
             if dd is None:

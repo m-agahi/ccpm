@@ -91,6 +91,27 @@ Lines leave `unproven` only when a proof places them; no check is weakened.
   `[f, h]` became `[]` with an empty output). `brace_count` counts a line in plain code and steps
   over a one-line `/* ... */`; a line inside a string, template or comment counts nothing; a
   literal opener or closer line counts its code part. The tail-steal proof uses the same count.
+- Delta review at 1223a26: `brace_count` read a JS `/` after `}` as a regex (the old
+  `JS_RX_BEFORE` heuristic), so `let q = function () {} / 1; if (y) {` counted 0, not +1, and a
+  function left open swallowed the next ones unnamed. `js_count` now reads a `/` as the scan does
+  (`js_paren_div`, `js_name_div`, `js_certain_rx`); an undecided `/` is counted both ways and two
+  counts that differ are uncountable. No second regex decider counts JS depth.
+- The same review (cost): PHP depth was uncountable for the whole file, and C# for any file with
+  `@"` or `"""`, so each hunk named every base definition after it. `php_counts` and `cs_counts`
+  count per line: only a PHP line that opens, closes or is inside a heredoc or nowdoc, holds `?>`
+  or is outside `<?php`, and a C# line inside or touching a verbatim or raw string, is
+  uncountable. In qwfm (read only; 25 honest one-line edits of a `$x = ...;` line in a method of
+  25 PHP files with no heredoc): definitions named per edit 8.9.32 1.00, 1223a26 8.48 (up to
+  42), this head 1.00 (max 1). In 11 files with a heredoc: 0.91, 9.18, 0.91; edits with an
+  unproven line 0, 9, 1.
+- Proof of this round: the block-nesting oracle now also generates the reviewer's shapes (a `/`
+  after `}`, `)`, a name or `]`, with a bracket on one side of the slash; seeds 1-14, 1,461
+  parsed cases): fail-opens 8.9.32 570, e49ce61 353, 1223a26 9, this head 0. `js_count` takes
+  the scan's line-start rule (a keyword such as `return` at a line start is decided unless the
+  line before may end in a `.`); without it a `return /re/` line was uncountable and one ccpm
+  commit stopped. False stops unchanged: yadgar 1 of 100, ccpm 115 of 150, 12 without the test
+  file and the dists. Sweep: 691 rows, 0 losses, 0 outside-plan loosenings. pyfuzz4-7: 0
+  fail-opens in 10,931. JS scan oracle: 0 wrong. Full suite: 3,251 pass.
 
 ### Proof
 

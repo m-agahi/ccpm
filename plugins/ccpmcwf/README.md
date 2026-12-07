@@ -525,9 +525,13 @@ far, must be zero after each hunk. Else the base code lines up to the next hunk 
 block (a function left open swallows the next ones; a moved closer takes a statement into or out
 of a block): a definition line names itself, an indented line names its owner, any other line is
 unproven. A depth that cannot be counted is unproven too: a line with two literal delimiters, a
-JSX or interpolation edge, an undecidable scan, a PHP file, or a C# file with `@"` or `"""`
+JSX or interpolation edge, an undecidable scan, a PHP line that opens, closes or is inside a
+heredoc or nowdoc or holds `?>`, a C# line inside or touching a verbatim or raw string
 (brackets inside a string, template or comment count nothing; an opener or closer line counts
-its code part).
+its code part). A JS `/` is read as the scan reads it (a division after a call or group `)`, a
+name, a number, a property or a `]`; a regex at an expression start); an undecided `/` is counted
+both ways, and two counts that differ cannot be counted. PHP (`php_counts`: `'...'`, `"..."`,
+`//`, `#` and `/* */`, `#[` is code) and C# (`cs_counts`) have their own per-line counts.
 Ruby, Perl, Lua and shell are unchanged (yaadgaar `#168`: a `}` plus a new `sub` or shell
 function inserted mid-body still names nothing in Perl and shell). Any added line at indent > 0, a nested
 definition and its decorators included, names the innermost base definition above it with a
