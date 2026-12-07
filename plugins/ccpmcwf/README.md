@@ -535,7 +535,12 @@ both ways, and two counts that differ cannot be counted. PHP (`php_counts`: `'..
 (`cs_counts`; a preprocessor line counts nothing) have their own per-line counts. The `{$...}`
 and `${...}` holes of a PHP `"..."` string and the `{...}` holes of a C# `$"..."` string are code
 with their own nested strings and braces (`php_str`, `cs_istr`); a hole left open at the line end
-cannot be counted.
+cannot be counted. PHP `?>` (in code, or ending a `//` or `#` comment) returns to HTML, whose
+text counts no bracket, until `<?php` or `<?=`; a file starts in HTML; another `<?` (a short
+open tag) makes that line and the rest uncountable. For C# and PHP the lexer state at each hunk
+end (PHP code or HTML, a string, a comment, a heredoc; C# a comment or a verbatim string) must be
+the same in the base and the NEW file, else the depth cannot be counted. A test checks
+`php_counts` against PHP's own tokenizer (`token_get_all`) when `php` is installed.
 Ruby, Perl, Lua and shell are unchanged (yaadgaar `#168`: a `}` plus a new `sub` or shell
 function inserted mid-body still names nothing in Perl and shell). Any added line at indent > 0, a nested
 definition and its decorators included, names the innermost base definition above it with a

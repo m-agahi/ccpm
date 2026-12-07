@@ -123,6 +123,19 @@ Lines leave `unproven` only when a proof places them; no check is weakened.
   unproven (8.9.32 and 25d2e5f the same); the earlier samples are unchanged (1.00; 0.91 with 1
   unproven edit in heredoc files). Replays, sweep, fuzz and both oracles unchanged (block oracle
   0 fail-opens of 1,461). Full suite: 3,252 pass.
+- Delta review at 2820add: `php_counts` stayed in code after `?>`, so HTML after it was counted
+  as PHP (`<b>}</b>` counted -1, truth 0) and a template function left open swallowed `h` and
+  `echo h();` unnamed. `?>` (in code, or ending a `//` or `#` comment) now returns to HTML, whose
+  text counts no bracket, up to `<?php` or `<?=`; a file starts in HTML; another `<?` (a short open
+  tag) makes the rest uncountable. For C# and PHP the lexer state at each hunk end must also be the
+  same in the base and the NEW file (a hunk that opens HTML, a string, a comment or a heredoc
+  around base lines: uncountable). A test-time oracle (`tests/fixtures/php_bracket_truth.php`,
+  `token_get_all` with `TOKEN_PARSE`, skipped with no `php`) checks `php_counts` per line on
+  generated template shapes. Against it, on 918 generated files (12,819 lines, the reviewer's hole
+  sets and two template sets): 12,456 lines counted, 0 mismatches; 2820add on the template sets:
+  161 mismatches. qwfm (read only), honest one-line edits: unchanged at 1.00, 0.91 and 1.00
+  definitions per edit; 25 edits in files holding `?>`: 0.76 per edit, 0 unproven (8.9.32 and
+  2820add the same). Replays, sweep, fuzz and both oracles unchanged. Full suite: 3,254 pass.
 
 ### Proof
 

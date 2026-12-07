@@ -306,6 +306,76 @@ test("8.9.33 (#174): PHP and C# interpolation holes, PHP ?> in a comment, C# pre
   assert.deepEqual(defsOf("a.cs", CB, CB.replace("        y();", "        #region {\n        y();")), { defs: ["A@a.cs:1"], unattributed: [], unproven: [] }, "CS_REGION");
 });
 
+// delta review of PR #152 at 2820add: after ?> a PHP file is HTML again (its text counts no bracket)
+// until <?php or <?=; a // or # comment ends at ?>. Proofs p3 and p4, and a template one-line edit
+test("8.9.33 (#174): PHP ?> returns to HTML; the code before ?> and after <?php is counted", { skip: !HAVE_PY }, () => {
+  const B3 = "<?php\nfunction f($a) {\n    $r = 1; // done ?>\n<?php\n    return $r;\n}\n\nfunction h() {\n    return 2;\n}\n\necho h();\n";
+  const N3 = "<?php\nfunction f($a) {\n    if ($a) {\n    $r = 1; // done ?>\n}\n<?php\n    return $r;\n}\n\nfunction h() {\n    return 2;\n}\n\necho h();\n}\n";
+  const r3 = defsOf("a.php", B3, N3);
+  assert.ok(r3.defs.includes("h@a.php:8") && r3.unproven.length > 0, "P3 " + JSON.stringify(r3));
+  const B4 = "<?php\nfunction f($items) {\n    ?>\n    <ul>\n    <?php\n        $n = count($items);\n    ?>\n    </ul>\n    <?php\n}\n\nfunction h() {\n    return 2;\n}\n\necho h();\n";
+  const N4 = "<?php\nfunction f($items) {\n    ?>\n    <ul>\n    <?php\n        $n = count($items);\n        if ($n) {\n    ?>\n    <b>}</b>\n    </ul>\n    <?php\n}\n\nfunction h() {\n    return 2;\n}\n\necho h();\n}\n";
+  const r4 = defsOf("a.php", B4, N4);
+  assert.ok(r4.defs.includes("h@a.php:12") && r4.unproven.length > 0, "P4 " + JSON.stringify(r4));
+  // a one-line edit in a template function names that function only
+  assert.deepEqual(defsOf("a.php", B4, B4.replace("count($items)", "count($items) + 1")), { defs: ["f@a.php:2"], unattributed: [], unproven: [] }, "TEMPLATE_EDIT");
+});
+
+// a test-time oracle: PHP's own tokenizer (token_get_all, TOKEN_PARSE) gives each line's net bracket
+// count; php_counts must give the same number or None, on shapes with ?>, HTML holding braces, <?=,
+// HTML before the first <?php, ?> in comments and strings, holes, heredocs
+const HAVE_PHP = spawnSync("php", ["-v"], { encoding: "utf8" }).status === 0;
+test("8.9.33 (#174): php_counts agrees with PHP's tokenizer on every line it counts", { skip: !HAVE_PY || !HAVE_PHP }, () => {
+  const PARTS = [
+    "    ?>\n    <ul>{x}\n    <?php\n", "    ?><b>}</b><?php\n", "    $r = 1; // done ?>\n<?php\n", "    $r = 1; # x ?> {\n<?php\n",
+    "?>\n<p><?= $a['}'] ?></p>\n<?php\n", "    $s = \"?> {\";\n", "    $s = '?>';\n", "    /* ?> { */\n", "    if ($a) { $b = [1]; }\n",
+    "    $s = \"x {$a[\"}\"]} y\";\n", "    $h = <<<EOT\n  ?> {\n  EOT;\n", "    ?>\n  <div>\n    <?php if ($a): ?>{<?php endif; ?>\n  </div>\n<?php\n",
+  ];
+  let seed = 7;
+  const rnd = (n) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+  const wt = scratchRepo("fleet-8933-php-");
+  try {
+    const paths = [];
+    for (let k = 0; k < 60; k++) {
+      let body = "";
+      for (let j = 0; j < 2 + rnd(5); j++) body += PARTS[rnd(PARTS.length)];
+      const head = rnd(3) === 0 ? "<html>{\n<?php\n" : "<?php\n";
+      const p = join(wt, "c" + k + ".php");
+      writeFileSync(p, head + "$a = []; $b = 1; $r = 0;\nfunction f() {\n" + body + "}\n" + (rnd(2) ? "?>\n<i>}</i>\n" : ""));
+      paths.push(p);
+    }
+    const lst = join(wt, "list.json");
+    writeFileSync(lst, JSON.stringify(paths));
+    const truth = JSON.parse(spawnSync("php", [join(SCRIPTS_SRC, "..", "tests", "fixtures", "php_bracket_truth.php"), lst], { encoding: "utf8" }).stdout);
+    const py = [
+      "import json, sys",
+      "src = open(sys.argv[1]).read().split('\\n')",
+      "end = next(i for i, l in enumerate(src) if l.startswith('def ml_states'))",
+      "body = '\\n'.join(('wt = base = tree = None; excl = set()' if l.startswith('wt, base, tree, excl') else l) for l in src[:end])",
+      "ns = {'__file__': sys.argv[1], '__name__': 'oracle'}",
+      "exec(compile(body, sys.argv[1], 'exec'), ns)",
+      "print(json.dumps({p: ns['php_counts'](open(p).read().split('\\n'))[0] for p in json.load(open(sys.argv[2]))}))",
+    ].join("\n");
+    const ours = JSON.parse(spawnSync("python3", ["-I", "-c", py, PROG, lst], { encoding: "utf8" }).stdout);
+    let lines = 0, counted = 0;
+    const bad = [];
+    for (const p of paths) {
+      if (truth[p] === null) continue;
+      truth[p].forEach((v, i) => {
+        lines++;
+        const o = ours[p][i];
+        if (o === null || o === undefined) return;
+        counted++;
+        if (o !== v) bad.push(p + ":" + (i + 1) + " ours " + o + " php " + v);
+      });
+    }
+    assert.deepEqual(bad, [], "mismatches against token_get_all");
+    assert.ok(counted > lines / 2, "most lines are counted: " + counted + " of " + lines);
+  } finally {
+    rmSync(wt, { recursive: true, force: true });
+  }
+});
+
 test("8.9.33 (#174): an unproven line stops the build caller check in a planned file and in an unplanned one", async () => {
   for (const files of [["chart/c.py"], []]) {
     const out = await run(planned(files, { unproven: ["chart/c.py:3"] }), ARGS);

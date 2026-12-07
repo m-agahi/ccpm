@@ -492,22 +492,30 @@ def php_counts(X):
     # carry their state to the next line; #[ is an attribute (code); a // or # comment ends at ?>.
     # Review of 25d2e5f: a "..." or `...` string holds {$...} and ${...} holes, which may hold a
     # nested string: the holes are tracked (php_str); a hole left open at the line end: that line
-    # and every later one cannot be counted
-    out, st, label = [], 'html', None
+    # and every later one cannot be counted. Review of 2820add: ?> (in code, or ending a // or #
+    # comment) returns to HTML, whose text counts no bracket, up to the next <?php or <?=; a file
+    # starts in HTML. Another <? (a short open tag, read or not by the ini): that line and every
+    # later one cannot be counted
+    out, sts, st, label = [], [], 'html', None
     for t in X:
+        sts.append((st, label))
         if label is not None:
             out.append(None)
             if re.match(r'\s*' + re.escape(label) + r'\b', t):
                 label = None
             continue
-        d, i, n, bad = 0, 0, len(t), st == 'html' and '<?' not in t
+        d, i, n, bad = 0, 0, len(t), False
         while i < n and not bad:
             if st == 'html':
                 k = t.find('<?', i)
                 if k < 0:
-                    bad = True
                     break
-                st, i = 'code', k + (5 if t.startswith('<?php', k) else 3 if t.startswith('<?=', k) else 2)
+                if re.match(r'<\?php(?:\s|$)', t[k:k + 6]):
+                    st, i = 'code', k + 5
+                elif t.startswith('<?=', k):
+                    st, i = 'code', k + 3
+                else:
+                    bad, st = True, 'dead'
                 continue
             if st == 'dead':
                 bad = True
@@ -529,15 +537,20 @@ def php_counts(X):
                 st, i = 'code', k + 2
                 continue
             c = t[i]
-            if t.startswith('?>', i) or t.startswith('<<<', i):
+            if t.startswith('?>', i):
+                st, i = 'html', i + 2
+                continue
+            if t.startswith('<<<', i):
                 bad = True
-                if t.startswith('<<<', i):
-                    m = PHP_LABEL.match(t, i)
-                    label = m.group(1) if m else ''
+                m = PHP_LABEL.match(t, i)
+                label = m.group(1) if m else ''
                 break
             if t.startswith('//', i) or (c == '#' and not t.startswith('#[', i)):
-                bad = '?>' in t[i:]
-                break
+                k = t.find('?>', i)
+                if k < 0:
+                    break
+                st, i = 'html', k + 2
+                continue
             if t.startswith('/*', i):
                 st, i = 'm', i + 2
                 continue
@@ -547,7 +560,8 @@ def php_counts(X):
             d += (c in '([{') - (c in ')]}')
             i += 1
         out.append(None if bad else d)
-    return out
+    sts.append((st, label))
+    return out, sts
 def php_str(t, i, q):
     # 8.9.33 (review of 25d2e5f): the PHP string with delimiter q from t[i] on: the index after its
     # closing q; len(t) + 1 when it goes on past the line end; None when a hole ({$...} or ${...},
@@ -586,8 +600,9 @@ def cs_counts(X):
     # 8.9.33 (delta review of PR #152): the net bracket change of each line of a C# file, or None for
     # a line inside or touching a verbatim (@"...") or raw ("""...) string. "..." and '...' are one
     # line ($"..." holes stepped over); /* */ comments carry their state to the next line
-    out, st = [], 'code'
+    out, sts, st, st_end = [], [], 'code', ['']
     for t in X:
+        sts.append((st, st_end[0]))
         d, i, n, bad = 0, 0, len(t), st == 'v'
         while i < n:
             if st == 'v':
@@ -638,7 +653,8 @@ def cs_counts(X):
             d += (c in '([{') - (c in ')]}')
             i += 1
         out.append(None if bad else d)
-    return out
+    sts.append((st, st_end[0]))
+    return out, sts
 def cs_istr(t, i):
     # 8.9.33 (review of 25d2e5f): a C# $"..." string from t[i] on: the index after its closing ",
     # or None (it does not close on the line, or a hole holds a verbatim or raw string). {{ and }}
@@ -1948,8 +1964,8 @@ for status, path, newpath in entries:
             e = os.path.splitext((newpath or path) if side == 'n' else path)[1].lower()
             key = 'cnt_' + side
             if key not in rs_st:
-                rs_st[key] = cs_counts(X) if e == '.cs' else php_counts(X) if e == '.php' else [None] * len(X)
-            dd = rs_st[key][k0:k0 + n]
+                rs_st[key] = cs_counts(X) if e == '.cs' else php_counts(X) if e == '.php' else ([None] * len(X), [None] * (len(X) + 1))
+            dd = rs_st[key][0][k0:k0 + n]
             return None if None in dd else sum(dd)
         if k is None:
             return None
@@ -2122,6 +2138,15 @@ for status, path, newpath in entries:
             h = hunks[hi]
             db, dn_ = bdepth('b', h[0] - 1, h[1]), bdepth('n', h[3] - 1, len(h[2]))
             drun[hi] = None if p is None or db is None or dn_ is None else p + dn_ - db
+            if drun[hi] is not None and 'cnt_b' in rs_st and 'cnt_n' in rs_st:
+                # review of 2820add: C# and PHP have no multi-line scan check at a hunk end, so the
+                # lexer state there (PHP code or HTML, a string, a comment, a heredoc; C# a comment or
+                # a verbatim string) must agree in the base and the NEW file, else the later base
+                # lines read differently: uncountable
+                jb, jn = (h[0] - 1 + h[1] if h[1] else h[0]), (h[3] - 1 + len(h[2]) if h[2] else h[3])
+                sb, sn = rs_st['cnt_b'][1], rs_st['cnt_n'][1]
+                if sb[min(jb, len(sb) - 1)] != sn[min(jn, len(sn) - 1)] or sb[min(jb, len(sb) - 1)] is None:
+                    drun[hi] = None
         return drun[hi]
     for hi, (a, b, added, c) in enumerate(hunks):
         for L in range(a - 1, a - 1 + b):
