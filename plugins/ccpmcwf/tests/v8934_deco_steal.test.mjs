@@ -111,6 +111,12 @@ test("8.9.34 (#175): a C# member inserted after an attribute, or deleted from un
   }
   has(defsOf("a.cs", H + '    [Obsolete("x")]\n' + Z + T, H + '    [Obsolete("x")]\n' + T), "M@a.cs:9", "field-delete mirror");
   has(defsOf("a.cs", H + "    [A]\n    [B]\n" + T, H + "    [B]\n    [A]\n" + T), "M@a.cs:9", "stacked attribute order swap");
+  // a preprocessor directive line between an attribute and its member is stepped over
+  const R = H + '    [Obsolete("x")]\n    #region R\n' + T.replace("}\n", "    #endregion\n}\n");
+  has(defsOf("a.cs", R, rep(R, '    [Obsolete("x")]\n', '    [Obsolete("x")]\n' + Z)), "M@a.cs:9", "#region: a field before the directive");
+  has(defsOf("a.cs", R, rep(R, "    #region R\n", "    #region R\n" + Z)), "M@a.cs:9", "#region: a field after the directive");
+  const I = H + "#if DEBUG\n    [Conditional(\"DEBUG\")]\n#endif\n" + T;
+  has(defsOf("a.cs", I, rep(I, "#endif\n", "#endif\n" + Z)), "M@a.cs:10", "#if: a field after #endif");
   // an array or indexer line is no attribute
   assert.deepEqual(defsOf("a.cs", H + "    int[] arr = new int[2];\n" + T, H + "    int[] arr = new int[2];\n" + Z + T).defs, ["C@a.cs:3"], "array line above a method");
   const N = H.replace("public int a = 1;", "public int[] a = new int[1];") + "    public void N()\n    {\n        a[0] = 1;\n    }\n\n" + T;

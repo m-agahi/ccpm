@@ -1419,8 +1419,11 @@ DECO = re.compile(r'^\s*(?:@[A-Za-z_(]|#\[)')
 DECO_EXT = {'.java', '.kt', '.kts', '.scala', '.swift', '.rs', '.php', '.cs'}
 ANNOT_NAME = re.compile(r'[A-Za-z_$][\w$.:]*')
 # 8.9.34 (review of PR #153): a C# attribute section starts its line: `[Name`, `[return: Name`
-# (an indexer or array line, `x[0] = 1;` or `int[] a;`, starts with a name)
+# (an indexer or array line, `x[0] = 1;` or `int[] a;`, starts with a name). A collection
+# expression row that is exactly `[name]` reads as an attribute too; that is safe: the stack compare
+# only adds records (base and NEW read the row the same way), it never drops one
 CS_ATTR = re.compile(r'\s*\[\s*[A-Za-z_]')
+CS_DIRECTIVE = re.compile(r'#\s*(?:region|endregion|if|else|elif|endif|pragma|nullable|define|undef|line|warning|error)\b')
 def annot_only(s, cs=False):
     # 8.9.34 (yaadgaar #175): s (the lines of one statement, joined) holds only annotations: @name,
     # @name(...) or #[...] (C#, cs: only attribute sections, [A], [A(...)], [A, B], [return: A]),
@@ -2172,7 +2175,8 @@ for status, path, newpath in entries:
         t = (lines if side == 'b' else new_file_lines())[k].lstrip()
         if lang == 'py':
             return t.startswith('#') and py_state(side, k) == PY_TOP
-        return bool(BRACE_NOTE.match(t)) or (path.lower().endswith('.php') and t.startswith('#') and not t.startswith('#['))
+        # (C#, review of PR #153: a preprocessor directive line, #region, #if, ..., is stepped over too)
+        return bool(BRACE_NOTE.match(t)) or (path.lower().endswith('.php') and t.startswith('#') and not t.startswith('#[')) or (cs_file and bool(CS_DIRECTIVE.match(t)))
     def annot_end(X, k):
         # 8.9.34: the last line of the annotation statement that starts on X[k] (at most 40 lines), or None
         if not (CS_ATTR.match(X[k]) if cs_file else DECO.match(X[k])):

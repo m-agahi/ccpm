@@ -28,7 +28,8 @@ decorator. This is a gate tightening (ADR-0645): it adds recorded definitions an
 - C# (review of PR #153): a field inserted between an attribute and its method (or deleted from
   there) took the attribute, and 8.9.33 named only the class. C# reads attribute-section lines: `[A]`,
   `[A(...)]`, `[A][B]`, `[A, B]`, `[return: A]`, multi-line ones and a trailing comment. A line that
-  starts with a name (`x[0] = 1;`, `int[] a;`) is no attribute.
+  starts with a name (`x[0] = 1;`, `int[] a;`) is no attribute. A preprocessor directive line
+  (`#region`, `#if`, `#endif`, `#pragma`, ...) between an attribute and its member is stepped over.
 - Not a fail-open on 8.9.33 (now also named): Java (the class was already recorded), PHP `#[Attr]`
   and a Rust attribute inside a `mod` (the hunk was already unproven).
 - Tests: four column-0 rows of `v8931_col0_tail` and `v8932_py_strings_shadow` (a new def inserted

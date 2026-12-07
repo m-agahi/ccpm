@@ -507,7 +507,7 @@ Python scan: unproven). This holds for Python and for the annotation-only lines 
 Kotlin, Scala, Swift, Rust and PHP (`@Name`, `@Name(...)`, `#[...]`, multi-line too, a trailing
 `//` or `/* */` comment stepped over), and C# attribute sections (`[A]`, `[A(...)]`, `[A][B]`,
 `[A, B]`, `[return: A]`; a line that starts with a name, `x[0] = 1;` or `int[] a;`, is no
-attribute). A member added above a decorated definition with its own copy of the decorator leaves
+attribute; a preprocessor directive line, `#region` or `#if`, is stepped over). A member added above a decorated definition with its own copy of the decorator leaves
 the stack as it was.
 Unproven or module-level (8.9.33, yaadgaar `#174`, ADR-1575): a changed line with no enclosing
 definition is `unattributed` only with a proof that it is module-level code, else `unproven`. A
