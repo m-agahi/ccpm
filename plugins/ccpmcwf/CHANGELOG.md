@@ -1,5 +1,37 @@
 # Changelog
 
+## [8.9.34] - 2026-12-07
+
+ccpmcwf 8.9.34 (yaadgaar `#175`, found by the review of PR #150): a decorator belongs to the next
+statement. A new member inserted between a base decorator and its method (`@dec` / `def mz` /
+`def m1`) took the decorator, and `m1` lost it (`A().m1()` changed from 99 to 5), but
+`changed_defs.py` recorded nothing, even in a file the plan does not name. The new indented member
+counted as a plain new member of its class. The same held for a multi-line decorator, for
+TypeScript decorators, Kotlin annotations and Rust attributes (members and column-0 items), and for
+the mirror shape: a member deleted between a decorator and the next method gave that method the
+decorator. This is a gate tightening (ADR-0645): it adds recorded definitions and drops none.
+
+### Fixed
+
+- `changed_defs.py`: after each hunk, the first base definition (decorator statements stepped over)
+  has its decorator stack read in the base and in the NEW file: the decorator or annotation
+  statements just above its header, blank and comment lines stepped over, compared as stripped
+  text. When the two differ, that definition is recorded; a target that is no definition (an
+  annotated field) records the definition that encloses it, else the hunk is unproven; an
+  undecidable Python scan is unproven. Python reads decorator statements with its scanner; JS/TS,
+  Java, Kotlin, Scala, Swift, Rust and PHP read annotation-only lines (`@Name`, `@Name(...)`,
+  `#[...]`, multi-line ones included, brackets balanced, quoted text and `//` or `/* */` comments
+  stepped over). A line that
+  carries its member too (`@Input() name: string;`) is no annotation-only line. A member added above
+  a decorated definition with its own copy of the decorator leaves the stack as it was and records
+  nothing new.
+- Not reproduced (no fail-open on 8.9.33): Java (the class was already recorded), C# `[Attr]`, PHP
+  `#[Attr]` and a Rust attribute inside a `mod` (the hunk was already unproven). C# `[Attr]` lines
+  are still not read as annotations.
+- Tests: four column-0 rows of `v8931_col0_tail` and `v8932_py_strings_shadow` (a new def inserted
+  after a base decorator) now also expect the base definition that lost the decorator. Their
+  unattributed or unproven line is unchanged.
+
 ## [8.9.33] - 2026-12-07
 
 ccpmcwf 8.9.33 (yaadgaar `#174`, ADR-1575, found by the review of PR #150): `buildCallerFindings`

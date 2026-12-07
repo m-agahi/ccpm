@@ -1414,6 +1414,67 @@ PY_HEADER = re.compile(r'\s*(?:async\s+)?(?:def|class)\s+[A-Za-z_][A-Za-z0-9_]*\
 HUNK = re.compile(rb'^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,[0-9]+)? @@')
 # 8.9.33 (the planned-file fuzz): @( opens a decorator too (PEP 614: any expression)
 DECO = re.compile(r'^\s*(?:@[A-Za-z_(]|#\[)')
+# 8.9.34 (yaadgaar #175): the brace languages whose decorators or annotations sit on their own lines
+# above a member (JS/TS are lang 'js')
+DECO_EXT = {'.java', '.kt', '.kts', '.scala', '.swift', '.rs', '.php'}
+ANNOT_NAME = re.compile(r'[A-Za-z_$][\w$.:]*')
+def annot_only(s):
+    # 8.9.34 (yaadgaar #175): s (the lines of one statement, joined) holds only annotations: @name,
+    # @name(...) or #[...], their brackets balanced (quoted text, // and /* */ comments stepped
+    # over), and nothing else
+    i, n, seen = 0, len(s), False
+    def note(i):
+        # the index after a // or /* */ comment at s[i], else i (an open /*: n)
+        if s.startswith('//', i):
+            e = s.find('\n', i)
+            return n if e < 0 else e
+        if s.startswith('/*', i):
+            e = s.find('*/', i + 2)
+            return n if e < 0 else e + 2
+        return i
+    while True:
+        while i < n and (s[i].isspace() or note(i) != i):
+            i = i + 1 if s[i].isspace() else note(i)
+        if i == n:
+            return seen
+        if s.startswith('#[', i):
+            i += 1
+        elif s[i] == '@':
+            m = ANNOT_NAME.match(s, i + 1)
+            if not m:
+                return False
+            i = m.end()
+            if i >= n or s[i] != '(':
+                seen = True
+                continue
+        else:
+            return False
+        depth, q = 0, None
+        while i < n:
+            ch = s[i]
+            if q:
+                if ch == '\\':
+                    i += 1
+                elif ch == q:
+                    q = None
+            elif ch in '"\'`':
+                q = ch
+            elif note(i) != i:
+                i = note(i)
+                continue
+            elif ch in '([{':
+                depth += 1
+            elif ch in ')]}':
+                depth -= 1
+                if depth <= 0:
+                    i += 1
+                    break
+            i += 1
+        else:
+            return False
+        if depth:
+            return False
+        seen = True
 MAKE_TARGET = re.compile(r'^([A-Za-z_][A-Za-z0-9_.-]*)\s*::?(?!=)')
 MAKE_VAR = re.compile(r'^(?:override\s+|export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*[:?+!]?=')
 def mk_defname(line):
@@ -2098,6 +2159,60 @@ for status, path, newpath in entries:
             k = py_next(k + 1)
         d = k is not None and dn(lines[k])
         return (d, k) if d else None
+    deco_lang = lang in ('py', 'js') or os.path.splitext(path)[1].lower() in DECO_EXT
+    def deco_note(side, k):
+        # 8.9.34: line k of that side is a comment line between a decorator and its definition
+        t = (lines if side == 'b' else new_file_lines())[k].lstrip()
+        if lang == 'py':
+            return t.startswith('#') and py_state(side, k) == PY_TOP
+        return bool(BRACE_NOTE.match(t)) or (path.lower().endswith('.php') and t.startswith('#') and not t.startswith('#['))
+    def annot_end(X, k):
+        # 8.9.34: the last line of the annotation statement that starts on X[k] (at most 40 lines), or None
+        if not DECO.match(X[k]):
+            return None
+        return next((e for e in range(k, min(k + 40, len(X))) if annot_only('\n'.join(X[k:e + 1]))), None)
+    def deco_stack(side, j):
+        # 8.9.34 (yaadgaar #175): the decorator or annotation statements just above line j of the base
+        # ('b') or NEW ('n') file (blank and comment lines stepped over), nearest first, as stripped
+        # text; None when the Python scan is undecidable there
+        X = lines if side == 'b' else new_file_lines()
+        out, k = [], j - 1
+        while k >= 0:
+            if not X[k].strip() or deco_note(side, k):
+                k -= 1
+                continue
+            if lang == 'py':
+                if py_state(side, k) is None:
+                    return None
+                s = py_start(side, k)
+                if py_state(side, s) is None:
+                    return None
+                if not X[s].lstrip().startswith('@'):
+                    return out
+            else:
+                s = next((s for s in range(k, max(k - 40, -1), -1) if annot_end(X, s) == k), None)
+                if s is None:
+                    return out
+            out.append('\n'.join(x.strip() for x in X[s:k + 1]))
+            k = s - 1
+        return out
+    def deco_target(q):
+        # 8.9.34: the first base line from q on that is code and starts no decorator or annotation
+        # statement (the definition those decorators belong to), or None
+        if lang == 'py':
+            k = py_next(q)
+            while k is not None and lines[k].lstrip().startswith('@'):
+                k = py_next(k + 1)
+            return k
+        while q < len(lines):
+            if not lines[q].strip() or deco_note('b', q):
+                q += 1
+                continue
+            e = annot_end(lines, q)
+            if e is None:
+                return q
+            q = e + 1
+        return None
     def rs_owner(j):
         # review of PR #143, B2: the base definition that owns the innermost open { at the start of base
         # line j, read from the lexer stack (never from indentation). Only an item owns a block: fn,
@@ -2409,6 +2524,28 @@ for status, path, newpath in entries:
                     continue
                 return py_state('n', k, True) != ':'
             return True
+        if deco_lang and status != 'D':
+            # 8.9.34 (yaadgaar #175): a decorator or annotation belongs to the next statement. A member
+            # the hunk adds between a base decorator and its definition takes the decorator; one it
+            # deletes there gives its decorator to the next definition. Either way the first base
+            # definition after the hunk gains or loses a decorator: its decorator stack in the base and
+            # in the NEW file differ, so it changed (a target that is no definition, a field: the
+            # definition that encloses it, else unproven; an undecidable Python scan: unproven). A
+            # member added above a decorated definition with its own copy of the decorator leaves the
+            # stack as it was. A target whose line a hunk removes is that hunk's changed line
+            tq = deco_target(qa)
+            if tq is not None and not any(h[1] and h[0] - 1 <= tq < h[0] - 1 + h[1] for h in hunks):
+                tn = tq + sum(len(h[2]) - h[1] for h in hunks if (h[0] - 1 if h[1] else h[0]) <= tq)
+                sb_, sn_ = deco_stack('b', tq), deco_stack('n', tn)
+                if sb_ is None or sn_ is None:
+                    unprove(max(a, 1))
+                elif sb_ != sn_:
+                    d = dn(lines[tq])
+                    e = (d, tq) if d else enclosing(tq, indent(lines[tq]), True)
+                    if e:
+                        record(*e)
+                    else:
+                        unprove(max(a, 1))
         if brace:
             # the nearest code line before added[i] in the NEW file (added lines of the hunk, then the
             # base; comment lines stepped over): none, or at column 0 and opening nothing
