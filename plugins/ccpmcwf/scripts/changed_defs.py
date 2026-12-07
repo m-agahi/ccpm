@@ -488,8 +488,11 @@ PHP_LABEL = re.compile(r'<<<\s*[\'"]?([A-Za-z_][A-Za-z0-9_]*)')
 def php_counts(X):
     # 8.9.33 (delta review of PR #152): the net bracket change of each line of a PHP file, or None
     # for a line that opens, closes or is inside a heredoc or nowdoc (<<<), holds ?> in code, or is
-    # outside <?php. '...' and "..." strings (they may span lines), //, # and /* */ comments carry
-    # their state to the next line; #[ is an attribute (code)
+    # outside <?php. '...', "..." and `...` strings (they may span lines), //, # and /* */ comments
+    # carry their state to the next line; #[ is an attribute (code); a // or # comment ends at ?>.
+    # Review of 25d2e5f: a "..." or `...` string holds {$...} and ${...} holes, which may hold a
+    # nested string: the holes are tracked (php_str); a hole left open at the line end: that line
+    # and every later one cannot be counted
     out, st, label = [], 'html', None
     for t in X:
         if label is not None:
@@ -506,11 +509,18 @@ def php_counts(X):
                     break
                 st, i = 'code', k + (5 if t.startswith('<?php', k) else 3 if t.startswith('<?=', k) else 2)
                 continue
-            if st in ("'", '"'):
-                while i < n and t[i] != st:
-                    i += 2 if t[i] == '\\' else 1
-                if i < n:
-                    st, i = 'code', i + 1
+            if st == 'dead':
+                bad = True
+                break
+            if st in ("'", '"', '`'):
+                j = php_str(t, i, st)
+                if j is None:
+                    bad, st = True, 'dead'
+                    break
+                if j <= n:
+                    st, i = 'code', j
+                else:
+                    i = n
                 continue
             if st == 'm':
                 k = t.find('*/', i)
@@ -526,17 +536,52 @@ def php_counts(X):
                     label = m.group(1) if m else ''
                 break
             if t.startswith('//', i) or (c == '#' and not t.startswith('#[', i)):
+                bad = '?>' in t[i:]
                 break
             if t.startswith('/*', i):
                 st, i = 'm', i + 2
                 continue
-            if c in '\'"':
+            if c in '\'"`':
                 st, i = c, i + 1
                 continue
             d += (c in '([{') - (c in ')]}')
             i += 1
         out.append(None if bad else d)
     return out
+def php_str(t, i, q):
+    # 8.9.33 (review of 25d2e5f): the PHP string with delimiter q from t[i] on: the index after its
+    # closing q; len(t) + 1 when it goes on past the line end; None when a hole ({$...} or ${...},
+    # "..." and `...` only) does not close on the line. A hole is code: nested strings and braces
+    n = len(t)
+    while i < n:
+        c = t[i]
+        if c == '\\':
+            i += 2
+            continue
+        if c == q:
+            return i + 1
+        if q != "'" and (t.startswith('{$', i) or t.startswith('${', i)):
+            j, dep = i + (1 if t[i] == '{' else 2), 0
+            while j < n:
+                x = t[j]
+                if x in '\'"`':
+                    j = php_str(t, j + 1, x)
+                    if j is None or j > n:
+                        return None
+                    continue
+                if x == '{':
+                    dep += 1
+                elif x == '}':
+                    if not dep:
+                        break
+                    dep -= 1
+                j += 1
+            if j >= n:
+                return None
+            i = j + 1
+            continue
+        i += 1
+    return n + 1
 def cs_counts(X):
     # 8.9.33 (delta review of PR #152): the net bracket change of each line of a C# file, or None for
     # a line inside or touching a verbatim (@"...") or raw ("""...) string. "..." and '...' are one
@@ -561,10 +606,19 @@ def cs_counts(X):
                 st, i = 'code', k + 2
                 continue
             c = t[i]
-            if t.startswith('//', i):
+            if t.startswith('//', i) or (i == 0 and t.lstrip().startswith('#')):
+                # (a preprocessor line: #region, #if, #define, #pragma, ... counts nothing)
                 break
             if t.startswith('/*', i):
                 st, i = 'm', i + 2
+                continue
+            if t.startswith('$"', i) and not t.startswith('$"""', i):
+                # review of 25d2e5f: an interpolated string: its holes are code (cs_istr)
+                j = cs_istr(t, i + 2)
+                if j is None:
+                    bad = True
+                    break
+                i = j
                 continue
             m = re.compile(r'(?:\$*@\$*"|@\$+"|\$*"""+)').match(t, i)
             if m:
@@ -585,6 +639,53 @@ def cs_counts(X):
             i += 1
         out.append(None if bad else d)
     return out
+def cs_istr(t, i):
+    # 8.9.33 (review of 25d2e5f): a C# $"..." string from t[i] on: the index after its closing ",
+    # or None (it does not close on the line, or a hole holds a verbatim or raw string). {{ and }}
+    # are text; a { opens a hole of code (nested "...", '...' and $"..." strings, braces) up to its }
+    n = len(t)
+    while i < n:
+        c = t[i]
+        if c == '\\':
+            i += 2
+            continue
+        if c == '"':
+            return i + 1
+        if t.startswith('{{', i) or t.startswith('}}', i):
+            i += 2
+            continue
+        if c == '{':
+            j, dep = i + 1, 0
+            while j < n:
+                x = t[j]
+                if t.startswith('$"', j) and not t.startswith('$"""', j):
+                    j = cs_istr(t, j + 2)
+                    if j is None:
+                        return None
+                    continue
+                if x == '@' or t.startswith('"""', j):
+                    return None
+                if x in '"\'':
+                    k = j + 1
+                    while k < n and t[k] != x:
+                        k += 2 if t[k] == '\\' else 1
+                    if k >= n:
+                        return None
+                    j = k + 1
+                    continue
+                if x == '{':
+                    dep += 1
+                elif x == '}':
+                    if not dep:
+                        break
+                    dep -= 1
+                j += 1
+            if j >= n:
+                return None
+            i = j + 1
+            continue
+        i += 1
+    return None
 def brace_line_bad(t, later, js):
     return brace_scan(t, later, js)[0]
 # 8.9.30 (yaadgaar #164): the multi-line string kind of a file with no lexer, by extension (a JS

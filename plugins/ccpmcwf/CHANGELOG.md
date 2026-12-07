@@ -112,6 +112,17 @@ Lines leave `unproven` only when a proof places them; no check is weakened.
   commit stopped. False stops unchanged: yadgar 1 of 100, ccpm 115 of 150, 12 without the test
   file and the dists. Sweep: 691 rows, 0 losses, 0 outside-plan loosenings. pyfuzz4-7: 0
   fail-opens in 10,931. JS scan oracle: 0 wrong. Full suite: 3,251 pass.
+- Delta review at 25d2e5f: `php_counts` and `cs_counts` read a double-quoted string as text up to
+  the next `"`, but a PHP `{$...}`/`${...}` hole and a C# `$"..."` `{...}` hole may hold a nested
+  string (`"x {$a["}"]} y"` counted -1, so a function left open swallowed `h` and `echo h();`
+  unnamed). The holes are now tracked (`php_str`, `cs_istr`: a quote and depth stack, as
+  `js_count` does for templates); a hole left open at the line end cannot be counted. Also: a PHP
+  `//` or `#` comment ends at `?>` (that line cannot be counted), PHP backtick strings are
+  strings, and a C# preprocessor line (`#region {`) counts nothing. Cost (qwfm, read only): 25
+  honest one-line edits of an interpolated-string line in a method: 1.00 definitions per edit, 0
+  unproven (8.9.32 and 25d2e5f the same); the earlier samples are unchanged (1.00; 0.91 with 1
+  unproven edit in heredoc files). Replays, sweep, fuzz and both oracles unchanged (block oracle
+  0 fail-opens of 1,461). Full suite: 3,252 pass.
 
 ### Proof
 

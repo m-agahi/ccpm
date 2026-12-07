@@ -285,6 +285,27 @@ test("8.9.33 (#174): PHP and C# depth is counted per line; an honest one-line ed
   assert.deepEqual(defsOf("a.cs", C, C.replace("x();", "x(1);")), { defs: ["A@a.cs:1"], unattributed: [], unproven: [] }, "CSHARP_ONE_LINE");
 });
 
+// delta review of PR #152 at 25d2e5f: a PHP "..." or C# $"..." string holds interpolation holes,
+// and a hole may hold a nested ". The count tracks the holes (a quote and depth stack); a PHP // or
+// # comment ends at ?> (that line is uncountable); a C# preprocessor line counts nothing
+test("8.9.33 (#174): PHP and C# interpolation holes, PHP ?> in a comment, C# preprocessor lines", { skip: !HAVE_PY }, () => {
+  const PB = "<?php\n\nfunction f($a) {\n    return 1;\n}\n\nfunction h() {\n    return 2;\n}\n\necho h();\n";
+  const PI = "<?php\n\nfunction f($a) {\n    if ($a) {\n        $s = \"x {$a[\"}\"]} y\";\n    return 1;\n}\n\nfunction h() {\n    return 2;\n}\n\necho h();\n}\n";
+  const ri = defsOf("a.php", PB, PI);
+  assert.ok(ri.defs.includes("h@a.php:7") && ri.unproven.includes("a.php:11"), "PHP_INTERP " + JSON.stringify(ri));
+  // a one-line edit with a hole stays a one-method edit
+  assert.deepEqual(defsOf("a.php", PB, PB.replace("    return 1;", '    return "v {$a["k"]} ${a}";')), { defs: ["f@a.php:3"], unattributed: [], unproven: [] }, "PHP_HOLE_EDIT");
+  // a // comment ends at ?>: the } after it is no comment, and that line cannot be counted
+  assert.ok(defsOf("a.php", PB, PB.replace("    return 1;\n", "    return 1;\n    // a ?> }\n")).unproven.length > 0, "PHP_COMMENT_CLOSE_TAG");
+  const CB = "class A {\n    void F(bool x) {\n        y();\n    }\n}\nclass B {\n    void H() {\n        z();\n    }\n}\n";
+  // a nested " in a hole: the } inside it is text; a left-open if swallows B
+  const CI = CB.replace("        y();\n    }\n}\n", '        y();\n        if (x) {\n        var s = $"{(x ? "}" : "")}";\n    }\n}\n') + "}\n";
+  const rc = defsOf("a.cs", CB, CI);
+  assert.ok(rc.defs.includes("B@a.cs:6") || rc.unproven.length > 0, "CS_INTERP " + JSON.stringify(rc));
+  assert.deepEqual(defsOf("a.cs", CB, CB.replace("        y();", '        var s = $"{(x ? "{" : "")}";')), { defs: ["A@a.cs:1"], unattributed: [], unproven: [] }, "CS_HOLE_EDIT");
+  assert.deepEqual(defsOf("a.cs", CB, CB.replace("        y();", "        #region {\n        y();")), { defs: ["A@a.cs:1"], unattributed: [], unproven: [] }, "CS_REGION");
+});
+
 test("8.9.33 (#174): an unproven line stops the build caller check in a planned file and in an unplanned one", async () => {
   for (const files of [["chart/c.py"], []]) {
     const out = await run(planned(files, { unproven: ["chart/c.py:3"] }), ARGS);

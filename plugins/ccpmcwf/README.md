@@ -531,7 +531,11 @@ heredoc or nowdoc or holds `?>`, a C# line inside or touching a verbatim or raw 
 its code part). A JS `/` is read as the scan reads it (a division after a call or group `)`, a
 name, a number, a property or a `]`; a regex at an expression start); an undecided `/` is counted
 both ways, and two counts that differ cannot be counted. PHP (`php_counts`: `'...'`, `"..."`,
-`//`, `#` and `/* */`, `#[` is code) and C# (`cs_counts`) have their own per-line counts.
+`` `...` ``, `//`, `#` and `/* */`, `#[` is code, a `//` or `#` comment ends at `?>`) and C#
+(`cs_counts`; a preprocessor line counts nothing) have their own per-line counts. The `{$...}`
+and `${...}` holes of a PHP `"..."` string and the `{...}` holes of a C# `$"..."` string are code
+with their own nested strings and braces (`php_str`, `cs_istr`); a hole left open at the line end
+cannot be counted.
 Ruby, Perl, Lua and shell are unchanged (yaadgaar `#168`: a `}` plus a new `sub` or shell
 function inserted mid-body still names nothing in Perl and shell). Any added line at indent > 0, a nested
 definition and its decorators included, names the innermost base definition above it with a
