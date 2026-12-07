@@ -245,9 +245,9 @@ test("8.9.32 (re-review of PR #150): the `)` that closes a multi-line decorator 
     const after = H + deco + "\nasync def cfg(a=0):\n    return 7\n\ndef f1(a=0):\n    return 5\n";
     assert.deepEqual(defsOf("m.py", base, after), only("f1@m.py:12"), k);
   }
-  // control: a one-line decorator (8.9.31: unattributed)
+  // control: a one-line decorator (8.9.31: unattributed; 8.9.34, yaadgaar #175: f1 lost its decorator, so f1 is named too)
   const base = H + "@dec\ndef f1(a=0):\n    return 5\n";
-  assert.deepEqual(defsOf("m.py", base, base.replace("@dec\n", "@dec\n\nasync def cfg(a=0):\n    return 7\n\n")), { defs: [], unattributed: ["m.py:9"] }, "SINGLE");
+  assert.deepEqual(defsOf("m.py", base, base.replace("@dec\n", "@dec\n\nasync def cfg(a=0):\n    return 7\n\n")), { defs: ["f1@m.py:10"], unattributed: ["m.py:9"] }, "SINGLE");
   // the pyfuzz6 shapes: each multi-line decorator, each kind of new def, tight or with blank lines
   const H2 = "def dec(f):\n    return f\n\ndef dec2(*a):\n    return lambda f: f\n\ndef f0(a=0):\n    return 0\n\n\n";
   for (const [dk, deco] of [

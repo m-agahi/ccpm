@@ -149,16 +149,18 @@ test("8.9.31: a changed def header keeps its base body (its removed header line 
   assert.deepEqual(defsOf("m.py", GK, "@dec\n# keep\ndef x(p, r):\n    return p\n"), { defs: ["x@m.py:4"], unattributed: ["m.py:2"] });
   // a base decorator above a header the hunk does not remove still refuses
   const GE = "@dec\n\ndef x(p):\n    return p\n";
-  assert.deepEqual(defsOf("m.py", GE, ins(GE, "@dec", "def y():\n    pass")), { defs: [], unattributed: ["m.py:1"] });
+  // 8.9.34 (yaadgaar #175): x lost its decorator, so x is named too
+  assert.deepEqual(defsOf("m.py", GE, ins(GE, "@dec", "def y():\n    pass")), { defs: ["x@m.py:3"], unattributed: ["m.py:1"] });
 });
 
 test("8.9.31: the statement before the new def must not open a block or be a base decorator", { skip: !HAVE_PY }, () => {
   // a base decorator would now decorate the new def
   const D = "@dec\n\ndef z():\n    return 1\n";
-  assert.deepEqual(defsOf("m.py", D, ins(D, "@dec", "def y():\n    pass")), { defs: [], unattributed: ["m.py:1"] });
+  // 8.9.34 (yaadgaar #175): z lost its decorator, so z is named too
+  assert.deepEqual(defsOf("m.py", D, ins(D, "@dec", "def y():\n    pass")), { defs: ["z@m.py:3"], unattributed: ["m.py:1"] });
   // comment lines are stepped over to the decorator
   const DC = "@dec\n# c\n\ndef z():\n    return 1\n";
-  assert.deepEqual(defsOf("m.py", DC, ins(DC, "# c", "def y():\n    pass")), { defs: [], unattributed: ["m.py:2"] });
+  assert.deepEqual(defsOf("m.py", DC, ins(DC, "# c", "def y():\n    pass")), { defs: ["z@m.py:4"], unattributed: ["m.py:2"] });
   const D2 = "@dec(\n    1,\n)\n\ndef z():\n    return 1\n";
   // 8.9.32 (re-review of PR #150): the decorator's `)` names the def it belonged to, z (8.9.31:
   // unattributed, which the callers check passes in a file the plan names)

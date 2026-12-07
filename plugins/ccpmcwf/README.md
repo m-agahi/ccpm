@@ -497,6 +497,18 @@ that does not parse and holds the name as a word (or a star import): the hunk is
 closed).
 Known limits: a new definition that shadows a builtin (`def open(...)`) records nothing, and a
 name bound only by `globals()[...]`, `exec` or a `del` is not seen.
+Decorator stack (8.9.34, yaadgaar `#175`): a decorator belongs to the next statement, so a member
+added between a base decorator and its definition takes the decorator, and a member deleted there
+gives its decorator to the next definition. After each hunk the first base definition (decorator
+statements stepped over) has its decorator stack (the decorator statements just above its header,
+blank and comment lines stepped over) read in the base and in the NEW file. When the two differ,
+that definition is recorded (a field: the definition that encloses it, else unproven; an undecidable
+Python scan: unproven). This holds for Python and for the annotation-only lines of JS/TS, Java,
+Kotlin, Scala, Swift, Rust and PHP (`@Name`, `@Name(...)`, `#[...]`, multi-line too, a trailing
+`//` or `/* */` comment stepped over), and C# attribute sections (`[A]`, `[A(...)]`, `[A][B]`,
+`[A, B]`, `[return: A]`; a line that starts with a name, `x[0] = 1;` or `int[] a;`, is no
+attribute; a preprocessor directive line, `#region` or `#if`, is stepped over). A member added above a decorated definition with its own copy of the decorator leaves
+the stack as it was.
 Unproven or module-level (8.9.33, yaadgaar `#174`, ADR-1575): a changed line with no enclosing
 definition is `unattributed` only with a proof that it is module-level code, else `unproven`. A
 line that starts inside a string, comment or bracket (the scans above) is a line of the statement
@@ -1765,13 +1777,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.9.33 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.9.34 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.33/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.33/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.34/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.34/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
