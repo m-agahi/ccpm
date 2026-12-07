@@ -35,7 +35,9 @@ function defsOf(path, before, after) {
     const r = spawnSync("python3", ["-I", PROG, wt, base, tree, "[]"], { encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
     const o = JSON.parse(r.stdout);
-    return { defs: o.defs.map((d) => d.name + "@" + d.at), unattributed: o.unattributed };
+    // 8.9.33 (yaadgaar #174): unattributed here is the pre-8.9.33 list, unattributed plus unproven (which
+    // list each line goes to: v8933_unproven.test.mjs)
+    return { defs: o.defs.map((d) => d.name + "@" + d.at), unattributed: [...new Set(o.unattributed.concat(o.unproven))].sort() };
   } finally {
     rmSync(wt, { recursive: true, force: true });
   }
@@ -203,7 +205,7 @@ test("8.9.32 (#170.1): statement owners, decorators and other languages", { skip
   assert.deepEqual(defsOf("m.py", T2, T2.replace("abc\n", "abc\n@dec\n")), only("t@m.py:1"), "ADDED_DECO");
   // a def-shaped line inside a string shadows nothing
   const SH = "from m import zz\n\n\ndef f1():\n    t = '''\n    x\n'''\n    return t\n";
-  assert.deepEqual(defsOf("a.py", SH, SH.replace("    x\n", "    x\ndef zz():\n")), { defs: [], unattributed: ["a.py:6"] }, "STRING_SHADOW");
+  assert.deepEqual(defsOf("a.py", SH, SH.replace("    x\n", "    x\ndef zz():\n")), { defs: ["f1@a.py:4"], unattributed: [] }, "STRING_SHADOW"); // 8.9.33: names f1
   // a BOM before the first import
   const BOM = "\ufefffrom m import zz\n" + T;
   assert.deepEqual(defsOf("a.py", BOM, BOM + D), only("zz@a.py:1"), "BOM");

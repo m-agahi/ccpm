@@ -33,7 +33,9 @@ function defsOf(path, before, after) {
     const r = spawnSync("python3", ["-I", PROG, wt, base, tree, "[]"], { encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
     const o = JSON.parse(r.stdout);
-    return { defs: o.defs.map((d) => d.name + "@" + d.at), unattributed: o.unattributed };
+    // 8.9.33 (yaadgaar #174): unattributed here is the pre-8.9.33 list, unattributed plus unproven (which
+    // list each line goes to: v8933_unproven.test.mjs)
+    return { defs: o.defs.map((d) => d.name + "@" + d.at), unattributed: [...new Set(o.unattributed.concat(o.unproven))].sort() };
   } finally {
     rmSync(wt, { recursive: true, force: true });
   }
@@ -179,7 +181,8 @@ test("8.9.13 review of c137fc9: a new member inserted before a deeper nested def
     ["nested def", "class A:\n    def x(self):\n        a = 1\n        def inner():\n            return 2\n        return tail(inner)\n"],
     ["decorator", "class A:\n    def x(self):\n        a = 1\n        @dec\n        def inner():\n            return 2\n        return tail(inner)\n"],
   ])
-    for (const [form, text] of FORMS_PY) assert.deepEqual(defsOf("k.py", base, ins(base, "        a = 1", text)).defs, ["A@k.py:1"], "python " + kind + ", " + form);
+    // 8.9.33 (yaadgaar #174): x is named too: its tail moved into the new member y (8.9.32 named A only)
+    for (const [form, text] of FORMS_PY) assert.deepEqual(defsOf("k.py", base, ins(base, "        a = 1", text)).defs, ["A@k.py:1", "x@k.py:2"], "python " + kind + ", " + form);
   const FORMS_RS = [["plain", "    fn b(&self) {\n"], ["doc comment", "    /// d\n    fn b(&self) {\n"], ["multi-line", "    fn b(\n        &self,\n    ) {\n"]];
   for (const [kind, base] of [
     ["nested fn", "impl X {\n    fn a(&self) {\n        let v = 1;\n        fn inner() {}\n        tail(inner);\n    }\n}\n"],

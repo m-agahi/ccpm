@@ -212,7 +212,7 @@ test("5.0.0 R1 (was preflight unreachable yadgar): a missing roles dir stops in 
   s.preflight = { scripts_probe: scriptsProbe({ hits: [{ hit: SCRIPTS_DIR, roles_real: "" }] }), scripts_dir: SCRIPTS_DIR };
   const out = await run(s, ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /roles dir .* resolves to "".*install ccpmcwf 8\.9\.32 from the marketplace/);
+  assert.match(out.result.reason, /roles dir .* resolves to "".*install ccpmcwf 8\.9\.33 from the marketplace/);
   assert.deepEqual(out.labels, ["preflight"]);
 });
 
@@ -6355,7 +6355,7 @@ test("5.0.0 R1 (was 2.1.5 contract mismatch reload hint): an unusable scripts or
   const out = await runOne(s, ARGS);
   assert.equal(out.result.status, "needs_human");
   assert.match(out.result.reason, /roles dir .* resolves to ""/);
-  assert.match(out.result.reason, /this workflow is ccpmcwf 8\.9\.32; if the plugin was updated after this session started, run \/reload-plugins or start a new session/);
+  assert.match(out.result.reason, /this workflow is ccpmcwf 8\.9\.33; if the plugin was updated after this session started, run \/reload-plugins or start a new session/);
 });
 
 // 2.1.4 trial bug #7: a criterion about NBSP was written with a raw or
@@ -6365,7 +6365,7 @@ test("5.0.0 R1 (was 2.1.5 contract mismatch reload hint): an unusable scripts or
 // non-ASCII (an em dash, a smart quote, an arrow) and the text, dont_care and
 // spec_quote fields are not checked.
 test("2.1.5 criteria: an invisible or confusable character in examples or property stops before the audit", async () => {
-  const bads = ["a b", "zero​width", "en space", "line sep", "nnbsp ", "mm sp", "ideo　sp", "bom﻿", "bell\u0007", "cr\rlf", "c1\u0085", "bidi‮", "iso⁦x", "alm؜"];
+  const bads = ["a b", "zero​width", "en space", "line\u2028sep", "nnbsp ", "mm sp", "ideo　sp", "bom﻿", "bell\u0007", "cr\rlf", "c1\u0085", "bidi‮", "iso⁦x", "alm؜"];
   for (const bad of bads) {
     for (const field of ["examples", "property"]) {
       const crit = criteria(2);
@@ -6872,8 +6872,8 @@ test("2.1.6 criteria: each added confusable class is refused; CR still is; visib
     "U+E0000 (tag block, unassigned)": "a\u{E0000}b",
     "U+E007F cancel tag": "a\u{E007F}b",
     "Zs U+1680 ogham space": "a b",
-    "Zl U+2028": "a b",
-    "Zp U+2029": "a b",
+    "Zl U+2028": "a\u2028b",
+    "Zp U+2029": "a\u2029b",
     "Cc U+0001": "a\u0001b",
     "Cc CR": "a\rb",
     "FE00 variation selector 1": "a︀b",
@@ -7065,7 +7065,7 @@ test("2.1.6 review: a symbol over the cap stays flagged; narrower symbols only i
 test("5.0.0 R1 (was 2.1.6 page below pin): a role file off its pin names the file, the hashes and the install", async () => {
   const out = await runOne(offPin(happy(), "scope-and-plan"), ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /the shipped fleet role files were changed: \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.9\.32\/roles\/scope-and-plan\.md hashes 1{64}, not [0-9a-f]{64}; install ccpmcwf 8\.9\.32 from the marketplace/);
+  assert.match(out.result.reason, /the shipped fleet role files were changed: \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.9\.33\/roles\/scope-and-plan\.md hashes 1{64}, not [0-9a-f]{64}; install ccpmcwf 8\.9\.33 from the marketplace/);
 });
 
 test("2.1.6 review: a ref sealed before 2.1.6 still builds, and the run says it has no caller coverage", async () => {
@@ -7261,7 +7261,8 @@ test("3.0.0 changed-defs program: the B1 PoC, an indented method, a constant, a 
     assert.deepEqual(o.excluded, ["docs/plans/x.md", "tests/test_guards.py"]);
     assert.deepEqual(o.unclassified, ["README.md", "data.bin"]);
     assert.deepEqual(o.unattributed, []);
-    const keep = { defs: o.defs, excluded: o.excluded, unclassified: o.unclassified, unattributed: o.unattributed, generated: o.generated, program: o.program };
+    assert.deepEqual(o.unproven, []);
+    const keep = { defs: o.defs, excluded: o.excluded, unclassified: o.unclassified, unattributed: o.unattributed, unproven: o.unproven, generated: o.generated, program: o.program };
     assert.equal(o.digest, sha256(canon(keep)));
     const fn = new Function(extractCanonical() + "\nreturn canonical;")();
     assert.equal(sha256(fn(keep)), o.digest);
@@ -7325,7 +7326,7 @@ test("3.0.0 build caller check: a relay that drops a definition fails the step",
   t["infra:changed-defs:r1"] = { status: "ok", reason: "x", defs: "[]", excluded: [], unclassified: [], unattributed: [], digest: "0".repeat(64) };
   const o2 = await run(t, ARGS);
   assert.equal(o2.result.status, "failed");
-  assert.match(o2.result.reason, /no defs, excluded, unclassified or unattributed list/);
+  assert.match(o2.result.reason, /no defs, excluded, unclassified, unattributed or unproven list/);
 });
 
 test("3.0.0 build caller check: a ref sealed before 2.1.6 (changed_symbols null) skips the check with a gate line", async () => {
@@ -8778,7 +8779,7 @@ test("5.0.0 R1 (was 4.0.0 pins): ROLE_SHA256 holds the sha256 of every shipped r
 test("5.0.0 R1 (was 4.0.0 pins deploy order): a role file off its pin names the install, not a deploy order", async () => {
   const out = await runOne(offPin(happy(), "fleet-code-judge"), ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /fleet-code-judge\.md hashes .*install ccpmcwf 8\.9\.32/);
+  assert.match(out.result.reason, /fleet-code-judge\.md hashes .*install ccpmcwf 8\.9\.33/);
   assert.doesNotMatch(out.result.reason, /deploy order|agent_prompt_get/);
 });
 

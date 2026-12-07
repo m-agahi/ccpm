@@ -37,9 +37,9 @@ test("AC5: triangulation, an empty generated array builds with no generated skip
 });
 
 test("AC5: a relay with no generated array halts the step before any commit", async () => {
-  // AC5: four-key object literal, never built through defsOut
-  const o = { defs: [], excluded: [], unclassified: [], unattributed: [] };
-  const relay = { status: "ok", reason: "listed", defs: [], excluded: [], unclassified: [], unattributed: [], digest: sha256(canon(o)) };
+  // AC5: five-key object literal (8.9.33: + unproven), never built through defsOut
+  const o = { defs: [], excluded: [], unclassified: [], unattributed: [], unproven: [] };
+  const relay = { status: "ok", reason: "listed", defs: [], excluded: [], unclassified: [], unattributed: [], unproven: [], digest: sha256(canon(o)) };
   const out = await run(withRelay(relay), ARGS);
   assert.equal(out.result.status, "failed");
   assert.ok(out.result.reason.startsWith(MSG), out.result.reason);

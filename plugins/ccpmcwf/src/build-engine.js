@@ -145,7 +145,7 @@ const RETRY_UP = { haiku: "sonnet", sonnet: "opus", opus: "opus", fable: "fable"
 const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.9.32";
+const FLEET_VERSION = "8.9.33";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 const SCRIPTS_DIR_RE = new RegExp("^/[A-Za-z0-9._/-]+/" + PLUGIN_NAME + "/" + FLEET_VERSION.replace(/\./g, "\\.") + "/scripts$");
@@ -941,6 +941,7 @@ const INFRA_SCHEMA = {
     excluded: STRS,
     unclassified: STRS,
     unattributed: STRS,
+    unproven: STRS,
     digest: STR,
     program: PROGRAM_PROP,
     file_sha256: STR,
@@ -1840,7 +1841,7 @@ const PROGRAM_SHA256 = {
   "branch_scan": "b74d9dd5692933e455dbe90923b9687e27ac63a8c73234a8d57f97587cbf8feb",
   "build_dir": "ed37b63a41c2cebb3821cabf723330464da4ccf6711bbc83e833c509309a4f6a",
   "callers": "8aee44358efd7a7b1de4965c0043d83b37bb7a27712d9e0de89ef1b0ee9ee039",
-  "changed_defs": "57db7e897f21933dad8f8cf654e6d98ec7d0cade6db97931b8eb4b416d7f4c7b",
+  "changed_defs": "bbd567cbba0c5fbc88ce939a3b1cf7eb162e45a1799fa5c34ebd88d47c55b957",
   "ci_watch": "23838fa468ec93a14c1ef094f9ab82388780ca903cab26c826faf4cd5663ac1b",
   "clippy_check": "e872e891539e474433fdd66fd468b4f227aadd49c37cac3bfa08d9db27c65649",
   "cover_diff": "9b03ab47e911b44586a5283a44b34e331f37e2f4289794e862ecaadef3424660",
@@ -2099,7 +2100,8 @@ const PROGRAM_KEYS = {
   // 7.2.0 (L2178): the on-disk handoff
   "callers:file": ["symbols", "capped", "doctest_md", "file", "args"],
   "callers:read": ["part", "page", "hits", "args"],
-  "changed_defs": ["defs", "excluded", "unclassified", "unattributed", "generated"],
+  // 8.9.33 (yaadgaar #174, ADR-1575): unproven, the lines the program cannot attribute safely
+  "changed_defs": ["defs", "excluded", "unclassified", "unattributed", "unproven", "generated"],
   // 7.4.0 (#9): push.py replaces push_classify.py and push_probe.py
   "push:push": ["push_result", "exit_code", "hook_tail", "tail", "attempts", "remote_head", "args"],
   "push:probe": ["access", "result", "exit_code", "auth_line", "args"],
@@ -2270,6 +2272,7 @@ const PROGRAM_OUT = {
     excluded: STRS,
     unclassified: STRS,
     unattributed: STRS,
+    unproven: STRS,
     generated: STRS,
     digest: STR,
   },
@@ -5911,6 +5914,7 @@ async function callerCheck(label, symbols, worktree, planPath, rd) {
 }
 
 // The build-time caller check
+const UNPROVEN_SHOWN = 20;
 function buildCallerFindings(relayed, symbols, scopeFiles) {
   const occ = {};
   for (const sy of symbols) for (const o of sy.occurrences || []) {
@@ -5941,6 +5945,15 @@ function buildCallerFindings(relayed, symbols, scopeFiles) {
     const p = a.slice(0, a.lastIndexOf(":"));
     if (!scope[normPath(p)]) out.push("module-level change at " + a + " (no enclosing definition; file not named by the plan)");
   }
+  // 8.9.33 (yaadgaar #174, ADR-1575): an unproven line is a finding whether or not the plan names its
+  // file (one finding; the first UNPROVEN_SHOWN lines named, the rest counted)
+  const up = relayed.unproven;
+  if (up.length)
+    out.push(
+      "changed lines the gate cannot attribute to a definition: " + up.slice(0, UNPROVEN_SHOWN).join(", ") +
+        (up.length > UNPROVEN_SHOWN ? " and " + (up.length - UNPROVEN_SHOWN) + " more" : "") +
+        " (the scan cannot prove which definition owns them, whatever the plan names; a mapped symbol does not clear this: reshape the change, or a human decides)",
+    );
   return out;
 }
 
@@ -5948,13 +5961,13 @@ const GENERATED_DIST = "plugins/ccpmcwf/workflows/build-engine.js";
 // 8.0.0 (#62 B2): the changed_defs slot of the round's surfaces step (got)
 async function buildCallerCheck(label, symbols, tree, scopeFiles, got) {
   const r = got("changed_defs");
-  const lists = ["excluded", "unclassified", "unattributed"];
+  const lists = ["excluded", "unclassified", "unattributed", "unproven"];
   if (
     !Array.isArray(r.defs) ||
     !lists.every((k) => Array.isArray(r[k]) && r[k].every((x) => typeof x === "string")) ||
     !r.defs.every((d) => d && typeof d.name === "string" && typeof d.at === "string" && typeof d.end === "number")
   )
-    halt("s", "failed", label + " returned no defs, excluded, unclassified or unattributed list");
+    halt("s", "failed", label + " returned no defs, excluded, unclassified, unattributed or unproven list");
   if (
     !Array.isArray(r.generated) ||
     !r.generated.every((g) => typeof g === "string")

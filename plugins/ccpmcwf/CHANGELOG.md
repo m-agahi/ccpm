@@ -1,5 +1,227 @@
 # Changelog
 
+## [8.9.33] - 2026-12-07
+
+ccpmcwf 8.9.33 (yaadgaar `#174`, ADR-1575, found by the review of PR #150): `buildCallerFindings`
+gave no finding for an `unattributed` changed_defs line in a file the plan names
+(`allowed_additions.files` or a repo obligation's `files`). Every "fail closed: unattributed" path
+of 8.9.27-8.9.32 (the ML and Python hunk-end checks, `ml_open`, C#/PHP with no scan, `py_proven`,
+the Rust lexer check, the tail steals) was therefore open inside planned files. Now
+`changed_defs.py` prints two lists. `unattributed` holds only lines proven to be module-level code
+and keeps the plan-scope rule. `unproven` holds every line the program cannot attribute safely, and
+the build caller check stops on it whether or not the plan names its file. This is a gate
+tightening (ADR-0645): it adds unproven lines and recorded definitions, and drops none.
+
+### Changed
+
+- `changed_defs.py`: the new output list `unproven`. Every fail-closed site writes there, never to
+  `unattributed`: the Python star-import or unparsable-base shadow check, a Python decorator
+  statement of no definition, the Rust lexer check after a hunk, the multi-line string check after
+  a hunk, the Python scan check after a hunk, a removed Python header whose body joins no
+  definition, a column-0 Rust item not proven whole, a column-0 brace-language definition line not
+  proven top-level (C# and PHP included), an indented definition line inside a multi-line string,
+  and a column-0 Python definition `py_proven` refuses with no agreeing owner.
+- `attribute()` (the module-level site) now needs a proof. A line that starts inside a string,
+  comment or bracket is a line of the statement that opened it: that statement's definition is
+  named, next to the one its indent names (the 8.9.32 reading, so no name is lost). An undecidable
+  scan there: unproven. Python: a continuation line at a smaller indent ends no block in the owner
+  search (`enclosing(..., mid=True)`), and a form feed in the indent is unproven. Rust: an open `{`
+  on the lexer stack names its base owner (`rs_owner`), else unproven; a changed line with an item
+  keyword the patterns do not read is unproven. Other brace languages: the column-0 line the walk
+  stops at must be proven top-level (`brace_top`), a column-0 line after an added closer that
+  closed a block the hunk did not open is unproven (the REV143 C1 tail steal), and C#/PHP files
+  with a multi-line literal opener prove nothing.
+- Python: a removed header of any block (`if`, `for`, `with`, `try`, ...) whose body goes on after
+  the hunk names the definition the body joins (8.9.32: def headers only). `DECO` reads `@(` (PEP 614) as a decorator, so a decorator added above `@( ... )` names the decorated definition.
+- Engine: `unproven` is a digested `changed_defs` key (PROGRAM_KEYS, both relay schemas, the list
+  check). `buildCallerFindings` adds one finding for any unproven line, whatever the plan scope:
+  "changed lines the gate cannot attribute to a definition: <path>:<line>, ..." with the first 20
+  lines named and the rest counted. The program list is not capped (`unattributed` never was); a
+  relay that drops or shortens it fails the digest and halts. No new stop class: the finding goes
+  through the `callers` stop, and stop class row 98 names the new list.
+- README and `docs/build-engine-notes.md`: the two lists, the proof rules and the residual. The
+  "fail closed; caveat ..." wording added in 8.9.32 is gone: those lines are now unproven.
+
+### Changed (false-stop cut, Max's ruling on PR #152)
+
+Lines leave `unproven` only when a proof places them; no check is weakened.
+
+- Python: a column-0 line inside a string or bracket (a module docstring line that reads like a
+  statement) is a line of its statement: that statement's definition is named, and the column-0
+  definition before the hunk (8.9.32 named it, so no name is lost). It was `py_proven`.
+- Python: an indented base statement after a hunk whose parent statement changes (an `if X:` added
+  at column 0 inside a def takes the def's tail) names its base owner and the definition of its
+  new parent. The committed 8.9.33 and 8.9.32 named nothing there: a fail-open, found by the new
+  `pyfuzz7` (block headers in the generator), now a named test. The same rule names `x` when a new
+  method takes the tail of `x` (v8913) and `m` in v8931 METHOD.
+- Python removed header: the base body after the hunk is the first statement no later hunk
+  removes, and a header added by any hunk up to it, or a changed first line of a multi-line
+  signature whose signature goes on after the hunk, takes the body (no other definition named).
+- Python hunk-end check: the check moves to the next hunk across any base lines (8.9.31: blank
+  lines only). Each line in between names its base owner; where the scans differ at it, its NEW
+  reading too (undecidable, or plain code in NEW only and no definition: unproven).
+- Python `py_proven`: an indented base line after the hunk may be the body of a column-0 block
+  header (`if X:`) the hunk adds after the definition. The owner search steps over lines inside
+  a string or bracket (a `)` that closes a decorator still names its definition).
+- JS scan: a template nested in `${...}`, and a comment, regex or division there, is read as in
+  code; a `/` right after a name that is no reserved or contextual word, a property name, a number
+  or a `]` is a division only. Checked against node's own parser (a random-program oracle: a line
+  starts in code iff `@@` inserted there breaks a program that parses): 0 wrong line states in
+  23,086 lines over 6,000 programs; undecidable lines 1,982 (committed 8.9.33) to 204. It kills the
+  mutants "no frame for a nested template" (52 wrong), "no / in `${...}`" (47) and "every name
+  divides" (31); "no property rule" survives and only loses decisions.
+- JS tail steal: a function added after the tail of another is proven when the base lines after
+  the hunk up to the first column-0 line are close-only, that line is a closer, no later hunk
+  starts before it, and every hunk up to it keeps the bracket depth (block-comment text counts no
+  bracket). The base definition that closer ended is named. A moved base code line or a changed
+  depth stays unproven (tests). No oracle: the proof is local to the hunk and the bracket count.
+- `build_task_run.test.mjs` (yaadgaar `#177`): its literal U+2028 and U+2029 characters are `\u`
+  escapes (3 lines, 18 string literals evaluated before and after: the same UTF-8 bytes). The
+  scan of that file is decidable to its end now. The replayed history keeps the old copies.
+
+### Changed (review of PR #152 at e49ce61: depth changed past the hunk)
+
+- Brace languages (not Rust, whose lexer check covers it): after each hunk the running bracket
+  depth, added minus removed over every hunk so far, must be zero. Else the base code lines up to
+  the next hunk changed their block (a function left open swallows the next ones; a moved closer
+  takes a statement into or out of a block): a definition line names itself, an indented line
+  names its owner, any other line is unproven. A depth that cannot be counted is unproven too
+  (two literal delimiters on a line, a JSX or interpolation edge, an undecidable scan, PHP, C#
+  with `@"` or `"""`). Before this, such a hunk named nothing (the reviewer's proof A: exports
+  `[f, h]` became `[]` with an empty output). `brace_count` counts a line in plain code and steps
+  over a one-line `/* ... */`; a line inside a string, template or comment counts nothing; a
+  literal opener or closer line counts its code part. The tail-steal proof uses the same count.
+- Delta review at 1223a26: `brace_count` read a JS `/` after `}` as a regex (the old
+  `JS_RX_BEFORE` heuristic), so `let q = function () {} / 1; if (y) {` counted 0, not +1, and a
+  function left open swallowed the next ones unnamed. `js_count` now reads a `/` as the scan does
+  (`js_paren_div`, `js_name_div`, `js_certain_rx`); an undecided `/` is counted both ways and two
+  counts that differ are uncountable. No second regex decider counts JS depth.
+- The same review (cost): PHP depth was uncountable for the whole file, and C# for any file with
+  `@"` or `"""`, so each hunk named every base definition after it. `php_counts` and `cs_counts`
+  count per line: only a PHP line that opens, closes or is inside a heredoc or nowdoc, holds `?>`
+  or is outside `<?php`, and a C# line inside or touching a verbatim or raw string, is
+  uncountable. In qwfm (read only; 25 honest one-line edits of a `$x = ...;` line in a method of
+  25 PHP files with no heredoc): definitions named per edit 8.9.32 1.00, 1223a26 8.48 (up to
+  42), this head 1.00 (max 1). In 11 files with a heredoc: 0.91, 9.18, 0.91; edits with an
+  unproven line 0, 9, 1.
+- Proof of this round: the block-nesting oracle now also generates the reviewer's shapes (a `/`
+  after `}`, `)`, a name or `]`, with a bracket on one side of the slash; seeds 1-14, 1,461
+  parsed cases): fail-opens 8.9.32 570, e49ce61 353, 1223a26 9, this head 0. `js_count` takes
+  the scan's line-start rule (a keyword such as `return` at a line start is decided unless the
+  line before may end in a `.`); without it a `return /re/` line was uncountable and one ccpm
+  commit stopped. False stops unchanged: yadgar 1 of 100, ccpm 115 of 150, 12 without the test
+  file and the dists. Sweep: 691 rows, 0 losses, 0 outside-plan loosenings. pyfuzz4-7: 0
+  fail-opens in 10,931. JS scan oracle: 0 wrong. Full suite: 3,251 pass.
+- Delta review at 25d2e5f: `php_counts` and `cs_counts` read a double-quoted string as text up to
+  the next `"`, but a PHP `{$...}`/`${...}` hole and a C# `$"..."` `{...}` hole may hold a nested
+  string (`"x {$a["}"]} y"` counted -1, so a function left open swallowed `h` and `echo h();`
+  unnamed). The holes are now tracked (`php_str`, `cs_istr`: a quote and depth stack, as
+  `js_count` does for templates); a hole left open at the line end cannot be counted. Also: a PHP
+  `//` or `#` comment ends at `?>` (that line cannot be counted), PHP backtick strings are
+  strings, and a C# preprocessor line (`#region {`) counts nothing. Cost (qwfm, read only): 25
+  honest one-line edits of an interpolated-string line in a method: 1.00 definitions per edit, 0
+  unproven (8.9.32 and 25d2e5f the same); the earlier samples are unchanged (1.00; 0.91 with 1
+  unproven edit in heredoc files). Replays, sweep, fuzz and both oracles unchanged (block oracle
+  0 fail-opens of 1,461). Full suite: 3,252 pass.
+- Delta review at 2820add: `php_counts` stayed in code after `?>`, so HTML after it was counted
+  as PHP (`<b>}</b>` counted -1, truth 0) and a template function left open swallowed `h` and
+  `echo h();` unnamed. `?>` (in code, or ending a `//` or `#` comment) now returns to HTML, whose
+  text counts no bracket, up to `<?php` or `<?=`; a file starts in HTML; another `<?` (a short open
+  tag) makes the rest uncountable. For C# and PHP the lexer state at each hunk end must also be the
+  same in the base and the NEW file (a hunk that opens HTML, a string, a comment or a heredoc
+  around base lines: uncountable). A test-time oracle (`tests/fixtures/php_bracket_truth.php`,
+  `token_get_all` with `TOKEN_PARSE`, skipped with no `php`) checks `php_counts` per line on
+  generated template shapes. Against it, on 918 generated files (12,819 lines, the reviewer's hole
+  sets and two template sets): 12,456 lines counted, 0 mismatches; 2820add on the template sets:
+  161 mismatches. qwfm (read only), honest one-line edits: unchanged at 1.00, 0.91 and 1.00
+  definitions per edit; 25 edits in files holding `?>`: 0.76 per edit, 0 unproven (8.9.32 and
+  2820add the same). Replays, sweep, fuzz and both oracles unchanged. Full suite: 3,254 pass.
+
+### Proof
+
+- `tests/v8933_unproven.test.mjs` (8 tests): one case per escape site asserting `unproven` (and an
+  empty `unattributed`); the attribute proofs per language (each part of the brace proof, the C1
+  tail steal, the Rust unread header, the form feed, an undecidable scan, the continuation line,
+  the removed block header, the `@(` decorator); honest module-level code (imports, a top-level
+  call, a module docstring, a module-level string statement, Rust `use`, a Go import block, a
+  column-0 comment) asserting `unattributed`; the engine: an unproven line stops in a planned and
+  in an unplanned file, an honest line passes in a planned file and stops outside it, the 20-line
+  cap, and the relay (prompt keys, schema type, a dropped key halts, a dropped entry fails the
+  digest). RED on 8.9.32 by a test run: 7 of 8 failed (the honest-line engine test passed).
+- The older changed_defs suites (v8913, v8926, v8927, v8930, v8931, v8932) read `unattributed`
+  plus `unproven` as their old `unattributed` (the pre-8.9.33 meaning); which list each line goes
+  to is asserted in v8933. Five expectations moved, each to a recorded owner: lines inside a Rust
+  string const name `S` and `TEMPLATE`, a line in a Rust method's string names `a`, a Go raw
+  string line names `A`, an added `]` names `X`.
+- ADR-0645 sweep (8.9.32 vs 8.9.33) over the S160, REV143, S164, R129 and #136 rows: 691 rows, 0
+  crashes, 0 definitions lost, 0 rows where 8.9.32 stopped outside plan scope and 8.9.33 does not.
+  264 lines move from unattributed to unproven, 41 stay unattributed (in 20 rows with no unproven
+  line, each read: module-level code, a doc comment or attribute, or the closer of a new
+  signature, with the owner recorded where a tail moves), 7 move from unattributed to a recorded owner (lines inside
+  multi-line strings: they stop unless the plan maps that definition), 16 definitions are added.
+- Planned-file fuzz (`pyfuzz4/5/6`, seeds 1-20, 350 cases per seed; a row stops only on unproven
+  lines or an unclassified file, an honest module-level change is excused only by a non-empty
+  `unattributed`): 0 fail-opens in 8,222 parsed cases, 0 crashes. 8.9.32 under the same predicate:
+  533 fail-opens (214, 178, 141). Python only: the brace rules have per-language tests and mutants,
+  no fuzz.
+- Mutants on the classification: 32. Each of the 17 `unproven` sites flipped to `unattributed`,
+  `lit_start` off, the Python continuation walk off, the removed-block-header rule off, `@(` off,
+  each of the 6 parts of the brace proof off, the kept 8.9.32 name off; and in the engine the
+  unproven finding off, the finding limited to unplanned files, the list check without
+  `unproven`, the 20-line cap off. 31 killed. The survivor flips the undecidable-base branch of the
+  Python continuation walk: equivalent, as the Python hunk-end check always makes that hunk
+  unproven first (a decided line has a decided base before it; an undecidable base reaches the
+  hunk end). Kept as a fail-closed guard.
+- False stops (the plan names every changed file; a false stop is a commit with unproven lines,
+  which 8.9.32 passed there). ADR-1575's revisit trigger (over 1% on app corpora) fires. This
+  repo, last 150 first-parent commits: 117 (0 crashes, 0 definitions lost). 99 of them come only
+  from a `tests/build_task_run.test.mjs` (the ccpmcwf one holds a literal U+2028 on line 6369,
+  which makes the JS scan undecidable from there, so every later hunk is unproven; this commit's
+  own version-pin edits there are unproven too: yaadgaar `#177`) or from a `workflows/` dist
+  (collapsed code, every line at column 0; a fresh ccpmcwf dist is skipped as generated). 18
+  commits have unproven lines elsewhere: `src/build-engine.js` in 6, the old fleet plugin's
+  src, scripts and tests in 8, other files in 4; by site: a column-0 brace definition line not
+  proven 13 entries, an undecidable scan 9, the ML hunk-end check 9, the tail-steal check 7,
+  `py_proven` 6, the brace module-level proof 6. Each of the 117 already stopped outside plan
+  scope in 8.9.32. yadgar, last 100 Python-touching commits: 23 (17 with unproven Python lines:
+  `py_proven` in 9, a removed header in 7, the hunk-end check in 5; 6 with unproven JS lines). Each
+  of them also already stopped outside plan scope. The Python stdlib corpus was not run.
+- After the false-stop cut (same programs, same commits; the bullet above is the first round):
+  yadgar 23 to 1 of 100 (a column-0 `const` opening a GLSL template, not proven). This repo 117
+  to 115 of 150, 12 of 150 without `tests/build_task_run.test.mjs` and the `workflows/` dists
+  (18 before). The 103 others hold the historical copies of that test file (literal U+2028, now
+  escaped at HEAD) or a dist. Left, by site: an undecidable scan in a `.tsx` file (1 commit, a
+  JSX `<` in a `${...}`), the JS ML hunk-end check (same commit), a column-0 brace definition not
+  proven (7), the tail steal (4), the brace module-level proof (4), `py_proven` (2). Each needs a
+  JS or TSX bracket-depth lexer, not a local proof; left unproven. Each of these commits already
+  stopped outside plan scope in 8.9.32.
+- Sweep after the cut: 691 rows, 0 crashes, 0 rows where 8.9.32 stopped outside plan scope and
+  8.9.33 does not, 0 definitions lost; 22 lines move from unattributed to a recorded owner (lines
+  in strings and brackets: S, X, x, f1, A, q), 39 definitions added. Replay definitions dropped
+  versus 8.9.32, each read: yadgar 5 (`_BASELINE_FILENAME`, `_build_create_payload`, `logger`,
+  `_REQUIRED_FIELDS`, a test def) were named because a removed header's body was read as joining
+  the definition before the hunk; that body is removed by a later hunk or goes under a header a
+  later hunk adds, which is named. ccpm 4 (`bad` x3, `stop` in the old fleet src rename) were
+  local names of other functions, named only when each line of a new function was read as its
+  own definition; that function is now proven whole.
+- Fuzz after the cut (`pyfuzz4/5/6/7`, seeds 1-20, 350 cases): 0 fail-opens in 10,931 cases.
+  The committed 8.9.33: 1 (`pyfuzz7`, the `if X:` tail move); 8.9.32: 605 (its `pyfuzz7` run covered seeds 1-10).
+- Full suite: 3,248 pass. Old expectations moved, each to a recorded owner or the same stop: v8913
+  (x named), v8930 B1 (the undecidable case is now a line separator: a nested template is
+  decidable), v8931 (S, x, X, m named; the hunk-end stop names q, the line that turns into
+  code), v8932 STRING_SHADOW (f1 named).
+- Depth rule proof: a JS block-nesting oracle (node runs both versions; a base top-level function
+  whose source text changes or that stops being top-level must be named or covered by an unproven
+  line; generated column-0 functions with and without closers, moved closers, split ifs, functions
+  added at the end of another, brackets in strings, regexes and comments): 1,164 parsed cases,
+  fail-opens 8.9.32 338, e49ce61 (round 2) 223, this head 0. Its false stops: the replays are
+  unchanged (yadgar 1 of 100; ccpm 115 of 150, 12 without the test file and the dists). The rule
+  fires in 106 ccpm commits, all in historical copies of `build_task_run.test.mjs` or a dist
+  (already stopping); an edit to the escaped HEAD copy stays clean. Sweep: 691 rows, 0 losses,
+  0 outside-plan loosenings; 70 definitions added. Fuzz pyfuzz4-7: 0 fail-opens in 10,931; JS scan
+  oracle unchanged (0 wrong). Full suite: 3,249 pass.
+- Dist: 515,175 bytes (8.9.32: 514,704; guard 520,000, ADR-1353).
+
 ## [8.9.32] - 2026-12-04
 
 ccpmcwf 8.9.32 (yaadgaar `#170`, found by the review of PR #148): two Python fail-opens in

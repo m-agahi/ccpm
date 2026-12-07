@@ -156,10 +156,11 @@ const SCENARIOS = {
 // 8.9.22 (yaadgaar #150): infra:format-code:r<m> runs clippy_check.py as its 2nd command (its prompt names the command and returns clippy, its schema gains the clippy slot); the coder role sha and the version move too (masked); same call counts: the three plan/build pins move, probe unchanged. Checked: with the 8.9.21 test file and only the clippy text, the clippy schema property and its required entry stripped from the format-code calls, every pin is 8.9.21's
 // 8.9.23 (yaadgaar #151): format_files gains the digested key check_notes (the format-plan, format-tests and format-code prompts name it, the program-output schema types it); same call counts: the three plan/build pins move, probe unchanged. Checked: with only that key stripped from the src PROGRAM_KEYS and PROGRAM_OUT, every pin is 8.9.22's
 // 8.9.25 (yaadgaar #143): each agent's opts.phase gains the run tag "<repo> #<task> <mode>: " (prompts and labels unchanged); same call counts: all four pins move. Checked: with only that tag stripped from opts.phase in a scratch copy of this test, every pin is 8.9.24's
+// 8.9.33 (yaadgaar #174): changed_defs prints and relays the digested key unproven (the surfaces prompt names it, both changed_defs schemas type it); same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with only that key removed from PROGRAM_KEYS, the two schemas and the harness relay (and the engine's list check) every pin is 8.9.32's.
 const PINS = {
-  "plan then build (confirm ask)": { calls: 93, sha256: "218b645c33e72059ad15a62e5a67b7a0641d8cca48c5f25add98e203a4dadd18" },
-  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "129da072bb048e1aff686f47267f37c52abcba72b68e96e6343c019f4843d28b" },
-  "short path (one test writer)": { calls: 92, sha256: "4bab24c08954395074542d0e0d6237242154c9033a26ba2282e141f756bd50b5" },
+  "plan then build (confirm ask)": { calls: 93, sha256: "1eb0617476901f8ce542efd31615dd8910002bbd4ad78c761375e24e89b44cab" },
+  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "bf032fdd6a002372de0493629b6b4ba4eeb093d692d7d9fd77b80316fa1b9ca0" },
+  "short path (one test writer)": { calls: 92, sha256: "5681b1190e806bd172ba32e041cf6690608238102e9f6335a0225ce2f33d28bc" },
   "probe": { calls: 3, sha256: "e394cdfb2de2be5eb8b8b1ffff2f3e02d2a678766355130ea33a1b6372edcac0" },
 };
 

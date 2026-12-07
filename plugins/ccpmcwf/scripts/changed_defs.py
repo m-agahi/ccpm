@@ -355,6 +355,353 @@ def brace_scan(t, later, js):
             return len(q) == 1 and q != '`' or not any(q in x for x in later), d, low
         i += len(q)
     return False, d, low
+def brace_count(t, js):
+    # 8.9.33 (review of PR #152): the net bracket change of a line that starts and ends in plain code
+    # (the multi-line scan says so), or None: brace_scan's reading, where a /* ... */ comment closed
+    # on the line is stepped over (an unclosed one, or a string or regex left open: None)
+    i, n, d = 0, len(t), 0
+    while i < n:
+        if t.startswith('//', i):
+            break
+        if t.startswith('/*', i):
+            e = t.find('*/', i + 2)
+            if e < 0:
+                return None
+            i = e + 2
+            continue
+        if t.startswith('*/', i):
+            return None
+        if js and t[i] == '/' and JS_RX_BEFORE.search(t, 0, i):
+            i, cls = i + 1, False
+            while i < n and (cls or t[i] != '/'):
+                cls = (cls or t[i] == '[') and t[i] != ']'
+                i += 2 if t[i] == '\\' else 1
+            if i >= n:
+                return None
+            i += 1
+            continue
+        q = '"""' if t.startswith('"""', i) else t[i] if t[i] in '"\'`' else None
+        if q is None:
+            d += (t[i] in '([{') - (t[i] in ')]}')
+            i += 1
+            continue
+        i += len(q)
+        while i < n and not t.startswith(q, i):
+            i += 2 if t[i] == '\\' else 1
+        if i >= n:
+            return None
+        i += len(q)
+    return d
+def js_count(t, dot=True):
+    # 8.9.33 (delta review of PR #152): the net bracket change of a JS line that starts and ends in
+    # plain code, or None. A / is read as the multi-line scan reads it: a division after a ) of a
+    # call or group, a name, a number, a property or a ] (js_paren_div, js_name_div); a regex at an
+    # expression start (js_certain_rx); else both readings are counted (a regex to its closing /,
+    # and a division), and two counts that differ are None. dot: the line before may end in a . (as
+    # in ml_states: a keyword at the line start decides nothing then). A one-line template is stepped over (a
+    # / or a comment inside its ${...}: None); a comment closed on the line is stepped over
+    n, forks = len(t), [0]
+    def skip_q(i, q):
+        while i < n and t[i] != q:
+            i += 2 if t[i] == '\\' else 1
+        return i + 1 if i < n else None
+    def tpl(i):
+        while i is not None and i < n:
+            if t[i] == '\\':
+                i += 2
+            elif t[i] == '`':
+                return i + 1
+            elif t.startswith('${', i):
+                i, dep = i + 2, 0
+                while i is not None and i < n:
+                    c = t[i]
+                    if c == '/':
+                        return None
+                    if c in '"\'':
+                        i = skip_q(i + 1, c)
+                    elif c == '`':
+                        i = tpl(i + 1)
+                    elif c == '{':
+                        dep, i = dep + 1, i + 1
+                    elif c == '}':
+                        if not dep:
+                            break
+                        dep, i = dep - 1, i + 1
+                    else:
+                        i += 1
+                if i is None or i >= n:
+                    return None
+                i += 1
+            else:
+                i += 1
+        return None
+    def code(i, d):
+        while i < n:
+            c = t[i]
+            if t.startswith('//', i):
+                return d
+            if t.startswith('/*', i):
+                e = t.find('*/', i + 2)
+                if e < 0:
+                    return None
+                i = e + 2
+                continue
+            if c == '/':
+                if js_paren_div(t, i) or js_name_div(t, i):
+                    i += 1
+                    continue
+                j, cls = i + 1, False
+                while j < n and (cls or t[j] != '/'):
+                    cls = (cls or t[j] == '[') and t[j] != ']'
+                    j += 2 if t[j] == '\\' else 1
+                closed = j < n
+                if js_certain_rx(t, i, dot):
+                    if not closed:
+                        return None
+                    i = j + 1
+                    continue
+                if not closed:
+                    if js_slash(t, i) == 'rx':
+                        return None
+                    i += 1
+                    continue
+                forks[0] += 1
+                if forks[0] > ML_FORKS:
+                    return None
+                a, b = code(j + 1, d), code(i + 1, d)
+                return a if a == b else None
+            if c in '"\'':
+                i = skip_q(i + 1, c)
+                if i is None:
+                    return None
+                continue
+            if c == '`':
+                i = tpl(i + 1)
+                if i is None:
+                    return None
+                continue
+            d += (c in '([{') - (c in ')]}')
+            i += 1
+        return d
+    return code(0, 0)
+PHP_LABEL = re.compile(r'<<<\s*[\'"]?([A-Za-z_][A-Za-z0-9_]*)')
+def php_counts(X):
+    # 8.9.33 (delta review of PR #152): the net bracket change of each line of a PHP file, or None
+    # for a line that opens, closes or is inside a heredoc or nowdoc (<<<), holds ?> in code, or is
+    # outside <?php. '...', "..." and `...` strings (they may span lines), //, # and /* */ comments
+    # carry their state to the next line; #[ is an attribute (code); a // or # comment ends at ?>.
+    # Review of 25d2e5f: a "..." or `...` string holds {$...} and ${...} holes, which may hold a
+    # nested string: the holes are tracked (php_str); a hole left open at the line end: that line
+    # and every later one cannot be counted. Review of 2820add: ?> (in code, or ending a // or #
+    # comment) returns to HTML, whose text counts no bracket, up to the next <?php or <?=; a file
+    # starts in HTML. Another <? (a short open tag, read or not by the ini): that line and every
+    # later one cannot be counted
+    out, sts, st, label = [], [], 'html', None
+    for t in X:
+        sts.append((st, label))
+        if label is not None:
+            out.append(None)
+            if re.match(r'\s*' + re.escape(label) + r'\b', t):
+                label = None
+            continue
+        d, i, n, bad = 0, 0, len(t), False
+        while i < n and not bad:
+            if st == 'html':
+                k = t.find('<?', i)
+                if k < 0:
+                    break
+                if re.match(r'<\?php(?:\s|$)', t[k:k + 6]):
+                    st, i = 'code', k + 5
+                elif t.startswith('<?=', k):
+                    st, i = 'code', k + 3
+                else:
+                    bad, st = True, 'dead'
+                continue
+            if st == 'dead':
+                bad = True
+                break
+            if st in ("'", '"', '`'):
+                j = php_str(t, i, st)
+                if j is None:
+                    bad, st = True, 'dead'
+                    break
+                if j <= n:
+                    st, i = 'code', j
+                else:
+                    i = n
+                continue
+            if st == 'm':
+                k = t.find('*/', i)
+                if k < 0:
+                    break
+                st, i = 'code', k + 2
+                continue
+            c = t[i]
+            if t.startswith('?>', i):
+                st, i = 'html', i + 2
+                continue
+            if t.startswith('<<<', i):
+                bad = True
+                m = PHP_LABEL.match(t, i)
+                label = m.group(1) if m else ''
+                break
+            if t.startswith('//', i) or (c == '#' and not t.startswith('#[', i)):
+                k = t.find('?>', i)
+                if k < 0:
+                    break
+                st, i = 'html', k + 2
+                continue
+            if t.startswith('/*', i):
+                st, i = 'm', i + 2
+                continue
+            if c in '\'"`':
+                st, i = c, i + 1
+                continue
+            d += (c in '([{') - (c in ')]}')
+            i += 1
+        out.append(None if bad else d)
+    sts.append((st, label))
+    return out, sts
+def php_str(t, i, q):
+    # 8.9.33 (review of 25d2e5f): the PHP string with delimiter q from t[i] on: the index after its
+    # closing q; len(t) + 1 when it goes on past the line end; None when a hole ({$...} or ${...},
+    # "..." and `...` only) does not close on the line. A hole is code: nested strings and braces
+    n = len(t)
+    while i < n:
+        c = t[i]
+        if c == '\\':
+            i += 2
+            continue
+        if c == q:
+            return i + 1
+        if q != "'" and (t.startswith('{$', i) or t.startswith('${', i)):
+            j, dep = i + (1 if t[i] == '{' else 2), 0
+            while j < n:
+                x = t[j]
+                if x in '\'"`':
+                    j = php_str(t, j + 1, x)
+                    if j is None or j > n:
+                        return None
+                    continue
+                if x == '{':
+                    dep += 1
+                elif x == '}':
+                    if not dep:
+                        break
+                    dep -= 1
+                j += 1
+            if j >= n:
+                return None
+            i = j + 1
+            continue
+        i += 1
+    return n + 1
+def cs_counts(X):
+    # 8.9.33 (delta review of PR #152): the net bracket change of each line of a C# file, or None for
+    # a line inside or touching a verbatim (@"...") or raw ("""...) string. "..." and '...' are one
+    # line ($"..." holes stepped over); /* */ comments carry their state to the next line
+    out, sts, st, st_end = [], [], 'code', ['']
+    for t in X:
+        sts.append((st, st_end[0]))
+        d, i, n, bad = 0, 0, len(t), st == 'v'
+        while i < n:
+            if st == 'v':
+                k = t.find(st_end[0], i)
+                if k < 0:
+                    break
+                if st_end[0] == '"' and t.startswith('""', k):
+                    i = k + 2
+                    continue
+                st, i = 'code', k + len(st_end[0])
+                continue
+            if st == 'm':
+                k = t.find('*/', i)
+                if k < 0:
+                    break
+                st, i = 'code', k + 2
+                continue
+            c = t[i]
+            if t.startswith('//', i) or (i == 0 and t.lstrip().startswith('#')):
+                # (a preprocessor line: #region, #if, #define, #pragma, ... counts nothing)
+                break
+            if t.startswith('/*', i):
+                st, i = 'm', i + 2
+                continue
+            if t.startswith('$"', i) and not t.startswith('$"""', i):
+                # review of 25d2e5f: an interpolated string: its holes are code (cs_istr)
+                j = cs_istr(t, i + 2)
+                if j is None:
+                    bad = True
+                    break
+                i = j
+                continue
+            m = re.compile(r'(?:\$*@\$*"|@\$+"|\$*"""+)').match(t, i)
+            if m:
+                bad, st = True, 'v'
+                st_end = ['"' if '@' in m.group(0) else '"' * m.group(0).count('"')]
+                i = m.end()
+                continue
+            if c in '"\'':
+                j = i + 1
+                while j < n and t[j] != c:
+                    j += 2 if t[j] == '\\' else 1
+                if j >= n:
+                    bad = True
+                    break
+                i = j + 1
+                continue
+            d += (c in '([{') - (c in ')]}')
+            i += 1
+        out.append(None if bad else d)
+    sts.append((st, st_end[0]))
+    return out, sts
+def cs_istr(t, i):
+    # 8.9.33 (review of 25d2e5f): a C# $"..." string from t[i] on: the index after its closing ",
+    # or None (it does not close on the line, or a hole holds a verbatim or raw string). {{ and }}
+    # are text; a { opens a hole of code (nested "...", '...' and $"..." strings, braces) up to its }
+    n = len(t)
+    while i < n:
+        c = t[i]
+        if c == '\\':
+            i += 2
+            continue
+        if c == '"':
+            return i + 1
+        if t.startswith('{{', i) or t.startswith('}}', i):
+            i += 2
+            continue
+        if c == '{':
+            j, dep = i + 1, 0
+            while j < n:
+                x = t[j]
+                if t.startswith('$"', j) and not t.startswith('$"""', j):
+                    j = cs_istr(t, j + 2)
+                    if j is None:
+                        return None
+                    continue
+                if x == '@' or t.startswith('"""', j):
+                    return None
+                if x in '"\'':
+                    k = j + 1
+                    while k < n and t[k] != x:
+                        k += 2 if t[k] == '\\' else 1
+                    if k >= n:
+                        return None
+                    j = k + 1
+                    continue
+                if x == '{':
+                    dep += 1
+                elif x == '}':
+                    if not dep:
+                        break
+                    dep -= 1
+                j += 1
+            if j >= n:
+                return None
+            i = j + 1
+            continue
+        i += 1
+    return None
 def brace_line_bad(t, later, js):
     return brace_scan(t, later, js)[0]
 # 8.9.30 (yaadgaar #164): the multi-line string kind of a file with no lexer, by extension (a JS
@@ -427,6 +774,31 @@ def js_slash(t, i):
             k -= 1
         return 'div'
     return 'div' if t[j] == ']' else 'rx'
+def js_name_div(t, i):
+    # 8.9.33 (false-stop cut): a / right after a name on its line is a division only: a property name
+    # (after . or ?.), a number, or a name that is no reserved or contextual word (JS_EXPR_KW and
+    # JS_OTHER_KW decide nothing), or right after a ]. An expression ends there, and no regex can follow
+    j = i - 1
+    while j >= 0 and t[j] in ' \t':
+        j -= 1
+    if j < 0:
+        return False
+    if t[j] == ']':
+        return True
+    if not JS_ID.match(t[j]):
+        return False
+    k = j
+    while k >= 0 and JS_ID.match(t[k]):
+        k -= 1
+    w = t[k + 1:j + 1]
+    if k >= 0 and ord(t[k]) > 127:
+        return False
+    m = k
+    while m >= 0 and t[m] in ' \t':
+        m -= 1
+    if m >= 0 and t[m] == '.' and not (m > 0 and t[m - 1] == '.'):
+        return True
+    return w[0].isdigit() or (w not in JS_EXPR_KW and w not in JS_OTHER_KW and w not in JS_RX_KW)
 def js_paren_div(t, i):
     # a / right after a ) whose ( is on the same line with no quote, backtick or / between: a division
     # only when the ( is a call or a group by the grammar (delta review of PR #146, an allowlist):
@@ -713,8 +1085,11 @@ def ml_scan(t, i, st, kind, forks, pv=''):
             continue
         if f[1] and f[1] != 'J':
             # an interpolation: code counted to its closer. A one-line string or char in it is read as in
-            # code; a backtick (a nested template), a """, a / (a comment or a regex) is undecidable
-            if c in '`/' or t.startswith('"""', i) or (jx and c == '<' and re.match(r'<\s*(?:[A-Za-z_$>/]|$)', t[i:])):
+            # code; a backtick (a nested template), a """, a / (a comment or a regex) is undecidable.
+            # 8.9.33 (false-stop cut): in a JS ${...} a backtick and a / are read as in code (a nested
+            # template is a frame on the stack; a comment, a regex or a division as at the top level)
+            jt = kind in JSK and f[1] == '}'
+            if (c in '`/' and not jt) or t.startswith('"""', i) or (jx and c == '<' and re.match(r'<\s*(?:[A-Za-z_$>/]|$)', t[i:])):
                 return None
             o = '{' if f[1] == '}' else '('
             if c == o:
@@ -723,7 +1098,7 @@ def ml_scan(t, i, st, kind, forks, pv=''):
                 st.pop()
                 if f[2]:
                     st.append(('c', f[1], f[2] - 1))
-            if c not in '"\'#':
+            if c not in ('"\'#`/' if jt else '"\'#'):
                 i += 1
                 continue
         if t.startswith('//', i):
@@ -738,7 +1113,7 @@ def ml_scan(t, i, st, kind, forks, pv=''):
             # review of PR #146: both readings of the rest of the line, a regex to its closing / and a
             # division; a regex cannot span lines. In .tsx/.jsx a / after an operand (a name that is no
             # keyword, a number, a string, a ]) is a division only
-            if (jx and pv == 'a') or js_paren_div(t, i):
+            if (jx and pv == 'a') or js_paren_div(t, i) or js_name_div(t, i):
                 i, pv = i + 1, '=' if jx else pv
                 continue
             forks[0] += 1
@@ -1034,8 +1409,11 @@ def py_binds(text):
         return None
     return out
 PY_CONT_KW = re.compile(r'(?:else|elif|except|finally)\b')
+# 8.9.33: the first line of a Python def or class header
+PY_HEADER = re.compile(r'\s*(?:async\s+)?(?:def|class)\s+[A-Za-z_][A-Za-z0-9_]*\s*[(:\[]')
 HUNK = re.compile(rb'^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,[0-9]+)? @@')
-DECO = re.compile(r'^\s*(?:@[A-Za-z_]|#\[)')
+# 8.9.33 (the planned-file fuzz): @( opens a decorator too (PEP 614: any expression)
+DECO = re.compile(r'^\s*(?:@[A-Za-z_(]|#\[)')
 MAKE_TARGET = re.compile(r'^([A-Za-z_][A-Za-z0-9_.-]*)\s*::?(?!=)')
 MAKE_VAR = re.compile(r'^(?:override\s+|export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*[:?+!]?=')
 def mk_defname(line):
@@ -1094,6 +1472,11 @@ def span(lines, i):
         end = q
     return end + 1
 defs, excluded, unclassified, unattributed = {}, set(), set(), set()
+# 8.9.33 (yaadgaar #174, ADR-1575): unattributed holds only changed lines proven to be module-level
+# code (no enclosing definition, the scan decided); unproven holds every line the program cannot
+# attribute safely (each fail-closed escape). The callers gate stops on any unproven line, whether or
+# not the plan names its file
+unproven = set()
 GEN_DIST = 'plugins/ccpmcwf/workflows/build-engine.js'
 GEN_SRC = 'plugins/ccpmcwf/src/build-engine.js'
 GEN_MARK = re.compile(r'// [A-Z0-9_]+_(BEGIN|END)\Z')
@@ -1339,12 +1722,13 @@ for status, path, newpath in entries:
             if m and m.group(1) not in KW:
                 return m.group(1)
         return None
-    def enclosing(L, ind):
-        # (name, index) of the innermost definition above lines[L] with a smaller indent, or None
+    def enclosing(L, ind, mid=False):
+        # (name, index) of the innermost definition above lines[L] with a smaller indent, or None.
+        # mid (8.9.33): a Python line that starts inside a bracket or string, or after a \, is stepped over
         k = L
         while k >= 0:
             t = lines[k]
-            if not t.strip() or indent(t) >= ind:
+            if not t.strip() or indent(t) >= ind or (mid and py_mid('b', k) and not SIG_CLOSE.match(t)):
                 k -= 1
                 continue
             d = dn(t)
@@ -1383,12 +1767,132 @@ for status, path, newpath in entries:
             ind = indent(t)
             k -= 1
         return None
-    def attribute(L, ind, at_line):
+    def unprove(at_line):
+        unproven.add(esc(path) + ':' + str(at_line))
+    def lit_start(side, j):
+        # 8.9.33 (yaadgaar #174): line j (0-based) of the base ('b') or NEW ('n') file: j when it starts
+        # in plain code, else the line that opened the string or comment (Python: also the bracket or
+        # line continuation) it starts in; None when the scan is undecidable there. No scan (C#, PHP
+        # and the languages with no multi-line string kind): j
+        if lang == 'py':
+            return None if py_state(side, j) is None else py_start(side, j)
+        if os.path.splitext(path)[1].lower() == '.rs':
+            if rs_state(side, j)[1] == 'err':
+                return None
+            while j > 0 and rs_state(side, j)[1] is not None:
+                j -= 1
+            return j
+        k = ml_kind if side == 'n' else ml_kind_b
+        if k is None or k == 'none':
+            return j
+        x = ml_side(side)
+        at = lambda q: x[min(q, len(x) - 1)]
+        if at(j) is None:
+            return None
+        while j > 0 and at(j) != ML_TOP:
+            j -= 1
+        return j
+    def stmt_owner(side, s, L):
+        # 8.9.33: the definition that owns the statement opened at line s of that side (a NEW line the
+        # hunk adds: the enclosing base definition at its indent, from L); False: a Python decorator
+        # statement that belongs to no definition
+        if side == 'n':
+            sb = py_n2b(s)
+            if sb is None:
+                return enclosing(L, indent(new_file_lines()[s]))
+            s = sb
+        t = lines[s]
+        if lang == 'py' and t.lstrip().startswith('@'):
+            return py_deco_def(s) or False
+        if lang == 'py':
+            return py_owner(s)
+        d = dn(t)
+        return (d, s) if d else enclosing(s - 1, indent(t))
+    def attribute(L, ind, at_line, j=None, side='b'):
+        # j: the changed line itself (0-based, on that side) when known. 8.9.33 (yaadgaar #174): a line
+        # that starts inside a string, comment or bracket is a line of the statement that opened it (its
+        # indent says nothing there); an undecidable scan at it: unproven (and the definition its indent
+        # names, if any, is still recorded)
+        s = j if j is None else lit_start(side, j)
+        if j is not None and s is None:
+            e = enclosing(L, ind)
+            if e:
+                record(*e)
+            unprove(at_line)
+            return
         e = enclosing(L, ind)
+        if s != j:
+            # the definition the line's indent names (the 8.9.32 reading) is still recorded
+            if e:
+                record(*e)
+            e = stmt_owner(side, s, L)
+        if e is None and lang == 'py' and j is not None:
+            # 8.9.33: no owner by indent: the walk again, now stepping over continuation lines (a line
+            # inside a bracket or string at a smaller indent ends no block); an undecidable base: unproven
+            sb = s if side == 'b' else py_n2b(s)
+            L2, i2 = (L, indent(new_file_lines()[s])) if sb is None else (sb - 1, indent(lines[sb]))
+            if L2 >= 0 and py_state('b', L2) is None:
+                unprove(at_line)
+                return
+            e = enclosing(L2, i2, True)
+        x = (lines if side == 'b' else new_file_lines())[s] if j is not None and lang == 'py' else ''
+        lead = x[:len(x) - len(x.lstrip(' \t\x0c'))]
+        if e is None and j is not None and braces:
+            e = brace_top(side, s)
+            if e is False:
+                # no proof that the line is module-level code
+                unprove(at_line)
+                return
         if e:
             record(*e)
+        elif e is False:
+            # a Python decorator statement that belongs to no definition
+            unprove(at_line)
+        elif '\x0c' in lead:
+            # a form feed in the indent of a Python line: its depth is not proven (yaadgaar #170.4)
+            unprove(at_line)
         else:
             unattributed.add(esc(path) + ':' + str(at_line))
+    def brace_top(side, s):
+        # 8.9.33 (yaadgaar #174): in a brace language the indent walk is no proof that a line with no
+        # enclosing definition is module-level (a column-0 statement inside a body). Rust: the lexer
+        # stack at line s holds no { (else the base owner of the innermost { (rs_owner), or False).
+        # The others: the column-0 code line the walk stops at (s itself at column 0, else the nearest
+        # one above it on that side) is proven top-level: the code line before it is none, or at column
+        # 0 and opens nothing (ends in none of { ( [ , = => :), or is indented while the column-0 line
+        # starts with a closer (} catch {, } else {: then the same proof for the column-0 line above
+        # that block); and after s at column 0 comes no column-0 closer. C# and PHP (no scan): and the
+        # file holds no multi-line literal opener (@" """ <<<). None: module-level; False: unproven
+        X = lines if side == 'b' else new_file_lines()
+        if os.path.splitext(path)[1].lower() == '.rs':
+            if '{' not in rs_state(side, s)[0]:
+                # an item keyword the definition patterns do not read (impl<F: Fn() -> T> X<F> {): unproven
+                return False if s < len(X) and RS_OWNER_WORD.search(X[s]) and not X[s].lstrip().startswith('//') else None
+            return (rs_owner(s) if side == 'b' else None) or False
+        code = lambda q: X[q].strip() and not BRACE_NOTE.match(X[q])
+        col0 = lambda q: next((x for x in range(min(q, len(X) - 1), -1, -1) if code(x) and not indent(X[x])), None)
+        at0 = s < len(X) and not indent(X[s])
+        k = s if at0 else col0(s)
+        if at0:
+            n = next((X[q] for q in range(s + 1, len(X)) if code(q)), None)
+            if n is not None and not indent(n) and CLOSE_ONLY.match(n):
+                return False
+        for _ in range(64):
+            if k is None:
+                return False
+            p = next((q for q in range(k - 1, -1, -1) if code(q)), None)
+            if p is None or not indent(X[p]):
+                if p is not None and X[p].rstrip().endswith(('{', '(', '[', ',', '=', '=>', ':')):
+                    return False
+                break
+            if not X[k].lstrip().startswith(('}', ')', ']')):
+                return False
+            k = col0(p)
+        else:
+            return False
+        if 'none' in (ml_kind, ml_kind_b) and re.search(r'@"|"""|<<<', '\n'.join(X)):
+            return False
+        return None
     def opens_block(t):
         x = t.rstrip()
         return x.endswith((':', '{', '(', '[', ',', '=>', '\\')) or (lang == 'mk')
@@ -1423,6 +1927,15 @@ for status, path, newpath in entries:
             return e[1:]
         return 'js' if LANG.get(e) == 'js' or (not e and lang == 'js') else ML_KIND.get(e)
     ml_kind, ml_kind_b = ml_kind_of(newpath or path), ml_kind_of(path)
+    def ml_side(side):
+        # the multi-line string states of the base ('b') or NEW ('n') file
+        if side == 'n':
+            if not ml_st:
+                ml_st.append(ml_states(new_file_lines(), ml_kind))
+            return ml_st[0]
+        if 'b_ml' not in rs_st:
+            rs_st['b_ml'] = ml_states(lines, ml_kind_b)
+        return rs_st['b_ml']
     def ml_end_differs(jb, jn):
         # review of PR #146, B1: the base state at base line jb and the NEW state at line jn differ, or
         # either is undecidable, or one side has no scan or fails closed and the other does not (a
@@ -1436,6 +1949,55 @@ for status, path, newpath in entries:
         xb, xn = rs_st['b_ml'], ml_st[0]
         sb, sn = xb[min(jb, len(xb) - 1)], xn[min(jn, len(xn) - 1)]
         return sb is None or sn is None or sb != sn
+    def bdepth(side, k0, n):
+        # 8.9.33 (review of PR #152): the bracket depth change over lines k0 .. k0 + n - 1 of the base
+        # ('b') or NEW ('n') file of a brace language, or None when it cannot be counted. A line that
+        # starts and ends in plain code is counted whole (brace_scan). A line that starts and ends in
+        # the same string, template or comment state counts nothing (its brackets are text). A line
+        # that opens one (code, then the literal to the line end) or closes one (the literal, then
+        # code) holds its delimiter once: the code part is counted. Any other line (two delimiters,
+        # a JSX or interpolation edge, an undecidable scan) cannot be counted
+        k = ml_kind if side == 'n' else ml_kind_b
+        X = new_file_lines() if side == 'n' else lines
+        if k == 'none':
+            # C# and PHP (no scan): their own per-line counts (cs_counts, php_counts)
+            e = os.path.splitext((newpath or path) if side == 'n' else path)[1].lower()
+            key = 'cnt_' + side
+            if key not in rs_st:
+                rs_st[key] = cs_counts(X) if e == '.cs' else php_counts(X) if e == '.php' else ([None] * len(X), [None] * (len(X) + 1))
+            dd = rs_st[key][0][k0:k0 + n]
+            return None if None in dd else sum(dd)
+        if k is None:
+            return None
+        st = ml_side('n') if side == 'n' else ml_side('b')
+        CM = ML_TOP + (('m', 1),)
+        lit = '`' if k in JSK + ('go',) else '"""' if k in ('kt', 'scala', 'swift', 'java') else None
+        def dotat(x):
+            # the ml_states dot of line x: the last line before it that is no blank or comment line
+            # may end in a . (or */, :, as, satisfies)
+            y = next((X[j] for j in range(x - 1, -1, -1) if not ML_DOT_SKIP.match(X[j])), None)
+            y = '' if y is None else ML_DOT_CUT.sub('', y).rstrip()
+            return y.endswith(('.', '*/', ':')) or re.search(r'(?:^|[^A-Za-z0-9_$])(?:as|satisfies)$', y) is not None
+        part = (lambda t, x, w=True: js_count(t, dotat(x) if w else True)) if k in JSK else (lambda t, x, w=True: brace_count(t, False))
+        d = 0
+        for x in range(k0, k0 + n):
+            u, v, t = st[x], st[x + 1], X[x]
+            if u is None or v is None:
+                return None
+            if u == v:
+                dd = part(t, x) if u == ML_TOP else 0
+            elif u == ML_TOP and len(v) == 2:
+                q = '/*' if v == CM else lit
+                dd = part(t[:t.index(q)], x) if q and t.count(q) == 1 else None
+            elif v == ML_TOP and len(u) == 2:
+                q = '*/' if u == CM else lit
+                dd = part(t[t.index(q) + len(q):], x, False) if q and t.count(q) == 1 else None
+            else:
+                dd = None
+            if dd is None:
+                return None
+            d += dd
+        return d
     def ml_open(j):
         # 8.9.30 (yaadgaar #164): line j (0-based) of the NEW file starts inside a multi-line string,
         # a comment or an interpolation, or the state there is undecidable
@@ -1501,17 +2063,17 @@ for status, path, newpath in entries:
         # is recorded (a module variable assigned in two places is no shadowing; the corpus showed it
         # as false stops). A star import, or a base that does not parse and
         # has the name as a word or a star import anywhere in its text: no way to tell, so the hunk
-        # is unattributed
+        # is unproven
         if 'pyb' not in rs_st:
             rs_st['pyb'] = py_binds('\n'.join(lines))
         b = rs_st['pyb']
         if b is None:
             txt = '\n'.join(lines)
             if re.search(r'\bimport\s*\*', txt) or any(re.search(r'(?<![A-Za-z0-9_])' + re.escape(x) + r'(?![A-Za-z0-9_])', txt) for x in def_names(lang, t)):
-                unattributed.add(esc(path) + ':' + str(at_line))
+                unprove(at_line)
             return
         if '*' in b:
-            unattributed.add(esc(path) + ':' + str(at_line))
+            unprove(at_line)
             return
         kwd = bool(KEYWORD_DEF.match(t))
         for x in def_names(lang, t):
@@ -1567,6 +2129,25 @@ for status, path, newpath in entries:
                 return None
         return None
     py_carry = []
+    drun = {}
+    def depth_run(hi):
+        # 8.9.33: the running bracket depth after hunk hi (added minus removed over hunks 0..hi), or
+        # None when a hunk's lines cannot be counted
+        if hi not in drun:
+            p = 0 if hi == 0 else depth_run(hi - 1)
+            h = hunks[hi]
+            db, dn_ = bdepth('b', h[0] - 1, h[1]), bdepth('n', h[3] - 1, len(h[2]))
+            drun[hi] = None if p is None or db is None or dn_ is None else p + dn_ - db
+            if drun[hi] is not None and 'cnt_b' in rs_st and 'cnt_n' in rs_st:
+                # review of 2820add: C# and PHP have no multi-line scan check at a hunk end, so the
+                # lexer state there (PHP code or HTML, a string, a comment, a heredoc; C# a comment or
+                # a verbatim string) must agree in the base and the NEW file, else the later base
+                # lines read differently: uncountable
+                jb, jn = (h[0] - 1 + h[1] if h[1] else h[0]), (h[3] - 1 + len(h[2]) if h[2] else h[3])
+                sb, sn = rs_st['cnt_b'][1], rs_st['cnt_n'][1]
+                if sb[min(jb, len(sb) - 1)] != sn[min(jn, len(sn) - 1)] or sb[min(jb, len(sb) - 1)] is None:
+                    drun[hi] = None
+        return drun[hi]
     for hi, (a, b, added, c) in enumerate(hunks):
         for L in range(a - 1, a - 1 + b):
             t = lines[L] if L < len(lines) else ''
@@ -1577,9 +2158,13 @@ for status, path, newpath in entries:
                 # 8.9.32 (yaadgaar #170.1): a def-shaped or decorator line inside a Python string or
                 # bracket is a line of its statement; so is any line of a multi-line decorator (review
                 # of PR #150: it names the decorated definition)
-                e = py_owner(L)
+                # 8.9.33 (yaadgaar #174): a decorator statement that belongs to no definition: unproven;
+                # a statement no definition encloses (the scan decided): module-level
+                e = stmt_owner('b', py_start('b', L), None)
                 if e:
                     record(*e)
+                elif e is False:
+                    unprove(L + 1)
                 else:
                     unattributed.add(esc(path) + ':' + str(L + 1))
             elif d:
@@ -1589,14 +2174,14 @@ for status, path, newpath in entries:
                 if nd:
                     record(*nd)
                 else:
-                    attribute(L - 1, indent(t), L + 1)
+                    attribute(L - 1, indent(t), L + 1, L)
             elif braces and indent(t) == 0 and CLOSE_ONLY.match(t):
                 # the closing brace of a column-0 block: that block changed
                 e = enclosing(L - 1, 1)
                 if e:
                     record(*e)
             else:
-                attribute(L - 1, indent(t), L + 1)
+                attribute(L - 1, indent(t), L + 1, L)
         # every added non-blank line. A new definition at column 0 that opens a
         # block is an addition: its deeper lines are its body. Anything at
         # indent > 0 belongs to the enclosing base definition (a nested
@@ -1607,23 +2192,71 @@ for status, path, newpath in entries:
         # Lines that only close a block are skipped.
         start = a - 2 if b > 0 else a - 1
         cur, pending, notes = None, [], []
+        # 8.9.33: pending and notes hold indexes into added; an(k) attributes added[k] (NEW line c - 1 + k)
+        def steal_none():
+            # 8.9.33 (false-stop cut): no base code line moves into a block the hunk opens: the base code
+            # lines after the hunk, up to the first one at column 0, are close-only lines, that one too
+            # (they close the blocks the hunk opens in NEW and the ones it removed in the base), no
+            # later hunk starts before it, and every hunk up to this one keeps the bracket depth (its
+            # added and removed lines change it by the same amount), so the depth after it agrees.
+            # The base definition that column-0 closer ended changed: it is named
+            q, nx = a - 1 + b if b > 0 else a, hunks[hi + 1][0] - (1 if hunks[hi + 1][1] else 0) if hi + 1 < len(hunks) else len(lines)
+            while q < len(lines) and (not lines[q].strip() or BRACE_NOTE.match(lines[q]) or (CLOSE_ONLY.match(lines[q]) and indent(lines[q]))):
+                q += 1
+            if q >= min(nx, len(lines)) or indent(lines[q]) or not CLOSE_ONLY.match(lines[q]):
+                return False
+            # (a JS kind only. Every line of those hunks starts and ends in plain code on its side, so
+            # the one-line bracket count reads it whole, or is block-comment text only: a line inside
+            # the comment, its /* opener line or its */ closer line, which counts nothing)
+            if ml_kind not in JSK or ml_kind_b not in JSK:
+                return False
+            if depth_run(hi):
+                return False
+            e = enclosing(q - 1, 1)
+            if e:
+                record(*e)
+            return True
+        def an(k):
+            if brace and closed[k] and not indent(added[k]) and not steal_none():
+                # 8.9.33: a column-0 line after an added }, ) or ] that closed a block the hunk did not
+                # open: the base lines after the hunk may now belong to a block it opens (the C1 tail steal)
+                unprove(max(a, 1))
+            attribute(start, indent(added[k]), max(a, 1), c - 1 + k, 'n')
         rust = os.path.splitext(path)[1].lower() == '.rs'
         note = RS_COMMENT if rust else None
         # 8.9.27 (yaadgaar #160): after the hunk, the NEW-file lexer must be in the state the base
         # lexer is in, else the hunk changes how later base lines read (a comment or string it opens
-        # or closes, a block it opens): unattributed
+        # or closes, a block it opens): unproven
         rcheck = rust and status != 'D'
         if rcheck:
             sb = rs_state('b', a - 1 + b if b > 0 else a)
             if sb != rs_state('n', c - 1 + len(added) if added else c) or sb[1] == 'err':
-                unattributed.add(esc(path) + ':' + str(max(a, 1)))
+                unprove(max(a, 1))
         brace = not rust and (lang in ('js', 'c') or os.path.splitext(path)[1].lower() in BRACE_EXT)
         if brace and status != 'D' and (ml_kind or ml_kind_b) and not ml_kind == ml_kind_b == 'none' and ml_end_differs(a - 1 + b if b > 0 else a, c - 1 + len(added) if added else c):
             # review of PR #146, B1 (the rcheck of the languages with no lexer): after the hunk the NEW
             # file must be in the multi-line string state the base is in, else the hunk opens or closes a
-            # template, string or comment around unchanged base lines: unattributed
-            unattributed.add(esc(path) + ':' + str(max(a, 1)))
+            # template, string or comment around unchanged base lines: unproven
+            unprove(max(a, 1))
         qa = a - 1 + b if b > 0 else a
+        if brace and status != 'D':
+            # 8.9.33 (review of PR #152, the bracket-depth hunk-end check): the running bracket depth
+            # (added minus removed, over every hunk so far) must be zero after the hunk, else the base
+            # lines up to the next hunk changed their block (a function left open swallows the next
+            # ones; a moved closer takes a statement into or out of a block). Each base code line
+            # there: a definition line names itself, an indented line names the definition that owns
+            # it, any other line is unproven; a depth that cannot be counted: unproven too
+            nx = hunks[hi + 1][0] - (1 if hunks[hi + 1][1] else 0) if hi + 1 < len(hunks) else len(lines)
+            reg = [L for L in range(qa, min(nx, len(lines))) if lines[L].strip() and not BRACE_NOTE.match(lines[L]) and not CLOSE_ONLY.match(lines[L])]
+            if reg and depth_run(hi) != 0:
+                for L in reg:
+                    tl = lines[L]
+                    dl = dn(tl)
+                    e = (dl, L) if dl else enclosing(L - 1, indent(tl)) if indent(tl) else None
+                    if e:
+                        record(*e)
+                    else:
+                        unprove(L + 1)
         if lang == 'py' and status != 'D':
             # 8.9.31 (yaadgaar #136, ADR-1552 (3)): after every Python hunk the NEW-file scan state must
             # equal the base state (a hunk that opens or closes a string, bracket or \ around base lines).
@@ -1634,8 +2267,40 @@ for status, path, newpath in entries:
             py_carry.append(esc(path) + ':' + str(max(a, 1)))
             if sb is None or sn is None or py_shape(sb) != py_shape(sn):
                 nxt = hunks[hi + 1] if hi + 1 < len(hunks) else None
-                if not (nxt and all(not x.strip() for x in lines[qa:nxt[0] - (1 if nxt[1] else 0)])):
-                    unattributed.update(py_carry)
+                if not nxt:
+                    unproven.update(py_carry)
+                else:
+                    # 8.9.33 (false-stop cut): the check moves to the next hunk's end across any base
+                    # lines (8.9.31: blank lines only). Each is a changed line: its base reading names
+                    # its definition or owner. Where the two scans differ at it, its NEW reading too:
+                    # undecidable, or plain code in NEW only and no def line: unproven; a statement the
+                    # hunk added: that line's owner (already named); one from before the hunk: its owner
+                    n0 = c - 1 + len(added) if added else c
+                    for L in range(qa, nxt[0] - (1 if nxt[1] else 0)):
+                        tl = lines[L]
+                        if not tl.strip():
+                            continue
+                        dl = dn(tl) if not py_mid('b', L) else None
+                        if dl:
+                            record(dl, L)
+                        else:
+                            attribute(L - 1, indent(tl), L + 1, L)
+                        nL = n0 + L - qa
+                        x, y = py_state('b', L), py_state('n', nL)
+                        if x is not None and y is not None and py_shape(x) == py_shape(y):
+                            continue
+                        sN = None if y is None else py_start('n', nL)
+                        sb = None if sN is None else py_n2b(sN)
+                        if sN is None or (sN == nL and not dn(tl)):
+                            unprove(L + 1)
+                        elif sN == nL:
+                            record(dn(tl), L)
+                        elif sb is not None and sb < a - 1:
+                            e = py_owner(sb)
+                            if e:
+                                record(*e)
+                            elif e is False:
+                                unprove(L + 1)
             else:
                 py_carry = []
         # 8.9.31: a base definition whose header line this hunk removes (a changed signature): its base
@@ -1648,20 +2313,65 @@ for status, path, newpath in entries:
             # 8.9.32 (the #170 fuzz): a hunk that removes the header line of a base definition whose
             # body goes on after the hunk, and adds no complete statement ending in `:` above that
             # body's indent: the body joins the block before the hunk, so the base definition that
-            # owns the line before the hunk at the body's indent changed too (none: unattributed)
+            # owns the line before the hunk at the body's indent changed too (none: unproven)
+            # 8.9.33 (yaadgaar #174): or the header of any block (if, for, with, try, ...) that holds it
+            # 8.9.33 (false-stop cut): q is the first base statement after the hunk that no later hunk
+            # removes, and the header that takes the body may be added by any hunk up to q
+            rmv = lambda k: any(h[1] and h[0] - 1 <= k < h[0] - 1 + h[1] for h in hunks)
             q = py_next(qa)
-            if q is not None and indent(lines[q]) and rep(enclosing(q, indent(lines[q]))):
+            while q is not None and rmv(q):
+                q = py_next(q + 1)
+            upto = [h for h in hunks[hi:] if q is not None and (h[0] - 1 if h[1] else h[0]) <= q]
+            hq = next((k for k in range(q - 1, -1, -1) if lines[k].strip() and not lines[k].lstrip().startswith('#') and not py_mid('b', k) and indent(lines[k]) < indent(lines[q])), None) if q is not None else None
+            if q is not None and indent(lines[q]) and (rep(enclosing(q, indent(lines[q]))) or (hq is not None and a - 1 <= hq < a - 1 + b)):
                 N = new_file_lines()
                 opener = any(
-                    N[c - 1 + i].strip() and py_state('n', c + i) == PY_TOP and py_state('n', c - 1 + i, True) == ':' and
-                    indent(N[next(s for s in range(c - 1 + i, -1, -1) if not py_mid('n', s))]) < indent(lines[q])
-                    for i in range(len(added)))
+                    N[hc - 1 + i].strip() and py_state('n', hc + i) == PY_TOP and py_state('n', hc - 1 + i, True) == ':' and
+                    indent(N[next(s for s in range(hc - 1 + i, -1, -1) if not py_mid('n', s))]) < indent(lines[q])
+                    for _, _, hadd, hc in upto for i in range(len(hadd)))
+                # 8.9.33 (false-stop cut): or the last added statement before q is a def or class header
+                # (shallower than that body) whose signature goes on in the base lines after its hunk
+                # (the NEW state there is not plain code; the hunk-end check holds the two states
+                # equal): a changed first line of a multi-line signature. The body stays under it
+                ls = None
+                for _, _, hadd, hc in reversed(upto):
+                    ls = next((i for i in range(len(hadd) - 1, -1, -1) if hadd[i].strip() and not hadd[i].lstrip().startswith('#') and py_state('n', hc - 1 + i) == PY_TOP), None)
+                    if ls is not None:
+                        break
+                if not opener and ls is not None and PY_HEADER.match(hadd[ls]) and indent(hadd[ls]) < indent(lines[q]) and py_state('n', hc - 1 + len(hadd)) not in (None, PY_TOP):
+                    opener = True
                 if not opener:
                     e = enclosing(start, indent(lines[q]))
                     if e:
                         record(*e)
                     else:
-                        unattributed.add(esc(path) + ':' + str(max(a, 1)))
+                        unprove(max(a, 1))
+        if lang == 'py' and status != 'D':
+            # 8.9.33 (yaadgaar #174): the indented base statement after the hunk keeps its parent: the
+            # nearest shallower statement above it is the same base line in the base and in the NEW
+            # file. Else the hunk moved it into another block (an `if x:` added at column 0 inside a
+            # def takes the def's tail): its base owner changed, and so did its NEW owner (an added
+            # parent: that line's own owner, already named; a base parent: the definition it is or is
+            # in). No parent in NEW: unproven
+            rp = py_next(qa)
+            while rp is not None and any(h[1] and h[0] - 1 <= rp < h[0] - 1 + h[1] for h in hunks):
+                rp = py_next(rp + 1)
+            if rp is not None and indent(lines[rp]) and py_state('b', rp) == PY_TOP:
+                par = lambda X, side, k: next((x for x in range(k - 1, -1, -1) if X[x].strip() and not X[x].lstrip().startswith('#') and py_state(side, x) == PY_TOP and indent(X[x]) < indent(lines[rp])), None)
+                rn = rp + sum(len(h[2]) - h[1] for h in hunks if (h[0] - 1 if h[1] else h[0]) <= rp)
+                pn = par(new_file_lines(), 'n', rn) if py_state('n', rn) == PY_TOP else -1
+                pb = None if pn in (None, -1) else py_n2b(pn)
+                if pn != -1 and (pn is None or pb != par(lines, 'b', rp)):
+                    e = enclosing(rp, indent(lines[rp]), True)
+                    if e:
+                        record(*e)
+                    if pn is None:
+                        unprove(max(a, 1))
+                    elif pb is not None:
+                        d = dn(lines[pb]) if PY_HEADER.match(lines[pb]) else None
+                        e = (d, pb) if d else enclosing(pb - 1, indent(lines[pb]), True)
+                        if e:
+                            record(*e)
         def py_proven(i):
             # 8.9.31 (yaadgaar #136): a column-0 Python definition at added[i] is whole and top-level: the
             # NEW file at it and the base after the hunk are in plain code; the nearest base code line
@@ -1674,7 +2384,12 @@ for status, path, newpath in entries:
             if py_state('n', jn) != PY_TOP or (py_state('b', qa) != PY_TOP and not rep(enclosing(qa, 1))):
                 return False
             q = py_next(qa)
-            if q is not None and (PY_CONT_KW.match(lines[q]) or (indent(lines[q]) and not rep(enclosing(q, 1)))):
+            # 8.9.33 (false-stop cut): or the last column-0 statement the hunk adds after this one is a
+            # one-line block header (`if x:`), so an indented base line after the hunk is that header's
+            # body (a changed module-level `if`), not this definition's
+            lj = next((j for j in range(len(added) - 1, i, -1) if added[j].strip() and not indent(added[j]) and not added[j].startswith('#') and py_state('n', c - 1 + j) == PY_TOP), None)
+            hdr = lj is not None and py_state('n', c + lj) == PY_TOP and py_state('n', c - 1 + lj, True) == ':' and not PY_HEADER.match(added[lj]) and not added[lj].startswith('@')
+            if q is not None and (PY_CONT_KW.match(lines[q]) or (indent(lines[q]) and not rep(enclosing(q, 1)) and not hdr)):
                 return False
             N, k = new_file_lines(), jn - 1
             while k >= 0:
@@ -1754,7 +2469,9 @@ for status, path, newpath in entries:
                 continue
             cur = None
             jst = py_start('n', c - 1 + i) if lang == 'py' and py_mid('n', c - 1 + i) else None
-            if jst is not None and (py_str('n', c - 1 + i) if CLOSE_ONLY.match(t) else deco(t) or (ind > 0 and dn(t)) or new_file_lines()[jst].lstrip().startswith('@')):
+            # 8.9.33 (false-stop cut): a def-shaped line at column 0 too (`module runs ...` in a module
+            # docstring): it starts inside a string or bracket, so it is no definition (was py_proven)
+            if jst is not None and (py_str('n', c - 1 + i) if CLOSE_ONLY.match(t) else deco(t) or dn(t) or new_file_lines()[jst].lstrip().startswith('@')):
                 # 8.9.32 (yaadgaar #170.1): a close-only line inside a Python string, or a decorator or
                 # an indented def-shaped line inside a string or bracket, or any line of a multi-line
                 # decorator, is a changed line of its statement (no new member, no skip). Review of PR
@@ -1764,25 +2481,29 @@ for status, path, newpath in entries:
                 e = py_owner(sb) if sb is not None else None
                 if e:
                     record(*e)
-                for x in pending + notes + ([] if e else [t]):
-                    attribute(start, indent(x), max(a, 1))
+                e0 = enclosing(start, 1, True) if not ind else None
+                if e0:
+                    # 8.9.33: a column-0 line: the column-0 definition before the hunk too (as 8.9.32)
+                    record(*e0)
+                for x in pending + notes + ([] if e else [i]):
+                    an(x)
                 pending, notes = [], []
                 continue
             if lang != 'mk' and CLOSE_ONLY.match(t):
                 # a line that only closes a block adds no behaviour; the lines it
                 # moves in or out of a block are changed lines of their own
                 for x in notes:
-                    attribute(start, indent(x), max(a, 1))
+                    an(x)
                 pending, notes = [], []
                 continue
             if deco(t):
-                pending.append(t)
+                pending.append(i)
                 continue
             if note and ind > 0 and note.match(t) and not t.rstrip().endswith('\\'):
                 # 8.9.13: an indented comment above a plain new member of a container
                 # belongs to that addition; anywhere else it counts as a changed line,
                 # as before. A column-0 comment (a coding cookie, a pragma) always counts
-                notes.append(t)
+                notes.append(i)
                 continue
             d = dn(t)
             if d:
@@ -1800,13 +2521,13 @@ for status, path, newpath in entries:
                     # the NEW file and in the base (lexer: code, no open bracket), never a let, with clean
                     # #[...] lines above it, and when only blanks, one ; or a // comment follow its end in
                     # the hunk (rs_item_end). Inside a block: a body line of the base definition that owns
-                    # the innermost open { at the insertion point (rs_owner). Anything else: unattributed
+                    # the innermost open { at the insertion point (rs_owner). Anything else: unproven
                     # (fail closed). An item whose block runs
                     # past the hunk keeps the 8.9.26 answer; the state check after the hunk guards it
                     sn, sb = rs_state('n', c - 1 + i), rs_state('b', start + 1)
                     e, body = None, None
                     if sn == ((), None) and sb == ((), None):
-                        if RS_DEF_ITEM.match(t) and all(rs_attr_line(x) for x in pending):
+                        if RS_DEF_ITEM.match(t) and all(rs_attr_line(added[x]) for x in pending):
                             e = rs_item_end(added, i)
                     elif sn[1] is None and sb[1] is None:
                         body = rs_owner(start + 1)
@@ -1814,73 +2535,76 @@ for status, path, newpath in entries:
                         if body:
                             record(*body)
                         else:
-                            unattributed.add(esc(path) + ':' + str(max(a, 1)))
+                            unprove(max(a, 1))
                         for x in notes:
-                            attribute(start, indent(x), max(a, 1))
+                            an(x)
                         pending, notes, cur = [], [], None
                         continue
                     pe = e
-                elif ind == 0 and brace and (brace_line_bad(t, added[i + 1:], lang == 'js') or not top(i) or closed[i] or ml_open(c - 1 + i)):
+                elif ind == 0 and brace and (brace_line_bad(t, added[i + 1:], lang == 'js') or not top(i) or (closed[i] and not steal_none()) or ml_open(c - 1 + i)):
                     # 8.9.27 (yaadgaar #160): no lexer; the cheap line rule (brace_line_bad), the nearest
                     # code line before it at column 0, opening nothing, and no block closed early above it.
                     # 8.9.30 (yaadgaar #164): and the NEW file before it is in code (ml_open)
-                    unattributed.add(esc(path) + ':' + str(max(a, 1)))
+                    unprove(max(a, 1))
                     for x in notes:
-                        attribute(start, indent(x), max(a, 1))
+                        an(x)
                     pending, notes, cur = [], [], None
                     continue
                 if ind > 0 and brace and ml_open(c - 1 + i):
                     # 8.9.30 (yaadgaar #164): an indented definition line inside a multi-line string (or
-                    # an undecidable state) is unattributed; the lines are still attributed as before
-                    unattributed.add(esc(path) + ':' + str(max(a, 1)))
+                    # an undecidable state) is unproven; the lines are still attributed as before
+                    unprove(max(a, 1))
                 if ind == 0 and lang == 'py' and not py_proven(i):
                     # 8.9.31 (yaadgaar #136): not proven whole and top-level, so it may take over base lines
                     # (the tail of the function it was inserted into): the hunk names the column-0 base
                     # definition that encloses it, when the base before and after the hunk agree on it
+                    # (8.9.33: both owner searches step over lines inside a string or bracket, which end
+                    # no block: a column-0 line of a multi-line string no longer hides the owner)
                     q = py_next(qa)
-                    e = enclosing(start, 1)
-                    if e and not (q is not None and indent(lines[q]) and enclosing(q, 1) != e):
+                    e = enclosing(start, 1, True)
+                    if e and not (q is not None and indent(lines[q]) and enclosing(q, 1, True) != e):
                         record(*e)
                     else:
-                        unattributed.add(esc(path) + ':' + str(max(a, 1)))
+                        unprove(max(a, 1))
                     pending, notes, cur = [], [], None
                     continue
                 if ind == 0:
                     skip = True
                     for x in notes:
-                        attribute(start, indent(x), max(a, 1))
+                        an(x)
                 else:
                     e = enclosing(start, ind)
                     # a plain new member of a class-like container is an addition;
                     # a decorated one, or a new nested container, changes the class
                     skip = (okat(ind) if notes else plain(ind)) and e is not None and bool(CONTAINER.match(lines[e[1]])) and not CONTAINER.match(t) and not pending and not (lang == 'kw' and re.match(r'^\s*(?:pub(?:\([^)]*\))?\s+)?type\b', t))
                     if not skip:
-                        for x in pending + notes + [t]:
-                            attribute(start, indent(x), max(a, 1))
+                        for x in pending + notes + [i]:
+                            an(x)
                     else:
                         for x in notes:
-                            if indent(x) != ind:
-                                attribute(start, indent(x), max(a, 1))
+                            if indent(added[x]) != ind:
+                                an(x)
                 pending, notes = [], []
                 cur = (ind, skip, parens(t) > 0) if opens_block(t) else None
                 continue
-            for x in pending + notes + [t]:
-                attribute(start, indent(x), max(a, 1))
+            for x in pending + notes + [i]:
+                an(x)
             pending, notes = [], []
         for x in notes:
-            attribute(start, indent(x), max(a, 1))
+            an(x)
         if pending:
             nd = next_base_def(a - 1 + b if b > 0 else a)
             if nd:
                 record(*nd)
             else:
                 for x in pending:
-                    attribute(start, indent(x), max(a, 1))
+                    an(x)
 o = {
     'defs': [{'name': n, 'at': at, 'end': e} for (n, at), e in sorted(defs.items(), key=lambda x: (x[0][1], x[0][0]))],
     'excluded': sorted(excluded),
     'unclassified': sorted(unclassified),
     'unattributed': sorted(unattributed),
+    'unproven': sorted(unproven),
 }
 o['generated'] = sorted(generated)
 o['program'] = _PROG
