@@ -42,6 +42,43 @@ tightening (ADR-0645): it adds unproven lines and recorded definitions, and drop
 - README and `docs/build-engine-notes.md`: the two lists, the proof rules and the residual. The
   "fail closed; caveat ..." wording added in 8.9.32 is gone: those lines are now unproven.
 
+### Changed (false-stop cut, Max's ruling on PR #152)
+
+Lines leave `unproven` only when a proof places them; no check is weakened.
+
+- Python: a column-0 line inside a string or bracket (a module docstring line that reads like a
+  statement) is a line of its statement: that statement's definition is named, and the column-0
+  definition before the hunk (8.9.32 named it, so no name is lost). It was `py_proven`.
+- Python: an indented base statement after a hunk whose parent statement changes (an `if X:` added
+  at column 0 inside a def takes the def's tail) names its base owner and the definition of its
+  new parent. The committed 8.9.33 and 8.9.32 named nothing there: a fail-open, found by the new
+  `pyfuzz7` (block headers in the generator), now a named test. The same rule names `x` when a new
+  method takes the tail of `x` (v8913) and `m` in v8931 METHOD.
+- Python removed header: the base body after the hunk is the first statement no later hunk
+  removes, and a header added by any hunk up to it, or a changed first line of a multi-line
+  signature whose signature goes on after the hunk, takes the body (no other definition named).
+- Python hunk-end check: the check moves to the next hunk across any base lines (8.9.31: blank
+  lines only). Each line in between names its base owner; where the scans differ at it, its NEW
+  reading too (undecidable, or plain code in NEW only and no definition: unproven).
+- Python `py_proven`: an indented base line after the hunk may be the body of a column-0 block
+  header (`if X:`) the hunk adds after the definition. The owner search steps over lines inside
+  a string or bracket (a `)` that closes a decorator still names its definition).
+- JS scan: a template nested in `${...}`, and a comment, regex or division there, is read as in
+  code; a `/` right after a name that is no reserved or contextual word, a property name, a number
+  or a `]` is a division only. Checked against node's own parser (a random-program oracle: a line
+  starts in code iff `@@` inserted there breaks a program that parses): 0 wrong line states in
+  23,086 lines over 6,000 programs; undecidable lines 1,982 (committed 8.9.33) to 204. It kills the
+  mutants "no frame for a nested template" (52 wrong), "no / in `${...}`" (47) and "every name
+  divides" (31); "no property rule" survives and only loses decisions.
+- JS tail steal: a function added after the tail of another is proven when the base lines after
+  the hunk up to the first column-0 line are close-only, that line is a closer, no later hunk
+  starts before it, and every hunk up to it keeps the bracket depth (block-comment text counts no
+  bracket). The base definition that closer ended is named. A moved base code line or a changed
+  depth stays unproven (tests). No oracle: the proof is local to the hunk and the bracket count.
+- `build_task_run.test.mjs` (yaadgaar `#177`): its literal U+2028 and U+2029 characters are `\u`
+  escapes (3 lines, 18 string literals evaluated before and after: the same UTF-8 bytes). The
+  scan of that file is decidable to its end now. The replayed history keeps the old copies.
+
 ### Proof
 
 - `tests/v8933_unproven.test.mjs` (8 tests): one case per escape site asserting `unproven` (and an
@@ -91,6 +128,30 @@ tightening (ADR-0645): it adds unproven lines and recorded definitions, and drop
   scope in 8.9.32. yadgar, last 100 Python-touching commits: 23 (17 with unproven Python lines:
   `py_proven` in 9, a removed header in 7, the hunk-end check in 5; 6 with unproven JS lines). Each
   of them also already stopped outside plan scope. The Python stdlib corpus was not run.
+- After the false-stop cut (same programs, same commits; the bullet above is the first round):
+  yadgar 23 to 1 of 100 (a column-0 `const` opening a GLSL template, not proven). This repo 117
+  to 115 of 150, 12 of 150 without `tests/build_task_run.test.mjs` and the `workflows/` dists
+  (18 before). The 103 others hold the historical copies of that test file (literal U+2028, now
+  escaped at HEAD) or a dist. Left, by site: an undecidable scan in a `.tsx` file (1 commit, a
+  JSX `<` in a `${...}`), the JS ML hunk-end check (same commit), a column-0 brace definition not
+  proven (7), the tail steal (4), the brace module-level proof (4), `py_proven` (2). Each needs a
+  JS or TSX bracket-depth lexer, not a local proof; left unproven. Each of these commits already
+  stopped outside plan scope in 8.9.32.
+- Sweep after the cut: 691 rows, 0 crashes, 0 rows where 8.9.32 stopped outside plan scope and
+  8.9.33 does not, 0 definitions lost; 22 lines move from unattributed to a recorded owner (lines
+  in strings and brackets: S, X, x, f1, A, q), 39 definitions added. Replay definitions dropped
+  versus 8.9.32, each read: yadgar 5 (`_BASELINE_FILENAME`, `_build_create_payload`, `logger`,
+  `_REQUIRED_FIELDS`, a test def) were named because a removed header's body was read as joining
+  the definition before the hunk; that body is removed by a later hunk or goes under a header a
+  later hunk adds, which is named. ccpm 4 (`bad` x3, `stop` in the old fleet src rename) were
+  local names of other functions, named only when each line of a new function was read as its
+  own definition; that function is now proven whole.
+- Fuzz after the cut (`pyfuzz4/5/6/7`, seeds 1-20, 350 cases): 0 fail-opens in 10,931 cases.
+  The committed 8.9.33: 1 (`pyfuzz7`, the `if X:` tail move); 8.9.32: 605 (its `pyfuzz7` run covered seeds 1-10).
+- Full suite: 3,248 pass. Old expectations moved, each to a recorded owner or the same stop: v8913
+  (x named), v8930 B1 (the undecidable case is now a line separator: a nested template is
+  decidable), v8931 (S, x, X, m named; the hunk-end stop names q, the line that turns into
+  code), v8932 STRING_SHADOW (f1 named).
 - Dist: 515,175 bytes (8.9.32: 514,704; guard 520,000, ADR-1353).
 
 ## [8.9.32] - 2026-12-04

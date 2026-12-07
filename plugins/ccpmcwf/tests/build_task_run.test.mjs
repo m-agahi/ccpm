@@ -6365,7 +6365,7 @@ test("5.0.0 R1 (was 2.1.5 contract mismatch reload hint): an unusable scripts or
 // non-ASCII (an em dash, a smart quote, an arrow) and the text, dont_care and
 // spec_quote fields are not checked.
 test("2.1.5 criteria: an invisible or confusable character in examples or property stops before the audit", async () => {
-  const bads = ["a b", "zero​width", "en space", "line sep", "nnbsp ", "mm sp", "ideo　sp", "bom﻿", "bell\u0007", "cr\rlf", "c1\u0085", "bidi‮", "iso⁦x", "alm؜"];
+  const bads = ["a b", "zero​width", "en space", "line\u2028sep", "nnbsp ", "mm sp", "ideo　sp", "bom﻿", "bell\u0007", "cr\rlf", "c1\u0085", "bidi‮", "iso⁦x", "alm؜"];
   for (const bad of bads) {
     for (const field of ["examples", "property"]) {
       const crit = criteria(2);
@@ -6872,8 +6872,8 @@ test("2.1.6 criteria: each added confusable class is refused; CR still is; visib
     "U+E0000 (tag block, unassigned)": "a\u{E0000}b",
     "U+E007F cancel tag": "a\u{E007F}b",
     "Zs U+1680 ogham space": "a b",
-    "Zl U+2028": "a b",
-    "Zp U+2029": "a b",
+    "Zl U+2028": "a\u2028b",
+    "Zp U+2029": "a\u2029b",
     "Cc U+0001": "a\u0001b",
     "Cc CR": "a\rb",
     "FE00 variation selector 1": "a︀b",

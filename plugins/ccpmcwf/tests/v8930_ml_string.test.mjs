@@ -370,7 +370,8 @@ test("8.9.30 review B2: a lexer gap already in the base fails closed (e1)", { sk
 });
 
 test("8.9.30 review B1: an undecidable state on both sides of a hunk is unattributed", { skip: !HAVE_PY }, () => {
-  assert.ok(defsOf("a.js", "const s = `${`x`}`;\nfunction a() {\n  return 1;\n}\n", "const s = `${`x`}`;\nfunction a() {\n  return 2;\n}\n").unattributed.length > 0);
+  // 8.9.33: a template nested in ${...} is decidable now (v8933); a line separator in a JS line is not
+  assert.ok(defsOf("a.js", "const s = \"a\u2028b\";\nfunction a() {\n  return 1;\n}\n", "const s = \"a\u2028b\";\nfunction a() {\n  return 2;\n}\n").unattributed.length > 0);
 });
 
 test("8.9.30 review N2: an honest .ts -> .tsx rename with JSX text holding a backtick stays pure", { skip: !HAVE_PY }, () => {

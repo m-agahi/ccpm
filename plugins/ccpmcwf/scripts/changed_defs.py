@@ -427,6 +427,31 @@ def js_slash(t, i):
             k -= 1
         return 'div'
     return 'div' if t[j] == ']' else 'rx'
+def js_name_div(t, i):
+    # 8.9.33 (false-stop cut): a / right after a name on its line is a division only: a property name
+    # (after . or ?.), a number, or a name that is no reserved or contextual word (JS_EXPR_KW and
+    # JS_OTHER_KW decide nothing), or right after a ]. An expression ends there, and no regex can follow
+    j = i - 1
+    while j >= 0 and t[j] in ' \t':
+        j -= 1
+    if j < 0:
+        return False
+    if t[j] == ']':
+        return True
+    if not JS_ID.match(t[j]):
+        return False
+    k = j
+    while k >= 0 and JS_ID.match(t[k]):
+        k -= 1
+    w = t[k + 1:j + 1]
+    if k >= 0 and ord(t[k]) > 127:
+        return False
+    m = k
+    while m >= 0 and t[m] in ' \t':
+        m -= 1
+    if m >= 0 and t[m] == '.' and not (m > 0 and t[m - 1] == '.'):
+        return True
+    return w[0].isdigit() or (w not in JS_EXPR_KW and w not in JS_OTHER_KW and w not in JS_RX_KW)
 def js_paren_div(t, i):
     # a / right after a ) whose ( is on the same line with no quote, backtick or / between: a division
     # only when the ( is a call or a group by the grammar (delta review of PR #146, an allowlist):
@@ -713,8 +738,11 @@ def ml_scan(t, i, st, kind, forks, pv=''):
             continue
         if f[1] and f[1] != 'J':
             # an interpolation: code counted to its closer. A one-line string or char in it is read as in
-            # code; a backtick (a nested template), a """, a / (a comment or a regex) is undecidable
-            if c in '`/' or t.startswith('"""', i) or (jx and c == '<' and re.match(r'<\s*(?:[A-Za-z_$>/]|$)', t[i:])):
+            # code; a backtick (a nested template), a """, a / (a comment or a regex) is undecidable.
+            # 8.9.33 (false-stop cut): in a JS ${...} a backtick and a / are read as in code (a nested
+            # template is a frame on the stack; a comment, a regex or a division as at the top level)
+            jt = kind in JSK and f[1] == '}'
+            if (c in '`/' and not jt) or t.startswith('"""', i) or (jx and c == '<' and re.match(r'<\s*(?:[A-Za-z_$>/]|$)', t[i:])):
                 return None
             o = '{' if f[1] == '}' else '('
             if c == o:
@@ -723,7 +751,7 @@ def ml_scan(t, i, st, kind, forks, pv=''):
                 st.pop()
                 if f[2]:
                     st.append(('c', f[1], f[2] - 1))
-            if c not in '"\'#':
+            if c not in ('"\'#`/' if jt else '"\'#'):
                 i += 1
                 continue
         if t.startswith('//', i):
@@ -738,7 +766,7 @@ def ml_scan(t, i, st, kind, forks, pv=''):
             # review of PR #146: both readings of the rest of the line, a regex to its closing / and a
             # division; a regex cannot span lines. In .tsx/.jsx a / after an operand (a name that is no
             # keyword, a number, a string, a ]) is a division only
-            if (jx and pv == 'a') or js_paren_div(t, i):
+            if (jx and pv == 'a') or js_paren_div(t, i) or js_name_div(t, i):
                 i, pv = i + 1, '=' if jx else pv
                 continue
             forks[0] += 1
@@ -1034,6 +1062,8 @@ def py_binds(text):
         return None
     return out
 PY_CONT_KW = re.compile(r'(?:else|elif|except|finally)\b')
+# 8.9.33: the first line of a Python def or class header
+PY_HEADER = re.compile(r'\s*(?:async\s+)?(?:def|class)\s+[A-Za-z_][A-Za-z0-9_]*\s*[(:\[]')
 HUNK = re.compile(rb'^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,[0-9]+)? @@')
 # 8.9.33 (the planned-file fuzz): @( opens a decorator too (PEP 614: any expression)
 DECO = re.compile(r'^\s*(?:@[A-Za-z_(]|#\[)')
@@ -1351,7 +1381,7 @@ for status, path, newpath in entries:
         k = L
         while k >= 0:
             t = lines[k]
-            if not t.strip() or indent(t) >= ind or (mid and py_mid('b', k)):
+            if not t.strip() or indent(t) >= ind or (mid and py_mid('b', k) and not SIG_CLOSE.match(t)):
                 k -= 1
                 continue
             d = dn(t)
@@ -1748,8 +1778,51 @@ for status, path, newpath in entries:
         start = a - 2 if b > 0 else a - 1
         cur, pending, notes = None, [], []
         # 8.9.33: pending and notes hold indexes into added; an(k) attributes added[k] (NEW line c - 1 + k)
+        def steal_none():
+            # 8.9.33 (false-stop cut): no base code line moves into a block the hunk opens: the base code
+            # lines after the hunk, up to the first one at column 0, are close-only lines, that one too
+            # (they close the blocks the hunk opens in NEW and the ones it removed in the base), no
+            # later hunk starts before it, and every hunk up to this one keeps the bracket depth (its
+            # added and removed lines change it by the same amount), so the depth after it agrees.
+            # The base definition that column-0 closer ended changed: it is named
+            q, nx = a - 1 + b if b > 0 else a, hunks[hi + 1][0] - (1 if hunks[hi + 1][1] else 0) if hi + 1 < len(hunks) else len(lines)
+            while q < len(lines) and (not lines[q].strip() or BRACE_NOTE.match(lines[q]) or (CLOSE_ONLY.match(lines[q]) and indent(lines[q]))):
+                q += 1
+            if q >= min(nx, len(lines)) or indent(lines[q]) or not CLOSE_ONLY.match(lines[q]):
+                return False
+            # (a JS kind only. Every line of those hunks starts and ends in plain code on its side, so
+            # the one-line bracket count reads it whole, or is block-comment text only: a line inside
+            # the comment, its /* opener line or its */ closer line, which counts nothing)
+            if ml_kind not in JSK or ml_kind_b not in JSK:
+                return False
+            CM = ML_TOP + (('m', 1),)
+            def depth(X, st, k0, n):
+                d = 0
+                for x in range(k0, k0 + n):
+                    u, v, t = st[x], st[x + 1], X[x]
+                    if u == v == ML_TOP:
+                        bad, dd, _ = brace_scan(t, (), lang == 'js')
+                        if bad:
+                            return None
+                        d += dd
+                    elif not (u == v == CM or (u == CM and v == ML_TOP and t.rstrip().endswith('*/') and t.count('*/') == 1) or
+                              (u == ML_TOP and v == CM and t.lstrip().startswith('/*') and '*/' not in t)):
+                        return None
+                return d
+            tot = 0
+            for h in hunks[:hi + 1]:
+                db, dn_ = depth(lines, ml_side('b'), h[0] - 1, h[1]), depth(new_file_lines(), ml_side('n'), h[3] - 1, len(h[2]))
+                if db is None or dn_ is None:
+                    return False
+                tot += dn_ - db
+            if tot:
+                return False
+            e = enclosing(q - 1, 1)
+            if e:
+                record(*e)
+            return True
         def an(k):
-            if brace and closed[k] and not indent(added[k]):
+            if brace and closed[k] and not indent(added[k]) and not steal_none():
                 # 8.9.33: a column-0 line after an added }, ) or ] that closed a block the hunk did not
                 # open: the base lines after the hunk may now belong to a block it opens (the C1 tail steal)
                 unprove(max(a, 1))
@@ -1781,8 +1854,40 @@ for status, path, newpath in entries:
             py_carry.append(esc(path) + ':' + str(max(a, 1)))
             if sb is None or sn is None or py_shape(sb) != py_shape(sn):
                 nxt = hunks[hi + 1] if hi + 1 < len(hunks) else None
-                if not (nxt and all(not x.strip() for x in lines[qa:nxt[0] - (1 if nxt[1] else 0)])):
+                if not nxt:
                     unproven.update(py_carry)
+                else:
+                    # 8.9.33 (false-stop cut): the check moves to the next hunk's end across any base
+                    # lines (8.9.31: blank lines only). Each is a changed line: its base reading names
+                    # its definition or owner. Where the two scans differ at it, its NEW reading too:
+                    # undecidable, or plain code in NEW only and no def line: unproven; a statement the
+                    # hunk added: that line's owner (already named); one from before the hunk: its owner
+                    n0 = c - 1 + len(added) if added else c
+                    for L in range(qa, nxt[0] - (1 if nxt[1] else 0)):
+                        tl = lines[L]
+                        if not tl.strip():
+                            continue
+                        dl = dn(tl) if not py_mid('b', L) else None
+                        if dl:
+                            record(dl, L)
+                        else:
+                            attribute(L - 1, indent(tl), L + 1, L)
+                        nL = n0 + L - qa
+                        x, y = py_state('b', L), py_state('n', nL)
+                        if x is not None and y is not None and py_shape(x) == py_shape(y):
+                            continue
+                        sN = None if y is None else py_start('n', nL)
+                        sb = None if sN is None else py_n2b(sN)
+                        if sN is None or (sN == nL and not dn(tl)):
+                            unprove(L + 1)
+                        elif sN == nL:
+                            record(dn(tl), L)
+                        elif sb is not None and sb < a - 1:
+                            e = py_owner(sb)
+                            if e:
+                                record(*e)
+                            elif e is False:
+                                unprove(L + 1)
             else:
                 py_carry = []
         # 8.9.31: a base definition whose header line this hunk removes (a changed signature): its base
@@ -1797,20 +1902,63 @@ for status, path, newpath in entries:
             # body's indent: the body joins the block before the hunk, so the base definition that
             # owns the line before the hunk at the body's indent changed too (none: unproven)
             # 8.9.33 (yaadgaar #174): or the header of any block (if, for, with, try, ...) that holds it
+            # 8.9.33 (false-stop cut): q is the first base statement after the hunk that no later hunk
+            # removes, and the header that takes the body may be added by any hunk up to q
+            rmv = lambda k: any(h[1] and h[0] - 1 <= k < h[0] - 1 + h[1] for h in hunks)
             q = py_next(qa)
+            while q is not None and rmv(q):
+                q = py_next(q + 1)
+            upto = [h for h in hunks[hi:] if q is not None and (h[0] - 1 if h[1] else h[0]) <= q]
             hq = next((k for k in range(q - 1, -1, -1) if lines[k].strip() and not lines[k].lstrip().startswith('#') and not py_mid('b', k) and indent(lines[k]) < indent(lines[q])), None) if q is not None else None
             if q is not None and indent(lines[q]) and (rep(enclosing(q, indent(lines[q]))) or (hq is not None and a - 1 <= hq < a - 1 + b)):
                 N = new_file_lines()
                 opener = any(
-                    N[c - 1 + i].strip() and py_state('n', c + i) == PY_TOP and py_state('n', c - 1 + i, True) == ':' and
-                    indent(N[next(s for s in range(c - 1 + i, -1, -1) if not py_mid('n', s))]) < indent(lines[q])
-                    for i in range(len(added)))
+                    N[hc - 1 + i].strip() and py_state('n', hc + i) == PY_TOP and py_state('n', hc - 1 + i, True) == ':' and
+                    indent(N[next(s for s in range(hc - 1 + i, -1, -1) if not py_mid('n', s))]) < indent(lines[q])
+                    for _, _, hadd, hc in upto for i in range(len(hadd)))
+                # 8.9.33 (false-stop cut): or the last added statement before q is a def or class header
+                # (shallower than that body) whose signature goes on in the base lines after its hunk
+                # (the NEW state there is not plain code; the hunk-end check holds the two states
+                # equal): a changed first line of a multi-line signature. The body stays under it
+                ls = None
+                for _, _, hadd, hc in reversed(upto):
+                    ls = next((i for i in range(len(hadd) - 1, -1, -1) if hadd[i].strip() and not hadd[i].lstrip().startswith('#') and py_state('n', hc - 1 + i) == PY_TOP), None)
+                    if ls is not None:
+                        break
+                if not opener and ls is not None and PY_HEADER.match(hadd[ls]) and indent(hadd[ls]) < indent(lines[q]) and py_state('n', hc - 1 + len(hadd)) not in (None, PY_TOP):
+                    opener = True
                 if not opener:
                     e = enclosing(start, indent(lines[q]))
                     if e:
                         record(*e)
                     else:
                         unprove(max(a, 1))
+        if lang == 'py' and status != 'D':
+            # 8.9.33 (yaadgaar #174): the indented base statement after the hunk keeps its parent: the
+            # nearest shallower statement above it is the same base line in the base and in the NEW
+            # file. Else the hunk moved it into another block (an `if x:` added at column 0 inside a
+            # def takes the def's tail): its base owner changed, and so did its NEW owner (an added
+            # parent: that line's own owner, already named; a base parent: the definition it is or is
+            # in). No parent in NEW: unproven
+            rp = py_next(qa)
+            while rp is not None and any(h[1] and h[0] - 1 <= rp < h[0] - 1 + h[1] for h in hunks):
+                rp = py_next(rp + 1)
+            if rp is not None and indent(lines[rp]) and py_state('b', rp) == PY_TOP:
+                par = lambda X, side, k: next((x for x in range(k - 1, -1, -1) if X[x].strip() and not X[x].lstrip().startswith('#') and py_state(side, x) == PY_TOP and indent(X[x]) < indent(lines[rp])), None)
+                rn = rp + sum(len(h[2]) - h[1] for h in hunks if (h[0] - 1 if h[1] else h[0]) <= rp)
+                pn = par(new_file_lines(), 'n', rn) if py_state('n', rn) == PY_TOP else -1
+                pb = None if pn in (None, -1) else py_n2b(pn)
+                if pn != -1 and (pn is None or pb != par(lines, 'b', rp)):
+                    e = enclosing(rp, indent(lines[rp]), True)
+                    if e:
+                        record(*e)
+                    if pn is None:
+                        unprove(max(a, 1))
+                    elif pb is not None:
+                        d = dn(lines[pb]) if PY_HEADER.match(lines[pb]) else None
+                        e = (d, pb) if d else enclosing(pb - 1, indent(lines[pb]), True)
+                        if e:
+                            record(*e)
         def py_proven(i):
             # 8.9.31 (yaadgaar #136): a column-0 Python definition at added[i] is whole and top-level: the
             # NEW file at it and the base after the hunk are in plain code; the nearest base code line
@@ -1823,7 +1971,12 @@ for status, path, newpath in entries:
             if py_state('n', jn) != PY_TOP or (py_state('b', qa) != PY_TOP and not rep(enclosing(qa, 1))):
                 return False
             q = py_next(qa)
-            if q is not None and (PY_CONT_KW.match(lines[q]) or (indent(lines[q]) and not rep(enclosing(q, 1)))):
+            # 8.9.33 (false-stop cut): or the last column-0 statement the hunk adds after this one is a
+            # one-line block header (`if x:`), so an indented base line after the hunk is that header's
+            # body (a changed module-level `if`), not this definition's
+            lj = next((j for j in range(len(added) - 1, i, -1) if added[j].strip() and not indent(added[j]) and not added[j].startswith('#') and py_state('n', c - 1 + j) == PY_TOP), None)
+            hdr = lj is not None and py_state('n', c + lj) == PY_TOP and py_state('n', c - 1 + lj, True) == ':' and not PY_HEADER.match(added[lj]) and not added[lj].startswith('@')
+            if q is not None and (PY_CONT_KW.match(lines[q]) or (indent(lines[q]) and not rep(enclosing(q, 1)) and not hdr)):
                 return False
             N, k = new_file_lines(), jn - 1
             while k >= 0:
@@ -1903,7 +2056,9 @@ for status, path, newpath in entries:
                 continue
             cur = None
             jst = py_start('n', c - 1 + i) if lang == 'py' and py_mid('n', c - 1 + i) else None
-            if jst is not None and (py_str('n', c - 1 + i) if CLOSE_ONLY.match(t) else deco(t) or (ind > 0 and dn(t)) or new_file_lines()[jst].lstrip().startswith('@')):
+            # 8.9.33 (false-stop cut): a def-shaped line at column 0 too (`module runs ...` in a module
+            # docstring): it starts inside a string or bracket, so it is no definition (was py_proven)
+            if jst is not None and (py_str('n', c - 1 + i) if CLOSE_ONLY.match(t) else deco(t) or dn(t) or new_file_lines()[jst].lstrip().startswith('@')):
                 # 8.9.32 (yaadgaar #170.1): a close-only line inside a Python string, or a decorator or
                 # an indented def-shaped line inside a string or bracket, or any line of a multi-line
                 # decorator, is a changed line of its statement (no new member, no skip). Review of PR
@@ -1913,6 +2068,10 @@ for status, path, newpath in entries:
                 e = py_owner(sb) if sb is not None else None
                 if e:
                     record(*e)
+                e0 = enclosing(start, 1, True) if not ind else None
+                if e0:
+                    # 8.9.33: a column-0 line: the column-0 definition before the hunk too (as 8.9.32)
+                    record(*e0)
                 for x in pending + notes + ([] if e else [i]):
                     an(x)
                 pending, notes = [], []
@@ -1969,7 +2128,7 @@ for status, path, newpath in entries:
                         pending, notes, cur = [], [], None
                         continue
                     pe = e
-                elif ind == 0 and brace and (brace_line_bad(t, added[i + 1:], lang == 'js') or not top(i) or closed[i] or ml_open(c - 1 + i)):
+                elif ind == 0 and brace and (brace_line_bad(t, added[i + 1:], lang == 'js') or not top(i) or (closed[i] and not steal_none()) or ml_open(c - 1 + i)):
                     # 8.9.27 (yaadgaar #160): no lexer; the cheap line rule (brace_line_bad), the nearest
                     # code line before it at column 0, opening nothing, and no block closed early above it.
                     # 8.9.30 (yaadgaar #164): and the NEW file before it is in code (ml_open)
@@ -1986,9 +2145,11 @@ for status, path, newpath in entries:
                     # 8.9.31 (yaadgaar #136): not proven whole and top-level, so it may take over base lines
                     # (the tail of the function it was inserted into): the hunk names the column-0 base
                     # definition that encloses it, when the base before and after the hunk agree on it
+                    # (8.9.33: both owner searches step over lines inside a string or bracket, which end
+                    # no block: a column-0 line of a multi-line string no longer hides the owner)
                     q = py_next(qa)
-                    e = enclosing(start, 1)
-                    if e and not (q is not None and indent(lines[q]) and enclosing(q, 1) != e):
+                    e = enclosing(start, 1, True)
+                    if e and not (q is not None and indent(lines[q]) and enclosing(q, 1, True) != e):
                         record(*e)
                     else:
                         unprove(max(a, 1))

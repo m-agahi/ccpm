@@ -165,6 +165,61 @@ function planned(files, more) {
   return s;
 }
 
+// Max's ruling on PR #152: cut the false stops by proving more lines, never by weakening a check
+test("8.9.33 (#174): the false-stop proofs place real lines (docstring, signature, carried statement)", { skip: !HAVE_PY }, () => {
+  // a def-shaped column-0 line inside a module docstring is no definition: a module-level line
+  const DOC = '"""Mod.\n\nOld text.\n"""\n\nimport os\n';
+  assert.deepEqual(defsOf("m.py", DOC, DOC.replace("Old text.\n", "Old text.\nmodule runs in the hook process (``a.py`` dispatches\n")), honest("m.py:3"), "DOC_COL0");
+  // a changed first line of a multi-line signature, with the removed def above it in the same hunk:
+  // the base body after the hunk stays under the new header
+  const SIG = "import os\n\n\ndef g():\n    return 1\n\n\ndef f(  # noqa: x\n    a,\n    b,\n):\n    return a\n";
+  assert.deepEqual(defsOf("m.py", SIG, "import os\n\n\ndef f(  # noqa: y\n    a,\n    b,\n):\n    return a\n"), { defs: ["g@m.py:4", "f@m.py:8"], unattributed: [], unproven: [] }, "SIG_FIRST");
+  // a hunk that ends inside a bracket its own added line opens: the base lines up to the next hunk
+  // carry the state check, each named by its owners on both sides
+  const CB = 'def f(rows):\n    out = []\n    for r in rows:\n        out.append(r)\n    out.append(\n        "tail "\n        "more"\n    )\n    return out\n\n\ndef g():\n    return 2\n';
+  const CN = 'def f(rows):\n    out = []\n    for r in rows:\n        out.append(r)\n    return out\n\n\n@deco(\n    exempt=(\n        "tail "\n        "more"\n    )\n)\ndef h():\n    return 3\n\n\ndef g():\n    return 2\n';
+  assert.deepEqual(defsOf("m.py", CB, CN), { defs: ["f@m.py:1"], unattributed: ["m.py:5"], unproven: [] }, "CARRY");
+});
+
+// the committed 8.9.33 (and 8.9.32) recorded nothing here: a column-0 block header added inside a
+// def takes the def's tail out of it (pyfuzz7 generates block headers; pyfuzz4-6 did not)
+test("8.9.33 (#174): a column-0 `if` added inside a def names that def (its tail moved out of it)", { skip: !HAVE_PY }, () => {
+  assert.deepEqual(defsOf("m.py", "def f():\n    a = 1\n    return a\n", "def f():\n    a = 1\nif X:\n    return a\n"), { defs: ["f@m.py:1"], unattributed: ["m.py:2"], unproven: [] });
+});
+
+// a JS template nested in a ${...}, and a regex in one, are read as in code (the scan was undecidable
+// from that line on, so every later changed line was unproven). Checked against node's own parser
+// (a random-program oracle: 0 wrong line states in 24,171 lines; it kills both mutants of this rule)
+test("8.9.33 (#174): a nested JS template and a regex inside ${...} keep the scan decidable", { skip: !HAVE_PY }, () => {
+  const B = "function a(xs) {\n  const s = `n: ${xs.map((t) => `<b>${t}</b>`).join('')} v${String(1).replace(/^v/, '')}`;\n  return s;\n}\n\nfunction b() {\n  return 1;\n}\n";
+  assert.deepEqual(defsOf("a.js", B, B.replace("  return 1;\n", "  return 2;\n")), { defs: ["b@a.js:6"], unattributed: [], unproven: [] });
+  assert.deepEqual(defsOf("a.js", B, B.replace("  return s;\n", "  return s + 1;\n")), { defs: ["a@a.js:1"], unattributed: [], unproven: [] });
+});
+
+// a new JS function added after the tail of another, closed by that function's base closer: no base
+// code line moves into the new block when that closer is the first base code line after the hunk
+// and the bracket depth is kept; a moved base line, or a changed depth, stays unproven
+test("8.9.33 (#174): a JS function added at the end of another is proven when its closer is the base closer", { skip: !HAVE_PY }, () => {
+  const B = "function a(p) {\n  const b = p;\n  return b;\n}\n\nfunction z() {\n  return 0;\n}\n";
+  assert.deepEqual(defsOf("a.js", B, B.replace("  return b;\n", "  return b + 1;\n}\nfunction c(q) {\n  return q;\n")), { defs: ["a@a.js:1"], unattributed: [], unproven: [] }, "NONE");
+  assert.deepEqual(defsOf("a.js", B, B.replace("  const b = p;\n", "  const b = p;\n}\nfunction c(q) {\n")), up([], "a.js:2"), "MOVED");
+  assert.deepEqual(defsOf("a.js", B, B.replace("  return b;\n", "  return b + 1;\n}\nfunction c(q) {\n  if (q) {\n")), up(["a@a.js:1"], "a.js:3"), "DEPTH");
+  // indented close-only base lines before the column-0 closer are closers too
+  const R = "function a(p) {\n  run(() => {\n    go(p);\n  });\n}\n";
+  assert.deepEqual(defsOf("a.js", R, R.replace("    go(p);\n", "    go(p + 1);\n  });\n}\nfunction c(q) {\n  run(() => {\n    go(q);\n")), { defs: ["a@a.js:1"], unattributed: [], unproven: [] }, "CLOSERS");
+  // a block comment in the hunk counts no bracket (its { is text); the column-0 comment is module-level
+  const J = "function a(p) {\n  return p;\n}\n";
+  assert.deepEqual(defsOf("a.js", J, J.replace("  return p;\n", "  return p + 1;\n}\n\n/**\n * c {x}\n */\nfunction c(q) {\n  return q;\n")), { defs: ["a@a.js:1"], unattributed: ["a.js:2"], unproven: [] }, "JSDOC");
+});
+
+// a / right after a name on its line is a division (no regex can follow an expression), so a line
+// such as `Math.floor(a.half / RING)); // note` keeps the JS scan decidable (it was two readings that
+// disagree). The keywords still decide nothing (`typeof /a/` is a regex)
+test("8.9.33 (#174): a JS / after a name is a division, and a later changed line is attributed", { skip: !HAVE_PY }, () => {
+  const B = "function a(o) {\n  const n = Math.floor(o.half / RING); // tiers each side\n  return n;\n}\n\nfunction b() {\n  return typeof /x/;\n}\n";
+  assert.deepEqual(defsOf("a.js", B, B.replace("  return n;\n", "  return n + 1;\n")), { defs: ["a@a.js:1"], unattributed: [], unproven: [] });
+});
+
 test("8.9.33 (#174): an unproven line stops the build caller check in a planned file and in an unplanned one", async () => {
   for (const files of [["chart/c.py"], []]) {
     const out = await run(planned(files, { unproven: ["chart/c.py:3"] }), ARGS);

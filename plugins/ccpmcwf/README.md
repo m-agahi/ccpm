@@ -413,10 +413,12 @@ also unproven when the NEW file before it is not in plain code (8.9.30): a scan 
 prefix tracks Go raw strings, JS templates, `"""` strings, Java text blocks, C++ `R"d(...)d"` raw
 strings and continued C strings, past `//` and `/* */` comments, normal strings, chars and JS
 regexes. A line inside such a string or a comment, or after text the scan cannot decide, is
-unproven. Undecidable: a nested template or a `/` in a `${...}`, a Swift raw string, a
-one-line string or char left open, and a JS `/` whose regex reading and division reading of the
-rest of its line end in different states (a `/` after an operator or an opening bracket is a
-regex only). `.tsx` and `.jsx` add JSX state to the JS scan: tags (attribute strings, `{}`
+unproven. Undecidable: a Swift raw string, a one-line string or char left open, and a JS `/`
+whose regex reading and division reading of the rest of its line end in different states (a `/`
+after an operator or an opening bracket is a regex only; since 8.9.33 a `/` right after a name
+that is no reserved or contextual word, a property name, a number or a `]` is a division only). A
+template nested in a JS `${...}`, and a comment, regex or division there, is read as in code
+(8.9.33; 8.9.30 to 8.9.32: undecidable). `.tsx` and `.jsx` add JSX state to the JS scan: tags (attribute strings, `{}`
 holes, `/>`, `</Tag>`), JSX text (where quotes and backticks are text) and fragments. A `<` after
 an operand is a comparison or type arguments, after an operator it opens JSX or (in `.tsx`) a
 generic `<T,>`, `<T = X>` or `<T extends X>`; after `)` or `}`, or `<T>(` in `.tsx`, both
@@ -465,8 +467,11 @@ Unproven, the hunk names the column-0 base definition that encloses it, when the
 hunk and the next base statement after it agree on that definition; else it is unproven.
 After every Python hunk the NEW-file scan state must equal the base state (the hunk-end check;
 brackets compare by depth, so a `{` that becomes a `(` passes), else the hunk is unproven. When
-only blank base lines lie between a hunk and the next one, the check moves to the next hunk's end
-(diff often splits a rewrite at a blank line inside a docstring). Undecidable: a one-line string open at a line end with no `\`, a line end inside
+the states differ and another hunk follows, the check moves to the next hunk's end (diff often
+splits a rewrite at a blank line inside a docstring; 8.9.31 to 8.9.32: across blank lines only).
+Each base line in between is a changed line: its base owner is named, and where the two scans
+differ at it, its NEW reading too (undecidable, or plain code in NEW only and no definition line:
+unproven). Undecidable: a one-line string open at a line end with no `\`, a line end inside
 an f-string field or format spec, a lone `}` in an f-string, a `\` in a format spec or in code
 before the line end, a mismatched closer and a bare CR. Known limit: a misread already in the base
 text is read the same way on both sides.
@@ -505,7 +510,16 @@ with a closer such as `} catch {`, then the same proof one block up), and a chan
 must not be followed by a column-0 closer; C# and PHP (no scan): and the file holds no `@"`,
 `"""` or `<<<`. Known residual: a run of column-0 statements inside an unformatted body (or C
 preprocessor runs after a column-0 statement) can still read as module-level; Ruby, Perl, Lua and
-shell keep the indent walk.
+shell keep the indent walk. Since 8.9.33 (Max's ruling on PR #152, fewer false stops) more lines
+are placed: a Python column-0 line inside a string or bracket names its statement's definition
+(and the column-0 definition before the hunk); an indented base statement after a Python hunk
+whose parent statement changes (an `if x:` added at column 0 inside a def takes the def's tail)
+names its base owner and its new parent's definition; a removed Python header whose body goes on
+under a header that a later hunk adds before that body (or a changed first line of a multi-line
+signature) names no other definition; and a JS function added after the tail of another is
+proven when the base lines after the hunk up to the first column-0 line are close-only, that
+line is a closer, and every hunk up to it keeps the bracket depth (comment text counts no
+bracket).
 Ruby, Perl, Lua and shell are unchanged (yaadgaar `#168`: a `}` plus a new `sub` or shell
 function inserted mid-body still names nothing in Perl and shell). Any added line at indent > 0, a nested
 definition and its decorators included, names the innermost base definition above it with a

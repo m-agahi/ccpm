@@ -63,7 +63,7 @@ test("8.9.31 (#136): a column-0 def inserted mid-body names the enclosing top-le
     ["SHEBANG", "tool", "#!/usr/bin/env python3\n" + F, "    a = 1", "def y():", ["x@tool:2"]],
     ["BLANK", "m.py", F, "    a = 1", "\n\ndef y():", ["x@m.py:1"]],
     ["NESTED", "m.py", "def x():\n    a = 1\n    def inner():\n        return 2\n    return tail(inner)\n", "        return 2", "def y():", ["x@m.py:1"]],
-    ["METHOD", "m.py", "class A:\n    def m(self):\n        a = 1\n        return tail()\n", "        a = 1", "def y():", ["A@m.py:1"]],
+    ["METHOD", "m.py", "class A:\n    def m(self):\n        a = 1\n        return tail()\n", "        a = 1", "def y():", ["A@m.py:1", "m@m.py:2"]], // 8.9.33: m lost its tail to y
   ]) {
     assert.deepEqual(defsOf(path, base, ins(base, at, text)), { defs: want, unattributed: [] }, k);
   }
@@ -81,15 +81,16 @@ test("8.9.31 (#136): with no column-0 base def around it, the steal is unattribu
 });
 
 test("8.9.31 (#136): a def-shaped line inside a base triple-quoted string is no addition", { skip: !HAVE_PY }, () => {
+  // 8.9.33 (yaadgaar #174): a column-0 line inside a string names that string's statement (S)
   const S1 = 'S = """\nabc\nxyz\n"""\n';
-  assert.deepEqual(defsOf("m.py", S1, ins(S1, "abc", "def y():")), { defs: [], unattributed: ["m.py:2"] });
+  assert.deepEqual(defsOf("m.py", S1, ins(S1, "abc", "def y():")), { defs: ["S@m.py:1"], unattributed: [] });
   const S2 = 'def x():\n    """doc\nabc\n    """\n    return tail()\n';
-  assert.deepEqual(defsOf("m.py", S2, ins(S2, "abc", "def y():")), { defs: [], unattributed: ["m.py:3"] });
+  assert.deepEqual(defsOf("m.py", S2, ins(S2, "abc", "def y():")), { defs: ["x@m.py:1"], unattributed: [] });
   // the base line after the hunk is at column 0, but inside the string
   const S3 = 'S = """\nabc\ndef q():\n"""\n';
-  assert.deepEqual(defsOf("m.py", S3, ins(S3, "abc", "def y():")), { defs: [], unattributed: ["m.py:2"] });
+  assert.deepEqual(defsOf("m.py", S3, ins(S3, "abc", "def y():")), { defs: ["S@m.py:1"], unattributed: [] });
   const S4 = "S = '''\nabc\ndef q():\n'''\n";
-  assert.deepEqual(defsOf("m.py", S4, ins(S4, "abc", "def y():")), { defs: [], unattributed: ["m.py:2"] });
+  assert.deepEqual(defsOf("m.py", S4, ins(S4, "abc", "def y():")), { defs: ["S@m.py:1"], unattributed: [] });
 });
 
 test("8.9.31: a hunk that opens a string around base code is unattributed (hunk-end check)", { skip: !HAVE_PY }, () => {
@@ -104,9 +105,10 @@ test("8.9.31: a hunk that opens a string around base code is unattributed (hunk-
   const DSZ = DS + "\n\ndef z():\n    return 2\n";
   const r = defsOf("m.py", DSZ, 'def x():\n    """A."""\n\n    B = 1\n    return 1\n\n\ndef z():\n    return 2\n    s = """\n');
   assert.deepEqual(r.unattributed.length, 1, JSON.stringify(r));
-  // non-blank base lines between the hunks: no move
+  // non-blank base lines between the hunks (8.9.33: the check moves across them; q, string text in
+  // the base and code in NEW, is the unproven line)
   const DS2 = 'def x():\n    """A.\n    q\n    B.\n    """\n    return 1\n';
-  assert.deepEqual(defsOf("m.py", DS2, 'def x():\n    """A."""\n    q\n    B = 1\n    return 1\n'), { defs: ["x@m.py:1"], unattributed: ["m.py:2"] });
+  assert.deepEqual(defsOf("m.py", DS2, 'def x():\n    """A."""\n    q\n    B = 1\n    return 1\n'), { defs: ["x@m.py:1"], unattributed: ["m.py:3"] });
   // a { that becomes a ( keeps the same lines in one statement
   const BR = "def x():\n    return {\n        1,\n        2,\n    }\n";
   assert.deepEqual(defsOf("m.py", BR, "def x():\n    return f(\n        1,\n        2,\n    )\n"), { defs: ["x@m.py:1"], unattributed: [] });
@@ -116,15 +118,17 @@ test("8.9.31: a hunk that opens a string around base code is unattributed (hunk-
 
 test("8.9.31: continuation lines: a column-0 def inside brackets or after a \\ is no addition", { skip: !HAVE_PY }, () => {
   const X = "X = [\n1,\n2,\n]\n";
-  assert.deepEqual(defsOf("m.py", X, ins(X, "1,", "def y():")), { defs: [], unattributed: ["m.py:2"] });
+  assert.deepEqual(defsOf("m.py", X, ins(X, "1,", "def y():")), { defs: ["X@m.py:1"], unattributed: [] }); // 8.9.33: names X
   const B = "X = 1 + \\\n2\n";
   assert.deepEqual(defsOf("m.py", B, ins(B, "X = 1 + \\", "def y():\n    pass")), { defs: ["X@m.py:1"], unattributed: ["m.py:1"] });
   // an added close-only ] ends the base list early, y opens a new one: the base after the hunk is
   // inside a bracket, so the def is not proven (X's value changed; 8.9.33: the added ] is a line of
-  // X's statement, so X is named too)
-  assert.deepEqual(defsOf("m.py", X, ins(X, "1,", "]\ndef y():\n    z = [")), { defs: ["X@m.py:1"], unattributed: ["m.py:2"] });
+  // X's statement, so X is named too. 8.9.33 false-stop cut: the owner search steps over the lines
+  // inside the bracket, so the hunk names X, the column-0 definition it is in; no base line after
+  // the hunk is indented, and the base lines it moves go to the new y)
+  assert.deepEqual(defsOf("m.py", X, ins(X, "1,", "]\ndef y():\n    z = [")), { defs: ["X@m.py:1"], unattributed: [] });
   const P = "def x():\n    a = (1 +\n2)\n    return tail()\n";
-  assert.deepEqual(defsOf("m.py", P, ins(P, "    a = (1 +", "def y():")), { defs: [], unattributed: ["m.py:2"] });
+  assert.deepEqual(defsOf("m.py", P, ins(P, "    a = (1 +", "def y():")), { defs: ["x@m.py:1"], unattributed: [] }); // 8.9.33: names x
 });
 
 test("8.9.31: a changed def header keeps its base body (its removed header line names it)", { skip: !HAVE_PY }, () => {
