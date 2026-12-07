@@ -25,9 +25,12 @@ decorator. This is a gate tightening (ADR-0645): it adds recorded definitions an
   carries its member too (`@Input() name: string;`) is no annotation-only line. A member added above
   a decorated definition with its own copy of the decorator leaves the stack as it was and records
   nothing new.
-- Not reproduced (no fail-open on 8.9.33): Java (the class was already recorded), C# `[Attr]`, PHP
-  `#[Attr]` and a Rust attribute inside a `mod` (the hunk was already unproven). C# `[Attr]` lines
-  are still not read as annotations.
+- C# (review of PR #153): a field inserted between an attribute and its method (or deleted from
+  there) took the attribute, and 8.9.33 named only the class. C# reads attribute-section lines: `[A]`,
+  `[A(...)]`, `[A][B]`, `[A, B]`, `[return: A]`, multi-line ones and a trailing comment. A line that
+  starts with a name (`x[0] = 1;`, `int[] a;`) is no attribute.
+- Not a fail-open on 8.9.33 (now also named): Java (the class was already recorded), PHP `#[Attr]`
+  and a Rust attribute inside a `mod` (the hunk was already unproven).
 - Tests: four column-0 rows of `v8931_col0_tail` and `v8932_py_strings_shadow` (a new def inserted
   after a base decorator) now also expect the base definition that lost the decorator. Their
   unattributed or unproven line is unchanged.

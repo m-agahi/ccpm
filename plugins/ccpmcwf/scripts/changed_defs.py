@@ -1416,12 +1416,15 @@ HUNK = re.compile(rb'^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,[0-9]+)? @@')
 DECO = re.compile(r'^\s*(?:@[A-Za-z_(]|#\[)')
 # 8.9.34 (yaadgaar #175): the brace languages whose decorators or annotations sit on their own lines
 # above a member (JS/TS are lang 'js')
-DECO_EXT = {'.java', '.kt', '.kts', '.scala', '.swift', '.rs', '.php'}
+DECO_EXT = {'.java', '.kt', '.kts', '.scala', '.swift', '.rs', '.php', '.cs'}
 ANNOT_NAME = re.compile(r'[A-Za-z_$][\w$.:]*')
-def annot_only(s):
+# 8.9.34 (review of PR #153): a C# attribute section starts its line: `[Name`, `[return: Name`
+# (an indexer or array line, `x[0] = 1;` or `int[] a;`, starts with a name)
+CS_ATTR = re.compile(r'\s*\[\s*[A-Za-z_]')
+def annot_only(s, cs=False):
     # 8.9.34 (yaadgaar #175): s (the lines of one statement, joined) holds only annotations: @name,
-    # @name(...) or #[...], their brackets balanced (quoted text, // and /* */ comments stepped
-    # over), and nothing else
+    # @name(...) or #[...] (C#, cs: only attribute sections, [A], [A(...)], [A, B], [return: A]),
+    # their brackets balanced (quoted text, // and /* */ comments stepped over), and nothing else
     i, n, seen = 0, len(s), False
     def note(i):
         # the index after a // or /* */ comment at s[i], else i (an open /*: n)
@@ -1437,7 +1440,10 @@ def annot_only(s):
             i = i + 1 if s[i].isspace() else note(i)
         if i == n:
             return seen
-        if s.startswith('#[', i):
+        if cs:
+            if not CS_ATTR.match(s, i):
+                return False
+        elif s.startswith('#[', i):
             i += 1
         elif s[i] == '@':
             m = ANNOT_NAME.match(s, i + 1)
@@ -2160,6 +2166,7 @@ for status, path, newpath in entries:
         d = k is not None and dn(lines[k])
         return (d, k) if d else None
     deco_lang = lang in ('py', 'js') or os.path.splitext(path)[1].lower() in DECO_EXT
+    cs_file = os.path.splitext(path)[1].lower() == '.cs'
     def deco_note(side, k):
         # 8.9.34: line k of that side is a comment line between a decorator and its definition
         t = (lines if side == 'b' else new_file_lines())[k].lstrip()
@@ -2168,9 +2175,9 @@ for status, path, newpath in entries:
         return bool(BRACE_NOTE.match(t)) or (path.lower().endswith('.php') and t.startswith('#') and not t.startswith('#['))
     def annot_end(X, k):
         # 8.9.34: the last line of the annotation statement that starts on X[k] (at most 40 lines), or None
-        if not DECO.match(X[k]):
+        if not (CS_ATTR.match(X[k]) if cs_file else DECO.match(X[k])):
             return None
-        return next((e for e in range(k, min(k + 40, len(X))) if annot_only('\n'.join(X[k:e + 1]))), None)
+        return next((e for e in range(k, min(k + 40, len(X))) if annot_only('\n'.join(X[k:e + 1]), cs_file)), None)
     def deco_stack(side, j):
         # 8.9.34 (yaadgaar #175): the decorator or annotation statements just above line j of the base
         # ('b') or NEW ('n') file (blank and comment lines stepped over), nearest first, as stripped

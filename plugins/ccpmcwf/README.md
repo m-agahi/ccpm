@@ -505,9 +505,10 @@ blank and comment lines stepped over) read in the base and in the NEW file. When
 that definition is recorded (a field: the definition that encloses it, else unproven; an undecidable
 Python scan: unproven). This holds for Python and for the annotation-only lines of JS/TS, Java,
 Kotlin, Scala, Swift, Rust and PHP (`@Name`, `@Name(...)`, `#[...]`, multi-line too, a trailing
-`//` or `/* */` comment stepped over). A member added
-above a decorated definition with its own copy of the decorator leaves the stack as it was. C#
-`[Attr]` lines are not read as annotations (a member added there is unproven, as before).
+`//` or `/* */` comment stepped over), and C# attribute sections (`[A]`, `[A(...)]`, `[A][B]`,
+`[A, B]`, `[return: A]`; a line that starts with a name, `x[0] = 1;` or `int[] a;`, is no
+attribute). A member added above a decorated definition with its own copy of the decorator leaves
+the stack as it was.
 Unproven or module-level (8.9.33, yaadgaar `#174`, ADR-1575): a changed line with no enclosing
 definition is `unattributed` only with a proof that it is module-level code, else `unproven`. A
 line that starts inside a string, comment or bracket (the scans above) is a line of the statement

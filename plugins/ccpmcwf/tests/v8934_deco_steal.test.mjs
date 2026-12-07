@@ -93,6 +93,31 @@ test("8.9.34 (#175): a member inserted between an annotation and its member in a
   has(defsOf("a.rs", R2, rep(R2, "#[cfg(test)]\n", "#[cfg(test)]\nfn mz() -> i32 {\n    7\n}\n\n")), "m1@a.rs:6", "Rust column-0 attribute");
 });
 
+test("8.9.34 (#175): a C# member inserted after an attribute, or deleted from under it, names the attributed member", { skip: !HAVE_PY }, () => {
+  const H = "using System;\n\npublic class C\n{\n    public int a = 1;\n\n";
+  const T = "    public void M()\n    {\n    }\n}\n";
+  const Z = "    public int z = 2;\n";
+  for (const [k, attr, at] of [
+    ["[Obsolete(\"x\")]", '    [Obsolete("x")]\n', 8],
+    ["[A][B]", "    [A][B]\n", 8],
+    ["[A, B]", "    [A, B]\n", 8],
+    ["[return: X]", "    [return: X]\n", 8],
+    ["multi-line args", '    [Obsolete(\n        "x",\n        true)]\n', 10],
+    ["// comment", "    [Obsolete] // why\n", 8],
+    ["/* */ comment", "    [Obsolete] /* c */\n", 8],
+    ["two attribute lines", "    [A]\n    [B]\n", 9],
+  ]) {
+    has(defsOf("a.cs", H + attr + T, H + attr + Z + T), "M@a.cs:" + at, "field steal " + k);
+  }
+  has(defsOf("a.cs", H + '    [Obsolete("x")]\n' + Z + T, H + '    [Obsolete("x")]\n' + T), "M@a.cs:9", "field-delete mirror");
+  has(defsOf("a.cs", H + "    [A]\n    [B]\n" + T, H + "    [B]\n    [A]\n" + T), "M@a.cs:9", "stacked attribute order swap");
+  // an array or indexer line is no attribute
+  assert.deepEqual(defsOf("a.cs", H + "    int[] arr = new int[2];\n" + T, H + "    int[] arr = new int[2];\n" + Z + T).defs, ["C@a.cs:3"], "array line above a method");
+  const N = H.replace("public int a = 1;", "public int[] a = new int[1];") + "    public void N()\n    {\n        a[0] = 1;\n    }\n\n" + T;
+  assert.deepEqual(defsOf("a.cs", N, N.replace("        a[0] = 1;\n", "        a[0] = 1;\n        a[0] = 2;\n")).defs, ["N@a.cs:7"], "indexer line in a body");
+  assert.deepEqual(defsOf("a.cs", H + '    [Obsolete("x")]\n' + T, H + Z + '    [Obsolete("x")]\n' + T).defs, ["C@a.cs:3"], "a field before the attribute");
+});
+
 test("8.9.34 (#175): a member inserted before the decorator, or one that keeps the stack, records nothing new", { skip: !HAVE_PY }, () => {
   const none = { defs: [], unattributed: [], unproven: [] };
   assert.deepEqual(defsOf("m.py", P1, rep(P1, "    @dec\n", MZ + "    @dec\n")), none, "Python: before the decorator");
