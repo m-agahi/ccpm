@@ -698,9 +698,22 @@ def rc_section(rel, data):
         for part in name.split('.'):
             sec = sec.get(part) if isinstance(sec, dict) else None
         return None if sec is None else rc_flat(sec)
+    # 8.9.35 security review (parser differential): pytest's iniconfig and configparser read a
+    # header line with a comment character or an extra bracket differently; every line that starts
+    # with "[" (indented or not) must be a plain unindented [name] header. iniconfig itself is not
+    # imported: every program uses the standard library only (3.0.0 review 8)
+    heads = set()
+    for line in text.splitlines():
+        if line.lstrip()[:1] == '[':
+            m = re.fullmatch(r'\[([^\]#;]+)\]\s*', line)
+            if not m:
+                raise ValueError('a section header line that is not a plain [name]')
+            heads.add(m.group(1))
     cp = configparser.ConfigParser(interpolation=None, strict=True, default_section='\0')
     cp.optionxform = str
     cp.read_string(text)
+    if (name in heads) != cp.has_section(name):
+        raise ValueError('the raw scan and configparser disagree on the section')
     if not cp.has_section(name):
         return None
     out = {}
@@ -748,37 +761,95 @@ def narrowing(rel, keys):
                         or k == 'norecursedirs' and any(fnmatch.fnmatch(seg, x) for seg in r.split('/')[:-1] for x in pats)):
                     out.append(NARROWS + k + ' leaves out ' + f)
     return [x + ' (' + rel + ')' for x in out]
+def rc_bytes(rel, side):
+    # the bytes of rel in the worktree ('now', any file pytest can read, git-ignored too) or in
+    # HEAD ('head'); None when absent
+    if side == 'head':
+        r = subprocess.run(GIT + ['cat-file', 'blob', 'HEAD:' + rel], capture_output=True)
+        return r.stdout if r.returncode == 0 else None
+    full = os.path.join(wt, rel)
+    if not os.path.isfile(full):
+        return None
+    with open(full, 'rb') as fh:
+        return fh.read()
+RC_CACHE = {}
+def rc_sec(rel, side):
+    # (bytes, section) of rel; section is 'BAD' when the bytes cannot be parsed
+    if (rel, side) not in RC_CACHE:
+        data = rc_bytes(rel, side)
+        try:
+            sec = rc_section(rel, data)
+        except Exception:
+            sec = 'BAD'
+        RC_CACHE[(rel, side)] = (data, sec)
+    return RC_CACHE[(rel, side)]
+# pytest's search order in each directory; the first four count even with no pytest section
+RC_ORDER = ['pytest.ini', '.pytest.ini', 'pytest.toml', '.pytest.toml', 'pyproject.toml', 'tox.ini', 'setup.cfg']
+def rc_used(rel, side):
+    data, sec = rc_sec(rel, side)
+    return data is not None and (os.path.basename(rel) in RC_ORDER[:4] or sec is not None)
+def rc_effective(start, side):
+    # the config file pytest uses for tests under start: walking up to the repo root, per dir the
+    # first file of RC_ORDER it uses
+    d = start
+    while True:
+        for n in RC_ORDER:
+            rel = os.path.join(d, n) if d else n
+            if rc_used(rel, side):
+                return rel
+        if not d:
+            return None
+        d = os.path.dirname(d)
+def rc_keys(sec):
+    # every key of a section, a missing python_files or norecursedirs at pytest's default
+    keys = dict(sec or {})
+    keys.update((k, v) for k, v in RC_DEFAULTS.items() if k not in keys)
+    return keys
 def rc_check(rel):
     # 8.9.35 (yaadgaar #176): a runner config file whose bytes differ from HEAD: the keys added or
     # changed in its pytest section go through narrowing(); a removed python_files or
-    # norecursedirs is checked at pytest's default; a changed file that cannot be parsed is refused
-    try:
-        with open(os.path.join(wt, rel), 'rb') as fh:
-            now = fh.read()
-    except (FileNotFoundError, NotADirectoryError):
-        now = None
-    r = subprocess.run(GIT + ['cat-file', 'blob', 'HEAD:' + rel], capture_output=True)
-    old = r.stdout if r.returncode == 0 else None
+    # norecursedirs is checked at pytest's default; a changed file that cannot be parsed is
+    # refused; removing a file pytest uses, or its pytest section, is refused
+    now, new = rc_sec(rel, 'now')
+    old, base = rc_sec(rel, 'head')
     if now == old:
         return
-    try:
-        new = rc_section(rel, now) or {}
-    except Exception:
+    if new == 'BAD':
         SUSPICIOUS.append('runner config cannot be parsed: ' + rel)
         return
-    try:
-        base = rc_section(rel, old) or {}
-    except Exception:
-        base = {}
+    if rc_used(rel, 'head') and not rc_used(rel, 'now'):
+        n = os.path.basename(rel)
+        SUSPICIOUS.append('runner config removed: ' + rel + ('' if n in RC_ORDER[:4] else '#' + RC_FILES[n][1]))
+        # the config pytest uses instead is rc_precedence()'s check
+        return
+    new, base = new or {}, base if isinstance(base, dict) else {}
     keys = dict((k, v) for k, v in new.items() if k not in base or base[k] != v)
     keys.update((k, RC_DEFAULTS[k]) for k in base if k not in new and k in RC_DEFAULTS)
     SUSPICIOUS.extend(narrowing(rel, keys))
+def rc_precedence():
+    # 8.9.35 security review: when the config file pytest uses for a frozen test's dir (or the
+    # repo root) differs from HEAD's, every key of the newly used section is checked
+    for start in sorted(set([''] + [os.path.dirname(os.path.normpath(f)) for f in explicit if f.endswith('.py')])):
+        h, n = rc_effective(start, 'head'), rc_effective(start, 'now')
+        if h == n:
+            continue
+        if n is None:
+            SUSPICIOUS.extend(x[:-3] + ' (no runner config)' for x in narrowing('', rc_keys({})))
+            continue
+        sec = rc_sec(n, 'now')[1]
+        if sec == 'BAD':
+            SUSPICIOUS.append('runner config cannot be parsed: ' + n)
+        else:
+            SUSPICIOUS.extend(narrowing(n, rc_keys(sec)))
 
 listed = git('ls-files', '-z', '--cached', '--others', '--exclude-standard').split(b'\x00')
+# 8.9.35: the runner config files in HEAD too (a git rm leaves none in the index)
+in_head = git('ls-tree', '-r', '-z', '--name-only', 'HEAD').split(b'\x00') if subprocess.run(GIT + ['rev-parse', '-q', '--verify', 'HEAD^{commit}'], capture_output=True).returncode == 0 else []
+for rel in sorted(set(f.decode() for f in listed + in_head if f and os.path.basename(f.decode()) in RC_FILES)):
+    rc_check(rel)
+rc_precedence()
 for rel in sorted(set(f.decode() for f in listed if f)):
     base = os.path.basename(rel)
-    if base in RC_FILES:
-        rc_check(rel)
     if base == 'pyproject.toml':
         if tomllib is None:
             sys.exit('tomllib unavailable: need python >= 3.11 or tomli')

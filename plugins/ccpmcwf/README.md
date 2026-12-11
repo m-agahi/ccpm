@@ -2488,9 +2488,13 @@ file whose bytes differ from HEAD (new, changed or deleted): `pyproject.toml` `[
 freeze stops on "runner config key outside the allowlist: <k> (<file>)". A `testpaths`,
 `python_files` or `norecursedirs` value that drops a frozen test file stops on "runner config
 narrows the tests: <k> leaves out <f> (<file>)". A changed file that cannot be parsed stops on
-"runner config cannot be parsed: <file>". Residual: a git-ignored runner config file, and a
-change that only moves pytest to another config file (a deleted file, or a new file with no
-pytest section), are not checked by key.
+"runner config cannot be parsed: <file>"; an ini line that starts with `[` must be a plain
+`[name]` header (with no `#`, `;` or extra `]`), so pytest's iniconfig and configparser read the
+same section. When the
+config file pytest uses for a frozen test's dir or the repo root (its per-dir search order,
+walking up) differs from HEAD's, every key of the newly used file is checked, a git-ignored file
+included. Removing a runner config file pytest uses, or its pytest section, stops on "runner
+config removed: <file>".
 
 The comparison runs in the script, never in an agent. A key that appears (for example a new
 `conftest.py`), disappears or changes rejects the coder round, whatever the code judge says. Roles

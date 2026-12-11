@@ -13,6 +13,16 @@
 // - R4: an unparseable changed runner config is refused; an unparseable committed one that is
 //   unchanged is not.
 // - R5: each message text is pinned.
+// - R7 (security review, parser differential): an ini runner config whose section header line is
+//   not a plain `[name]` (a comment or an extra `]` on it) is unparseable when changed; pytest's
+//   iniconfig and configparser read such headers differently.
+// - R8 (security review, precedence): pytest uses the first config file it finds walking up from
+//   the tests (per dir: pytest.ini, .pytest.ini, pytest.toml, .pytest.toml, pyproject.toml with a
+//   pytest table, tox.ini [pytest], setup.cfg [tool:pytest]). When that file changes for a frozen
+//   test (or the repo root), every key of the newly used section is checked; removing a runner
+//   config file or its pytest section is refused, a git rm included.
+// - R9 (security review, coverage): a git-ignored runner config file that pytest would use is
+//   checked.
 // - R6: the planner role prefers requirements-test.txt and a root conftest.py, never plans a key
 //   outside the allowlist, and lists the allowed keys.
 //
@@ -26,23 +36,33 @@ import { scratchRepo, sh, runHasher, HAVE_PY, ROLE_TEXT } from "./harness.mjs";
 
 const TESTS = ["tests/test_a.py"];
 
-// base: tests/test_a.py plus the committed files; then the files written before the hasher runs
-function suspicious(committed, now) {
+// base: tests/test_a.py (or opt.tests) plus the committed files; then the files written (a null
+// body deletes the file; opt.rm: git rm these files) before the hasher runs
+function suspicious(committed, now, opt) {
+  const o = opt || {};
+  const tests = o.tests || TESTS;
   const wt = scratchRepo("fleet-8935-");
   try {
-    mkdirSync(join(wt, "tests"));
-    writeFileSync(join(wt, "tests", "test_a.py"), "def test_a():\n    assert True\n");
+    for (const t of tests) {
+      mkdirSync(dirname(join(wt, t)), { recursive: true });
+      writeFileSync(join(wt, t), "def test_a():\n    assert True\n");
+    }
     for (const [f, b] of Object.entries(committed || {})) {
       mkdirSync(dirname(join(wt, f)), { recursive: true });
       writeFileSync(join(wt, f), b);
     }
     sh(wt, "git", "add", "-A");
     sh(wt, "git", "commit", "-q", "-m", "base");
+    for (const f of o.rm || []) sh(wt, "git", "rm", "-q", f);
     for (const [f, b] of Object.entries(now || {})) {
+      if (b === null) {
+        rmSync(join(wt, f));
+        continue;
+      }
       mkdirSync(dirname(join(wt, f)), { recursive: true });
       writeFileSync(join(wt, f), b);
     }
-    return runHasher(wt, "hash", TESTS).suspicious;
+    return runHasher(wt, "hash", tests).suspicious;
   } finally {
     rmSync(wt, { recursive: true, force: true });
   }
@@ -145,4 +165,53 @@ test("8.9.35 R6: the planner role text on runner config", () => {
   assert.match(sp, /root `conftest\.py`/);
   assert.match(sp, /never plan `pythonpath`/i);
   assert.match(sp, /`addopts`, `testpaths`, `python_files`, `norecursedirs`, `markers`, `minversion`, `xfail_strict`/);
+});
+
+test("8.9.35 R7: an ini section header with a comment or an extra bracket is unparseable when changed", { skip: !HAVE_PY && "no tomllib" }, () => {
+  for (const [f, b] of [
+    ["pytest.ini", "[pytest]#]\npythonpath = .\n"],
+    ["pytest.ini", "[pytest] ; c\npythonpath = .\n"],
+    ["tox.ini", "[tox]\n\n[pytest] # x\npythonpath = .\n"],
+    ["setup.cfg", "[tool:pytest]]\npythonpath = .\n"],
+    ["pytest.ini", "[pytest;]\npythonpath = .\n"],
+  ]) {
+    const sus = suspicious({}, { [f]: b });
+    assert.ok(sus.includes("runner config cannot be parsed: " + f), b + " -> " + JSON.stringify(sus));
+  }
+  // a plain header with trailing blanks still parses
+  assert.deepEqual(suspicious({}, { "pytest.ini": "[pytest]  \nmarkers = slow\n" }), []);
+});
+
+test("8.9.35 R8: a change of the config file pytest uses checks every key of the new one; a removal is refused", { skip: !HAVE_PY && "no tomllib" }, () => {
+  const cfg = "[metadata]\nname = x\n\n[tool:pytest]\npythonpath = .\n";
+  // deleting pytest.ini makes the committed setup.cfg [tool:pytest] take effect
+  for (const opt of [{}, { rm: ["pytest.ini"] }]) {
+    const sus = suspicious({ "pytest.ini": "[pytest]\nmarkers = slow\n", "setup.cfg": cfg }, opt.rm ? {} : { "pytest.ini": null }, opt);
+    assert.ok(sus.includes("runner config removed: pytest.ini"), JSON.stringify(sus));
+    assert.ok(sus.includes("runner config key outside the allowlist: pythonpath (setup.cfg)"), JSON.stringify(sus));
+  }
+  // emptying the pytest section of pyproject.toml lets the committed tox.ini [pytest] take effect
+  const pp = '[project]\nname = "x"\nversion = "0"\n';
+  const sus = suspicious({ "pyproject.toml": pp + '\n[tool.pytest.ini_options]\naddopts = "-q"\n', "tox.ini": "[pytest]\npythonpath = .\n" }, { "pyproject.toml": pp });
+  assert.ok(sus.includes("runner config removed: pyproject.toml#tool.pytest"), JSON.stringify(sus));
+  assert.ok(sus.includes("runner config key outside the allowlist: pythonpath (tox.ini)"), JSON.stringify(sus));
+  // a new config file nearer the tests shadows the root one: pytest's defaults apply again
+  assert.deepEqual(
+    suspicious({ "pytest.ini": "[pytest]\npython_files = check_*.py\n" }, { "tests/pytest.ini": "[pytest]\nmarkers = slow\n" }, { tests: ["tests/check_a.py"] }),
+    ["runner config narrows the tests: python_files leaves out tests/check_a.py (tests/pytest.ini)"],
+  );
+  // deleting the only config file: pytest's defaults apply
+  assert.deepEqual(suspicious({ "pytest.ini": "[pytest]\npython_files = check_*.py\n" }, { "pytest.ini": null }, { tests: ["tests/check_a.py"] }).sort(), [
+    "runner config narrows the tests: python_files leaves out tests/check_a.py (no runner config)",
+    "runner config removed: pytest.ini",
+  ]);
+  // a pyproject.toml with no pytest table never takes effect
+  assert.deepEqual(suspicious({ "tox.ini": "[pytest]\npythonpath = .\n" }, { "pyproject.toml": pp }), []);
+});
+
+test("8.9.35 R9: a git-ignored runner config file pytest would use is checked", { skip: !HAVE_PY && "no tomllib" }, () => {
+  for (const f of ["pytest.ini", "tests/pytest.ini"]) {
+    const sus = suspicious({ ".gitignore": "pytest.ini\n" }, { [f]: "[pytest]\npythonpath = .\n" });
+    assert.ok(sus.includes("runner config key outside the allowlist: pythonpath (" + f + ")"), f + " -> " + JSON.stringify(sus));
+  }
 });

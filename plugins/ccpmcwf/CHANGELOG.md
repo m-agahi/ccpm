@@ -18,6 +18,20 @@ gained one, passed the freeze. This is a gate tightening (ADR-0645): `PYTEST_KEY
   go through `narrowing()`; a removed `python_files` or `norecursedirs` is checked at pytest's
   default. A changed file that cannot be parsed is refused ("runner config cannot be parsed:
   <file>"). An unchanged file, and a change outside the pytest section (dependencies), pass.
+- Security review of this change: (1) parser differential: a line of a changed ini runner config
+  that starts with `[` must be a plain unindented `[name]` header (no `#`, `;` or extra `]`), the
+  raw scan and configparser must agree on the section; else the file is unparseable. `iniconfig`
+  (pytest's ini parser) is not imported: every program uses the standard library only (3.0.0
+  review 8).
+  (2) precedence: pytest uses the first config file it finds walking up from the tests (per dir:
+  `pytest.ini`, `.pytest.ini`, `pytest.toml`, `.pytest.toml`, then `pyproject.toml`, `tox.ini`
+  and `setup.cfg` with a pytest section). When that file differs from HEAD's for a frozen test's
+  dir or the repo root, every key of the newly used section is checked (a missing
+  `python_files` or `norecursedirs` at pytest's default; no file at all: "(no runner config)").
+  Removing a runner config file pytest uses, or its pytest section, is refused ("runner config
+  removed: <file>" or "<file>#<section>"); files in HEAD are listed too, so a `git rm` counts.
+  (3) coverage: the precedence walk reads the worktree, so a git-ignored runner config file pytest
+  would use is checked.
 - The message splits: "runner config key outside the allowlist: <k> (<file>)" for `pythonpath`,
   any other unknown key or subtable and a refused `addopts` token; "runner config narrows the
   tests: <k> leaves out <f> (<file>)" for a `testpaths`, `python_files` or `norecursedirs` value
