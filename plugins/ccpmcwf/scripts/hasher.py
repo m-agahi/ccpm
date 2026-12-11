@@ -43,7 +43,7 @@ except ImportError:
     except ImportError:
         tomllib = None
 
-CONFIG_GLOBS = ['conftest.py', 'pytest.ini', '.pytest.ini', 'pytest.toml', 'tox.ini', 'setup.cfg',
+CONFIG_GLOBS = ['conftest.py', 'pytest.ini', '.pytest.ini', 'pytest.toml', '.pytest.toml', 'tox.ini', 'setup.cfg',
                 'noxfile.py', 'sitecustomize.py', 'usercustomize.py', 'jest.config.*', 'vitest.config.*',
                 'vitest.workspace*', 'karma.conf.*', '.mocharc*', '.babelrc*', 'babel.config.*',
                 '.pre-commit-config.yaml', '.gitattributes']
@@ -645,7 +645,7 @@ SUSPICIOUS.extend(hook_bad)
 # every frozen test file collected. 8.9.35 (yaadgaar #176): every runner config file (RC_FILES),
 # not only a new pyproject.toml
 PYTEST_KEYS = {'addopts', 'testpaths', 'python_files', 'norecursedirs', 'markers', 'minversion', 'xfail_strict'}
-LONG_OK = re.compile(r'^--(strict-markers|strict-config|tb=(auto|long|short|line|native|no)|maxfail=[0-9]+|durations=[0-9]+|color=(yes|no|auto))$')
+LONG_OK = re.compile(r'^--(strict-markers|strict-config|tb=(auto|long|short|line|native|no)|maxfail=[0-9]+|durations=[0-9]+|color=(yes|no|auto))\Z')
 def short_ok(x):
     # a cluster read char by char: q, v, x; r takes the rest as report chars
     if not re.match(r'^-[^-]', x):
@@ -654,7 +654,7 @@ def short_ok(x):
     i = c.find('r')
     if i >= 0:
         c, rest = c[:i], c[i + 1:]
-        if not re.match(r'^[fEsxXpPaANw]+$', rest):
+        if not re.fullmatch(r'[fEsxXpPaANw]+', rest):
             return False
     return all(ch in 'qvx' for ch in c)
 def strs(v):
@@ -697,11 +697,20 @@ def rc_section(rel, data):
         sec = tomllib.loads(text)
         for part in name.split('.'):
             sec = sec.get(part) if isinstance(sec, dict) else None
+        # PR #154 review B2: pytest uses a pyproject.toml [tool.pytest] table only when it has a
+        # key outside ini_options or an ini_options table (load_config_dict_from_file)
+        if name == 'tool.pytest' and isinstance(sec, dict) and sec.get('ini_options') is None and not any(k != 'ini_options' for k in sec):
+            return None
         return None if sec is None else rc_flat(sec)
     # 8.9.35 security review (parser differential): pytest's iniconfig and configparser read a
     # header line with a comment character or an extra bracket differently; every line that starts
     # with "[" (indented or not) must be a plain unindented [name] header. iniconfig itself is not
     # imported: every program uses the standard library only (3.0.0 review 8)
+    # PR #154 review B3: iniconfig splits lines with str.splitlines, configparser on LF only; a
+    # line break other than LF or CRLF makes the file unparseable
+    text = text.replace('\r\n', '\n')
+    if any(c in text for c in '\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029'):
+        raise ValueError('a line break other than LF or CRLF')
     heads = set()
     for line in text.splitlines():
         if line.lstrip()[:1] == '[':
@@ -747,9 +756,14 @@ def narrowing(rel, keys):
             if toks is None:
                 out.append(OUTSIDE + 'addopts (unreadable)')
             else:
-                out += [OUTSIDE + 'addopts ' + x for x in toks if not (LONG_OK.match(x) or short_ok(x))]
+                out += [OUTSIDE + 'addopts ' + x for x in toks if not (LONG_OK.fullmatch(x) or short_ok(x))]
         elif k in ('testpaths', 'python_files', 'norecursedirs'):
-            pats = strs(v)
+            # PR #154 review: pytest shlex-splits a string value of these args keys
+            # ([tool.pytest.ini_options] keeps strings; an ini file's are split by rc_section)
+            try:
+                pats = shlex.split(v) if isinstance(v, str) else strs(v)
+            except ValueError:
+                pats = None
             if pats is None:
                 out.append(OUTSIDE + k + ' (not strings)')
                 continue
@@ -783,14 +797,32 @@ def rc_sec(rel, side):
             sec = 'BAD'
         RC_CACHE[(rel, side)] = (data, sec)
     return RC_CACHE[(rel, side)]
-# pytest's search order in each directory; the first four count even with no pytest section
-RC_ORDER = ['pytest.ini', '.pytest.ini', 'pytest.toml', '.pytest.toml', 'pyproject.toml', 'tox.ini', 'setup.cfg']
+# pytest 9's search order in each directory (locate_config); the first four count even with no
+# pytest section (PR #154 review B1: on pytest 8, which reads no pytest.toml, it only over-refuses)
+RC_ORDER = ['pytest.toml', '.pytest.toml', 'pytest.ini', '.pytest.ini', 'pyproject.toml', 'tox.ini', 'setup.cfg']
 def rc_used(rel, side):
     data, sec = rc_sec(rel, side)
     return data is not None and (os.path.basename(rel) in RC_ORDER[:4] or sec is not None)
+OUT_CACHE = {}
+def rc_used_outside(path):
+    # a file outside the worktree (same on both sides): used as rc_used decides; one that cannot
+    # be read or parsed counts as used
+    if path not in OUT_CACHE:
+        try:
+            if not os.path.isfile(path):
+                OUT_CACHE[path] = False
+            elif os.path.basename(path) in RC_ORDER[:4]:
+                OUT_CACHE[path] = True
+            else:
+                with open(path, 'rb') as fh:
+                    OUT_CACHE[path] = rc_section(path, fh.read()) is not None
+        except Exception:
+            OUT_CACHE[path] = True
+    return OUT_CACHE[path]
 def rc_effective(start, side):
     # the config file pytest uses for tests under start: walking up to the repo root, per dir the
-    # first file of RC_ORDER it uses
+    # first file of RC_ORDER it uses; then (PR #154 review) on past the worktree to the filesystem
+    # root, as pytest does, returning an absolute path there
     d = start
     while True:
         for n in RC_ORDER:
@@ -798,6 +830,14 @@ def rc_effective(start, side):
             if rc_used(rel, side):
                 return rel
         if not d:
+            break
+        d = os.path.dirname(d)
+    d = os.path.dirname(os.path.abspath(wt))
+    while True:
+        for n in RC_ORDER:
+            if rc_used_outside(os.path.join(d, n)):
+                return os.path.join(d, n)
+        if os.path.dirname(d) == d:
             return None
         d = os.path.dirname(d)
 def rc_keys(sec):
@@ -833,10 +873,15 @@ def rc_precedence():
     # where pytest starts its search when the tests are its args. pytest walks on past the
     # worktree; rc_check refuses removing the file or section pytest uses, so a config outside
     # the worktree never takes effect where an in-worktree one did
-    dirs = [os.path.dirname(os.path.normpath(f)) for f in explicit if f.endswith('.py')]
-    common = os.path.commonpath(dirs) if dirs and not any(os.path.isabs(x) for x in dirs) else ''
+    dirs = [d for d in (os.path.dirname(os.path.normpath(f)) for f in explicit if f.endswith('.py'))
+            if not os.path.isabs(d) and d != '..' and not d.startswith('../')]
+    common = os.path.commonpath(dirs) if dirs else ''
     for start in sorted(set([''] + dirs + [common])):
         h, n = rc_effective(start, 'head'), rc_effective(start, 'now')
+        # PR #154 review: a config file outside the worktree that pytest would use is refused
+        if n is not None and os.path.isabs(n):
+            SUSPICIOUS.append('runner config outside the worktree: ' + n)
+            continue
         if h == n:
             continue
         if n is None:

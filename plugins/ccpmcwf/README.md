@@ -2494,7 +2494,9 @@ same section. When the
 config file pytest uses for a frozen test's dir, the tests' common ancestor dir or the repo root (its per-dir search order,
 walking up) differs from HEAD's, every key of the newly used file is checked, a git-ignored file
 included. Removing a runner config file pytest uses, or its pytest section, stops on "runner
-config removed: <file>".
+config removed: <file>". The walk follows pytest 9's order and goes on past the worktree to the
+filesystem root: a config file outside the worktree that pytest would use stops on "runner config
+outside the worktree: <path>".
 
 The comparison runs in the script, never in an agent. A key that appears (for example a new
 `conftest.py`), disappears or changes rejects the coder round, whatever the code judge says. Roles

@@ -17,12 +17,20 @@
 //   not a plain `[name]` (a comment or an extra `]` on it) is unparseable when changed; pytest's
 //   iniconfig and configparser read such headers differently.
 // - R8 (security review, precedence): pytest uses the first config file it finds walking up from
-//   the tests (per dir: pytest.ini, .pytest.ini, pytest.toml, .pytest.toml, pyproject.toml with a
-//   pytest table, tox.ini [pytest], setup.cfg [tool:pytest]). When that file changes for a frozen
+//   the tests (per dir, pytest 9's order: pytest.toml, .pytest.toml, pytest.ini, .pytest.ini,
+//   pyproject.toml with a [tool.pytest] key outside ini_options or an ini_options table, tox.ini
+//   [pytest], setup.cfg [tool:pytest]). When that file changes for a frozen
 //   test (or the repo root), every key of the newly used section is checked; removing a runner
 //   config file or its pytest section is refused, a git rm included.
 // - R9 (security review, coverage): a git-ignored runner config file that pytest would use is
 //   checked.
+// - R12 (PR #154 review): B1 pytest 9's order (an empty pytest.toml beats pytest.ini); B2 an
+//   empty [tool.pytest] table in pyproject.toml is not used; B3 an ini runner config with a line
+//   break other than LF or CRLF (iniconfig splits with str.splitlines) is unparseable when changed;
+//   a string value of testpaths, python_files or norecursedirs in [tool.pytest.ini_options] is
+//   shlex-split as pytest splits it; addopts tokens match the allowlist in full; .pytest.toml is
+//   frozen whole like pytest.toml.
+// - R13: a runner config file outside the worktree that pytest would use is refused.
 // - R6: the planner role prefers requirements-test.txt and a root conftest.py, never plans a key
 //   outside the allowlist, and lists the allowed keys.
 //
@@ -32,6 +40,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { scratchRepo, sh, runHasher, HAVE_PY, ROLE_TEXT } from "./harness.mjs";
 
 const TESTS = ["tests/test_a.py"];
@@ -235,11 +245,89 @@ test("8.9.35 R11: no change lets pytest fall back to a config file outside the w
     [{ "pytest.toml": "[pytest]\n" }, { "pytest.toml": null }, "runner config removed: pytest.toml"],
     [{ "tox.ini": "[pytest]\nmarkers = slow\n" }, { "tox.ini": "[tox]\n" }, "runner config removed: tox.ini#pytest"],
     [{ "setup.cfg": "[tool:pytest]\nmarkers = slow\n" }, { "setup.cfg": "[metadata]\nname = x\n" }, "runner config removed: setup.cfg#tool:pytest"],
-    [{ "pyproject.toml": pp + "\n[tool.pytest]\n" }, { "pyproject.toml": pp }, "runner config removed: pyproject.toml#tool.pytest"],
+    [{ "pyproject.toml": pp + "\n[tool.pytest.ini_options]\n" }, { "pyproject.toml": pp }, "runner config removed: pyproject.toml#tool.pytest"],
+    [{ "pyproject.toml": pp + '\n[tool.pytest]\nminversion = "8"\n' }, { "pyproject.toml": pp }, "runner config removed: pyproject.toml#tool.pytest"],
   ]) {
     const sus = suspicious(committed, now);
     assert.ok(sus.includes(want), want + " -> " + JSON.stringify(sus));
   }
   // emptying pytest.ini keeps it in use (pytest stops there); only its removed keys count
   assert.deepEqual(suspicious({ "pytest.ini": "[pytest]\nmarkers = slow\n" }, { "pytest.ini": "" }), []);
+});
+
+test("8.9.35 R12 B1: pytest 9 reads pytest.toml before pytest.ini", { skip: !HAVE_PY && "no tomllib" }, () => {
+  assert.deepEqual(
+    suspicious({ "pytest.ini": "[pytest]\npython_files = check_*.py\n" }, { "pytest.toml": "# empty\n" }, { tests: ["tests/check_a.py"] }),
+    ["runner config narrows the tests: python_files leaves out tests/check_a.py (pytest.toml)"],
+  );
+});
+
+test("8.9.35 R12 B2: an empty [tool.pytest] table is not used; an ini_options table is", { skip: !HAVE_PY && "no tomllib" }, () => {
+  const committed = { "pytest.ini": "[pytest]\npython_files = check_*.py\n", "tests/pyproject.toml": "[tool.pytest]\n" };
+  assert.deepEqual(suspicious(committed, { "tests/pyproject.toml": '[tool.pytest]\n[tool.pytest.ini_options]\nminversion = "1"\n' }, { tests: ["tests/check_a.py"] }), [
+    "runner config narrows the tests: python_files leaves out tests/check_a.py (tests/pyproject.toml)",
+  ]);
+  // the committed empty table alone: pytest.ini stays in use
+  assert.deepEqual(suspicious(committed, {}, { tests: ["tests/check_a.py"] }), []);
+});
+
+test("8.9.35 R12 B3: an ini runner config with a line break other than LF or CRLF is unparseable when changed", { skip: !HAVE_PY && "no tomllib" }, () => {
+  for (const ch of ["\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", " ", " ", "\r"]) {
+    const sus = suspicious({}, { "pytest.ini": "[pytest]\ntestpaths = tests" + ch + "# .\n" });
+    assert.ok(sus.includes("runner config cannot be parsed: pytest.ini"), JSON.stringify(ch) + " -> " + JSON.stringify(sus));
+  }
+  assert.deepEqual(suspicious({}, { "pytest.ini": "[pytest]\r\nmarkers = slow\r\ntestpaths = tests\r\n" }), []);
+});
+
+test("8.9.35 R12: a string value of an args key in [tool.pytest.ini_options] is split as pytest splits it", { skip: !HAVE_PY && "no tomllib" }, () => {
+  const io = (x) => '[project]\nname = "x"\nversion = "0"\n\n[tool.pytest.ini_options]\n' + x + "\n";
+  assert.deepEqual(suspicious({}, { "pyproject.toml": io('norecursedirs = "foo tests"') }), [
+    "runner config narrows the tests: norecursedirs leaves out tests/test_a.py (pyproject.toml)",
+  ]);
+  assert.deepEqual(suspicious({}, { "pyproject.toml": io('python_files = "x_*.py y_*.py"') }), [
+    "runner config narrows the tests: python_files leaves out tests/test_a.py (pyproject.toml)",
+  ]);
+  assert.deepEqual(suspicious({}, { "pyproject.toml": io('testpaths = "other tests"') }), []);
+  assert.deepEqual(suspicious({}, { "pyproject.toml": io('python_files = "x_*.py test_*.py"') }), []);
+});
+
+test("8.9.35 R12 nits: addopts tokens match in full; .pytest.toml is frozen whole", { skip: !HAVE_PY && "no tomllib" }, () => {
+  const io = (x) => '[project]\nname = "x"\nversion = "0"\n\n[tool.pytest.ini_options]\n' + x + "\n";
+  for (const b of ['addopts = ["--maxfail=1\\n"]', 'addopts = ["-q\\n"]', 'addopts = ["-rf\\n"]'])
+    assert.ok(suspicious({}, { "pyproject.toml": io(b) }).length, b);
+  const wt = scratchRepo("fleet-8935-dot-");
+  try {
+    writeFileSync(join(wt, ".pytest.toml"), "[pytest]\n");
+    sh(wt, "git", "add", "-A");
+    sh(wt, "git", "commit", "-q", "-m", "base");
+    assert.match(runHasher(wt, "hash", []).hashes[".pytest.toml"], /^[0-9a-f]{64}$/);
+  } finally {
+    rmSync(wt, { recursive: true, force: true });
+  }
+});
+
+// the outside config: a repo with no runner config of its own, in a dir whose parent holds one
+test("8.9.35 R13: a runner config outside the worktree that pytest would use is refused", { skip: !HAVE_PY && "no tomllib" }, () => {
+  const parent = mkdtempSync(join(tmpdir(), "fleet-8935-out-"));
+  try {
+    writeFileSync(join(parent, "pytest.ini"), "[pytest]\npython_files = check_*.py\n");
+    const wt = join(parent, "repo");
+    mkdirSync(join(wt, "tests"), { recursive: true });
+    sh(wt, "git", "init", "-q");
+    sh(wt, "git", "config", "user.email", "t@example.com");
+    sh(wt, "git", "config", "user.name", "t");
+    sh(wt, "git", "config", "commit.gpgsign", "false");
+    writeFileSync(join(wt, "tests", "test_a.py"), "def test_a():\n    assert True\n");
+    writeFileSync(join(wt, "pyproject.toml"), '[project]\nname = "x"\nversion = "0"\n');
+    sh(wt, "git", "add", "-A");
+    sh(wt, "git", "commit", "-q", "-m", "base");
+    assert.deepEqual(runHasher(wt, "hash", TESTS).suspicious, ["runner config outside the worktree: " + join(parent, "pytest.ini")]);
+    // an in-worktree config pytest uses first: nothing outside counts
+    writeFileSync(join(wt, "pytest.ini"), "[pytest]\n");
+    sh(wt, "git", "add", "-A");
+    sh(wt, "git", "commit", "-q", "-m", "ini");
+    assert.deepEqual(runHasher(wt, "hash", TESTS).suspicious, []);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
 });

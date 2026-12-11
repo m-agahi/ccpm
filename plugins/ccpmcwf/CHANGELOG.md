@@ -23,9 +23,10 @@ gained one, passed the freeze. This is a gate tightening (ADR-0645): `PYTEST_KEY
   raw scan and configparser must agree on the section; else the file is unparseable. `iniconfig`
   (pytest's ini parser) is not imported: every program uses the standard library only (3.0.0
   review 8).
-  (2) precedence: pytest uses the first config file it finds walking up from the tests (per dir:
-  `pytest.ini`, `.pytest.ini`, `pytest.toml`, `.pytest.toml`, then `pyproject.toml`, `tox.ini`
-  and `setup.cfg` with a pytest section). When that file differs from HEAD's for a frozen test's
+  (2) precedence: pytest uses the first config file it finds walking up from the tests (per dir,
+  pytest 9's order: `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, even with no
+  section; then `pyproject.toml` with a `[tool.pytest]` key outside `ini_options` or an
+  `ini_options` table, `tox.ini` `[pytest]` and `setup.cfg` `[tool:pytest]`). When that file differs from HEAD's for a frozen test's
   dir, the frozen tests' common ancestor dir (where pytest starts for its args) or the repo root,
   every key of the newly used section is checked (a missing
   `python_files` or `norecursedirs` at pytest's default; no file at all: "(no runner config)").
@@ -33,8 +34,17 @@ gained one, passed the freeze. This is a gate tightening (ADR-0645): `PYTEST_KEY
   removed: <file>" or "<file>#<section>"); files in HEAD are listed too, so a `git rm` counts.
   (3) coverage: the precedence walk reads the worktree, so a git-ignored runner config file pytest
   would use is checked.
-  pytest walks on past the worktree to the filesystem root; the removal refusal keeps the file it
-  uses inside the worktree whenever HEAD had one there (no `-c` or `--rootdir` is added).
+  pytest walks on past the worktree to the filesystem root, and so does the hasher: a config file
+  outside the worktree that pytest would use is refused ("runner config outside the worktree:
+  <path>"); no `-c` or `--rootdir` is added. Cost probe: of 123 repos and worktrees under `~/git`
+  and `~/quinyx`, none resolves to an outside config.
+- Review of PR #154: (B1) the search order is pytest 9's (an empty `pytest.toml` beats
+  `pytest.ini`); (B2) an empty `[tool.pytest]` table is not used, as in pytest; (B3) a changed ini
+  runner config with a line break other than LF or CRLF (`\r`, `\x0b`, `\x0c`, `\x1c`-`\x1e`,
+  `\x85`, U+2028, U+2029; iniconfig splits with `str.splitlines`) is unparseable. A string value
+  of `testpaths`, `python_files` or `norecursedirs` in `[tool.pytest.ini_options]` is shlex-split
+  as pytest splits it (before, `"foo tests"` was one pattern). `addopts` tokens must match the
+  allowlist in full (`\Z`, not `$`). `.pytest.toml` joins `CONFIG_GLOBS` (frozen whole).
 - The message splits: "runner config key outside the allowlist: <k> (<file>)" for `pythonpath`,
   any other unknown key or subtable and a refused `addopts` token; "runner config narrows the
   tests: <k> leaves out <f> (<file>)" for a `testpaths`, `python_files` or `norecursedirs` value
