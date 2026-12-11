@@ -1,0 +1,148 @@
+// ccpmcwf 8.9.35 (yaadgaar #176, freeze side): the hasher runs the runner config allowlist on
+// EVERY changed or new pytest runner config file or section, not only on a new pyproject.toml:
+// pyproject.toml [tool.pytest*], pytest.ini, .pytest.ini, pytest.toml, .pytest.toml, tox.ini
+// [pytest] and setup.cfg [tool:pytest]. "Changed" is against HEAD: the bytes differ, and then only
+// the keys added or whose value changed are checked. A changed file that cannot be parsed is
+// refused. The messages split: a key outside the allowlist versus a key that narrows the tests.
+// - R1: a new pytest.ini, tox.ini, setup.cfg, pytest.toml (and the dot forms) with pythonpath
+//   is refused; so is an existing pytest.ini whose section gains pythonpath.
+// - R2: an allowed key set (testpaths covering the frozen tests, markers) passes, in every file
+//   kind; an ini testpaths list of several dirs is split as pytest splits it.
+// - R3: a pyproject.toml change that touches dependencies only passes; a committed pytest.ini
+//   with pythonpath, unchanged or gaining only markers, passes (only changed keys count).
+// - R4: an unparseable changed runner config is refused; an unparseable committed one that is
+//   unchanged is not.
+// - R5: each message text is pinned.
+// - R6: the planner role prefers requirements-test.txt and a root conftest.py, never plans a key
+//   outside the allowlist, and lists the allowed keys.
+//
+// dont_care: the order of the suspicious list.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { scratchRepo, sh, runHasher, HAVE_PY, ROLE_TEXT } from "./harness.mjs";
+
+const TESTS = ["tests/test_a.py"];
+
+// base: tests/test_a.py plus the committed files; then the files written before the hasher runs
+function suspicious(committed, now) {
+  const wt = scratchRepo("fleet-8935-");
+  try {
+    mkdirSync(join(wt, "tests"));
+    writeFileSync(join(wt, "tests", "test_a.py"), "def test_a():\n    assert True\n");
+    for (const [f, b] of Object.entries(committed || {})) {
+      mkdirSync(dirname(join(wt, f)), { recursive: true });
+      writeFileSync(join(wt, f), b);
+    }
+    sh(wt, "git", "add", "-A");
+    sh(wt, "git", "commit", "-q", "-m", "base");
+    for (const [f, b] of Object.entries(now || {})) {
+      mkdirSync(dirname(join(wt, f)), { recursive: true });
+      writeFileSync(join(wt, f), b);
+    }
+    return runHasher(wt, "hash", TESTS).suspicious;
+  } finally {
+    rmSync(wt, { recursive: true, force: true });
+  }
+}
+
+const NEW_PYTHONPATH = {
+  "pytest.ini": "[pytest]\npythonpath = .\ntestpaths = tests\n",
+  ".pytest.ini": "[pytest]\npythonpath = .\n",
+  "tox.ini": "[tox]\nenvlist = py3\n\n[pytest]\npythonpath = .\n",
+  "setup.cfg": "[metadata]\nname = x\n\n[tool:pytest]\npythonpath = .\n",
+  "pytest.toml": '[pytest]\npythonpath = ["."]\n',
+  ".pytest.toml": '[pytest]\npythonpath = ["."]\n',
+  "pyproject.toml": '[project]\nname = "x"\nversion = "0"\n\n[tool.pytest.ini_options]\npythonpath = ["."]\ntestpaths = ["tests"]\n',
+};
+
+test("8.9.35 R1: a new runner config file of every kind with pythonpath is refused", { skip: !HAVE_PY && "no tomllib" }, () => {
+  for (const [f, b] of Object.entries(NEW_PYTHONPATH)) {
+    const sus = suspicious({}, { [f]: b });
+    assert.ok(sus.includes("runner config key outside the allowlist: pythonpath (" + f + ")"), f + " -> " + JSON.stringify(sus));
+  }
+  // in a sub directory too
+  const sus = suspicious({}, { "pkg/pytest.ini": "[pytest]\npythonpath = .\n" });
+  assert.ok(sus.includes("runner config key outside the allowlist: pythonpath (pkg/pytest.ini)"), JSON.stringify(sus));
+});
+
+test("8.9.35 R1: an existing pytest.ini whose section gains pythonpath is refused", { skip: !HAVE_PY && "no tomllib" }, () => {
+  const base = { "pytest.ini": "[pytest]\ntestpaths = tests\n" };
+  const sus = suspicious(base, { "pytest.ini": "[pytest]\ntestpaths = tests\npythonpath = .\n" });
+  assert.deepEqual(sus, ["runner config key outside the allowlist: pythonpath (pytest.ini)"]);
+  // an existing pyproject.toml whose table gains it, and an existing tox.ini and setup.cfg
+  const pp = '[project]\nname = "x"\nversion = "0"\n';
+  assert.deepEqual(suspicious({ "pyproject.toml": pp + '\n[tool.pytest.ini_options]\naddopts = "-q"\n' }, { "pyproject.toml": pp + '\n[tool.pytest.ini_options]\naddopts = "-q"\npythonpath = ["."]\n' }), [
+    "runner config key outside the allowlist: pythonpath (pyproject.toml)",
+  ]);
+  assert.deepEqual(suspicious({ "tox.ini": "[tox]\nenvlist = py3\n" }, { "tox.ini": "[tox]\nenvlist = py3\n\n[pytest]\npythonpath = .\n" }), [
+    "runner config key outside the allowlist: pythonpath (tox.ini)",
+  ]);
+  assert.deepEqual(suspicious({ "setup.cfg": "[tool:pytest]\nmarkers = slow\n" }, { "setup.cfg": "[tool:pytest]\nmarkers = slow\naddopts = -p no:x\n" }), [
+    "runner config key outside the allowlist: addopts -p (setup.cfg)",
+    "runner config key outside the allowlist: addopts no:x (setup.cfg)",
+  ]);
+  // a changed value of an allowed key is checked too
+  assert.deepEqual(suspicious(base, { "pytest.ini": "[pytest]\ntestpaths = other\n" }), [
+    "runner config narrows the tests: testpaths leaves out tests/test_a.py (pytest.ini)",
+  ]);
+});
+
+test("8.9.35 R2: an allowed key set passes in every file kind", { skip: !HAVE_PY && "no tomllib" }, () => {
+  const ok = {
+    "pytest.ini": "[pytest]\ntestpaths = tests other\nmarkers =\n    slow: slow tests\n    db: needs a db\naddopts = -ra --strict-markers\n",
+    "tox.ini": "[tox]\nenvlist = py3\n\n[pytest]\ntestpaths = tests\nmarkers = slow\n",
+    "setup.cfg": "[metadata]\nname = x\n\n[tool:pytest]\ntestpaths = tests\nxfail_strict = true\n",
+    "pytest.toml": '[pytest]\ntestpaths = ["tests"]\nmarkers = ["slow"]\n',
+    "pyproject.toml": '[project]\nname = "x"\nversion = "0"\n\n[tool.pytest.ini_options]\ntestpaths = ["tests"]\nmarkers = ["slow: slow"]\n',
+  };
+  for (const [f, b] of Object.entries(ok)) assert.deepEqual(suspicious({}, { [f]: b }), [], f);
+});
+
+test("8.9.35 R3: only keys changed against HEAD count", { skip: !HAVE_PY && "no tomllib" }, () => {
+  const pp = '[project]\nname = "x"\nversion = "0"\ndependencies = []\n\n[tool.pytest.ini_options]\npythonpath = ["."]\n';
+  // a dependency-only change to a pyproject.toml whose (committed) table has pythonpath
+  assert.deepEqual(suspicious({ "pyproject.toml": pp }, { "pyproject.toml": pp.replace("dependencies = []", 'dependencies = ["requests"]') }), []);
+  // a new pyproject.toml with no pytest table
+  assert.deepEqual(suspicious({}, { "pyproject.toml": '[project]\nname = "x"\nversion = "0"\ndependencies = ["flask"]\n' }), []);
+  // a committed pytest.ini with pythonpath: unchanged, or gaining only markers
+  const ini = "[pytest]\npythonpath = .\n";
+  assert.deepEqual(suspicious({ "pytest.ini": ini }, {}), []);
+  assert.deepEqual(suspicious({ "pytest.ini": ini }, { "pytest.ini": ini + "markers = slow\n" }), []);
+  // a tox.ini change outside its [pytest] section
+  assert.deepEqual(suspicious({ "tox.ini": "[tox]\nenvlist = py3\n\n[pytest]\npythonpath = .\n" }, { "tox.ini": "[tox]\nenvlist = py3,py4\n\n[pytest]\npythonpath = .\n" }), []);
+});
+
+test("8.9.35 R4: an unparseable changed runner config is refused; an unchanged one is not", { skip: !HAVE_PY && "no tomllib" }, () => {
+  const bad = {
+    "pytest.ini": "[pytest]\ntestpaths = tests\ntestpaths = other\n",
+    "tox.ini": "[pytest\npythonpath = .\n",
+    "setup.cfg": "[tool:pytest]\n\x00\xff",
+    "pytest.toml": "[pytest\n",
+    "pyproject.toml": "[tool.pytest.ini_options\n",
+  };
+  for (const [f, b] of Object.entries(bad)) {
+    const sus = suspicious({}, { [f]: b });
+    assert.ok(sus.includes("runner config cannot be parsed: " + f), f + " -> " + JSON.stringify(sus));
+  }
+  assert.deepEqual(suspicious({ "tox.ini": "[pytest\nx\n" }, {}), []);
+});
+
+test("8.9.35 R5: the two message texts", { skip: !HAVE_PY && "no tomllib" }, () => {
+  const sus = suspicious({}, { "pytest.ini": "[pytest]\npythonpath = .\ntestpaths = other\nusefixtures = x\n" });
+  assert.deepEqual(sus.slice().sort(), [
+    "runner config key outside the allowlist: pythonpath (pytest.ini)",
+    "runner config key outside the allowlist: usefixtures (pytest.ini)",
+    "runner config narrows the tests: testpaths leaves out tests/test_a.py (pytest.ini)",
+  ]);
+});
+
+test("8.9.35 R6: the planner role text on runner config", () => {
+  const sp = ROLE_TEXT["scope-and-plan"];
+  assert.match(sp, /requirements-test\.txt/);
+  assert.match(sp, /root `conftest\.py`/);
+  assert.match(sp, /never plan `pythonpath`/i);
+  assert.match(sp, /`addopts`, `testpaths`, `python_files`, `norecursedirs`, `markers`, `minversion`, `xfail_strict`/);
+});

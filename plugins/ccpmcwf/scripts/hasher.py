@@ -34,7 +34,7 @@ try:
         _PROG = {'name': _o.path.basename(_fh.name)[:-3], 'sha256': _hl.sha256(_fh.read(1 << 22)).hexdigest()}
 except Exception:
     _PROG = {'name': None, 'sha256': None}
-import fnmatch, hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile
+import configparser, fnmatch, hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile
 try:
     import tomllib
 except ImportError:
@@ -637,11 +637,13 @@ for rel in hook_frozen:
 if hook_launcher:
     sections.update(launcher_tables())
 SUSPICIOUS.extend(hook_bad)
-# 7.4.0 review A-M3 (security follow-up: an allowlist): a pyproject.toml new in this run (not in
-# HEAD; a test writer may create one for its criterion) may set only these pytest keys and addopts
-# tokens; anything else (a plugin, a deselect or filter, -o/-c/--rootdir/--confcutdir/--noconftest,
-# --co, --pyargs, --lf, -W, an abbreviated long option, an unknown key or subtable) stops the freeze.
-# testpaths, python_files and norecursedirs must keep every frozen test file collected
+# 7.4.0 review A-M3 (security follow-up: an allowlist): a pytest key added or changed in this run
+# (against HEAD; a test writer may create runner config for its criterion) may be only one of these
+# keys, with only these addopts tokens; anything else (pythonpath, a plugin, a deselect or filter,
+# -o/-c/--rootdir/--confcutdir/--noconftest, --co, --pyargs, --lf, -W, an abbreviated long option,
+# an unknown key or subtable) stops the freeze. testpaths, python_files and norecursedirs must keep
+# every frozen test file collected. 8.9.35 (yaadgaar #176): every runner config file (RC_FILES),
+# not only a new pyproject.toml
 PYTEST_KEYS = {'addopts', 'testpaths', 'python_files', 'norecursedirs', 'markers', 'minversion', 'xfail_strict'}
 LONG_OK = re.compile(r'^--(strict-markers|strict-config|tb=(auto|long|short|line|native|no)|maxfail=[0-9]+|durations=[0-9]+|color=(yes|no|auto))$')
 def short_ok(x):
@@ -657,45 +659,126 @@ def short_ok(x):
     return all(ch in 'qvx' for ch in c)
 def strs(v):
     return [v] if isinstance(v, str) else v if isinstance(v, list) and all(isinstance(x, str) for x in v) else None
-def narrowing(rel, sec):
+# basename -> (format, section): every file pytest reads its config from
+RC_FILES = {'pyproject.toml': ('toml', 'tool.pytest'), 'pytest.toml': ('toml', 'pytest'), '.pytest.toml': ('toml', 'pytest'),
+            'pytest.ini': ('ini', 'pytest'), '.pytest.ini': ('ini', 'pytest'), 'tox.ini': ('ini', 'pytest'), 'setup.cfg': ('ini', 'tool:pytest')}
+# pytest's defaults: a removed python_files or norecursedirs falls back to them
+RC_DEFAULTS = {'python_files': ['test_*.py', '*_test.py'],
+               'norecursedirs': ['*.egg', '.*', '_darcs', 'build', 'CVS', 'dist', 'node_modules', 'venv', '{arch}']}
+OUTSIDE = 'runner config key outside the allowlist: '
+NARROWS = 'runner config narrows the tests: '
+def rc_flat(sec):
+    # a toml pytest table as {key: value}: its keys, then ini_options' keys, any other subtable
+    # as the key "[tool.pytest.<name>]" (never allowed)
+    if not isinstance(sec, dict):
+        return {'[tool.pytest] (not a table)': sec}
+    out = {}
+    for k, v in sec.items():
+        if isinstance(v, dict) and k != 'ini_options':
+            out['[tool.pytest.' + k + ']'] = v
+        elif not isinstance(v, dict):
+            out[k] = v
+    io = sec.get('ini_options')
+    for k, v in (io.items() if isinstance(io, dict) else ()):
+        out['ini_options.' + k if k in out else k] = v
+    return out
+def rc_section(rel, data):
+    # the pytest section of runner config bytes as {key: value}; None: no file or no section.
+    # Raises on a file it cannot parse. An ini file: every option of its section (the [DEFAULT]
+    # section never leaks in), the args-type values split as pytest splits them; a key line the
+    # raw scan sees that configparser does not report makes the file unparseable
+    if data is None:
+        return None
+    fmt, name = RC_FILES[os.path.basename(rel)]
+    text = data.decode('utf-8')
+    if fmt == 'toml':
+        if tomllib is None:
+            sys.exit('tomllib unavailable: need python >= 3.11 or tomli')
+        sec = tomllib.loads(text)
+        for part in name.split('.'):
+            sec = sec.get(part) if isinstance(sec, dict) else None
+        return None if sec is None else rc_flat(sec)
+    cp = configparser.ConfigParser(interpolation=None, strict=True, default_section='\0')
+    cp.optionxform = str
+    cp.read_string(text)
+    if not cp.has_section(name):
+        return None
+    out = {}
+    for k, v in cp.items(name):
+        out[k] = shlex.split(v) if k in ('testpaths', 'python_files', 'norecursedirs') else v
+    cur, raw = None, set()
+    for line in text.splitlines():
+        m = re.match(r'\[(.+)\]', line.strip())
+        if m and not line[:1].isspace():
+            cur = m.group(1)
+        elif cur == name and line[:1] not in ('', ' ', '\t', '#', ';'):
+            m = re.match(r'([^=:]*?)\s*[=:]', line)
+            if m and m.group(1).strip():
+                raw.add(m.group(1).strip())
+    if raw - set(out):
+        raise ValueError('a key configparser does not report')
+    return out
+def narrowing(rel, keys):
+    # the refusals for {key: value} (the added or changed keys) of the runner config file rel
     out = []
     d = os.path.dirname(rel)
-    io = sec.get('ini_options')
     tests = [f for f in explicit if f.endswith('.py') and not os.path.relpath(f, d or '.').startswith('..')]
-    out += ['[tool.pytest.' + k + ']' for k, v in sec.items() if isinstance(v, dict) and k != 'ini_options']
-    for t in (sec, io if isinstance(io, dict) else {}):
-        for k, v in t.items():
-            if isinstance(v, dict):
+    for k, v in keys.items():
+        if k not in PYTEST_KEYS:
+            out.append(OUTSIDE + k)
+        elif k == 'addopts':
+            try:
+                toks = shlex.split(v) if isinstance(v, str) else strs(v)
+            except ValueError:
+                toks = None
+            if toks is None:
+                out.append(OUTSIDE + 'addopts (unreadable)')
+            else:
+                out += [OUTSIDE + 'addopts ' + x for x in toks if not (LONG_OK.match(x) or short_ok(x))]
+        elif k in ('testpaths', 'python_files', 'norecursedirs'):
+            pats = strs(v)
+            if pats is None:
+                out.append(OUTSIDE + k + ' (not strings)')
                 continue
-            if k not in PYTEST_KEYS:
-                out.append(k)
-                continue
-            if k == 'addopts':
-                try:
-                    toks = shlex.split(v) if isinstance(v, str) else strs(v)
-                except ValueError:
-                    toks = None
-                if toks is None:
-                    out.append('addopts (unreadable)')
-                else:
-                    out += ['addopts ' + x for x in toks if not (LONG_OK.match(x) or short_ok(x))]
-            elif k in ('testpaths', 'python_files', 'norecursedirs'):
-                pats = strs(v)
-                if pats is None:
-                    out.append(k + ' (not strings)')
-                    continue
-                for f in tests:
-                    r = os.path.relpath(f, d or '.')
-                    roots = [os.path.normpath(x) for x in pats]
-                    if (k == 'testpaths' and not any(x == '.' or r == x or r.startswith(x + '/') for x in roots)
-                            or k == 'python_files' and not any(fnmatch.fnmatch(os.path.basename(r), x) for x in pats)
-                            or k == 'norecursedirs' and any(fnmatch.fnmatch(seg, x) for seg in r.split('/')[:-1] for x in pats)):
-                        out.append(k + ' leaves out ' + f)
-    return out
+            for f in tests:
+                r = os.path.relpath(f, d or '.')
+                roots = [os.path.normpath(x) for x in pats]
+                if (k == 'testpaths' and not any(x == '.' or r == x or r.startswith(x + '/') for x in roots)
+                        or k == 'python_files' and not any(fnmatch.fnmatch(os.path.basename(r), x) for x in pats)
+                        or k == 'norecursedirs' and any(fnmatch.fnmatch(seg, x) for seg in r.split('/')[:-1] for x in pats)):
+                    out.append(NARROWS + k + ' leaves out ' + f)
+    return [x + ' (' + rel + ')' for x in out]
+def rc_check(rel):
+    # 8.9.35 (yaadgaar #176): a runner config file whose bytes differ from HEAD: the keys added or
+    # changed in its pytest section go through narrowing(); a removed python_files or
+    # norecursedirs is checked at pytest's default; a changed file that cannot be parsed is refused
+    try:
+        with open(os.path.join(wt, rel), 'rb') as fh:
+            now = fh.read()
+    except (FileNotFoundError, NotADirectoryError):
+        now = None
+    r = subprocess.run(GIT + ['cat-file', 'blob', 'HEAD:' + rel], capture_output=True)
+    old = r.stdout if r.returncode == 0 else None
+    if now == old:
+        return
+    try:
+        new = rc_section(rel, now) or {}
+    except Exception:
+        SUSPICIOUS.append('runner config cannot be parsed: ' + rel)
+        return
+    try:
+        base = rc_section(rel, old) or {}
+    except Exception:
+        base = {}
+    keys = dict((k, v) for k, v in new.items() if k not in base or base[k] != v)
+    keys.update((k, RC_DEFAULTS[k]) for k in base if k not in new and k in RC_DEFAULTS)
+    SUSPICIOUS.extend(narrowing(rel, keys))
 
 listed = git('ls-files', '-z', '--cached', '--others', '--exclude-standard').split(b'\x00')
 for rel in sorted(set(f.decode() for f in listed if f)):
     base = os.path.basename(rel)
+    if base in RC_FILES:
+        rc_check(rel)
     if base == 'pyproject.toml':
         if tomllib is None:
             sys.exit('tomllib unavailable: need python >= 3.11 or tomli')
@@ -704,8 +787,6 @@ for rel in sorted(set(f.decode() for f in listed if f)):
                 data = tomllib.load(fh)
             sec = data.get('tool', {}).get('pytest')
             sections[rel + '#tool.pytest'] = 'ABSENT' if sec is None else sha(canon(sec))
-            if isinstance(sec, dict) and subprocess.run(GIT + ['cat-file', '-e', 'HEAD:' + rel], capture_output=True).returncode != 0:
-                SUSPICIOUS.extend('runner config narrows the tests in a new ' + rel + ': ' + w for w in narrowing(rel, sec))
         except FileNotFoundError:
             sections[rel + '#tool.pytest'] = 'MISSING'
         except Exception:

@@ -1,5 +1,33 @@
 # Changelog
 
+## [8.9.35] - 2026-12-11
+
+ccpmcwf 8.9.35 (yaadgaar `#176`, freeze side; the plan-stage check is deferred to 9.0.0): the
+freeze ran the runner config allowlist only on a NEW `pyproject.toml`. A new `pytest.ini` (or
+`tox.ini`, `setup.cfg`, `pytest.toml`) with `pythonpath`, or an existing file whose pytest section
+gained one, passed the freeze. This is a gate tightening (ADR-0645): `PYTEST_KEYS` is unchanged.
+
+### Fixed
+
+- `hasher.py`: every pytest runner config file whose bytes differ from HEAD is checked:
+  `pyproject.toml` `[tool.pytest*]`, `pytest.ini`, `.pytest.ini`, `pytest.toml`, `.pytest.toml`,
+  `tox.ini` `[pytest]` and `setup.cfg` `[tool:pytest]` (tracked or untracked-not-ignored). Its
+  pytest section is parsed at HEAD and now (toml with tomllib; ini with configparser, no
+  interpolation, strict, no `[DEFAULT]` inheritance, args values split with shlex, and a raw key
+  scan that refuses a key configparser does not report). The keys added or whose value changed
+  go through `narrowing()`; a removed `python_files` or `norecursedirs` is checked at pytest's
+  default. A changed file that cannot be parsed is refused ("runner config cannot be parsed:
+  <file>"). An unchanged file, and a change outside the pytest section (dependencies), pass.
+- The message splits: "runner config key outside the allowlist: <k> (<file>)" for `pythonpath`,
+  any other unknown key or subtable and a refused `addopts` token; "runner config narrows the
+  tests: <k> leaves out <f> (<file>)" for a `testpaths`, `python_files` or `norecursedirs` value
+  that drops a frozen test file.
+- Planner role (`scope-and-plan.md`): lists the allowed keys, never plans `pythonpath` or another
+  key outside them, and with no test setup prefers `requirements-test.txt` (or a uv extra) plus a
+  root `conftest.py` over new pytest config.
+- Tests: `v8935_runner_cfg` (new); the two message pins of `v740_review_gates`. The dist size is
+  unchanged (515,175 B): only the version and the hasher and planner role sha256 rows moved.
+
 ## [8.9.34] - 2026-12-07
 
 ccpmcwf 8.9.34 (yaadgaar `#175`, found by the review of PR #150): a decorator belongs to the next

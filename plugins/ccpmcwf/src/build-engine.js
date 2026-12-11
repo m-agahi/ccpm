@@ -145,7 +145,7 @@ const RETRY_UP = { haiku: "sonnet", sonnet: "opus", opus: "opus", fable: "fable"
 const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.9.34";
+const FLEET_VERSION = "8.9.35";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 const SCRIPTS_DIR_RE = new RegExp("^/[A-Za-z0-9._/-]+/" + PLUGIN_NAME + "/" + FLEET_VERSION.replace(/\./g, "\\.") + "/scripts$");
@@ -1855,7 +1855,7 @@ const PROGRAM_SHA256 = {
   "gate_tools": "3f492577b49ecbebe80130029573b66faa9f137f717a0e933f0f26a71ee4cee6",
   "gh_identity": "99b67e019edd377735e3a919b1ec66746d73ace9b420aad3756a235e3384418f",
   "hash_diff": "c2316c9d945dfdde8f085458f814fc3c7731f39db7e9df9d5b88d84b71702859",
-  "hasher": "4aaebd06411d8b103d74aedeb07b43caed0b0cb7c930fadba2d03e97883a812c",
+  "hasher": "eb6b0070a8f04c3ad8ad9077b783f7dd20868cb4c29ccd78b76ddabeaa913fa0",
   "held_out": "bf0a828f8463a1029b29430e2e27c1d55b1df0cdb06bf193051a7d018103c8f0",
   "hook_surface": "14e0c99c025fa9c7035c7ea357f36aabb7a9066851c5242d020ccd17913936bc",
   "mutants": "2109181e45ccb8a2d1e8e8fd292680c0603d104d777b61e75d8d68e92ade09ec",
@@ -1910,7 +1910,7 @@ const ROLE_SHA256 = {
   "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
   "plan-audit": "0c7f34e296f841ee272369e03925245a49857f9308bd68733905933585139b16",
   "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
-  "scope-and-plan": "92e72614105020a9e3c9c79f41b9eaae99ebf492bdc7febb9eaf7f1c018c2515"
+  "scope-and-plan": "ca58edb11fe7dd993bbdbf75eaeeebddac1cef95a241033abeca1c829ab25959"
 };
 // ROLE_SHA256_END
 // ROLE_DISPATCH_BEGIN
