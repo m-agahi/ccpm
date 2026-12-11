@@ -140,7 +140,7 @@ test("7.4.0 review A-M3: the hasher flags a new pyproject.toml whose pytest tabl
   ];
   for (const b of bad) {
     const sus = hashed(b, false);
-    assert.ok(sus.some((x) => /^runner config narrows the tests in a new pyproject\.toml: /.test(x)), b + " -> " + JSON.stringify(sus));
+    assert.ok(sus.some((x) => /^runner config (key outside the allowlist|narrows the tests): .+ \(pyproject\.toml\)$/.test(x)), b + " -> " + JSON.stringify(sus));
   }
   // what stays allowed: a plain table, covering testpaths, and any existing (committed) file
   for (const b of ['[tool.pytest.ini_options]\naddopts = "-q"\n', '[tool.pytest.ini_options]\ntestpaths = ["tests"]\naddopts = ["-ra", "--strict-markers"]\n', "[tool.ruff]\nline-length = 100\n"])
@@ -162,7 +162,7 @@ test("7.4.0 review A-M3 allowlist: a new pyproject.toml's addopts and pytest key
   ];
   for (const b of refused) {
     const sus = hashed(io(b), false);
-    assert.ok(sus.some((x) => /^runner config narrows the tests in a new pyproject\.toml: /.test(x)), b + " -> " + JSON.stringify(sus));
+    assert.ok(sus.some((x) => /^runner config (key outside the allowlist|narrows the tests): .+ \(pyproject\.toml\)$/.test(x)), b + " -> " + JSON.stringify(sus));
   }
   assert.ok(hashed("[tool.pytest.other]\nx = 1\n", false).length, "an unknown [tool.pytest.*] subtable");
   const allowed = [
