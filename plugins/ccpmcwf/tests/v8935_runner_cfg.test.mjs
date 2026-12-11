@@ -215,3 +215,31 @@ test("8.9.35 R9: a git-ignored runner config file pytest would use is checked", 
     assert.ok(sus.includes("runner config key outside the allowlist: pythonpath (" + f + ")"), f + " -> " + JSON.stringify(sus));
   }
 });
+
+// security review 2, finding 1: pytest searches from the common ancestor of its args. Each test's
+// own dir holds a config file, so the per-test walks stop there; the ignored file in the common
+// ancestor dir is the one pytest uses for both tests at once
+test("8.9.35 R10: the config file in the frozen tests' common ancestor dir is checked", { skip: !HAVE_PY && "no tomllib" }, () => {
+  const committed = { ".gitignore": "/a/pytest.ini\n", "a/x/pytest.ini": "[pytest]\nmarkers = slow\n", "a/y/pytest.ini": "[pytest]\nmarkers = slow\n" };
+  const sus = suspicious(committed, { "a/pytest.ini": "[pytest]\npythonpath = .\n" }, { tests: ["a/x/test_1.py", "a/y/test_2.py"] });
+  assert.ok(sus.includes("runner config key outside the allowlist: pythonpath (a/pytest.ini)"), JSON.stringify(sus));
+});
+
+// security review 2, finding 2: pytest walks past the worktree to the filesystem root, so a
+// config outside the worktree takes effect when the worktree has none. Removing the config file
+// pytest uses, or its pytest section, is refused, so the effective file can never move outside
+test("8.9.35 R11: no change lets pytest fall back to a config file outside the worktree", { skip: !HAVE_PY && "no tomllib" }, () => {
+  const pp = '[project]\nname = "x"\nversion = "0"\n';
+  for (const [committed, now, want] of [
+    [{ "pytest.ini": "[pytest]\n" }, { "pytest.ini": null }, "runner config removed: pytest.ini"],
+    [{ "pytest.toml": "[pytest]\n" }, { "pytest.toml": null }, "runner config removed: pytest.toml"],
+    [{ "tox.ini": "[pytest]\nmarkers = slow\n" }, { "tox.ini": "[tox]\n" }, "runner config removed: tox.ini#pytest"],
+    [{ "setup.cfg": "[tool:pytest]\nmarkers = slow\n" }, { "setup.cfg": "[metadata]\nname = x\n" }, "runner config removed: setup.cfg#tool:pytest"],
+    [{ "pyproject.toml": pp + "\n[tool.pytest]\n" }, { "pyproject.toml": pp }, "runner config removed: pyproject.toml#tool.pytest"],
+  ]) {
+    const sus = suspicious(committed, now);
+    assert.ok(sus.includes(want), want + " -> " + JSON.stringify(sus));
+  }
+  // emptying pytest.ini keeps it in use (pytest stops there); only its removed keys count
+  assert.deepEqual(suspicious({ "pytest.ini": "[pytest]\nmarkers = slow\n" }, { "pytest.ini": "" }), []);
+});

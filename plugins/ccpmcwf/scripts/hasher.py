@@ -829,7 +829,13 @@ def rc_check(rel):
 def rc_precedence():
     # 8.9.35 security review: when the config file pytest uses for a frozen test's dir (or the
     # repo root) differs from HEAD's, every key of the newly used section is checked
-    for start in sorted(set([''] + [os.path.dirname(os.path.normpath(f)) for f in explicit if f.endswith('.py')])):
+    # repo root (no path args), each test's dir, and (security review 2) their common ancestor,
+    # where pytest starts its search when the tests are its args. pytest walks on past the
+    # worktree; rc_check refuses removing the file or section pytest uses, so a config outside
+    # the worktree never takes effect where an in-worktree one did
+    dirs = [os.path.dirname(os.path.normpath(f)) for f in explicit if f.endswith('.py')]
+    common = os.path.commonpath(dirs) if dirs and not any(os.path.isabs(x) for x in dirs) else ''
+    for start in sorted(set([''] + dirs + [common])):
         h, n = rc_effective(start, 'head'), rc_effective(start, 'now')
         if h == n:
             continue

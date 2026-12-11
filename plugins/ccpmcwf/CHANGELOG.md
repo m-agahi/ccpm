@@ -26,12 +26,15 @@ gained one, passed the freeze. This is a gate tightening (ADR-0645): `PYTEST_KEY
   (2) precedence: pytest uses the first config file it finds walking up from the tests (per dir:
   `pytest.ini`, `.pytest.ini`, `pytest.toml`, `.pytest.toml`, then `pyproject.toml`, `tox.ini`
   and `setup.cfg` with a pytest section). When that file differs from HEAD's for a frozen test's
-  dir or the repo root, every key of the newly used section is checked (a missing
+  dir, the frozen tests' common ancestor dir (where pytest starts for its args) or the repo root,
+  every key of the newly used section is checked (a missing
   `python_files` or `norecursedirs` at pytest's default; no file at all: "(no runner config)").
   Removing a runner config file pytest uses, or its pytest section, is refused ("runner config
   removed: <file>" or "<file>#<section>"); files in HEAD are listed too, so a `git rm` counts.
   (3) coverage: the precedence walk reads the worktree, so a git-ignored runner config file pytest
   would use is checked.
+  pytest walks on past the worktree to the filesystem root; the removal refusal keeps the file it
+  uses inside the worktree whenever HEAD had one there (no `-c` or `--rootdir` is added).
 - The message splits: "runner config key outside the allowlist: <k> (<file>)" for `pythonpath`,
   any other unknown key or subtable and a refused `addopts` token; "runner config narrows the
   tests: <k> leaves out <f> (<file>)" for a `testpaths`, `python_files` or `norecursedirs` value

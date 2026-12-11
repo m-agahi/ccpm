@@ -2491,7 +2491,7 @@ narrows the tests: <k> leaves out <f> (<file>)". A changed file that cannot be p
 "runner config cannot be parsed: <file>"; an ini line that starts with `[` must be a plain
 `[name]` header (with no `#`, `;` or extra `]`), so pytest's iniconfig and configparser read the
 same section. When the
-config file pytest uses for a frozen test's dir or the repo root (its per-dir search order,
+config file pytest uses for a frozen test's dir, the tests' common ancestor dir or the repo root (its per-dir search order,
 walking up) differs from HEAD's, every key of the newly used file is checked, a git-ignored file
 included. Removing a runner config file pytest uses, or its pytest section, stops on "runner
 config removed: <file>".
