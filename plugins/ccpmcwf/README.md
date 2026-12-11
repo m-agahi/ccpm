@@ -509,6 +509,22 @@ Kotlin, Scala, Swift, Rust and PHP (`@Name`, `@Name(...)`, `#[...]`, multi-line 
 `[A, B]`, `[return: A]`; a line that starts with a name, `x[0] = 1;` or `int[] a;`, is no
 attribute; a preprocessor directive line, `#region` or `#if`, is stepped over). A member added above a decorated definition with its own copy of the decorator leaves
 the stack as it was.
+Member, not container (8.9.36, yaadgaar `#179`): the callers gate greps each recorded name, so a
+class record covers no `obj.m()` caller; a changed member must be named itself. Python: when a
+hunk moves the base statement after it into another block (a column-0 `def`, `class`, `if`, `try`
+or `with` added in a class tail takes the methods after it), each base definition at that
+statement's indent, up to a shallower line or the next hunk, is recorded (a decorator names its
+definition); any other statement of a class body there (an attribute) is unproven. Not inside a
+function body: a nested def is local, and the function is already named. A hunk that only
+rewrites the parent's header (same indent, the same block keyword, or a `def`/`class` of the same
+name, or a rename that leaves no header of the old name) records no member. Java and the C family:
+a header that starts with `void` (a package-private method) and a Java generic method (`<T> T m(`)
+are definitions. C# (`.cs` only): a property with an accessor list on its line (`int P { get;
+set; }`), and a member with an access modifier that is expression-bodied (`=> x;`), opens a block
+(`public int P {`) or ends at its name (an Allman property). A switch-expression arm and a LINQ
+clause are none. TypeScript: a generic method (`foo<T>(x: T): T {`). Known limits (the class is
+still recorded, yaadgaar `#184`): an indexer, an operator, a field or class attribute, a JS/TS class-property arrow
+function (`handle = () => {`), and Swift and Kotlin computed properties.
 Unproven or module-level (8.9.33, yaadgaar `#174`, ADR-1575): a changed line with no enclosing
 definition is `unattributed` only with a proof that it is module-level code, else `unproven`. A
 line that starts inside a string, comment or bracket (the scans above) is a line of the statement
@@ -1777,13 +1793,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.9.35 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.9.36 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.35/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.35/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.36/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.36/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can

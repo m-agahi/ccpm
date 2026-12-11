@@ -282,7 +282,8 @@ test("8.9.33 (#174): PHP and C# depth is counted per line; an honest one-line ed
   // C#: a verbatim string elsewhere in the file makes only its own lines uncountable (1223a26:
   // the whole file, so B was named and its string line unproven)
   const C = 'class A {\n    void F() {\n        x();\n    }\n}\nclass B {\n    string Q = @"\nhello";\n}\n';
-  assert.deepEqual(defsOf("a.cs", C, C.replace("x();", "x(1);")), { defs: ["A@a.cs:1"], unattributed: [], unproven: [] }, "CSHARP_ONE_LINE");
+  // 8.9.36 (yaadgaar #179): `void F()` is read as a definition, so F is named, not its class A
+  assert.deepEqual(defsOf("a.cs", C, C.replace("x();", "x(1);")), { defs: ["F@a.cs:2"], unattributed: [], unproven: [] }, "CSHARP_ONE_LINE");
 });
 
 // delta review of PR #152 at 25d2e5f: a PHP "..." or C# $"..." string holds interpolation holes,
@@ -302,8 +303,9 @@ test("8.9.33 (#174): PHP and C# interpolation holes, PHP ?> in a comment, C# pre
   const CI = CB.replace("        y();\n    }\n}\n", '        y();\n        if (x) {\n        var s = $"{(x ? "}" : "")}";\n    }\n}\n') + "}\n";
   const rc = defsOf("a.cs", CB, CI);
   assert.ok(rc.defs.includes("B@a.cs:6") || rc.unproven.length > 0, "CS_INTERP " + JSON.stringify(rc));
-  assert.deepEqual(defsOf("a.cs", CB, CB.replace("        y();", '        var s = $"{(x ? "{" : "")}";')), { defs: ["A@a.cs:1"], unattributed: [], unproven: [] }, "CS_HOLE_EDIT");
-  assert.deepEqual(defsOf("a.cs", CB, CB.replace("        y();", "        #region {\n        y();")), { defs: ["A@a.cs:1"], unattributed: [], unproven: [] }, "CS_REGION");
+  // 8.9.36 (yaadgaar #179): `void F(bool x)` is read as a definition, so F is named, not its class A
+  assert.deepEqual(defsOf("a.cs", CB, CB.replace("        y();", '        var s = $"{(x ? "{" : "")}";')), { defs: ["F@a.cs:2"], unattributed: [], unproven: [] }, "CS_HOLE_EDIT");
+  assert.deepEqual(defsOf("a.cs", CB, CB.replace("        y();", "        #region {\n        y();")), { defs: ["F@a.cs:2"], unattributed: [], unproven: [] }, "CS_REGION");
 });
 
 // delta review of PR #152 at 2820add: after ?> a PHP file is HTML again (its text counts no bracket)

@@ -61,11 +61,25 @@ TOP_ASSIGN = {
     'kw': re.compile(r'^(?:pub\s+)?(?:const|var|let|static|val)\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)|^([A-Z][A-Za-z0-9_]*)\s*=(?!=)'),
     'c': re.compile(r'^(?:(?:static|const|extern|public|private|protected|final|readonly)\s+)+[A-Za-z_][\w<>\[\],.*&:?]*\s+\*?([A-Za-z_][A-Za-z0-9_]*)\s*(?:=|;|\[)'),
 }
-JS_METHOD = re.compile(r'^\s+(?:(?:static|async|get|set|public|private|protected|readonly|override)\s+)*\*?([A-Za-z_$][A-Za-z0-9_$]*)\s*\([^;]*\)\s*(?::[^{;]*)?\{\s*$')
+JS_METHOD = re.compile(r'^\s+(?:(?:static|async|get|set|public|private|protected|readonly|override)\s+)*\*?([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^(){};=]*>\s*)?\([^;]*\)\s*(?::[^{;]*)?\{\s*$')
 JS_ARROW = re.compile(r'^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][A-Za-z0-9_$]*\s*=>)')
 JS_MEMBER_FN = re.compile(r'^\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\.)+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][A-Za-z0-9_$]*\s*=>)')
 SH_FUNC = re.compile(r'^\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\)')
-C_FUNC = re.compile(r'^\s*(?:[A-Za-z_][\w<>\[\],.*&:?]*\s+)+[*&]?([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*$')
+# 8.9.36 (yaadgaar #179): a token may also be a type-parameter list (Java `<T> T m(`, `public static <K, V>`)
+C_FUNC = re.compile(r'^\s*(?:(?:[A-Za-z_]|<[A-Za-z_?])[\w<>\[\],.*&:?]*\s+)+[*&]?([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*$')
+# 8.9.36 (yaadgaar #179): C# members C_FUNC does not read (.cs files only, CS_NOW[0]): a property with an
+# accessor list on its line (`int P { get; set; }`), and a member with an access modifier that is
+# expression-bodied (`public int M() => 1;`, `public int P => x;`, ending in ;) or opens a block (`public
+# int P {`, `public event E X {`) or ends at its name (an Allman property). A switch-expression arm
+# (`Circle c => c.R,`) and a LINQ clause have no access modifier and no accessor list. An indexer
+# (`this[int i]`) and a conversion operator are not read: `this` and a type are no names the callers
+# gate can grep
+CS_NOW = [False]
+CS_TOK = r'[A-Za-z_][\w<>\[\],.?]*\s+'
+CS_PROP = re.compile(r'^\s*(?:' + CS_TOK + r')+([A-Za-z_][A-Za-z0-9_]*)\s*\{\s*(?:(?:public|private|protected|internal)\s+)*(?:get|set|init)\b')
+CS_ACC = re.compile(r'^\s*(?:[A-Za-z_]+\s+)*?(?:public|private|protected|internal)\s+(?:' + CS_TOK + r')+([A-Za-z_][A-Za-z0-9_]*)\s*'
+                    r'(?:<[^()=;]*>\s*)?(?:\([^;]*\)\s*=>.*;|=>.*;|\{|)\s*(?://.*)?$')
+CS_NOT = {'get', 'set', 'init', 'add', 'remove', 'namespace', 'value', 'this'}
 # 8.9.26 (yaadgaar #134, #135, #158): one pattern for every Rust impl header, plain or generic. An
 # inherent impl (impl X, impl<T> a::X<T>) is named by its type's last path segment. A trait impl
 # (impl a::Trait for X) has two names: the trait's last path segment, and its SELF TYPE: the first type
@@ -113,9 +127,10 @@ def defname(lang, line):
     if ns and ns[0] not in KW:
         return ns[0]
     for rx in ([KEYWORD_DEF, JS_ARROW, JS_MEMBER_FN, JS_METHOD] if lang == 'js' else [SH_FUNC, KEYWORD_DEF] if lang == 'sh'
-               else [KEYWORD_DEF, C_FUNC] if lang == 'c' else [KEYWORD_DEF]):
+               else [KEYWORD_DEF, C_FUNC, CS_PROP, CS_ACC] if lang == 'c' and CS_NOW[0] else [KEYWORD_DEF, C_FUNC] if lang == 'c' else [KEYWORD_DEF]):
         m = rx.match(line)
-        if m and m.group(1) not in KW and (rx is not C_FUNC or first not in KW):
+        # 8.9.36 (yaadgaar #179): a C-family header may start with void (`void m() {`: Java package-private)
+        if m and m.group(1) not in KW and (rx is not C_FUNC or first not in KW or first == 'void') and (rx not in (CS_PROP, CS_ACC) or (first not in KW and m.group(1) not in CS_NOT and not re.search(r'\boperator\b', line))):
             return m.group(1)
     m = TOP_ASSIGN[lang].match(line)
     n = m and next((g for g in m.groups() if g), None)
@@ -1411,6 +1426,8 @@ def py_binds(text):
 PY_CONT_KW = re.compile(r'(?:else|elif|except|finally)\b')
 # 8.9.33: the first line of a Python def or class header
 PY_HEADER = re.compile(r'\s*(?:async\s+)?(?:def|class)\s+[A-Za-z_][A-Za-z0-9_]*\s*[(:\[]')
+# 8.9.36: the keywords of the Python block headers other than def and class
+PY_BLOCK_KW = {'if', 'elif', 'else', 'for', 'while', 'try', 'except', 'finally', 'with', 'match', 'case', 'async'}
 HUNK = re.compile(rb'^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,[0-9]+)? @@')
 # 8.9.33 (the planned-file fuzz): @( opens a decorator too (PEP 614: any expression)
 DECO = re.compile(r'^\s*(?:@[A-Za-z_(]|#\[)')
@@ -1756,6 +1773,7 @@ for status, path, newpath in entries:
     if lang is None or b'\0' in blob:
         unclassified.add(esc(path))
         continue
+    CS_NOW[0] = os.path.splitext(path)[1].lower() == '.cs'
     dn = mk_defname if lang == 'mk' else (lambda x, _l=lang: defname(_l, x))
     braces = lang in ('js', 'kw', 'c')
     lines = blob.decode('utf-8', 'replace').split('\n')
@@ -2491,6 +2509,36 @@ for status, path, newpath in entries:
                     e = enclosing(rp, indent(lines[rp]), True)
                     if e:
                         record(*e)
+                    # 8.9.36 (yaadgaar #179): the base statements at rp's indent, from rp up to a
+                    # shallower one or the next hunk, left their block (a column-0 def added in a class
+                    # tail takes its methods: C().m() fails). The base owner's record covers no
+                    # obj.m() caller, so each definition among them is named itself; any other
+                    # statement of a class body (an attribute) is unproven. Not when the hunk only
+                    # rewrites the base parent's header (same indent, and a def or class of the same
+                    # name, or the same block keyword: an edited signature, base list, condition or
+                    # `except` clause)
+                    bp, N = par(lines, 'b', rp), new_file_lines()
+                    hk = lambda x: (x.split()[0], dn(x)) if PY_HEADER.match(x) else (lambda m: m and m.group(1) in PY_BLOCK_KW and (m.group(1), None))(re.match(r'\s*([a-z]+)\b', x))
+                    # (or a def or class renamed: the base name is no header at that indent in NEW, so
+                    # every caller spells the recorded base name)
+                    hb = hk(lines[bp]) if bp is not None else None
+                    # (or rp sits in a function body: a nested def is local, no caller outside)
+                    loc = bool(e) and bool(re.match(r'\s*(?:async\s+)?def\b', lines[e[1]]))
+                    if not loc and not (bp is not None and pn is not None and pb is None and any(h[1] and h[0] - 1 <= bp < h[0] - 1 + h[1] for h in hunks)
+                            and indent(N[pn]) == indent(lines[bp]) and hb and hk(N[pn]) and hk(N[pn])[0] == hb[0]
+                            and (hk(N[pn]) == hb or not any(indent(x) == indent(lines[bp]) and hk(x) == hb for x in N))):
+                        cls = bp is not None and (hk(lines[bp]) or ('',))[0] == 'class'
+                        nh = min([s for s in (h[0] - 1 if h[1] else h[0] for h in hunks) if s > rp] + [len(lines)])
+                        k = rp
+                        while k is not None and k < nh and indent(lines[k]) >= indent(lines[rp]):
+                            tk = lines[k]
+                            if indent(tk) == indent(lines[rp]):
+                                e = py_deco_def(k) if tk.lstrip().startswith('@') else (dn(tk), k) if PY_HEADER.match(tk) and dn(tk) else None
+                                if e:
+                                    record(*e)
+                                elif cls or tk.lstrip().startswith('@'):
+                                    unprove(k + 1)
+                            k = py_next(k + 1)
                     if pn is None:
                         unprove(max(a, 1))
                     elif pb is not None:
