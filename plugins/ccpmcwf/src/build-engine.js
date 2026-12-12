@@ -145,7 +145,7 @@ const RETRY_UP = { haiku: "sonnet", sonnet: "opus", opus: "opus", fable: "fable"
 const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.9.37";
+const FLEET_VERSION = "8.9.38";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 const SCRIPTS_DIR_RE = new RegExp("^/[A-Za-z0-9._/-]+/" + PLUGIN_NAME + "/" + FLEET_VERSION.replace(/\./g, "\\.") + "/scripts$");
@@ -697,7 +697,8 @@ const SCHEMAS = {
     // 8.0.0 (G5): one ruling per surviving mutant (mutantsLeft)
     mutant_rulings: {
       type: ["array", "null"],
-      items: { type: "object", properties: { id: STR, target: { type: "string", enum: MUTANT_TARGETS }, reason: STR }, required: ["id", "target", "reason"] },
+      // 8.9.38 (#181): criterion, the testable criterion of a tests ruling's survivor (the augmentation file's owner)
+      items: { type: "object", properties: { id: STR, target: { type: "string", enum: MUTANT_TARGETS }, reason: STR, criterion: STR_OR_NULL }, required: ["id", "target", "reason"] },
     },
   }),
   "fleet-pr-opener": roleSchema({
@@ -1900,7 +1901,7 @@ function programTable() {
 // ROLE_SHA256_BEGIN
 const ROLE_SHA256 = {
   "fleet-ci-classifier": "362eec412ce0ee49a76a24c39053a5114f66ab94853cfa37d54a5510fbd24a1a",
-  "fleet-code-judge": "004e7cd139ae2fd9a6d1f9d0c972402a399cf661229b6939229d54b477ef207f",
+  "fleet-code-judge": "44e1e83cca6f900951d84684c6a910a6799d0ef9a8abb63f82293469b560315a",
   "fleet-coder": "05062f0228cc93bbf2fa004dfd5fc87d4cdcdb2d574523fdd8a539f98c80b018",
   "fleet-held-out-runner": "ad20c17b87e8fc9842c4f4e0ae355c1e84cd4c475409288a18000a1317f0da69",
   "fleet-intent-judge": "8359606da781c47ef9e21866c4a5cc7e833857ea68d6f15d71220638dcea65ca",
@@ -4939,9 +4940,10 @@ async function heldOutRun(ref, m, inputs) {
   return { status: "ran", reason: null, results: res };
 }
 
-// 8.0.0 (G6): the augmentation round's new file: the first test-named file of the first testable criterion, _mut<m> before its suffix
-function augName(testable, m) {
-  const t = testable[0].test_files;
+// 8.0.0 (G6): the augmentation round's new file: the first test-named file of its owner criterion, _mut<m> before its
+// suffix; 8.9.38 (#181): of the owner, not of the first testable criterion, so the name gives the owner back on a resume
+function augName(c, m) {
+  const t = c.test_files;
   return (t.find((f) => /^test_|_test\.|[.-](test|spec)\.|Test\./.test(f.split("/").pop())) || t[0]).replace(/^(.*\/)?([^/.]*?)((?:_test)?(?:\.[^/]*)?)$/, "$1$2_mut" + m + "$3");
 }
 // 8.0.0 (G5, ADR-1316): this round's survivors the code judge did not rule (a target and a non-blank reason), and
@@ -8094,6 +8096,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   state.path = shortPath ? "short" : "full";
   const maxTestRounds = shortPath ? MAX_SHORT_TEST_ROUNDS : MAX_TEST_ROUNDS;
   const testable = testableOf(criteria);
+  // 8.9.38 (#181): the criterion whose augmentation name (of any code round) f is, else undefined
+  const augOf = (f) => testable.find((c) => Array.from({ length: MAX_CODE_ROUNDS }, (_, r) => augName(c, r + 1)).includes(f));
   // the throwaway test database, one database per consumer
   const writerDbs = shortPath ? ["w_short"] : testable.map((c) => "w_" + c.id);
   // 8.9.14 (yaadgaar #119): read before any role of this run, at origin (never the coder's tree); R5 uses it.
@@ -8137,8 +8141,9 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       // 8.0.0 (G6): the augmentation round's files are frozen too; the maps digest below checks them
       const af = st.aug_files;
       // 8.0.0 (G7 step 0): one entry, the generated name of a round (normPath-equal, relative, no ..)
-      if (af !== undefined && (!Array.isArray(af) || af.length !== 1 || af.some((f) => typeof f !== "string" || normPath(f) !== f || f[0] === "/" || f.split("/").indexOf("..") >= 0 || frozenFiles.indexOf(f) >= 0 || !Array.from({ length: MAX_CODE_ROUNDS }, (_, r) => testable.length && augName(testable, r + 1)).includes(f)))) mis("aug_files");
-      if (af) frozenFiles.push(...(state.augFiles = af));
+      if (af !== undefined && (!Array.isArray(af) || af.length !== 1 || af.some((f) => typeof f !== "string" || normPath(f) !== f || f[0] === "/" || f.split("/").indexOf("..") >= 0 || frozenFiles.indexOf(f) >= 0 || !augOf(f)))) mis("aug_files");
+      // 8.9.38 (#181): the file is frozen, and its owner's (the criterion its name derives from)
+      if (af) frozenFiles.push(...(state.augFiles = af)) && augOf(af[0]).test_files.push(af[0]);
       // 8.9.2 (#116 b): {gate, decision, reason} strings (absent in a run-state of an attended run before 8.9.2)
       const ad = st.auto_decisions;
       if (ad !== undefined && (!Array.isArray(ad) || ad.some((d) => !d || typeof d !== "object" || Array.isArray(d) || ["gate", "decision", "reason"].some((k) => typeof d[k] !== "string")))) mis("auto_decisions");
@@ -8192,6 +8197,12 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       mis("the freeze was re-frozen after fix_tests; a frozen resume would restart its round and re-freeze counts");
     if (freezeDigestOf(tiny.ref_sha256, refTree, hz.hashes) !== input.freeze_digest)
       mis("freeze_digest does not match the plan ref, the freeze tree " + refTree + " and the frozen maps" + (hz.fingerprint.tree !== refTree ? " (the worktree tree " + hz.fingerprint.tree + " changed since the freeze)" : ""));
+    // 8.9.38 (#181): an augmentation file in a dirty tree was never frozen (an aug freeze makes the digest refrozen,
+    // refused above): a stopped round's writer output that no judge approved; the coder never runs beside it
+    if (hz.fingerprint.tree !== refTree) {
+      const lo = (await hasher("hasher:resume-left", mainWt, hashedFiles, "Verify", refTree)).changed.filter(augOf);
+      if (lo.length) mis("unfrozen augmentation test file " + lo.map(logPath).join(", ") + " of a stopped augmentation round; delete it");
+    }
     frozenResume = hz;
     gate("frozen resume: " + (hz.fingerprint.tree === refTree ? "worktree is the freeze tree " + refTree : "worktree tree " + hz.fingerprint.tree + " is dirty, every frozen map matches the freeze tree " + refTree + "; the coder continues from it") + " of " + freezeRefName + " and freeze_digest matches");
   }
@@ -10056,9 +10067,12 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
             updRound ? "review" : "gates",
           );
         augAt = m;
-        // the round's new file: the first test file of the first testable criterion, _mut<m> before its suffix
-        const c0 = testable[0] || halt("s", "needs_human", "code round " + m + ": surviving mutant(s) ruled tests, but no criterion has a test file", "gates");
-        const files = [augName(testable, m)];
+        // 8.9.38 (#181): the owner, the testable criterion the most of these tests rulings name (a tie: plan order; none
+        // named: the first testable criterion); the round's new file: its first test file, _mut<m> before its suffix
+        const cn = cj.mutant_rulings.filter((r) => r && mutT.some((f) => f.mutant.id === r.id)).map((r) => r.criterion);
+        const nOf = (c) => cn.filter((x) => x === c.id).length;
+        const c0 = testable.slice().sort((a, b) => nOf(b) - nOf(a))[0] || halt("s", "needs_human", "code round " + m + ": surviving mutant(s) ruled tests, but no criterion has a test file", "gates");
+        const files = [augName(c0, m)];
         aug = { c: Object.assign({}, c0, { test_files: files }), orig: frozenFiles.slice(), files, mut: mutT.map((f) => f.mutant), t: [] };
         frozenFiles.push(...(state.augFiles = files));
         gate("code round " + m + ": mutation gate: augmentation round for " + aug.mut.map((v) => v.id).join(", ") + " -> " + files.join(", "));
@@ -10069,6 +10083,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         Ph("Freeze");
         await freeze({ round: m, criteria: [], files });
         Ph("Code");
+        // 8.9.38 (#181): the frozen file is its owner's from now on (ownership, a re-freeze, a later writer)
+        c0.test_files.push(...files);
         writerOut[c0.id] = prev;
         aug = null;
       }

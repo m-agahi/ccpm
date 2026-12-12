@@ -1,5 +1,43 @@
 # Changelog
 
+## [8.9.38] - 2026-12-12
+
+ccpmcwf 8.9.38 (yaadgaar `#181`): the mutation-augmentation file had no owner. The script filed it
+under the first testable criterion, whatever criterion the survivors belonged to. In ses-portal run
+wf_d362d053-550 the round for AC7 survivors wrote `tests/test_rbac_map_config_mut2.py` as AC1, and
+stopped before its freeze. The frozen resume wf_395f72b5-c84 kept that unjudged file in the
+worktree. Its code judge routed fix_tests to AC7, and the AC7 writer that deleted the file stopped
+at `ownership`.
+
+### Fixed
+
+- The owner of the augmentation file is the testable criterion that the most `tests` rulings of
+  the round name in the new optional ruling field `criterion` (a tie: plan order; none named: the
+  first testable criterion, as before). The file is named after the owner's first test file
+  (`_mut<m>` before its suffix), so the name gives the owner back on any resume with no new
+  state. When no ruling names a criterion, the name and the writer are those of 8.9.37.
+- After the augmentation freeze the file joins its owner's `test_files`. A later fix_tests routed
+  to the owner may change it: ownership and the re-freeze allow it. Any other writer that touches
+  it still stops at `ownership`. A run-state resume (`aug_files`) accepts the name of any testable
+  criterion's round, hashes the file as frozen (the maps digest covers it) and gives it back to its
+  owner.
+- A frozen resume (`freeze_digest`) never holds a frozen augmentation file: the augmentation
+  freeze makes the digest a re-frozen one, which that path refuses. When its tree is dirty, a
+  second hasher (`hasher:resume-left`, against the freeze tree) lists the changed paths. An
+  augmentation file among them is a stopped round's writer output that no judge approved, so the
+  resume is refused at gate `resume` before the coder runs beside it.
+- Role file `fleet-code-judge.md`: a `tests` ruling names its `criterion`.
+
+### Not fixed (diagnosed)
+
+- On the same frozen resume the mutation gate was not_run ("baseline red in scratch copy at the
+  tree and at the base (exit 2, 2)"). The gate tier's uv cache (`<scratch>/uv-cache/<nonce>/gate`)
+  is new for each run, and the sandbox has no network. In a full run the test judge (gate tier,
+  outside the sandbox) fills that cache before the first gates step. A frozen resume runs no
+  writer and no test judge, so `mutants.py` was the cache's first user: `uv run` could not fetch
+  the wheels (exit 2, "Network is unreachable", reproduced under `bwrap --unshare-all`). Tracked
+  as a follow-up.
+
 ## [8.9.37] - 2026-12-12
 
 ccpmcwf 8.9.37 (yaadgaar `#180`): the mutation-augmentation gate checked only the last test

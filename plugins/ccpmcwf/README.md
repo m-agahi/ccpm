@@ -1793,13 +1793,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.9.37 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.9.38 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.37/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.37/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.38/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.38/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
@@ -2791,9 +2791,13 @@ The script pins the role contract, not the prose:
   `security_scan` and a reason; a secret finding is never exempted. An approve with a finding left
   becomes `fix_code`. The program runs only podman, docker and git, and names no IaC tool.
 - **Augmentation round (8.0.0, G6).** When every survivor has a ruling and some are ruled `tests`,
-  the fleet runs one fix_tests detour per run. The first testable criterion's writer adds tests in
-  one new file the script names (`_mut<m>` before the suffix of its first test file), with
-  `surviving_mutants` and `frozen_tests` as inputs, and reports each test as
+  the fleet runs one fix_tests detour per run. The owner criterion's writer adds tests in one new
+  file the script names (`_mut<m>` before the suffix of the owner's first test file). 8.9.38
+  (yaadgaar `#181`): the owner is the testable criterion that the most `tests` rulings name in
+  their `criterion` (a tie: plan order; none named: the first testable criterion). After its
+  freeze the file is one of the owner's test files, for a later fix_tests and for a run-state
+  resume; a frozen resume over an unfrozen augmentation file (a stopped round) is refused. The
+  writer gets `surviving_mutants` and `frozen_tests` as inputs, and reports each test as
   `red_kind: "kills_mutant"` with the mutant id in `covers`. 8.9.37 (yaadgaar `#180`): that check
   runs over all the rounds of the augmentation (a new report of a test, same file and name,
   replaces its earlier ones), and the test judge of a later round gets and re-verifies all those

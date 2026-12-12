@@ -112,7 +112,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.9.37";
+const FLEET_VERSION="8.9.38";
 const PLUGIN_NAME="ccpmcwf";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -573,7 +573,7 @@ items:{type:"object",properties:{gate:STR,path:STR,lines:{type:"array",items:INT
 },
 mutant_rulings:{
 type:["array","null"],
-items:{type:"object",properties:{id:STR,target:{type:"string",enum:MUTANT_TARGETS},reason:STR},required:["id","target","reason"]},
+items:{type:"object",properties:{id:STR,target:{type:"string",enum:MUTANT_TARGETS},reason:STR,criterion:STR_OR_NULL},required:["id","target","reason"]},
 },
 }),
 "fleet-pr-opener":roleSchema({
@@ -1681,7 +1681,7 @@ return PROGRAM_SHA256;
 // ROLE_SHA256_BEGIN
 const ROLE_SHA256 = {
 "fleet-ci-classifier": "362eec412ce0ee49a76a24c39053a5114f66ab94853cfa37d54a5510fbd24a1a",
-"fleet-code-judge": "004e7cd139ae2fd9a6d1f9d0c972402a399cf661229b6939229d54b477ef207f",
+"fleet-code-judge": "44e1e83cca6f900951d84684c6a910a6799d0ef9a8abb63f82293469b560315a",
 "fleet-coder": "05062f0228cc93bbf2fa004dfd5fc87d4cdcdb2d574523fdd8a539f98c80b018",
 "fleet-held-out-runner": "ad20c17b87e8fc9842c4f4e0ae355c1e84cd4c475409288a18000a1317f0da69",
 "fleet-intent-judge": "8359606da781c47ef9e21866c4a5cc7e833857ea68d6f15d71220638dcea65ca",
@@ -4321,8 +4321,8 @@ const fails=Object.keys(pc).filter((c)=>res.some((x)=>x.criterion===c&&!x.pass))
 set(fails.length?"failed":"ran",res.filter((x)=>x.pass).length+" of "+res.length+" pass",fails);
 return{status:"ran",reason:null,results:res};
 }
-function augName(testable,m){
-const t=testable[0].test_files;
+function augName(c,m){
+const t=c.test_files;
 return(t.find((f)=>/^test_|_test\.|[.-](test|spec)\.|Test\./.test(f.split("/").pop()))||t[0]).replace(/^(.*\/)?([^/.]*?)((?:_test)?(?:\.[^/]*)?)$/,"$1$2_mut"+m+"$3");
 }
 function mutantsLeft(rul,m){
@@ -7113,6 +7113,7 @@ const shortPath=isShortPath(planFacts);
 state.path=shortPath?"short":"full";
 const maxTestRounds=shortPath?MAX_SHORT_TEST_ROUNDS:MAX_TEST_ROUNDS;
 const testable=testableOf(criteria);
+const augOf=(f)=>testable.find((c)=>Array.from({length:MAX_CODE_ROUNDS},(_,r)=>augName(c,r+1)).includes(f));
 const writerDbs=shortPath?["w_short"]:testable.map((c)=>"w_"+c.id);
 const runtimeDocs=runtimeDocsSealed(pf.runtime_docs,runtimeDocsStep(v.runtime_docs,"infra:verify-plan",mainWt,defaultBranch),ref.plan_ref,defaultBranch);
 await testDbStep(v.test_db,"infra:verify-plan",mainWt,defaultBranch,"Verify",writerDbs.concat(["plan","audit","tjudge","coder","cjudge","review","hooks","hrun","gates"]),names.taskId);
@@ -7149,8 +7150,8 @@ if(rs.head!==st.approved_sha||v.head!==st.approved_sha)mis("HEAD "+rs.head+" != 
 if(rs.head_tree!==st.code_tree)mis("tree "+rs.head_tree+" != code_tree "+st.code_tree);
 if(rs.clean!==true)mis("worktree not clean");
 const af=st.aug_files;
-if(af!==undefined&&(!Array.isArray(af)||af.length!==1||af.some((f)=>typeof f!=="string"||normPath(f)!==f||f[0]==="/"||f.split("/").indexOf("..")>=0||frozenFiles.indexOf(f)>=0||!Array.from({length:MAX_CODE_ROUNDS},(_,r)=>testable.length&&augName(testable,r+1)).includes(f))))mis("aug_files");
-if(af)frozenFiles.push(...(state.augFiles=af));
+if(af!==undefined&&(!Array.isArray(af)||af.length!==1||af.some((f)=>typeof f!=="string"||normPath(f)!==f||f[0]==="/"||f.split("/").indexOf("..")>=0||frozenFiles.indexOf(f)>=0||!augOf(f))))mis("aug_files");
+if(af)frozenFiles.push(...(state.augFiles=af))&&augOf(af[0]).test_files.push(af[0]);
 const ad=st.auto_decisions;
 if(ad!==undefined&&(!Array.isArray(ad)||ad.some((d)=>!d||typeof d!=="object"||Array.isArray(d)||["gate","decision","reason"].some((k)=>typeof d[k]!=="string"))))mis("auto_decisions");
 if(st.last_gate==="ready"?typeof st.pr_ready!=="boolean":st.pr_ready!==undefined&&typeof st.pr_ready!=="boolean")mis("pr_ready "+JSON.stringify(st.pr_ready===undefined?null:st.pr_ready));
@@ -7192,6 +7193,10 @@ if(freezeDigestOf(tiny.ref_sha256,refTree,hz.hashes,true)===input.freeze_digest)
 mis("the freeze was re-frozen after fix_tests; a frozen resume would restart its round and re-freeze counts");
 if(freezeDigestOf(tiny.ref_sha256,refTree,hz.hashes)!==input.freeze_digest)
 mis("freeze_digest does not match the plan ref, the freeze tree "+refTree+" and the frozen maps"+(hz.fingerprint.tree!==refTree?" (the worktree tree "+hz.fingerprint.tree+" changed since the freeze)":""));
+if(hz.fingerprint.tree!==refTree){
+const lo=(await hasher("hasher:resume-left",mainWt,hashedFiles,"Verify",refTree)).changed.filter(augOf);
+if(lo.length)mis("unfrozen augmentation test file "+lo.map(logPath).join(", ")+" of a stopped augmentation round; delete it");
+}
 frozenResume=hz;
 gate("frozen resume: "+(hz.fingerprint.tree===refTree?"worktree is the freeze tree "+refTree:"worktree tree "+hz.fingerprint.tree+" is dirty, every frozen map matches the freeze tree "+refTree+"; the coder continues from it")+" of "+freezeRefName+" and freeze_digest matches");
 }
@@ -8811,8 +8816,10 @@ halt(updRound?J_BASE:J_BUILD(state.branch),
 updRound?"review":"gates",
 );
 augAt=m;
-const c0=testable[0]||halt("s","needs_human","code round "+m+": surviving mutant(s) ruled tests, but no criterion has a test file","gates");
-const files=[augName(testable,m)];
+const cn=cj.mutant_rulings.filter((r)=>r&&mutT.some((f)=>f.mutant.id===r.id)).map((r)=>r.criterion);
+const nOf=(c)=>cn.filter((x)=>x===c.id).length;
+const c0=testable.slice().sort((a,b)=>nOf(b)-nOf(a))[0]||halt("s","needs_human","code round "+m+": surviving mutant(s) ruled tests, but no criterion has a test file","gates");
+const files=[augName(c0,m)];
 aug={c:Object.assign({},c0,{test_files:files}),orig:frozenFiles.slice(),files,mut:mutT.map((f)=>f.mutant),t:[]};
 frozenFiles.push(...(state.augFiles=files));
 gate("code round "+m+": mutation gate: augmentation round for "+aug.mut.map((v)=>v.id).join(", ")+" -> "+files.join(", "));
@@ -8823,6 +8830,7 @@ if(tl)return testJudgeReplan(tl);
 Ph("Freeze");
 await freeze({round:m,criteria:[],files});
 Ph("Code");
+c0.test_files.push(...files);
 writerOut[c0.id]=prev;
 aug=null;
 }

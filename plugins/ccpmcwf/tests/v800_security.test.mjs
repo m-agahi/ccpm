@@ -595,10 +595,12 @@ test("8.0.0 G7 step 0: resume: aug_files must be exactly one generated name (nor
   const chk = SOURCE.slice(i, SOURCE.indexOf("mis(\"aug_files\")", i));
   assert.match(chk, /af\.length !== 1/);
   assert.match(chk, /normPath\(f\) !== f/);
-  assert.match(chk, /augName\(/);
+  // 8.9.38 (#181): augOf, the criterion whose round name f is (augName of each testable criterion)
+  assert.match(chk, /!augOf\(f\)/);
+  assert.match(SOURCE, /const augOf = \(f\) => testable\.find\(\(c\) => Array\.from\(\{ length: MAX_CODE_ROUNDS \}, \(_, r\) => augName\(c, r \+ 1\)\)\.includes\(f\)\);/);
   assert.match(SOURCE, /\nfunction augName\(/);
-  // the generator itself uses the helper
-  assert.match(SOURCE, /const files = \[augName\(testable, m\)\];/);
+  // the generator itself uses the helper, with the owner
+  assert.match(SOURCE, /const files = \[augName\(c0, m\)\];/);
 });
 
 // ---------------------------------------------------------------- review fixes (the security review of G7)
