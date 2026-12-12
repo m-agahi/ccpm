@@ -96,6 +96,11 @@ test("8.9.40 #113: a bad marker fails the view (indented, nested, unmatched, unc
 test("8.9.40 #113: a view with two top-level declarations of one name fails the build", () => {
   assert.deepEqual(B.duplicateNames(HEAD + "function f() {}\nconst g = 1;\nasync function h() {\n  const g = 2;\n}\n"), []);
   assert.deepEqual(B.duplicateNames(HEAD + "function f() {}\nasync function f() {}\nlet c;\nclass c {}\n"), ["c", "f"]);
+  // review of #158: a column-0 destructuring declares each binding name (not a key, not a default value)
+  assert.deepEqual(B.duplicateNames(HEAD + "const { a, b: c, d = e, ...f } = x;\nfunction c() {}\nconst [g, , h = k] = y;\nlet h;\nfunction f() {}\n"), ["c", "f", "h"]);
+  assert.deepEqual(B.duplicateNames(HEAD + "const { a, b: c, d = e } = x;\nfunction b() {}\nfunction e() {}\nconst {k} = y;\nconst [m] = z;\nfunction x() {}\n"), []);
+  assert.deepEqual(B.duplicateNames(HEAD + "const {k} = y;\nlet k;\n"), ["k"]);
+  assert.deepEqual(B.duplicateNames(HEAD + "var [m] = z;\nclass m {}\n"), ["m"]);
   assert.deepEqual(B.duplicateNames(SOURCE), []);
 });
 

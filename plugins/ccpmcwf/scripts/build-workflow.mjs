@@ -282,15 +282,36 @@ export function viewFor(source, dist = DISTS[0], dists = DISTS) {
   return meta + splitMeta(view).body;
 }
 
-// 8.9.40 (#113): the names a view declares twice at column 0 (function, class, const, let, var), sorted
+// 8.9.40 (#113): the binding names of a destructuring pattern that starts `pat` (`{` or `[`), up to its
+// closing bracket on the line: a name followed by `,`, `}`, `]` or a default `=`; never a key (before `:`)
+// nor a default value (after `=`)
+function patternNames(pat) {
+  let depth = 0;
+  let end = pat.length;
+  for (let i = 0; i < pat.length; i++) {
+    if (pat[i] === "{" || pat[i] === "[") depth++;
+    else if ((pat[i] === "}" || pat[i] === "]") && --depth === 0) {
+      end = i + 1;
+      break;
+    }
+  }
+  const out = [];
+  for (const m of pat.slice(0, end).matchAll(/(=\s*)?(?<![\w$])(?<!(?:^|[^.])\.)([A-Za-z_$][\w$]*)\s*(?=[,}\]]|=(?![=>]))/g)) if (!m[1]) out.push(m[2]);
+  return out;
+}
+
+// 8.9.40 (#113): the names a view declares twice at column 0 (function, class, const, let, var,
+// and the names of a column-0 destructuring), sorted
 export function duplicateNames(view) {
   const seen = new Set();
   const dup = new Set();
   for (const line of view.split("\n")) {
     const m = /^(?:export )?(?:async )?(?:function\*?|class|const|let|var) ?([A-Za-z_$][\w$]*)/.exec(line);
-    if (!m) continue;
-    if (seen.has(m[1])) dup.add(m[1]);
-    seen.add(m[1]);
+    const d = m ? null : /^(?:export )?(?:const|let|var) *([{[].*)$/.exec(line);
+    for (const n of m ? [m[1]] : d ? patternNames(d[1]) : []) {
+      if (seen.has(n)) dup.add(n);
+      seen.add(n);
+    }
   }
   return [...dup].sort();
 }

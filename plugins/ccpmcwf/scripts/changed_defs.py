@@ -1571,7 +1571,8 @@ GEN_DISTS = {GEN_DIST: ('engine', None)}
 GEN_SRC = 'plugins/ccpmcwf/src/build-engine.js'
 GEN_MARK = re.compile(r'// [A-Z0-9_]+_(BEGIN|END)\Z')
 GEN_REGION = re.compile(r'// (ONLY|META)_([A-Z0-9]+)_(BEGIN|END)\Z')
-GEN_REGION_LIKE = re.compile(r'[ \t]*//[ \t]*(ONLY|META)_[A-Za-z0-9_]*_(BEGIN|END)(?![A-Za-z0-9_])', re.I)
+# (review of #158: re.A, so re.I folds no non-ASCII letter (U+017F, U+0131, U+212A) into ASCII, as JS /i without u)
+GEN_REGION_LIKE = re.compile(r'[ \t]*//[ \t]*(ONLY|META)_[A-Za-z0-9_]*_(BEGIN|END)(?![A-Za-z0-9_])', re.I | re.A)
 generated = set()
 # 8.6.0 (ADR-1403): port of collapse (scripts/build-workflow.mjs), char for char (8.9.4, yaadgaar #114: trailing-dot numbers, ++ and --, property names, statement heads)
 GEN_RX_AFTER = {'return', 'typeof', 'instanceof', 'in', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await'}

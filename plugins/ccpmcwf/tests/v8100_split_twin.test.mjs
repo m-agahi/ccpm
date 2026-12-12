@@ -76,6 +76,11 @@ const SOURCES = {
   "meta block not a meta": HEAD + "// META_RUN_BEGIN\n// const x = 1;\n// META_RUN_END\nconst a = 1;\n",
   "no meta block": HEAD + "const a = 1;\n",
   "a literal that does not close": HEAD + RUN_META + 'const s = "abc;\n',
+  // review of #158 (B1): Python's re.I on a str pattern folds U+017F, U+0131 and U+212A into ASCII; JS /i does not
+  "a long s as the tag": HEAD + RUN_META + "// ONLY_ſ_BEGIN\nconst a = 1;\n",
+  "a dotless i in BEGIN": HEAD + RUN_META + "// ONLY_X_BEGıN\nconst a = 1;\n",
+  "a long s after end": HEAD + RUN_META + "// ONLY_x_endſ\nconst a = 1;\n",
+  "a Kelvin sign in the tag": HEAD + RUN_META + "// META_K_END\nconst a = 1;\n",
 };
 
 test("8.9.40 #113: gen_build(src, name) equals buildWorkflow(source, dist) for each dist of a two-row table, None where JS throws", () => {

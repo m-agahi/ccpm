@@ -228,6 +228,13 @@ PR #157 (+542 B, 515,880 B) fits before PR1. PR1 and PR2 add 0 dist bytes, so th
 
 ## 8. As built in 8.9.40 (PR1 and PR2 combined)
 
+PR3 work list (found in the review of PR #158):
+
+- The region markers of the real source (design R9) come in PR3, with the `run` row of `DISTS`.
+- `src/build-engine.js` `GENERATED_DIST` (about line 5962, checked at about line 5989) is one path. The engine halts "s" on any other `generated` entry from `changed_defs`. PR3 must make it a set that mirrors `GEN_DISTS`, or every fleet build on ccpm that changes both dists halts.
+- If the census command moves to the child dist, PR3 must update the `v8928` census test.
+- Code inside a `META_<TAG>` comment block becomes dist code (the child's meta block), and `changed_defs` reports it as unattributed.
+
 - `scripts/build-workflow.mjs`: `DISTS` (one row, `engine`), `distPath`, `viewFor(source, dist, dists)`, `buildWorkflow(source, dist, dists)`, `buildAll`, `buildLines` (the old line build), `duplicateNames`. `--check` and the esbuild check run per dist, on the dist's view.
 - `scripts/changed_defs.py`: `GEN_DISTS = {path: (name, meta tag)}`, `gen_view`, `gen_build(src, name, dists)`; `gen_fresh` needs every dist fresh; the skip applies to every path in `GEN_DISTS`.
 - Region names: a tag is a dist name in upper case (`ONLY_ENGINE`, `ONLY_RUN`, `META_RUN`). A tag that names no row of `DISTS` fails the build. So the `ONLY_RUN` and `META_RUN` markers come in PR3, with the `run` row. This release has no marker in the source; the machinery is tested on toy sources.

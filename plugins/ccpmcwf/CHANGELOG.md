@@ -6,7 +6,10 @@ ccpmcwf 8.9.40 (yaadgaar `#113`, ADR-1627): the first step of the engine split, 
 the train combined. The build can now emit several workflow files from the one source. It still
 emits one, and the build of the 8.9.38 source is the 8.9.38 dist byte for byte. No engine
 behaviour changes. The committed dist changes in two lines only: `FLEET_VERSION` and the
-`changed_defs` entry of `PROGRAM_SHA256`.
+`changed_defs` entry of `PROGRAM_SHA256`. Version 8.9.39 is skipped on purpose: the parallel
+`changed_defs.py` batch PR uses it. The region markers of the real source move from this release
+to the split itself (PR3): a marker tag must name a row of `DISTS`, and the `run` row comes with
+the split.
 
 ### Added
 

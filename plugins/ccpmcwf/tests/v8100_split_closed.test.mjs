@@ -32,7 +32,7 @@ const ALLOWED = new Set(WORKFLOW_GLOBALS.concat(BUILTINS));
 const STOP_LINE = 480000;
 
 function graphs(texts) {
-  const r = spawnSync("node", ["--expose-internals", GRAPH], { input: JSON.stringify(texts), encoding: "utf8", maxBuffer: 256 << 20 });
+  const r = spawnSync(process.execPath, ["--expose-internals", GRAPH], { input: JSON.stringify(texts), encoding: "utf8", maxBuffer: 256 << 20 });
   assert.equal(r.status, 0, "split_graph.mjs (Node's bundled acorn) failed; this test never skips:\n" + r.stderr);
   return JSON.parse(r.stdout);
 }
