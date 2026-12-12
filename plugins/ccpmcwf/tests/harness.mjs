@@ -63,13 +63,19 @@ export const SRC_PATH = join(HERE, "..", "src", "build-engine.js");
 export const SCRIPT_PATH = SRC_PATH;
 export const SOURCE = readFileSync(SRC_PATH, "utf8");
 export const DIST_PATH = join(HERE, "..", "workflows", "build-engine.js");
-export const DIST = readFileSync(DIST_PATH, "utf8");
+// 8.9.40 (yaadgaar #113, ADR-1627): {dist name: text} of every dist of the build's DISTS
+// table (N = 1: the engine); DIST stays the entry workflow's text
+const BUILD = await import(join(HERE, "..", "scripts", "build-workflow.mjs"));
+export const DISTS = Object.fromEntries(BUILD.DISTS.map((d) => [d.name, readFileSync(BUILD.distPath(d), "utf8")]));
+export const DIST = DISTS[BUILD.DISTS[0].name];
 
 export const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 
 // src: a fault-injected copy of the source (tests only); default the shipped dist
-export function compile(src) {
-  const body = (src || DIST).replace(/^export const meta/m, "const meta");
+// (8.9.40: the dist named `dist`, default the engine)
+export function compile(src, dist = "engine") {
+  if (!src && !Object.hasOwn(DISTS, dist)) throw new Error("no dist named " + JSON.stringify(dist));
+  const body = (src || DISTS[dist]).replace(/^export const meta/m, "const meta");
   return new AsyncFunction(
     "agent",
     "parallel",
@@ -354,6 +360,62 @@ export function withRelayDigest(label, r) {
   if (/^infra:branch-scan$/.test(label) && Array.isArray(r.refs)) r.refs = r.refs.map(scanEntry);
   r.digest = relayDigestOf(r, hit[1]);
   return r;
+}
+
+// 8.9.40 (yaadgaar #113, ADR-1627, docs/engine-split.md sections 1 and 4.2): Claude Code's
+// workflow(name, args) for a child workflow, as the 2.1.330 spike found it. A string
+// name is a plugin-qualified workflow name; args and the return value cross as deep
+// (JSON) clones; a child throw reaches the parent as a new Error with the name and
+// the message only; workflow() inside a child rejects with NESTING_TEXT; at top level
+// a {scriptPath} call rejects with another text (the harness loads no script path).
+// Each value that crosses must be a JSON fixed point, or the run fails (ADR-0645: a
+// field the clone loses must not make a gate pass): makeWorkflow records the fault in
+// `faults` and throws, and runOne rethrows it after the run even when the script caught it.
+export const NESTING_TEXT = "workflow() cannot be called from within a child workflow \u2014 nesting is limited to one level. Inline the inner script or call its agents directly.";
+export function isJsonFixed(x) {
+  if (x === undefined) return true;
+  try {
+    assert.deepEqual(x, JSON.parse(JSON.stringify(x)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+const jsonClone = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
+// {"ccpmcwf:<meta.name>": dist text} of every dist but the entry one (N = 1: none)
+export function childDists() {
+  const out = {};
+  for (const d of BUILD.DISTS.slice(1)) {
+    const m = /^ {2}name: "([^"]+)",$/m.exec(BUILD.splitMeta(DISTS[d.name]).meta);
+    if (!m) throw new Error("dist " + d.name + " has no meta name");
+    out["ccpmcwf:" + m[1]] = DISTS[d.name];
+  }
+  return out;
+}
+// children: {name: script text}; runChild(name, text, clonedArgs) runs one child and returns its value
+export function makeWorkflow({ children, runChild, faults = [] }) {
+  const fault = (msg) => {
+    faults.push(msg);
+    throw new Error(msg);
+  };
+  return async (ref, a) => {
+    if (typeof ref === "string") {
+      if (!Object.hasOwn(children, ref)) throw new Error("workflow('" + ref + "'): no workflow with that name. Available: " + (Object.keys(children).join(", ") || "(none)"));
+    } else if (ref && typeof ref === "object" && typeof ref.scriptPath === "string") {
+      throw new Error("workflow({scriptPath: '" + ref.scriptPath + "'}): the test harness loads no script path");
+    } else throw new TypeError("workflow() expects a workflow name (string) or {scriptPath: string}");
+    if (!isJsonFixed(a)) fault("8.9.40 #113: the args into " + ref + " are not a JSON fixed point (a clone would change them): " + String(JSON.stringify(a)).slice(0, 300));
+    let r;
+    try {
+      r = await runChild(ref, children[ref], jsonClone(a));
+    } catch (e) {
+      const err = new Error(e instanceof Error ? e.message : "");
+      err.name = e instanceof Error ? e.name : "Error";
+      throw err;
+    }
+    if (!isJsonFixed(r)) fault("8.9.40 #113: the return of " + ref + " is not a JSON fixed point (a clone would change it): " + String(JSON.stringify(r)).slice(0, 300));
+    return jsonClone(r);
+  };
 }
 
 export async function runOne(script, args0) {
@@ -826,21 +888,20 @@ export async function runOne(script, args0) {
     if (e && typeof e === "object") e.__logs = logs;
     throw e;
   };
-  const result = await fn(
-    agent,
-    parallel,
-    pipeline,
-    (t) => phases.push(t),
-    (m) => logs.push(m),
-    args,
-    // 6.0.0 (ledger 2044): script.__budget, a budget whose spent() a test drives
-    script.__budget || { total: null, spent: () => 0, remaining: () => Infinity },
-    async () => {
-      throw new Error("nested workflow not expected");
-    },
-    ThrowingDate,
-    SafeMath,
-  ).catch(crashed);
+  // 6.0.0 (ledger 2044): script.__budget, a budget whose spent() a test drives
+  const budget = script.__budget || { total: null, spent: () => 0, remaining: () => Infinity };
+  // 8.9.40 (#113): the child workflows (script.__children: toy children {name: text}); a child
+  // shares the run's recorders and budget, its log lines get the runtime's `[<name>] ` prefix,
+  // and its phase() titles are recorded too (the runtime drops them)
+  const faults = [];
+  const nested = () => Promise.reject(new Error(NESTING_TEXT));
+  // (a scenario's changed role texts are pinned in each child too, as in the parent)
+  const roleSwap = ROLE_NAMES.some((r) => roleText[r] !== ROLE_TEXT[r]);
+  const dispOf = () => Object.fromEntries(ROLE_NAMES.map((r) => [r, (/^DISPATCH:.*$/m.exec(roleText[r]) || [null])[0]]));
+  const children = script.__children || Object.fromEntries(Object.entries(childDists()).map(([k, t]) => [k, roleSwap ? GEN.withDispatchTable(GEN.withRoleTable(t, roleTable), dispOf()) : t]));
+  const runChild = (name, text, a) => compile(text)(agent, parallel, pipeline, (t) => phases.push(t), (m) => logs.push("[" + name + "] " + m), a, budget, nested, ThrowingDate, SafeMath);
+  const result = await fn(agent, parallel, pipeline, (t) => phases.push(t), (m) => logs.push(m), args, budget, makeWorkflow({ children, runChild, faults }), ThrowingDate, SafeMath).catch(crashed);
+  if (faults.length) throw new Error(faults.join("\n"));
   return { result, calls, unscripted, logs, phases, labels: calls.map((c) => c.label) };
 }
 
@@ -1319,7 +1380,7 @@ export function verifyStub(store) {
 // script's own check (its PROGRAM_SHA256 table entry, 4.0.1) meets the file's. A stub that
 // names a program, or a __raw stub, is left alone.
 export const SCRIPTS_SRC = join(HERE, "..", "scripts");
-export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.9.38/scripts";
+export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.9.40/scripts";
 const GEN = await import(join(SCRIPTS_SRC, "gen.mjs"));
 // [[program name, sha256 the workflow's PROGRAM_SHA256 table holds]] (4.0.1)
 export const PROGRAMS = Object.entries(GEN.programs(SOURCE));
