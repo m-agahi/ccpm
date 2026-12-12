@@ -159,7 +159,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.10.1";
+const FLEET_VERSION = "8.10.2";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 // ONLY_ENGINE_BEGIN
@@ -847,6 +847,7 @@ const PREFLIGHT_SCHEMA = {
     scripts_dir: STR_OR_NULL,
     path_check: PROGRAM_OUTPUT,
     session_project: PROGRAM_OUTPUT,
+    workflow_shadow: PROGRAM_OUTPUT,
     reason: STR,
   },
 };
@@ -1916,7 +1917,7 @@ const PROGRAM_SHA256 = {
   "branch_scan": "b74d9dd5692933e455dbe90923b9687e27ac63a8c73234a8d57f97587cbf8feb",
   "build_dir": "ed37b63a41c2cebb3821cabf723330464da4ccf6711bbc83e833c509309a4f6a",
   "callers": "8aee44358efd7a7b1de4965c0043d83b37bb7a27712d9e0de89ef1b0ee9ee039",
-  "changed_defs": "6c0fc5f3dd4238ec1f41b5f38e6610f22659767845f59adde7870729903a23c3",
+  "changed_defs": "221199b9e922ec65a3efc3b23e114c7849590db87c032bcac9ae7169d80507f1",
   "ci_watch": "23838fa468ec93a14c1ef094f9ab82388780ca903cab26c826faf4cd5663ac1b",
   "clippy_check": "e872e891539e474433fdd66fd468b4f227aadd49c37cac3bfa08d9db27c65649",
   "cover_diff": "9b03ab47e911b44586a5283a44b34e331f37e2f4289794e862ecaadef3424660",
@@ -1964,7 +1965,8 @@ const PROGRAM_SHA256 = {
   "state_write": "1cb22321d67b6ee4580a46ed6d1096ff4bebcc2b27e1af28d6a6164be2e7bb93",
   "test_db_decl": "af76250f86363bf6b614ded8b9ec209fca64c908fe403048ef734d6029da1261",
   "tf_gate": "758589362151c24837a3dbd0c6b9161da2e07c4fb91b93e9b3a5508b2f8e815f",
-  "verify_since": "49e9c91f4bfe302b9a7c5c88c20636518521515becfd2e4a709f5f3a8ad4b786"
+  "verify_since": "49e9c91f4bfe302b9a7c5c88c20636518521515becfd2e4a709f5f3a8ad4b786",
+  "workflow_shadow": "1b6e27e7792c3118568593e96af30bcc0abe71b84167e6ba23db70a68aa4965f"
 };
 // PROGRAM_SHA256_END
 function programTable() {
@@ -2054,7 +2056,7 @@ function emitProg(name, cmd) {
   return cmd;
 }
 const PROGRAM_SLOTS = [
-  [/^preflight(:relay-retry)?$/, [["path_check", "path_check"], ["session_project", "session_project"]]],
+  [/^preflight(:relay-retry)?$/, [["path_check", "path_check"], ["session_project", "session_project"], ["workflow_shadow", "workflow_shadow"]]],
   [/^infra:path-check:/, [[null, "path_check"]]],
   [/^infra:gate-tools:/, [["gate_tools", "gate_tools"]]],
   [/^workspace$/, [["remote_url_check", "remote_url"], ["gh_check", "gh_identity"], ["exclude", "exclude_add"]]],
@@ -2120,6 +2122,8 @@ const PROGRAM_KEYS = {
   "remote_url": ["url", "args"],
   // 5.0.9
   "session_project": ["project", "source", "cwd", "args"],
+  // 8.10.2 (yaadgaar #187)
+  "workflow_shadow": ["shadows", "undecided", "dirs", "candidates", "cwd", "args"],
   // 8.0.0 (G1)
   "gate_tools": ["languages", "matrix", "container", "args"],
   // 8.0.0 (G2)
@@ -2237,6 +2241,7 @@ const PROGRAM_OUT = {
   },
   remote_url: { url: STR_OR_NULL, args: STRS, digest: STR },
   session_project: { project: STR_OR_NULL, source: STR_OR_NULL, cwd: STR, args: STRS, digest: STR },
+  workflow_shadow: { shadows: STRS, undecided: STRS, dirs: STRS, candidates: STRS, cwd: STR, args: STRS, digest: STR },
   gate_tools: {
     languages: STRS,
     matrix: { type: "object", additionalProperties: { type: "object", properties: { coverage: STR, mutation: STR, security: STR } } },
@@ -2863,8 +2868,12 @@ function preflightPrompt(inputs) {
     "Then, scripts_dir not null, run this one command as one Bash call from the directory your shell starts in (never cd first), with <scripts_dir> replaced and nothing else changed: " +
     emitProg("session_project", "sha256sum -- <scripts_dir>/session_project.py && python3 -I <scripts_dir>/session_project.py") +
     "\n" + PRINTS_ONE + printsKeys("session_project") + ": " + relayAs("session_project") + ". Non-zero exit or not run -> session_project null.\n" +
+    // 8.10.2 (yaadgaar #187): the user and project workflow files that could replace a ccpmcwf workflow, from the same dir
+    "Then run this one command the same way, from the directory your shell starts in: " +
+    emitProg("workflow_shadow", "sha256sum -- <scripts_dir>/workflow_shadow.py && python3 -I <scripts_dir>/workflow_shadow.py") +
+    "\n" + PRINTS_ONE + printsKeys("workflow_shadow") + ": " + relayAs("workflow_shadow") + ". Non-zero exit or not run -> workflow_shadow null.\n" +
     // 8.9.20 (yaadgaar #142): the gate tool census is its own step (censusStep), with the command the script builds
-    "Return {ledger_tools, scripts_probe, scripts_dir, path_check, session_project, reason}."
+    "Return {ledger_tools, scripts_probe, scripts_dir, path_check, session_project, workflow_shadow, reason}."
   );
 }
 
@@ -4847,6 +4856,38 @@ function layoutKey(key, repo) {
   const root = repo + "/.claude/worktrees/fleet-" + key;
   return { key, branch: "fleet/" + key, root, mainWt: root + "/main", scratch: root + "/scratch" };
 }
+// 8.10.2 (yaadgaar #187): Claude Code names a user or project workflow by its bare meta.name, which may hold a `:`,
+// and such a file replaces the plugin workflow of the same name (the name resolves when the workflow runs). So a
+// ~/.claude/workflows or <dir>/.claude/workflows file whose meta.name starts ccpmcwf: could run in place of this
+// engine or its child. workflow_shadow.py lists them from the session's start dir; a shadow, a file it cannot
+// decide, or no digest-checked relay is a safety stop (fail closed). The relay is bound to the run (security review of
+// #187): its cwd is the digest-checked session_project's (the session's start dir), its candidates hold every
+// <dir>/.claude/workflows from that dir up to / (a superset of Claude Code's walk) after the user dir, and every dir
+// it read is one it listed. Residual: a file written after preflight, and a user dir in a remote storage backend
+function workflowShadowCheck(w, sjCwd) {
+  const ok = !!w && typeof w === "object" && canonical(w.args) === "[]" && typeof w.cwd === "string" && [w.shadows, w.undecided, w.dirs, w.candidates].every((l) => Array.isArray(l) && l.every((x) => typeof x === "string")) &&
+    relayDigestOk(w, progKeys("workflow_shadow"), "workflow_shadow");
+  // a relay copy slip of a read-only step: transient (one automatic re-run, like a null judge result)
+  if (!ok) halt("t", "needs_human", "preflight: no digest-checked workflow_shadow relay, so a user or project workflow that replaces " + PLUGIN_NAME + ":build-engine or " + RUN_WORKFLOW + " is not ruled out; run /build-task again", "contract");
+  const list = (l) => l.slice(0, 5).map((x) => JSON.stringify(advText(x, 200))).join(", ") + (l.length > 5 ? " (+" + (l.length - 5) + " more)" : "");
+  if (sjCwd === null || w.cwd !== sjCwd)
+    halt("s", "needs_human", "preflight: workflow_shadow ran in " + list([w.cwd]) + ", not in the session's start directory (" + (sjCwd === null ? "unknown: no digest-checked session_project" : list([sjCwd])) + "); run /build-task again", "contract");
+  const want = [];
+  for (let d = w.cwd; ; d = d.slice(0, d.lastIndexOf("/")) || "/") {
+    want.push((d === "/" ? "" : d) + "/.claude/workflows");
+    if (d === "/" || d.charAt(0) !== "/") break;
+  }
+  const missing = want.filter((d) => w.candidates.indexOf(d) < 0);
+  if (missing.length || !/^\/.+\/workflows$/.test(w.candidates[0] || ""))
+    halt("s", "needs_human", "preflight: workflow_shadow did not list every workflow dir Claude Code reads: " + (missing.length ? list(missing) + " is missing" : "no user workflow dir first") + "; run /build-task again", "contract");
+  const extra = w.dirs.filter((d) => w.candidates.indexOf(d) < 0);
+  if (extra.length) halt("s", "needs_human", "preflight: workflow_shadow read " + list(extra) + ", which it did not list; run /build-task again", "contract");
+  if (w.shadows.length)
+    halt("s", "needs_human", "preflight: a user or project workflow file has a meta.name that starts " + PLUGIN_NAME + ": and would run in place of the fleet's own workflow: " + list(w.shadows) + "; rename its meta.name or move the file, then run /build-task again", "contract");
+  if (w.undecided.length)
+    halt("s", "needs_human", "preflight: workflow_shadow could not read the meta.name of these user or project workflow files (fail closed): " + list(w.undecided) + "; check that none names " + PLUGIN_NAME + ":*, fix or move them, then run /build-task again", "contract");
+  gate("workflow shadow check: no user or project workflow names " + PLUGIN_NAME + ":* (" + w.dirs.length + " workflow dir(s) read from " + logPath(w.cwd) + ")");
+}
 async function preflightStep(repo) {
   Ph("Preflight");
   const preOpts = { schema: PREFLIGHT_SCHEMA, agentType: JUDGE_AGENT, phase: "Preflight" };
@@ -4893,6 +4934,7 @@ async function preflightStep(repo) {
   // 7.4.0 (#23; car 4 Y1: not the repo root, the normal start): the session started in a worktree under the repo
   if (sjOk && String(sj.cwd).indexOf(repo + "/.claude/worktrees/") === 0)
     gate("WARN session_project ran in " + logPath(sj.cwd) + " (a worktree under the repo): a cd there is ignored; start the session in the directory you mean");
+  workflowShadowCheck(pre.workflow_shadow, sjOk ? sj.cwd : null);
   await censusStep(repo);
   state.repo = repo;
   for (const role of ROLES) {
@@ -8188,9 +8230,12 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   gate("held_out: " + (ho ? ho.count + " example(s) sealed" : "none sealed"));
   if (loaded.branch !== tiny.branch || cleanRepo(loaded.brief.repo) !== repo || planRefName(loaded.task_id) !== tiny.plan_ref)
     changed("does not match plan_ref (branch, repo or task id)");
-  // the sealed preflight record is log only
-  if (loaded.history.preflight && loaded.history.preflight.fleet_version !== FLEET_VERSION)
-    gate("plan ref sealed by fleet " + loaded.history.preflight.fleet_version + "; the role prompts are this install's files (" + PLUGIN_NAME + " " + FLEET_VERSION + ")");
+  // 8.10.2 (#113 PR4, engine-split.md D5, Max's ruling): no cross-version plan refs. The role prompts and schemas that
+  // sealed the ref are not this install's, so a ref sealed by another fleet version, or with none sealed, stops for a
+  // human (a waiting plan or a resume across a plugin update needs a new plan run). Before 8.10.2 this was log only.
+  const sealedVersion = loaded.history.preflight ? loaded.history.preflight.fleet_version : null;
+  if (sealedVersion !== FLEET_VERSION)
+    halt("s", "needs_human", "plan ref " + tiny.plan_ref + " was sealed by " + PLUGIN_NAME + " " + (sealedVersion || "(no fleet version sealed)") + "; this is " + PLUGIN_NAME + " " + FLEET_VERSION + ": a plan ref never crosses fleet versions, so re-run plan");
   const sealedPins = loaded.history.preflight && loaded.history.preflight.role_sha256;
   if (sealedPins) {
     const moved = ROLES.filter((r) => sealedPins[r] !== ROLE_SHA256[r]);
@@ -10636,7 +10681,8 @@ async function replan(ctx) {
       planDiff: p.planDiff,
       planFacts: sealedFacts(p),
       relaxed: p.relaxed,
-      history: { runs: history.runs, replans: n, agents: history.agents, audits: history.audits },
+      // 8.10.2 (#113 PR4): this run's preflight record, so the build of a re-planned ref finds its fleet version
+      history: { runs: history.runs, replans: n, agents: history.agents, audits: history.audits, preflight: state.preflightRecord },
       project: ctx.project,
       // review H1: the build's policy (already never looser than the plan ref's seal)
       policy: state.policy,
@@ -11155,8 +11201,19 @@ async function probeMode(input) {
 // script compares state.buildRef to state.launchRef by identity, and finish() returns state.gateLog itself).
 // Any seam failure is a human stop with no repair (ADR-1406).
 const RUN_WORKFLOW = "ccpmcwf:build-run";
-// the pin tables of this file: both files must carry the same ones
-const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256]));
+// 8.10.2 (#113 PR4): the sha256 of the child's source view with this digest zeroed (scripts/build-workflow.mjs
+// writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
+// a workflow file that shadows ccpmcwf:build-run can echo it (preflight's workflow_shadow check, #187)
+// RUN_SHA256_BEGIN
+const RUN_SHA256 = "23344feedd718ab5c2f713b76d1a708bef908dfb3ebd23a0d42a61fee8fb0117";
+// RUN_SHA256_END
+// the pin tables of this file and the child code digest: both files must carry the same ones
+const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));
+// 8.10.2 (#113 PR4): o[k] = v as an own data property: an own "__proto__" key (JSON.parse makes one, and a JSON
+// clone keeps it) is data, never the prototype setter, which drops a string value and swaps the prototype for an object
+function seamPut(o, k, v) {
+  Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
+}
 // x with every undefined object key dropped, at every depth (the clone drops them too), each object copied once (an
 // object x holds twice is one copy, held twice); any other value a JSON clone would change (a function, a Map, NaN,
 // an undefined array item) stays, so the harness's fixed-point check sees it
@@ -11166,7 +11223,7 @@ function seamStrip(x, memo = new Map()) {
   const o = Array.isArray(x) ? [] : {};
   memo.set(x, o);
   if (Array.isArray(x)) x.forEach((v, i) => (o[i] = seamStrip(v, memo)));
-  else for (const k of Object.keys(x)) if (x[k] !== undefined) o[k] = seamStrip(x[k], memo);
+  else for (const k of Object.keys(x)) if (x[k] !== undefined) seamPut(o, k, seamStrip(x[k], memo));
   return o;
 }
 // [[path, first path]] of every object x holds more than once (a path is a key list; nothing below a repeat)
@@ -11194,7 +11251,7 @@ function seamRelink(x, links) {
     const parent = at(p.slice(0, -1));
     const v = at(q);
     if (!parent || typeof parent !== "object" || !v || typeof v !== "object") return false;
-    parent[p[p.length - 1]] = v;
+    seamPut(parent, p[p.length - 1], v);
   }
   return true;
 }
@@ -11215,13 +11272,11 @@ function seamGOk(g) {
 }
 // adopt the other file's state: every key replaced, none merged (a key the other side deleted or stripped goes)
 function seamAdopt(g) {
-  for (const k of Object.keys(state)) delete state[k];
-  Object.assign(state, g.state);
-  for (const k of Object.keys(TOK)) delete TOK[k];
-  Object.assign(TOK, g.TOK);
+  for (const [o, from] of [[state, g.state], [TOK, g.TOK], [HASH_FILES, g.HASH_FILES]]) {
+    for (const k of Object.keys(o)) delete o[k];
+    for (const k of Object.keys(from)) seamPut(o, k, from[k]);
+  }
   tokAt = g.tokAt === undefined ? null : g.tokAt;
-  for (const k of Object.keys(HASH_FILES)) delete HASH_FILES[k];
-  Object.assign(HASH_FILES, g.HASH_FILES);
   EMITTED_CMDS.clear();
   for (const [k, v] of g.EMITTED_CMDS) EMITTED_CMDS.set(k, v);
 }
@@ -11230,12 +11285,37 @@ function seamStop(msg) {
   halt("s", "needs_human", "engine split seam: " + msg + "; no repair: check that ccpmcwf:build-engine and " + RUN_WORKFLOW + " come from the same install (/reload-plugins), then run /build-task again", "contract");
 }
 const SEAM_RESULTS = ["out", "stop", "replan", "crash"];
+// 8.10.2 (#113 PR4): before a seam stop of a build, the teardowns get what the child may have made, so main's finally
+// removes it (no repair: the stop stands, ADR-1406). The build dirs: this run's scratch dir, which the parent owns
+// (lay), cleaned once (a clean of nothing reports "already gone"). The test database: the child's dbTarget from its
+// answer (td, else g.state) only when it is a fleet-db name of this run's nonce; with no answer (workflow()
+// rejected) none is known and the database ends by its own expiry. A plain refusal (the child adopted nothing) adds
+// nothing. The agent count takes the child's when it is larger.
+function seamSalvage(r, lay) {
+  const o = r && typeof r === "object" ? r : {};
+  if (typeof o.refused === "string" && !o.td) return;
+  const st = o.td && typeof o.td === "object" ? o.td : o.g && typeof o.g === "object" && o.g.state && typeof o.g.state === "object" ? o.g.state : {};
+  const took = [];
+  if (lay && typeof lay.scratch === "string" && lay.scratch) {
+    if (!state.buildScratch) state.buildScratch = lay.scratch;
+    state.buildResets = Math.max(state.buildResets || 0, 1);
+    took.push("build dirs " + state.buildScratch);
+  }
+  const t = st.dbTarget;
+  const tail = "-" + (String(state.nonce).toLowerCase().replace(/[^a-z0-9]+/g, "").slice(-12) || "0");
+  if (!state.dbTarget && t && typeof t === "object" && typeof t.name === "string" && DB_NAME_RE.test(t.name) && !/tf-local/.test(t.name) && t.name.slice(-tail.length) === tail) {
+    state.dbTarget = { name: t.name, mechanism: String(t.mechanism), expires: String(t.expires) };
+    took.push("test database " + t.name);
+  }
+  if (Number.isInteger(st.agents) && st.agents > state.agents) state.agents = st.agents;
+  if (took.length) gate("engine split seam: the teardowns take " + took.join(" and ") + " from the failed build call");
+}
 // the problem with the child's answer, or null
 function seamAnswerProblem(r) {
   if (!r || typeof r !== "object" || Array.isArray(r)) return "the child answered " + (r === null ? "null" : Array.isArray(r) ? "an array" : typeof r) + ", not an object";
   if (typeof r.refused === "string") return "the child refused: " + r.refused.slice(0, 300);
   if (r.v !== FLEET_VERSION) return "the child is fleet " + JSON.stringify(r.v) + ", this file is " + FLEET_VERSION;
-  if (r.pins !== PINS_DIGEST) return "the child's pin tables (digest " + String(r.pins).slice(0, 16) + ") are not this file's (" + PINS_DIGEST.slice(0, 16) + ")";
+  if (r.pins !== PINS_DIGEST) return "the child's pin tables (with the child code digest) (digest " + String(r.pins).slice(0, 16) + ") are not this file's (" + PINS_DIGEST.slice(0, 16) + ")";
   if (!seamGOk(r.g)) return "the child's answer has no module state (g)";
   if (!seamLinksOk(r.links)) return "the child's answer has no links list";
   const res = SEAM_RESULTS.filter((k) => Object.prototype.hasOwnProperty.call(r, k));
@@ -11257,10 +11337,14 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   try {
     r = await workflow(RUN_WORKFLOW, seamPack({ v: FLEET_VERSION, pins: PINS_DIGEST, g: seamG(), a: { input, date, tiny, lay, ws, opt } }));
   } catch (e) {
+    seamSalvage(null, lay);
     seamStop("the child workflow " + RUN_WORKFLOW + " did not run: " + String((e && e.message) || e).slice(0, 300));
   }
   const bad = seamAnswerProblem(r);
-  if (bad) seamStop(bad);
+  if (bad) {
+    seamSalvage(r, lay);
+    seamStop(bad);
+  }
   seamAdopt(r.g);
   if (r.stop) throw new Stop(r.stop.status, r.stop.reason, { cls: r.stop.cls, gate: r.stop.gate === undefined ? null : r.stop.gate, options: r.stop.options === undefined ? null : r.stop.options, seq: r.stop.seq });
   if (r.crash) {
@@ -11315,7 +11399,7 @@ async function runChild(env) {
   const refuse = (why) => ({ v: FLEET_VERSION, pins: PINS_DIGEST, refused: why });
   if (!env || typeof env !== "object") return refuse("the args are not an object");
   if (env.v !== FLEET_VERSION) return refuse("the parent is fleet " + JSON.stringify(env.v) + ", this child is " + FLEET_VERSION);
-  if (env.pins !== PINS_DIGEST) return refuse("the parent's pin tables (digest " + String(env.pins).slice(0, 16) + ") are not this child's (" + PINS_DIGEST.slice(0, 16) + ")");
+  if (env.pins !== PINS_DIGEST) return refuse("the parent's pin tables (with the child code digest) (digest " + String(env.pins).slice(0, 16) + ") are not this child's (" + PINS_DIGEST.slice(0, 16) + ")");
   if (env.probe === true) return { v: FLEET_VERSION, pins: PINS_DIGEST, probe: true };
   if (!seamGOk(env.g) || !env.a || typeof env.a !== "object" || !seamLinksOk(env.links) || !seamRelink(env, env.links))
     return refuse("the args carry no module state (g), no build arguments (a) or no usable links");
@@ -11331,7 +11415,17 @@ async function runChild(env) {
         ? { stop: { status: e.status, reason: e.reason, cls: e.cls, gate: e.gate, options: e.options, seq: e.seq } }
         : { crash: { name: String((e && e.name) || "Error"), message: String(e && e.message !== undefined ? e.message : e), stack: String((e && e.stack) || "") } };
   }
-  return seamPack(Object.assign({ v: FLEET_VERSION, pins: PINS_DIGEST, g: seamG() }, res));
+  // 8.10.2 (#113 PR4): the answer is made and checked to clone here, so workflow() never rejects after the build;
+  // if it cannot be made, a refusal carries the teardown targets (td), and the parent's teardowns take them
+  try {
+    const ans = seamPack(Object.assign({ v: FLEET_VERSION, pins: PINS_DIGEST, g: seamG() }, res));
+    JSON.stringify(ans);
+    return ans;
+  } catch (e) {
+    const td = { agents: state.agents };
+    if (state.dbTarget) td.dbTarget = { name: String(state.dbTarget.name), mechanism: String(state.dbTarget.mechanism), expires: String(state.dbTarget.expires) };
+    return { v: FLEET_VERSION, pins: PINS_DIGEST, refused: "the child's answer could not be made (" + String((e && e.message) || e).slice(0, 200) + ")", td };
+  }
 }
 // ONLY_RUN_END
 // ONLY_ENGINE_BEGIN

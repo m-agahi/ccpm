@@ -54,6 +54,7 @@ import { spawnSync } from "node:child_process";
 import { Script } from "node:vm";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const SRC = join(HERE, "..", "src", "build-engine.js");
@@ -331,6 +332,20 @@ export function buildAll(source, dists = DISTS) {
   return Object.fromEntries(dists.map((d) => [d.name, buildWorkflow(source, d, dists)]));
 }
 
+// 8.10.2 (yaadgaar #113 PR4): RUN_SHA256, the pin of the child's code. The source carries the sha256 of the run
+// dist's view with that digest zeroed (so it never hashes itself); both dists carry it, and PINS_DIGEST covers it,
+// so the seam handshake refuses a child of this fleet version built from other code. main writes it after gen.mjs;
+// --check refuses a stale one. It proves build skew only: a file that shadows ccpmcwf:build-run can echo any digest
+// (preflight's workflow_shadow check, yaadgaar #187, is that defence)
+export const RUN_TABLE_RE = /\n\/\/ RUN_SHA256_BEGIN\nconst RUN_SHA256 = "([0-9a-f]{64})";\n\/\/ RUN_SHA256_END\n/;
+export function withRunDigest(source, hex) {
+  if (!RUN_TABLE_RE.test(source)) throw new Error("RUN_SHA256 table not found between its markers in the source");
+  return source.replace(RUN_TABLE_RE, () => '\n// RUN_SHA256_BEGIN\nconst RUN_SHA256 = "' + hex + '";\n// RUN_SHA256_END\n');
+}
+export function runDigest(source, dists = DISTS) {
+  return createHash("sha256").update(viewFor(withRunDigest(source, "0".repeat(64)), "run", dists), "utf8").digest("hex");
+}
+
 // the dist text for a view (pure; no esbuild): stripLines, then each
 // run of lines outside the BEGIN..END marker tables through collapse
 export function buildLines(source) {
@@ -401,7 +416,24 @@ function gen(check) {
 function main(argv) {
   const check = argv.includes("--check");
   if (!gen(check)) return 1;
-  const source = readFileSync(SRC, "utf8");
+  let source = readFileSync(SRC, "utf8");
+  // 8.10.2 (#113 PR4): the child's code pin, after gen.mjs's tables (the view holds them)
+  let runSha;
+  try {
+    runSha = runDigest(source);
+  } catch (e) {
+    console.error("RUN_SHA256: " + e.message);
+    return 1;
+  }
+  if (RUN_TABLE_RE.exec(source)[1] !== runSha) {
+    if (check) {
+      console.error("RUN_SHA256 in " + SRC + " is not the digest of the child's view (" + runSha + "): run node plugins/ccpmcwf/scripts/build-workflow.mjs");
+      return 1;
+    }
+    source = withRunDigest(source, runSha);
+    writeFileSync(SRC, source);
+    console.log("wrote RUN_SHA256 " + runSha + " into " + SRC);
+  }
   // 8.9.40 (#113): every dist is built and checked before any is written
   const built = [];
   for (const d of DISTS) {

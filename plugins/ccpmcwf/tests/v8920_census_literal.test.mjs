@@ -31,7 +31,7 @@ test("8.9.20 #142: the preflight agent runs no census; its prompt, return list a
   assert.equal(out.result.status, "awaiting_confirmation", out.result.reason);
   const pre = out.calls.find((c) => c.label === "preflight");
   assert.ok(!pre.prompt.includes("gate_tools"), "no census in the preflight prompt");
-  assert.match(pre.prompt, /Return \{ledger_tools, scripts_probe, scripts_dir, path_check, session_project, reason\}\./);
+  assert.match(pre.prompt, /Return \{ledger_tools, scripts_probe, scripts_dir, path_check, session_project, workflow_shadow, reason\}\./);
   assert.ok(!("gate_tools" in pre.opts.schema.properties), "no gate_tools slot in the preflight schema");
 });
 

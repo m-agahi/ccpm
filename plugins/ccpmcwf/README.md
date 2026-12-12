@@ -1806,13 +1806,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.1 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.2 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.1/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.1/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.2/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.2/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
@@ -3261,3 +3261,14 @@ Size rules (ADR-1627, per file):
 - At 460,000 bytes, the next child file opens.
 
 At 8.10.0, `build-engine.js` is about 327.5 KB and `build-run.js` about 389 KB.
+
+8.10.2 (yaadgaar #113 PR4, #187) hardens the seam:
+
+- An own `__proto__` key crosses as data.
+- A seam failure of a build still tears down the child's build dirs and test database.
+- `RUN_SHA256` (the digest of the child's source view, in `PINS_DIGEST`) refuses a same-version
+  child built from other code.
+- The build refuses a plan ref sealed by another fleet version, or with none sealed.
+- Preflight runs `workflow_shadow.py` from the session's start directory. It stops on a user or
+  project workflow file whose `meta.name` starts `ccpmcwf:`: Claude Code lets such a file replace
+  `ccpmcwf:build-engine` or `ccpmcwf:build-run`.

@@ -272,6 +272,17 @@ export function remoteUrlOut(url, repo) {
 export function sessionProjectOut(project) {
   return { project, source: project ? "origin" : null, cwd: "/home/u/git/docs", args: [] };
 }
+// 8.10.2 (yaadgaar #187): workflow_shadow.py's output with no shadowing file (fillPrograms adds program and digest)
+// (the user dir, then each <dir>/.claude/workflows from cwd up to /; cwd: the session_project cwd it ran beside)
+export function workflowShadowOut(shadows = [], undecided = [], cwd = "/home/u/git/docs") {
+  const candidates = ["/home/u/.claude/workflows"];
+  for (let d = cwd; ; d = d.slice(0, d.lastIndexOf("/")) || "/") {
+    const w = (d === "/" ? "" : d) + "/.claude/workflows";
+    if (!candidates.includes(w)) candidates.push(w);
+    if (d === "/") break;
+  }
+  return { shadows, undecided, dirs: ["/home/u/.claude/workflows"], candidates, cwd, args: [] };
+}
 // 8.0.0 (G1): gate_tools.py's output with every tool absent (fillPrograms adds program and digest)
 export const AUDIT_IMAGE = /\nconst AUDIT_IMAGE = "([^"]*)";/.exec(SOURCE)[1];
 export function gateToolsOut(repo) {
@@ -375,7 +386,8 @@ export const NESTING_TEXT = "workflow() cannot be called from within a child wor
 export function isJsonFixed(x) {
   if (x === undefined) return true;
   try {
-    assert.deepEqual(x, JSON.parse(JSON.stringify(x)));
+    // 8.10.2 (#113 PR4): strict by name, not only through the node:assert/strict import (-0, a prototype, a boxed value)
+    assert.deepStrictEqual(x, JSON.parse(JSON.stringify(x)));
     return true;
   } catch {
     return false;
@@ -468,6 +480,12 @@ export async function runOne(script, args0) {
     // 5.0.9 (ledger 2032): the session's yaadgaar project: script.__session_project, else args.project
     if (base === "preflight" && r && typeof r === "object" && !rawResults.has(r) && !("session_project" in r))
       r.session_project = sessionProjectOut("__session_project" in script ? script.__session_project : argsProject(args));
+    // 8.10.2 (yaadgaar #187): no user or project workflow shadows ccpmcwf:*, unless script.__workflow_shadow says otherwise
+    if (base === "preflight" && r && typeof r === "object" && !rawResults.has(r) && !("workflow_shadow" in r))
+      r.workflow_shadow =
+        "__workflow_shadow" in script
+          ? script.__workflow_shadow
+          : workflowShadowOut([], [], r.session_project && typeof r.session_project === "object" && typeof r.session_project.cwd === "string" ? r.session_project.cwd : undefined);
     // 8.0.0 (G7): a gates stub with no security_scan slot relays the default (no runtime: partial)
     if (/^infra:gates:/.test(base) && r && typeof r === "object" && !rawResults.has(r) && r.status === "ok" && !("security_scan" in r)) r.security_scan = secOut(prompt);
     if (r && typeof r === "object" && !rawResults.has(r)) r = fillPrograms(base, r, prompt);
@@ -1403,7 +1421,7 @@ export function verifyStub(store) {
 // script's own check (its PROGRAM_SHA256 table entry, 4.0.1) meets the file's. A stub that
 // names a program, or a __raw stub, is left alone.
 export const SCRIPTS_SRC = join(HERE, "..", "scripts");
-export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.10.1/scripts";
+export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.10.2/scripts";
 const GEN = await import(join(SCRIPTS_SRC, "gen.mjs"));
 // [[program name, sha256 the workflow's PROGRAM_SHA256 table holds]] (4.0.1)
 export const PROGRAMS = Object.entries(GEN.programs(SOURCE));
@@ -1584,7 +1602,7 @@ export const SURFACE_PARTS = [
 export const PROGRAM_LABELS = [
   // 8.0.0 (#62 B2): the read-only surface programs of one step, each in its own slot
   [/^infra:surfaces:/, SURFACE_PARTS.map(([slot]) => [slot, slot, K(slot)])],
-  [/^preflight$/, [["path_check", "path_check", K("path_check")], ["session_project", "session_project", K("session_project")]]],
+  [/^preflight$/, [["path_check", "path_check", K("path_check")], ["session_project", "session_project", K("session_project")], ["workflow_shadow", "workflow_shadow", K("workflow_shadow")]]],
   // 8.0.0 (G3): the held-out store write (read lazily)
   [/^infra:held-out:write/, [[null, "held_out", PROGRAM_KEYS["held_out:write"] || null]]],
   // 8.0.0 (G2): a code round's gate programs, one slot per gate (read lazily)

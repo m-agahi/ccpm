@@ -3700,10 +3700,28 @@ for status, path, newpath in entries:
 # 8.10.0 (yaadgaar #113, security review of the split): a dist skipped as generated still reports each top-level
 # definition whose presence or body changed in that dist (the gen_view of the src at base and at tree), at the
 # dist path, unless the src scan reports that definition at the src itself (path and name, never a same-named one
-# of another file) and the dist keeps it (a definition added to or removed from a dist is always reported); a
+# of another file; 8.10.2: and the name is declared once in the src) and the dist keeps it (a definition added to
+# or removed from a dist is always reported); a
 # changed statement that declares nothing is unattributed at the dist; a view that does not build is unproven
 # (fail closed, ADR-1575)
 src_names = {n for (n, at) in defs if at.startswith(esc(GEN_SRC) + ':')}
+def gen_decl_counts(rev):
+    # 8.10.2 (yaadgaar #113 PR4, review of the split): {name: count} of the column-0 declarations of the src at rev
+    # (any region; a META block is comment lines), or None when there is no src
+    sb = gen_blob(rev, GEN_SRC)
+    if sb is None:
+        return None
+    c = {}
+    for line in sb.decode('utf-8', 'surrogateescape').split('\n'):
+        if line and line[0] not in ' \t' and not line.startswith('//'):
+            for x in def_names('js', line):
+                c[x] = c.get(x, 0) + 1
+    return c
+# 8.10.2 (#113 PR4): a dist finding is suppressed only for a name with exactly one column-0 declaration in the src at
+# base and at tree: then the definition the src scan reported is the one the dist holds. Two same-named definitions
+# (the seam stubs) can be swapped between the dists, so their dist findings always stand (fail closed)
+gen_counts = [gen_decl_counts(base), gen_decl_counts(tree)] if gen_skipped else []
+src_unique = {x for x in src_names if all(c is not None and c.get(x) == 1 for c in gen_counts)}
 for path in gen_skipped:
     name = GEN_DISTS[path][0]
     seg = []
@@ -3716,7 +3734,7 @@ for path in gen_skipped:
         continue
     (nb, ab), (nt, at_) = seg
     for x in sorted(set(nb) | set(nt)):
-        if nb.get(x, (None,))[0] == nt.get(x, (None,))[0] or (x in src_names and x in nb and x in nt):
+        if nb.get(x, (None,))[0] == nt.get(x, (None,))[0] or (x in src_unique and x in nb and x in nt):
             continue
         _, first, last = nt.get(x) or nb[x]
         defs[(x, esc(path) + ':' + str(first))] = last

@@ -94,7 +94,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.10.1";
+const FLEET_VERSION="8.10.2";
 const PLUGIN_NAME="ccpmcwf";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -1468,7 +1468,7 @@ const PROGRAM_SHA256 = {
 "branch_scan": "b74d9dd5692933e455dbe90923b9687e27ac63a8c73234a8d57f97587cbf8feb",
 "build_dir": "ed37b63a41c2cebb3821cabf723330464da4ccf6711bbc83e833c509309a4f6a",
 "callers": "8aee44358efd7a7b1de4965c0043d83b37bb7a27712d9e0de89ef1b0ee9ee039",
-"changed_defs": "6c0fc5f3dd4238ec1f41b5f38e6610f22659767845f59adde7870729903a23c3",
+"changed_defs": "221199b9e922ec65a3efc3b23e114c7849590db87c032bcac9ae7169d80507f1",
 "ci_watch": "23838fa468ec93a14c1ef094f9ab82388780ca903cab26c826faf4cd5663ac1b",
 "clippy_check": "e872e891539e474433fdd66fd468b4f227aadd49c37cac3bfa08d9db27c65649",
 "cover_diff": "9b03ab47e911b44586a5283a44b34e331f37e2f4289794e862ecaadef3424660",
@@ -1516,7 +1516,8 @@ const PROGRAM_SHA256 = {
 "state_write": "1cb22321d67b6ee4580a46ed6d1096ff4bebcc2b27e1af28d6a6164be2e7bb93",
 "test_db_decl": "af76250f86363bf6b614ded8b9ec209fca64c908fe403048ef734d6029da1261",
 "tf_gate": "758589362151c24837a3dbd0c6b9161da2e07c4fb91b93e9b3a5508b2f8e815f",
-"verify_since": "49e9c91f4bfe302b9a7c5c88c20636518521515becfd2e4a709f5f3a8ad4b786"
+"verify_since": "49e9c91f4bfe302b9a7c5c88c20636518521515becfd2e4a709f5f3a8ad4b786",
+"workflow_shadow": "1b6e27e7792c3118568593e96af30bcc0abe71b84167e6ba23db70a68aa4965f"
 };
 // PROGRAM_SHA256_END
 function programTable(){
@@ -1581,7 +1582,7 @@ EMITTED_CMDS.set(cmd,name);
 return cmd;
 }
 const PROGRAM_SLOTS=[
-[/^preflight(:relay-retry)?$/,[["path_check","path_check"],["session_project","session_project"]]],
+[/^preflight(:relay-retry)?$/,[["path_check","path_check"],["session_project","session_project"],["workflow_shadow","workflow_shadow"]]],
 [/^infra:path-check:/,[[null,"path_check"]]],
 [/^infra:gate-tools:/,[["gate_tools","gate_tools"]]],
 [/^workspace$/,[["remote_url_check","remote_url"],["gh_check","gh_identity"],["exclude","exclude_add"]]],
@@ -1635,6 +1636,7 @@ const PROGRAM_KEYS={
 "path_check":["tools","args","path_problems"],
 "remote_url":["url","args"],
 "session_project":["project","source","cwd","args"],
+"workflow_shadow":["shadows","undecided","dirs","candidates","cwd","args"],
 "gate_tools":["languages","matrix","container","args"],
 "cover_diff":["status","reason","findings","args"],
 "mutants":["status","reason","killed","survived","not_run","budget_hit","args"],
@@ -1730,6 +1732,7 @@ digest:STR,
 },
 remote_url:{url:STR_OR_NULL,args:STRS,digest:STR},
 session_project:{project:STR_OR_NULL,source:STR_OR_NULL,cwd:STR,args:STRS,digest:STR},
+workflow_shadow:{shadows:STRS,undecided:STRS,dirs:STRS,candidates:STRS,cwd:STR,args:STRS,digest:STR},
 gate_tools:{
 languages:STRS,
 matrix:{type:"object",additionalProperties:{type:"object",properties:{coverage:STR,mutation:STR,security:STR}}},
@@ -5002,8 +5005,9 @@ const ho=loaded.held_out;
 gate("held_out: "+(ho?ho.count+" example(s) sealed":"none sealed"));
 if(loaded.branch!==tiny.branch||cleanRepo(loaded.brief.repo)!==repo||planRefName(loaded.task_id)!==tiny.plan_ref)
 changed("does not match plan_ref (branch, repo or task id)");
-if(loaded.history.preflight&&loaded.history.preflight.fleet_version!==FLEET_VERSION)
-gate("plan ref sealed by fleet "+loaded.history.preflight.fleet_version+"; the role prompts are this install's files ("+PLUGIN_NAME+" "+FLEET_VERSION+")");
+const sealedVersion=loaded.history.preflight?loaded.history.preflight.fleet_version:null;
+if(sealedVersion!==FLEET_VERSION)
+halt("s","needs_human","plan ref "+tiny.plan_ref+" was sealed by "+PLUGIN_NAME+" "+(sealedVersion||"(no fleet version sealed)")+"; this is "+PLUGIN_NAME+" "+FLEET_VERSION+": a plan ref never crosses fleet versions, so re-run plan");
 const sealedPins=loaded.history.preflight&&loaded.history.preflight.role_sha256;
 if(sealedPins){
 const moved=ROLES.filter((r)=>sealedPins[r]!==ROLE_SHA256[r]);
@@ -7416,14 +7420,20 @@ state.dbTarget={name,mechanism:ex.mechanism,expires:ex.expires};
 gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex.mechanism+" in "+DB_TTL_SECONDS+" s; databases "+want.join(", ")+(prefix?" (each user also on "+prefix+"*)":"")+(proc?" (each user also has PROCESS, ADR-1233)":"")+"; "+t.decl.env+" goes to each role's test_env");
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
-const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256]));
+// RUN_SHA256_BEGIN
+const RUN_SHA256 = "23344feedd718ab5c2f713b76d1a708bef908dfb3ebd23a0d42a61fee8fb0117";
+// RUN_SHA256_END
+const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
+function seamPut(o,k,v){
+Object.defineProperty(o,k,{value:v,enumerable:true,writable:true,configurable:true});
+}
 function seamStrip(x,memo=new Map()){
 if(!x||typeof x!=="object"||(!Array.isArray(x)&&Object.getPrototypeOf(x)!==Object.prototype))return x;
 if(memo.has(x))return memo.get(x);
 const o=Array.isArray(x)?[]:{};
 memo.set(x,o);
 if(Array.isArray(x))x.forEach((v,i)=>(o[i]=seamStrip(v,memo)));
-else for(const k of Object.keys(x))if(x[k]!==undefined)o[k]=seamStrip(x[k],memo);
+else for(const k of Object.keys(x))if(x[k]!==undefined)seamPut(o,k,seamStrip(x[k],memo));
 return o;
 }
 function seamLinks(x){
@@ -7448,7 +7458,7 @@ for(const[p,q]of links){
 const parent=at(p.slice(0,-1));
 const v=at(q);
 if(!parent||typeof parent!=="object"||!v||typeof v!=="object")return false;
-parent[p[p.length-1]]=v;
+seamPut(parent,p[p.length-1],v);
 }
 return true;
 }
@@ -7465,13 +7475,11 @@ return!!g&&typeof g==="object"&&!!g.state&&typeof g.state==="object"&&!!g.TOK&&t
 !!g.HASH_FILES&&typeof g.HASH_FILES==="object"&&Array.isArray(g.EMITTED_CMDS)&&g.EMITTED_CMDS.every((e)=>Array.isArray(e)&&e.length===2);
 }
 function seamAdopt(g){
-for(const k of Object.keys(state))delete state[k];
-Object.assign(state,g.state);
-for(const k of Object.keys(TOK))delete TOK[k];
-Object.assign(TOK,g.TOK);
+for(const[o,from]of[[state,g.state],[TOK,g.TOK],[HASH_FILES,g.HASH_FILES]]){
+for(const k of Object.keys(o))delete o[k];
+for(const k of Object.keys(from))seamPut(o,k,from[k]);
+}
 tokAt=g.tokAt===undefined?null:g.tokAt;
-for(const k of Object.keys(HASH_FILES))delete HASH_FILES[k];
-Object.assign(HASH_FILES,g.HASH_FILES);
 EMITTED_CMDS.clear();
 for(const[k,v]of g.EMITTED_CMDS)EMITTED_CMDS.set(k,v);
 }
@@ -7496,7 +7504,7 @@ return{status:"needs_human",stop_class:"safety",reason,recover:{class:"safety",a
 const refuse=(why)=>({v:FLEET_VERSION,pins:PINS_DIGEST,refused:why});
 if(!env||typeof env!=="object")return refuse("the args are not an object");
 if(env.v!==FLEET_VERSION)return refuse("the parent is fleet "+JSON.stringify(env.v)+", this child is "+FLEET_VERSION);
-if(env.pins!==PINS_DIGEST)return refuse("the parent's pin tables (digest "+String(env.pins).slice(0,16)+") are not this child's ("+PINS_DIGEST.slice(0,16)+")");
+if(env.pins!==PINS_DIGEST)return refuse("the parent's pin tables (with the child code digest) (digest "+String(env.pins).slice(0,16)+") are not this child's ("+PINS_DIGEST.slice(0,16)+")");
 if(env.probe===true)return{v:FLEET_VERSION,pins:PINS_DIGEST,probe:true};
 if(!seamGOk(env.g)||!env.a||typeof env.a!=="object"||!seamLinksOk(env.links)||!seamRelink(env,env.links))
 return refuse("the args carry no module state (g), no build arguments (a) or no usable links");
@@ -7512,6 +7520,14 @@ e instanceof Stop
 ?{stop:{status:e.status,reason:e.reason,cls:e.cls,gate:e.gate,options:e.options,seq:e.seq}}
 :{crash:{name:String((e&&e.name)||"Error"),message:String(e&&e.message!==undefined?e.message:e),stack:String((e&&e.stack)||"")}};
 }
-return seamPack(Object.assign({v:FLEET_VERSION,pins:PINS_DIGEST,g:seamG()},res));
+try{
+const ans=seamPack(Object.assign({v:FLEET_VERSION,pins:PINS_DIGEST,g:seamG()},res));
+JSON.stringify(ans);
+return ans;
+}catch(e){
+const td={agents:state.agents};
+if(state.dbTarget)td.dbTarget={name:String(state.dbTarget.name),mechanism:String(state.dbTarget.mechanism),expires:String(state.dbTarget.expires)};
+return{v:FLEET_VERSION,pins:PINS_DIGEST,refused:"the child's answer could not be made ("+String((e&&e.message)||e).slice(0,200)+")",td};
+}
 }
 return await runChild(args);
