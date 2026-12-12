@@ -39,18 +39,24 @@ function shadowScan(files, cwdRel = "home/proj/sub") {
 }
 const wf = (name, rest = "") => "export const meta = {\n  name: " + name + ",\n  description: \"d\"," + rest + "\n};\nreturn 1;\n";
 
-test("8.10.2 #187: a project or user workflow whose meta.name starts ccpmcwf: is a shadow, in every literal form Claude Code reads", () => {
+// 8.10.2 (review of #161): only a positively parsed meta.name is safe. A plain string literal ("..." or '...'), every
+// escape decoded as JS decodes it, that does not start ccpmcwf:. Every other *.js file in a workflow dir is undecided.
+test("8.10.2 #187: a project or user workflow whose meta.name starts ccpmcwf: is a shadow, in every string-literal form Claude Code reads", () => {
   const o = shadowScan({
     "conf/workflows/a.js": wf('"ccpmcwf:build-run"'),
     "home/proj/.claude/workflows/b.js": wf("'ccpmcwf\\x3abuild-engine'"),
-    "home/proj/sub/.claude/workflows/c.js": wf("`ccpmcwf\\u003Abuild-run`"),
+    "home/proj/sub/.claude/workflows/c.js": wf("'\\u{0000063}cpmcwf:build-run'"),
     "home/proj/sub/.claude/workflows/d.js": "// lead\n/* c */ export /* x */ const meta={ \"n\\u0061me\" : 'ccpmcwf:\\u{62}uild-run', description: 'd' };\n",
     "home/proj/sub/.claude/workflows/e.js": "export const meta = {\n  n\\u0061me: \"ccpmcwf:x\",\n  description: \"d\",\n  phases: [{ title: \"t\", n: -1.5e3 }, null, true],\n};\n",
     "home/.claude/workflows/f.js": wf('"other"', ' name: "ccpmcwf:late",'),
+    "home/.claude/workflows/g.js": wf("'\\c\\c\\p\\m\\c\\wf:x'"),
+    "home/.claude/workflows/h.js": wf('"ccp\\\nmcwf:y"'),
   });
   assert.deepEqual(o.shadows, [
     'conf/workflows/a.js: "ccpmcwf:build-run"',
     'home/.claude/workflows/f.js: "ccpmcwf:late"',
+    'home/.claude/workflows/g.js: "ccpmcwf:x"',
+    'home/.claude/workflows/h.js: "ccpmcwf:y"',
     'home/proj/.claude/workflows/b.js: "ccpmcwf:build-engine"',
     'home/proj/sub/.claude/workflows/c.js: "ccpmcwf:build-run"',
     'home/proj/sub/.claude/workflows/d.js: "ccpmcwf:build-run"',
@@ -62,11 +68,10 @@ test("8.10.2 #187: a project or user workflow whose meta.name starts ccpmcwf: is
   assert.match(o.digest, /^[0-9a-f]{64}$/);
 });
 
-test("8.10.2 #187: other names, nested name keys, non-workflow files, oversize files and other extensions are no shadow", () => {
+test("8.10.2 #187: a parsed name that is not ccpmcwf:* passes; oversize files and other extensions are not read", () => {
   const o = shadowScan({
     "conf/workflows/ok.js": wf('"my-flow"', ' phases: [{ name: "ccpmcwf:nested" }],'),
     "conf/workflows/call.js": wf('"wrapper"') + 'await workflow("ccpmcwf:build-engine", {});\n',
-    "conf/workflows/notwf.js": "const x = 1;\n",
     "conf/workflows/x.mjs": wf('"ccpmcwf:build-run"'),
     "conf/workflows/big.js": wf('"ccpmcwf:build-run"') + "//" + "x".repeat(524288) + "\n",
     "conf/workflows/caps.js": wf('"CCPMCWF:build-run"'),
@@ -94,41 +99,34 @@ test("8.10.2 #187 security: Unicode whitespace and line terminators separate tok
   assert.deepEqual(o.undecided, []);
 });
 
-test("8.10.2 #187 security: a file that holds ccpmcwf: (decoded) and is no decidable workflow is undecided, never skipped", () => {
+test("8.10.2 #187 security (review of #161): every file whose meta.name is not positively parsed is undecided; a link is followed", () => {
   const o = shadowScan({
+    "conf/workflows/nometa.js": "const y = 2;\n",
     "conf/workflows/plain.js": 'const name = "ccpmcwf:build-run";\n',
-    "conf/workflows/esc.js": 'const name = "ccpmcwf\\u003abuild-run";\n',
+    "conf/workflows/noname.js": "export const meta = { description: 'd' };\n",
+    "conf/workflows/numname.js": wf("7"),
+    "conf/workflows/tplname.js": wf("`ccpmcwf:build-run`"),
+    "conf/workflows/tplexpr.js": wf("`ccpmcwf:${x}`"),
+    "conf/workflows/expr.js": wf("'ccp' + 'mcwf:build-engine'"),
+    "conf/workflows/open.js": 'export const meta = { name: "ccpmcwf:build-run"',
+    "conf/workflows/badesc.js": wf("'\\u{110000}x'"),
     "conf/workflows/nel.js": "export\u0085const meta = { name: 'ccpmcwf:x', description: 'd' };\n",
-    "conf/workflows/fine.js": "const y = 2;\n",
-  });
-  assert.deepEqual(o.shadows, []);
-  assert.deepEqual(o.undecided, ["conf/workflows/esc.js", "conf/workflows/nel.js", "conf/workflows/plain.js"]);
-});
-
-// review of #161 (MEDIUM): escapes decoded() does not handle can spell the name; the fallback is broad on purpose
-test("8.10.2 #187 security: a non-workflow file that spells ccpm through identity escapes, a line continuation or any case is undecided", () => {
-  const o = shadowScan({
-    "conf/workflows/ident.js": 'const n = "\\c\\c\\p\\m\\c\\w\\f:build-run";\n',
-    "conf/workflows/cont.js": 'const n = "ccp\\\nmcwf:build-run";\n',
-    "conf/workflows/case.js": 'const n = "CcPmCwF:build-run";\n',
-    "conf/workflows/hexmix.js": 'const n = "\\x63\\u0043\\u{70}\\x4D";\n',
-    "conf/workflows/crlf.js": 'const n = "cc\\\r\npm";\n',
-    "conf/workflows/fine.js": 'const n = "ccp-m";\n',
-  });
-  assert.deepEqual(o.shadows, []);
-  assert.deepEqual(o.undecided, ["conf/workflows/case.js", "conf/workflows/cont.js", "conf/workflows/crlf.js", "conf/workflows/hexmix.js", "conf/workflows/ident.js"]);
-});
-
-test("8.10.2 #187: a meta object the program cannot decode is undecided (fail closed); a link is followed", () => {
-  const o = shadowScan({
-    "conf/workflows/tpl.js": wf("`ccpmcwf:${x}`"),
-    "conf/workflows/expr.js": wf('"ccpm" + "cwf:build-run"'),
-    "conf/workflows/open.js": "export const meta = { name: \"ccpmcwf:build-run\"",
     "elsewhere/real.js": wf('"ccpmcwf:build-run"'),
     "conf/workflows/link.js": { link: "elsewhere/real.js" },
   });
   assert.deepEqual(o.shadows, ['conf/workflows/link.js: "ccpmcwf:build-run"']);
-  assert.deepEqual(o.undecided, ["conf/workflows/expr.js", "conf/workflows/open.js", "conf/workflows/tpl.js"]);
+  assert.deepEqual(o.undecided, [
+    "conf/workflows/badesc.js",
+    "conf/workflows/expr.js",
+    "conf/workflows/nel.js",
+    "conf/workflows/nometa.js",
+    "conf/workflows/noname.js",
+    "conf/workflows/numname.js",
+    "conf/workflows/open.js",
+    "conf/workflows/plain.js",
+    "conf/workflows/tplexpr.js",
+    "conf/workflows/tplname.js",
+  ]);
 });
 
 // ---------------------------------------------------------------- the engine's preflight check

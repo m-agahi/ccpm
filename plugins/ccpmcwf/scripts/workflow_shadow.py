@@ -42,13 +42,12 @@ except Exception:
 # No args. Run from the session's start directory (never after a cd): the project dirs are each
 # <dir>/.claude/workflows from it upward (Claude Code stops at home and the repo root; this program walks to /,
 # a superset), and the user dir is $CLAUDE_CONFIG_DIR/workflows, else ~/.claude/workflows.
-# Each *.js file (a link is followed) of at most 524,288 bytes (Claude Code skips a larger one) whose first
-# statement is `export const meta = {` is read as Claude Code reads its meta: a pure literal object; every
-# top-level `name` key whose value decodes to a string that starts with `ccpmcwf:` is a shadow. A meta object
-# this program cannot decode is undecided (fail closed). A file that does not start with the meta statement is
-# not a workflow (Claude Code refuses its meta) and is skipped, unless it may spell the name: with its \x and \u
-# escapes decoded, every backslash and line terminator dropped and the case folded, it holds `ccpm` (security
-# review and review of #161: never skip what may be one; broad on purpose). Then it is undecided.
+# Each *.js file (a link is followed) of at most 524,288 bytes (Claude Code skips a larger one) is safe only when it is
+# POSITIVELY parsed (review of #161): its first statement is `export const meta = {`, read as Claude Code reads its
+# meta (a pure literal object), and every top-level `name` key holds a plain string literal ("..." or '...') whose
+# escapes are decoded as JS decodes them (\u{...} takes any number of hex digits) and that does not start
+# `ccpmcwf:`. A name that starts `ccpmcwf:` is a shadow. Every other file is undecided (fail closed): no meta
+# statement, no name, a name that is a number, a template, an expression or an escape this program refuses.
 # Tokens are separated as JS separates them: JS whitespace (TAB, VT, FF, SP, NBSP, ZWNBSP and every Zs) and line
 # terminators (LF, CR, LS, PS); a line comment and a hashbang end at the first line terminator; an identifier is
 # ID_Start then ID_Continue by Unicode category, so an unknown character ends it (and the file then is undecided
@@ -57,7 +56,7 @@ except Exception:
 # [every dir it would read: the user dir first, then each <dir>/.claude/workflows of the walks], cwd (the real
 # path, as session_project.py prints it), args, program, digest}; shadows, undecided and dirs hold at most 50
 # items, sorted; the engine checks that candidates holds every dir of the walk from cwd.
-import hashlib, json, os, re, sys, unicodedata
+import hashlib, json, os, sys, unicodedata
 LIMIT = 524288
 PREFIX = 'ccpmcwf:'
 cwd = os.path.realpath(os.getcwd())
@@ -76,21 +75,6 @@ def line_end(t, i):
         if t[j] in LT:
             return j
     return len(t)
-ESC = re.compile(r'\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})')
-def maybe_ccpm(t):
-    # review of #161: a file not proven to be a workflow may still spell the name through escapes decoded() does not
-    # read (identity escapes, line continuations): with the \x and \u escapes decoded, every backslash and line
-    # terminator dropped and the case folded, any `ccpm` is enough (broad on purpose; fail closed)
-    for s in (t, decoded(t)):
-        if 'ccpm' in ''.join(c for c in s if c != '\\' and c not in LT).casefold():
-            return True
-    return False
-def decoded(t):
-    # t with its \x and \u escapes decoded (a code point past U+10FFFF stays as written)
-    def one(m):
-        v = int(m.group(1) or m.group(2) or m.group(3), 16)
-        return chr(v) if v <= 0x10FFFF else m.group(0)
-    return ESC.sub(one, t)
 SIMPLE = {'n': '\n', 't': '\t', 'r': '\r', 'b': '\b', 'f': '\f', 'v': '\v'}
 def skip(t, i):
     # i past whitespace and comments
@@ -180,9 +164,12 @@ def value(t, i, top):
     # the next index after the literal value at t[i]; top: the list of (key, value) to fill, or None
     i = skip(t, i)
     c = t[i:i + 1]
-    if c in ('"', "'", '`'):
+    if c in ('"', "'"):
+        return string(t, i)
+    if c == '`':
+        # review of #161: a template is no plain string literal, so a name written as one is never proven safe
         s, i = string(t, i)
-        return s, i
+        return ('template', s), i
     if c == '{':
         return obj(t, i, None)
     if c == '[':
@@ -317,11 +304,13 @@ for d in read:
         except (Undecided, RecursionError, ValueError, OverflowError):
             undecided.append(p)
             continue
-        if vs is None and maybe_ccpm(t):
+        # review of #161: only a positively parsed name is safe; no meta, no name or a name that is no plain string
+        # literal is undecided
+        if not vs or not all(isinstance(v, str) for v in vs):
             undecided.append(p)
             continue
-        for v in vs or []:
-            if isinstance(v, str) and v.startswith(PREFIX):
+        for v in vs:
+            if v.startswith(PREFIX):
                 shadows.append(p + ': ' + json.dumps(v, ensure_ascii=False))
 out = {'shadows': sorted(shadows)[:50], 'undecided': sorted(undecided)[:50], 'dirs': read[:50], 'candidates': cand, 'cwd': cwd, 'args': sys.argv[1:]}
 out['program'] = _PROG
