@@ -59,8 +59,11 @@ It finds the plugin's scripts and roles dirs, checks the sha256 of every program
 PATH check on `<repo>`, and has one cheap agent read one role file the way a role does. It makes no worktree, runs no role and writes nothing in the repo. The first probe after an install
 pulls the pinned gate image once (about 10 GB, at most 480 s; the census bounds its check and pull at
 560 s inside the 600 s call); a later probe only checks it. Report `status`,
-`reason`, and the `probe` table (`scripts_dir`, `roles_dir`, and per role `sha256` and `model`). A `needs_human` reason that names a role file or the scripts dir means the install is
-stale or changed: tell the user to reinstall the ccpmcwf plugin and run `/reload-plugins`.
+`reason`, and the `probe` table (`scripts_dir`, `roles_dir`, per role `sha256` and `model`, and `child`: the build
+workflow `ccpmcwf:build-run` answered at this fleet version). A `needs_human` reason that names a role file, the scripts dir
+or the engine split seam means the install is stale or changed:
+tell the user to reinstall the ccpmcwf plugin and run `/reload-plugins`. Since 8.10.0 the build runs in the child workflow `ccpmcwf:build-run`, which `ccpmcwf:build-engine`
+calls in the same run: its agents show in one group, `▸ ccpmcwf:build-run`. Never run `ccpmcwf:build-run` directly.
 
 ## Steps
 

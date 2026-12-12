@@ -74,6 +74,37 @@ function lexNames(list) {
   return out;
 }
 
+// 8.10.0 (yaadgaar #113, v8100_split_globals): the write sites inside function bodies. MUT.depth counts the
+// functions the walk is in; MUT.on(identifier node, scope) is called for the root identifier of each target
+const MUT = { depth: 0, on: null };
+const MUTATORS = new Set(["push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin", "set", "add", "delete", "clear"]);
+function rootOf(e) {
+  while (e && (e.type === "MemberExpression" || e.type === "ChainExpression")) e = e.type === "ChainExpression" ? e.expression : e.object;
+  return e && e.type === "Identifier" ? e : null;
+}
+function mutSite(node, scope) {
+  if (!MUT.on || !MUT.depth) return;
+  const hit = (e) => {
+    const r = rootOf(e);
+    if (r) MUT.on(r, scope);
+  };
+  if (node.type === "AssignmentExpression") {
+    // a destructuring target writes each identifier and member expression in it
+    const targets = (t) =>
+      !t ? [] : t.type === "Identifier" || t.type === "MemberExpression" ? [t] : t.type === "ObjectPattern" ? t.properties.flatMap((q) => targets(q.type === "RestElement" ? q.argument : q.value))
+        : t.type === "ArrayPattern" ? t.elements.flatMap(targets) : t.type === "AssignmentPattern" ? targets(t.left) : t.type === "RestElement" ? targets(t.argument) : [];
+    for (const t of targets(node.left)) hit(t);
+  } else if (node.type === "UpdateExpression") hit(node.argument);
+  else if (node.type === "UnaryExpression" && node.operator === "delete") hit(node.argument);
+  else if (node.type === "CallExpression") {
+    const c = node.callee.type === "ChainExpression" ? node.callee.expression : node.callee;
+    if (c.type === "MemberExpression" && !c.computed && MUTATORS.has(c.property.name) && c.object.type === "MemberExpression") hit(c.object);
+    else if (c.type === "MemberExpression" && !c.computed && MUTATORS.has(c.property.name)) hit(c.object);
+    if (c.type === "MemberExpression" && c.object.type === "Identifier" && c.object.name === "Object" && !c.computed && ["assign", "defineProperty", "defineProperties", "setPrototypeOf"].includes(c.property.name) && node.arguments[0])
+      hit(node.arguments[0]);
+  } else if ((node.type === "ForInStatement" || node.type === "ForOfStatement") && node.left.type !== "VariableDeclaration") hit(node.left);
+}
+
 class Scope {
   constructor(parent, names) {
     this.parent = parent;
@@ -93,6 +124,7 @@ function walk(node, scope, ref) {
     return;
   }
   const w = (n, s = scope) => walk(n, s, ref);
+  mutSite(node, scope);
   switch (node.type) {
     case "Identifier":
       ref(node.name, scope.has(node.name));
@@ -107,9 +139,11 @@ function walk(node, scope, ref) {
       const names = params.concat(node.type === "ArrowFunctionExpression" ? [] : ["arguments"]);
       if (node.body.type === "BlockStatement") names.push(...varNames(node.body.body, [], false), ...lexNames(node.body.body));
       const fs = new Scope(s, names);
+      MUT.depth++;
       for (const p of node.params) pattern(p, fs, ref);
       if (node.body.type === "BlockStatement") w(node.body.body, fs);
       else w(node.body, fs);
+      MUT.depth--;
       return;
     }
     case "ClassDeclaration":
@@ -233,6 +267,11 @@ export function graph(text) {
   const root = new Scope(null, []);
   const top = new Scope(root, topNames.concat(["arguments"]));
   const free = new Set();
+  // 8.10.0: the top-level names a function body writes (assigns, updates, deletes from, or mutates in place)
+  const mutated = new Set();
+  MUT.on = (id, scope) => {
+    if (scope.has(id.name) === top) mutated.add(id.name);
+  };
   const items = stmts.map((st) => {
     const names = [];
     if (st.type === "FunctionDeclaration" || st.type === "ClassDeclaration") names.push(st.id.name);
@@ -249,7 +288,8 @@ export function graph(text) {
     for (const n of names) refs.delete(n);
     return { names, type: st.type, bytes: Buffer.byteLength(code.slice(st.start, st.end)) + 1, refs: [...refs].sort(), free: [...mine].sort() };
   });
-  return { items, free: [...free].sort(), acorn: acorn.version };
+  MUT.on = null;
+  return { items, free: [...free].sort(), mutated: [...mutated].sort(), acorn: acorn.version };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

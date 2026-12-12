@@ -2,7 +2,7 @@
 
 Date 2026-12-12. Base: master 0c52583 (FLEET_VERSION 8.9.38). Claude Code 2.1.330.
 Decision: ADR-1627. The design was written in a session scratch directory (`an/` analysis scripts, `out/` prototype dists, `spike/` probe plugin); those files are not in the repo.
-Committed in 8.9.40 (PR1 and PR2 of the train, combined). Section 8 records where the build differs from this design.
+Committed in 8.9.40 (PR1 and PR2 of the train, combined). Section 8 records where the build differs from this design. The split itself shipped in 8.10.0 (PR3); section 9 records it.
 
 ## 0. Result in five lines
 
@@ -234,6 +234,7 @@ PR3 work list (found in the review of PR #158):
 - `src/build-engine.js` `GENERATED_DIST` (about line 5962, checked at about line 5989) is one path. The engine halts "s" on any other `generated` entry from `changed_defs`. PR3 must make it a set that mirrors `GEN_DISTS`, or every fleet build on ccpm that changes both dists halts.
 - If the census command moves to the child dist, PR3 must update the `v8928` census test.
 - Code inside a `META_<TAG>` comment block becomes dist code (the child's meta block), and `changed_defs` reports it as unattributed.
+- Done in 8.10.0 (security review of PR3): the generated-dist skip of `changed_defs.py` became a compare of each skipped dist's top-level definitions at base and tree (the preferred option; the minimum option, any marker edit as `unproven`, was not taken). Section 9 has the details.
 
 - `scripts/build-workflow.mjs`: `DISTS` (one row, `engine`), `distPath`, `viewFor(source, dist, dists)`, `buildWorkflow(source, dist, dists)`, `buildAll`, `buildLines` (the old line build), `duplicateNames`. `--check` and the esbuild check run per dist, on the dist's view.
 - `scripts/changed_defs.py`: `GEN_DISTS = {path: (name, meta tag)}`, `gen_view`, `gen_build(src, name, dists)`; `gen_fresh` needs every dist fresh; the skip applies to every path in `GEN_DISTS`.
@@ -244,3 +245,69 @@ PR3 work list (found in the review of PR #158):
   - `v8100_split_closed` parses with the acorn that Node ships (`node --expose-internals`, `internal/deps/acorn`; Node 24 carries 8.18.0), not with an npx fetch. It fails, never skips, when that module is missing.
   - The parent's roots for the planned cut are the entry statements and `replan`: the entry reaches `replan` only through `buildFromRef`.
   - The runtime error for a child throw has own `name`, `message` and `stack` keys (the spike's `keys`), not none. The harness gives a plain `Error` with the name and the message.
+
+## 9. As built in 8.10.0 (PR3, the split)
+
+Sizes: `workflows/build-engine.js` 327,536 B, `workflows/build-run.js` 389,162 B (stop line 480,000 B per file).
+
+The region markers were placed by a script, not by hand:
+
+- It parses the source with Node's acorn and gives each top-level statement a class.
+- A statement that both entries reach stays unmarked. A statement that only one entry reaches gets that file's marker.
+- The parent's entry is its entry statements. The child's entry is `return await runChild(args)`.
+- The parse is repeated until it reaches a fixed point: no statement changes class.
+- Result: 119 marker pairs.
+- One dead declaration, `FLEET_SHIM_MARKER`, is not reached by any code. Only a test reads it, from the source. It went to `ONLY_ENGINE`.
+
+Where this release differs from sections 3 to 5:
+
+- **The mutable state is larger than D2 says.** `v8100_split_globals` makes an inventory of every top-level name that a function body writes. The list is `state`, `TOK`, `tokAt`, `HASH_FILES` and `EMITTED_CMDS`. The last two did not appear in the design.
+  - `HASH_FILES` caches the file of each hasher summary.
+  - `EMITTED_CMDS` holds the program commands a prompt emitted.
+  - Both now cross the seam as part of `g`. A Map crosses as its list of entries.
+- **Object identity crosses the seam (`links`).** A JSON clone splits an object that two places hold into two copies. The engine depends on identity in two places:
+  - `recoverOf` compares `state.buildRef !== state.launchRef`.
+  - `finish()` returns `state.gateLog` itself, and the parent's teardowns then add their lines to it.
+  - Without identity, a re-run got `confirm: "auto"` and teardown lines were lost. The suite found both.
+  - Fix: each message lists `links`, the pairs `[path, path of first place]` of every object it holds twice. The receiver relinks them before it uses the message. A link that leads nowhere is a seam stop.
+- **A refusal has its own answer shape.**
+  - The child answers `{v, pins, refused}` when the version or the pin digest differs, or when the envelope is malformed.
+  - At top level, the child answers like the engine's no-args return, a `needs_human` safety result, with `refused` added.
+- **Two existing declarations changed. The brief asked for both.**
+  - `probeMode` calls `seamProbe` and adds the `child` row.
+  - `GENERATED_DIST` became `GENERATED_DISTS`, with both dist paths. Its check in `buildCallerCheck` changed to match.
+  - Every other declaration of master is AST-identical in each dist that carries it.
+  - The two pins `FLEET_VERSION` and `PROGRAM_SHA256` changed, as in every release.
+- **`ROLE_DISPATCH` is engine-only.** The child never reads it.
+  - The harness swaps a scenario's role table into a child text only when that text has the table.
+  - It swaps the dispatch table into a child only when that table is present.
+- **Harness changes:**
+  - `logs` holds each line as the engine wrote it, with no prefix.
+  - `rawLogs` holds what the runtime shows, with the `[ccpmcwf:build-run] ` prefix on child lines.
+  - A fault-injected copy of the real source (it has markers) runs as its two views.
+  - `onDists(s, f)` injects a fault into every dist.
+  - `script.__children` replaces the shipped child.
+- **The generated-dist skip in `changed_defs.py` became a definition compare (security review of this PR).**
+  - The skip was the same before 8.10.0. The split made it unsafe: a marker edit moves code between dists, and no src definition changes.
+  - The program still lists every skipped dist in `generated`, and it still does not scan the dist line by line.
+  - It now builds the `gen_view` of the src at the base and at the tree for each skipped dist.
+  - It compares the dist's top-level statements. A statement starts at a column-0 code line. The meta block counts as the definition `meta`.
+  - It reports each definition whose presence or body changed in that dist, at the dist path.
+  - One exception: the src scan already reports that definition at `src/build-engine.js` (path and name both match), and the dist keeps it.
+  - A changed statement that declares nothing is `unattributed` at the dist. A view that does not build is `unproven`.
+  - This is the preferred option of the review. The minimum option (any marker edit is `unproven`) was not taken, because it would stop every split-train change.
+  - Tests: `v8100_split_gen_scan`. A same-named definition in another file no longer hides a dist move (second review).
+- **D7 is not a delta.**
+  - Section 5.2 expected `ciWriteBack` to stop running for a stop inside an in-run re-plan after update-branch. In master it never ran.
+  - Each `planWrong` site is `return planWrong(...)` in an async function. A `try` does not catch the rejection of a promise that it returns; only `return await` is caught.
+  - The differential run gave equal labels, prompts and results for that scenario on master's single dist and on the pair.
+  - `v8100_split_delta` pins this result.
+  - Whether master's catch was meant to write back is a separate question. It is filed as a follow-up and does not change here.
+
+Proofs (PR3 evidence; the scripts stay in `/tmp`, as the brief says):
+
+- Per-declaration acorn AST equality against master, with positions dropped: 1,183 declaration copies are identical to master. The differences are: the two pins every release moves (`FLEET_VERSION`, `PROGRAM_SHA256`); `probeMode` and `buildCallerCheck` with `GENERATED_DISTS` (the probe row, and the `GENERATED_DIST` item of the section 8 work list); and the two seam stubs (the engine's `buildFromRef`, the child's `replan`). The child's `buildFromRef` and the engine's `replan` are identical to master's. The engine's statements that declare nothing are master's, in order. Every master declaration is in at least one dist (`GENERATED_DIST` became `GENERATED_DISTS`).
+- Closure for each dist: `v8100_split_closed`.
+- esbuild equivalence for each dist: `build-workflow.mjs --check` and `v631_dist`.
+- Twin parity for both dists: `v8100_split_twin`.
+- A differential run of every scenario: the whole suite ran twice, each run in a copy of the branch whose harness records every `runOne` (labels, every prompt, logs, phases and result). One copy has the new pair. The other has master's source and single dist, with the two moved pins (`FLEET_VERSION`, the `changed_defs` sha), so fault-injected copies of the source run there as they did in 8.9.40. The runs of each test file were paired by their args (LCS), with temp paths normalized. 5,979 runs were paired; 5,945 are identical (57 of them on a fault-injected source); 29 differ only by the new probe row; 5 differ: 2 in the `GENERATED_DISTS` stop text (expected), and 3 in `v506_build_env` hash-diff ids that also differ between two runs of the same copy (noise). 40 runs exist only on the pair: the real-seam tests and `v8100_split_delta`. 0 runs exist only on master's file. The D7 scenario, run separately on master's file, gives equal labels, prompts and results.

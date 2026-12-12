@@ -21,6 +21,15 @@ const { buildWorkflow: build } = await import(join(PLUGIN, "scripts", "build-wor
 
 const S = "plugins/ccpmcwf/src/build-engine.js";
 const D = "plugins/ccpmcwf/workflows/build-engine.js";
+// 8.10.0 (#113, ADR-1627): the child dist; a dist is generated only when every dist is fresh
+const R = "plugins/ccpmcwf/workflows/build-run.js";
+const META_RUN = "// META_RUN_BEGIN\n// export const meta = {\n//   name: \"x-run\",\n// };\n// META_RUN_END\n";
+// the fixture with the child's META block right after its meta block (the rest of the text unchanged)
+const withRun = (src) => {
+  const i = src.indexOf("\n};\n") + 4;
+  return src.slice(0, i) + META_RUN + src.slice(i);
+};
+const both = (src) => ({ [D]: build(src, "engine"), [R]: build(src, "run") });
 const TAB = String.fromCharCode(9);
 
 const GIT_ENV = Object.assign({}, process.env, {
@@ -77,16 +86,17 @@ const E1 =
 const edit = (text) => text.replace("return a;", "return a + 1;");
 
 // base S, base D = build(S); tree S = edit(S), tree D = distOf(edit(S))
-function runPair(src, distOf = build) {
+function runPair(src0, distOf = build) {
+  const src = withRun(src0);
   const next = edit(src);
   assert.notEqual(next, src, "fixture must contain `return a;`");
-  return scan({ [S]: src, [D]: build(src) }, { [S]: next, [D]: distOf(next) });
+  return scan({ [S]: src, ...both(src) }, { [S]: next, [D]: distOf(next), [R]: build(next, "run") });
 }
 
 test("AC6: E1 edge fixture, program build equals buildWorkflow (tabs, indented comments, blank lines, markers)", () => {
   // AC6: E1 example, generated == [D]
   const out = runPair(E1);
-  assert.deepEqual(out.generated, [D]);
+  assert.deepEqual(out.generated, [D, R]);
 });
 
 test("AC6: triangulation, equality holds across marker, whitespace and meta variants", () => {
@@ -126,7 +136,7 @@ test("AC6: triangulation, equality holds across marker, whitespace and meta vari
   };
   for (const [name, src] of Object.entries(sources)) {
     const out = runPair(src);
-    assert.deepEqual(out.generated, [D], name);
+    assert.deepEqual(out.generated, [D, R], name);
   }
 });
 
@@ -136,11 +146,11 @@ test("AC6: the real source, a one-token edit, dist rebuilt: dist excluded and ne
   const from = 'const RELAY_RETRY_MODEL = "sonnet";';
   assert.ok(real.includes(from), "fixture needs the first RELAY_RETRY_MODEL line");
   const next = real.replace(from, 'const RELAY_RETRY_MODEL = "opus";');
-  const out = scan({ [S]: real, [D]: build(real) }, { [S]: next, [D]: build(next) });
-  assert.deepEqual(out.generated, [D]);
-  // AC6: no defs entry whose `at` starts with D + ":"
+  const out = scan({ [S]: real, ...both(real) }, { [S]: next, ...both(next) });
+  assert.deepEqual(out.generated, [D, R]);
+  // AC6: no defs entry whose `at` starts with D + ":" (8.10.0: or R + ":"; RELAY_RETRY_MODEL is the src's finding)
   assert.deepEqual(
-    out.defs.filter((d) => d.at.startsWith(D + ":")),
+    out.defs.filter((d) => d.at.startsWith(D + ":") || d.at.startsWith(R + ":")),
     [],
   );
 });

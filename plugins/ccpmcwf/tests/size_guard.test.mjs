@@ -47,6 +47,15 @@ test("4.0.1 1996: every plugins/*/workflows/*.js is at most 520000 bytes (ADR-13
   assert.deepEqual(oversized(files), [], "workflow files over " + WORKFLOW_MAX_BYTES + " bytes (Claude Code skips files over " + CLAUDE_CODE_WORKFLOW_CAP + " bytes silently)");
 });
 
+// 8.10.0 (yaadgaar #113, ADR-1627): the split's per-file rules: each ccpmcwf dist stays under the 480,000 B
+// stop line (a builder stops before pushing a file over it; the next child opens at 460,000 B)
+const STOP_LINE = 480000;
+test("8.10.0 #113: each ccpmcwf dist (build-engine.js, build-run.js) is under the 480000-byte stop line", () => {
+  const files = workflowFiles().filter((f) => f.includes(join("ccpmcwf", "workflows")));
+  assert.deepEqual(files.map((f) => f.split("/").pop()), ["build-engine.js", "build-run.js"]);
+  assert.deepEqual(oversized(files, STOP_LINE), [], "a dist over the stop line: open the next child file (ADR-1627)");
+});
+
 // #91: the build script header and the README state the same limit as the guard
 // 8.6.0: the citation moves from ADR-1316 as amended to ADR-1353, which holds the 520000 limit, plus ADR-1403 (the collapse)
 test("#91: build-workflow.mjs and the README state the 520000-byte limit and cite ADR-1353 and ADR-1403", () => {

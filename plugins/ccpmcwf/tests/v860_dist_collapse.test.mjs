@@ -18,12 +18,14 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { SOURCE, DIST } from "./harness.mjs";
+import { SOURCE, DIST, DISTS } from "./harness.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PLUGIN = join(HERE, "..");
 const BUILD = join(PLUGIN, "scripts", "build-workflow.mjs");
 const B = await import(BUILD);
+// 8.10.0 (#113): the engine dist is built from its view of the source (the run regions, marker lines and META blocks cut)
+const VIEW = B.viewFor(SOURCE, "engine");
 
 const HEAD = 'export const meta = {\n  name: "x",\n};\n';
 // the dist body for a source body
@@ -150,8 +152,11 @@ test("8.6.0 ADR-1403: the build fails on a string, template or regex that does n
 });
 
 test("8.6.0 ADR-1403: the line count of the dist is the line count of stripLines", () => {
-  assert.equal(DIST.split("\n").length, B.stripLines(SOURCE).split("\n").length);
+  assert.equal(DIST.split("\n").length, B.stripLines(VIEW).split("\n").length);
   assert.ok(B.buildWorkflow(SOURCE) === DIST, "the committed dist is the build of the source");
+  // and the child dist of its own view
+  assert.equal(DISTS.run.split("\n").length, B.stripLines(B.viewFor(SOURCE, "run")).split("\n").length);
+  assert.deepEqual(looseSpaces(DISTS.run).slice(0, 20), []);
 });
 
 // a simple literal stripper, independent of the build's tokenizer: regex
@@ -186,13 +191,14 @@ function looseSpaces(dist) {
 }
 
 test("8.6.0 ADR-1403: the committed dist holds no droppable space outside literals and marker tables", () => {
-  assert.ok(looseSpaces(B.stripLines(SOURCE)).length > 1000, "the check sees the spaces of the line-stripped build");
+  assert.ok(looseSpaces(B.stripLines(VIEW)).length > 1000, "the check sees the spaces of the line-stripped build");
   assert.deepEqual(looseSpaces(DIST).slice(0, 20), []);
 });
 
 test("8.6.0 ADR-1403: the collapse frees at least 35000 bytes against the line-stripped build", () => {
-  const stripped = Buffer.byteLength(B.stripLines(SOURCE));
-  const dist = Buffer.byteLength(DIST);
+  // 8.10.0 (#113): over both dists (each against the line-stripped build of its own view)
+  const stripped = B.DISTS.reduce((n, d) => n + Buffer.byteLength(B.stripLines(B.viewFor(SOURCE, d))), 0);
+  const dist = B.DISTS.reduce((n, d) => n + Buffer.byteLength(DISTS[d.name]), 0);
   assert.ok(stripped - dist >= 35000, "freed " + (stripped - dist) + " bytes (stripLines " + stripped + ", dist " + dist + ")");
 });
 
@@ -201,7 +207,7 @@ test("8.6.0 ADR-1403: changed_defs.py finds the same column-0 definitions in the
   try {
     const a = join(dir, "stripped.js");
     const d = join(dir, "dist.js");
-    writeFileSync(a, B.stripLines(SOURCE));
+    writeFileSync(a, B.stripLines(VIEW));
     writeFileSync(d, DIST);
     const py = [
       "import re, sys, json",

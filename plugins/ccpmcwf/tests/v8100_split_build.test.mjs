@@ -5,9 +5,9 @@
 // `// ONLY_<TAG>_BEGIN` .. `// ONLY_<TAG>_END` regions of the other dists are
 // cut, the marker lines are cut from every view, and every
 // `// META_<TAG>_BEGIN` .. `_END` comment block is cut; a dist row with a
-// `meta` tag gets that block (uncommented) as its meta block. With N = 1
-// (this release) the table has one row and the source has no marker, so the
-// view is the source and the dist is byte-identical to the 8.9.38 build.
+// `meta` tag gets that block (uncommented) as its meta block. 8.10.0 (the
+// split, PR3): two rows, the engine (build-engine.js, the entry) and its child
+// run (build-run.js, meta tag RUN); the source carries the region markers.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -22,28 +22,34 @@ const B = await import(join(PLUGIN, "scripts", "build-workflow.mjs"));
 
 const HEAD = 'export const meta = {\n  name: "x",\n};\n';
 const RUN_META = ["// META_RUN_BEGIN", "// export const meta = {", '//   name: "x-run",', "//", "// };", "// META_RUN_END"].join("\n") + "\n";
-// a two-dist table for the toy sources (the shipped table has one row)
+// a two-dist table for the toy sources (8.10.0: the shipped table is the same)
 const TWO = [
   { name: "engine", file: "build-engine.js", meta: null },
   { name: "run", file: "build-run.js", meta: "RUN" },
 ];
 
-test("8.9.40 #113: DISTS has exactly one row, the engine, written to workflows/build-engine.js", () => {
-  assert.deepEqual(B.DISTS, [{ name: "engine", file: "build-engine.js", meta: null }]);
+test("8.10.0 #113: DISTS has two rows, the engine (the entry) and its child run, written to workflows/", () => {
+  assert.deepEqual(B.DISTS, TWO);
   assert.equal(B.distPath(B.DISTS[0]), DIST_PATH);
   assert.equal(B.DIST, DIST_PATH);
-  assert.deepEqual(Object.keys(HDISTS), ["engine"]);
+  assert.deepEqual(Object.keys(HDISTS), ["engine", "run"]);
   assert.equal(HDISTS.engine, DIST);
+  assert.equal(HDISTS.run, readFileSync(join(PLUGIN, "workflows", "build-run.js"), "utf8"));
 });
 
-test("8.9.40 #113: the source has no region marker yet, so the engine view is the source and the dist is its build", () => {
-  assert.doesNotMatch(SOURCE, /^\/\/ (ONLY|META)_/m);
-  assert.ok(B.viewFor(SOURCE, "engine") === SOURCE);
-  assert.ok(B.viewFor(SOURCE, B.DISTS[0]) === SOURCE);
+test("8.10.0 #113: the source has region markers; each dist is the build of its view; the child's meta is build-run", () => {
+  assert.match(SOURCE, /^\/\/ ONLY_ENGINE_BEGIN$/m);
+  assert.match(SOURCE, /^\/\/ ONLY_RUN_BEGIN$/m);
+  assert.match(SOURCE, /^\/\/ META_RUN_BEGIN$/m);
   assert.ok(B.buildWorkflow(SOURCE, "engine") === DIST);
   assert.ok(B.buildWorkflow(SOURCE) === DIST);
-  assert.deepEqual(B.buildAll(SOURCE), { engine: DIST });
-  assert.ok(B.buildLines(SOURCE) === DIST);
+  assert.deepEqual(B.buildAll(SOURCE), { engine: DIST, run: HDISTS.run });
+  assert.ok(B.buildLines(SOURCE) !== DIST, "the plain line build keeps both regions");
+  assert.match(B.splitMeta(HDISTS.run).meta, /^ {2}name: "build-run",$/m);
+  assert.match(B.splitMeta(HDISTS.run).meta, /Internal child of ccpmcwf:build-engine\. Never invoke directly\./);
+  assert.equal(B.splitMeta(DIST).meta, B.splitMeta(SOURCE).meta);
+  // each view declares each top-level name once; the full source declares the two seam stubs twice
+  for (const d of B.DISTS) assert.deepEqual(B.duplicateNames(B.viewFor(SOURCE, d)), [], d.name);
 });
 
 test("8.9.40 #113: a view keeps its own region, cuts the other dist's region and every marker line", () => {
@@ -87,8 +93,8 @@ test("8.9.40 #113: a bad marker fails the view (indented, nested, unmatched, unc
   }
   assert.throws(() => B.viewFor(HEAD + "const a = 1;\n", "run", TWO), /META_RUN/);
   assert.throws(() => B.viewFor(HEAD, "nope", TWO), /no dist/);
-  // with the shipped one-row table, a RUN region names no dist
-  assert.throws(() => B.viewFor(HEAD + "// ONLY_RUN_BEGIN\n// ONLY_RUN_END\n", "engine"), /names no dist/);
+  // with the shipped table, a ZED region names no dist
+  assert.throws(() => B.viewFor(HEAD + "// ONLY_ZED_BEGIN\n// ONLY_ZED_END\n", "engine"), /names no dist/);
   // a comment that only mentions a marker is no marker
   assert.equal(B.viewFor(HEAD + "// see the ONLY_RUN_BEGIN marker\n", "engine"), HEAD + "// see the ONLY_RUN_BEGIN marker\n");
 });
@@ -101,13 +107,15 @@ test("8.9.40 #113: a view with two top-level declarations of one name fails the 
   assert.deepEqual(B.duplicateNames(HEAD + "const { a, b: c, d = e } = x;\nfunction b() {}\nfunction e() {}\nconst {k} = y;\nconst [m] = z;\nfunction x() {}\n"), []);
   assert.deepEqual(B.duplicateNames(HEAD + "const {k} = y;\nlet k;\n"), ["k"]);
   assert.deepEqual(B.duplicateNames(HEAD + "var [m] = z;\nclass m {}\n"), ["m"]);
-  assert.deepEqual(B.duplicateNames(SOURCE), []);
+  // 8.10.0: the full source holds both seam stubs (each view has one of each)
+  assert.deepEqual(B.duplicateNames(SOURCE), ["buildFromRef", "replan"]);
 });
 
 test("8.9.40 #113: the harness compiles a named dist; the default is the engine", () => {
   assert.equal(typeof compile(), "function");
   assert.equal(typeof compile(null, "engine"), "function");
-  assert.throws(() => compile(null, "run"), /no dist/);
+  assert.equal(typeof compile(null, "run"), "function");
+  assert.throws(() => compile(null, "nope"), /no dist/);
 });
 
 test("8.9.40 #113: the build script header names the DISTS table and viewFor", () => {

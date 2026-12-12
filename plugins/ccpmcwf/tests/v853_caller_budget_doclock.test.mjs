@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ARGS, PB, DIST, happy, runOne, call, inputsOf, callersDisk } from "./harness.mjs";
+import { ARGS, PB, DIST, happy, runOne, call, inputsOf, callersDisk, onDists } from "./harness.mjs";
 
 const B3 = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "v853_callers_b3.json"), "utf8"));
 const REAL = Object.keys(B3).sort();
@@ -108,7 +108,7 @@ async function sameRunAt(cap) {
   const { s } = realRun();
   Object.assign(s, JSON.parse(JSON.stringify(SAME_RUN)));
   // 8.6.0 (ADR-1403): the dist writes `MAX_AGENTS=100` (whitespace collapsed)
-  s.__source = DIST.replace("MAX_AGENTS=100", "MAX_AGENTS=" + cap);
+  onDists(s, (t) => t.replace("MAX_AGENTS=100", "MAX_AGENTS=" + cap));
   assert.notEqual(s.__source, DIST, "the dist holds MAX_AGENTS=100");
   return runOne(s, Object.assign({}, ARGS, { confirm: "auto" }));
 }

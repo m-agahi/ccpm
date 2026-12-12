@@ -60,7 +60,12 @@ export const SRC = join(HERE, "..", "src", "build-engine.js");
 // 8.9.40 (#113): the dists one source builds, in build order; the first is the entry workflow.
 // name: the dist's region tag in lower case; file: under workflows/; meta: null for the
 // source's own meta block, or the TAG of the META_<TAG> block that is the dist's meta
-export const DISTS = [{ name: "engine", file: "build-engine.js", meta: null }];
+// 8.10.0 (ADR-1627): the engine (ccpmcwf:build-engine, the entry for every mode) and its child build-run
+// (ccpmcwf:build-run: buildFromRef, called with workflow()); changed_defs.py GEN_DISTS is the twin table
+export const DISTS = [
+  { name: "engine", file: "build-engine.js", meta: null },
+  { name: "run", file: "build-run.js", meta: "RUN" },
+];
 export const distPath = (d) => join(HERE, "..", "workflows", d.file);
 export const DIST = distPath(DISTS[0]);
 export const GEN = join(HERE, "gen.mjs");
