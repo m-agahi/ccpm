@@ -105,6 +105,20 @@ test("8.10.2 #187 security: a file that holds ccpmcwf: (decoded) and is no decid
   assert.deepEqual(o.undecided, ["conf/workflows/esc.js", "conf/workflows/nel.js", "conf/workflows/plain.js"]);
 });
 
+// review of #161 (MEDIUM): escapes decoded() does not handle can spell the name; the fallback is broad on purpose
+test("8.10.2 #187 security: a non-workflow file that spells ccpm through identity escapes, a line continuation or any case is undecided", () => {
+  const o = shadowScan({
+    "conf/workflows/ident.js": 'const n = "\\c\\c\\p\\m\\c\\w\\f:build-run";\n',
+    "conf/workflows/cont.js": 'const n = "ccp\\\nmcwf:build-run";\n',
+    "conf/workflows/case.js": 'const n = "CcPmCwF:build-run";\n',
+    "conf/workflows/hexmix.js": 'const n = "\\x63\\u0043\\u{70}\\x4D";\n',
+    "conf/workflows/crlf.js": 'const n = "cc\\\r\npm";\n',
+    "conf/workflows/fine.js": 'const n = "ccp-m";\n',
+  });
+  assert.deepEqual(o.shadows, []);
+  assert.deepEqual(o.undecided, ["conf/workflows/case.js", "conf/workflows/cont.js", "conf/workflows/crlf.js", "conf/workflows/hexmix.js", "conf/workflows/ident.js"]);
+});
+
 test("8.10.2 #187: a meta object the program cannot decode is undecided (fail closed); a link is followed", () => {
   const o = shadowScan({
     "conf/workflows/tpl.js": wf("`ccpmcwf:${x}`"),

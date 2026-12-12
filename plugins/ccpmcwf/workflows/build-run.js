@@ -1517,7 +1517,7 @@ const PROGRAM_SHA256 = {
 "test_db_decl": "af76250f86363bf6b614ded8b9ec209fca64c908fe403048ef734d6029da1261",
 "tf_gate": "758589362151c24837a3dbd0c6b9161da2e07c4fb91b93e9b3a5508b2f8e815f",
 "verify_since": "49e9c91f4bfe302b9a7c5c88c20636518521515becfd2e4a709f5f3a8ad4b786",
-"workflow_shadow": "1b6e27e7792c3118568593e96af30bcc0abe71b84167e6ba23db70a68aa4965f"
+"workflow_shadow": "1cbe93bf1c2a6e803af5c0d3542fd5f4a94ae289440f4dcc10153f01ce2a9b22"
 };
 // PROGRAM_SHA256_END
 function programTable(){
@@ -7421,7 +7421,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "23344feedd718ab5c2f713b76d1a708bef908dfb3ebd23a0d42a61fee8fb0117";
+const RUN_SHA256 = "4c4c7964baa4666551f2b3db200b1655e6c93b7389c868baea12493f08b785df";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

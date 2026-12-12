@@ -339,7 +339,7 @@ From the review nits of PR #160:
     - `M()` lets a user or project entry replace a plugin entry of the same name when the script parses (`y()`, `J3a`).
     - The project dirs are each `<dir>/.claude/workflows` from the session cwd upward (`pie("workflows")`, to home or the repo root). The user dir is `<config dir>/workflows`.
   - Preflight runs `scripts/workflow_shadow.py` from the session's start directory. It reads each `*.js` meta block as Claude Code does: a pure literal, with JS string escapes decoded. It reports every top-level `name` that starts `ccpmcwf:`.
-  - Tokens split at JS whitespace (Zs, NBSP, ZWNBSP) and at line terminators (CR, LF, U+2028, U+2029). Comments and the hashbang end at a line terminator. Identifiers follow the Unicode ID_Start and ID_Continue rules. A file that holds `ccpmcwf:` (escapes decoded) but is no decidable workflow is undecided, never skipped (security review).
+  - Tokens split at JS whitespace (Zs, NBSP, ZWNBSP) and at line terminators (CR, LF, U+2028, U+2029). Comments and the hashbang end at a line terminator. Identifiers follow the Unicode ID_Start and ID_Continue rules. A file that is no decidable workflow is undecided, never skipped, when it may spell the name. The test: with `\x`/`\u` escapes decoded, backslashes and line terminators dropped and case folded, the file holds `ccpm`. This is broad on purpose: identity escapes and line continuations can spell the name (security review, review of #161).
   - The engine stops for a human, at gate `contract`, on any of these:
     - a shadow;
     - a file the program cannot decide (fail closed);
