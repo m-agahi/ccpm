@@ -378,3 +378,87 @@ test("8.0.0 G6: roles: the writer's augmentation section is active; the test jud
   assert.doesNotMatch(cj, /Until the test augmentation round ships/);
   assert.match(cj, /augmentation round/);
 });
+
+// 8.9.37 (#180, ses-portal wf_d362d053-550): the gate judges every survivor over all rounds of the augmentation, not the
+// last revise round's delta; a test reported again (same file and name) replaces all its earlier reports, and the test
+// judge of a later round gets every test of all the rounds, so it re-verifies the earlier ones (a deleted one too)
+const T1 = { id: "m1", target: "tests", reason: "no test covers the boundary" };
+const K2 = [{ file: NEW, name: "test_boundary[1]", covers: "AC1: kills m1 (boundary)", red_kind: "kills_mutant", failure_excerpt: "assert False" }, KILL[0]];
+const CTRL = { file: NEW, name: "test_control", covers: "AC1: control below the boundary", red_kind: "kills_mutant", failure_excerpt: "green" };
+const REV = { status: "ok", reason: "control", verdict: "revise", routed_findings: [{ target: "tests", criterion: "AC1", finding: "the control uses the wrong value" }], checked: [] };
+function aug2(r3tests, over) {
+  return aug(Object.assign({
+    "role:fleet-code-judge:r1": approve([T1, T3]),
+    "role:fleet-test-writer:AC1:r2": { status: "ok", reason: "kills", criterion_id: "AC1", tests: K2.concat([CTRL]), files: [NEW] },
+    "role:fleet-test-judge:r2": REV,
+    "role:fleet-test-writer:AC1:r3": { status: "ok", reason: "fixed", criterion_id: "AC1", tests: r3tests, files: [NEW] },
+    "hasher:post-writers:r3": { status: "ok", fingerprint: FP_A, changed: [NEW], hashes: AUG },
+    "role:fleet-test-judge:r3": { status: "ok", reason: "good", verdict: "approve", routed_findings: [], checked: [] },
+    "hasher:fp-post:test-judge:r3": { status: "ok", fingerprint: FP_A },
+  }, over || {}));
+}
+
+test("8.9.37 #180: a revise round that reports only its changed test passes; the survivors are named over all the rounds", async () => {
+  const fixed = Object.assign({}, CTRL, { failure_excerpt: "green at 399" });
+  const out = await run(aug2([fixed]), ARGS);
+  assert.equal(out.result.status, "ok", out.result.reason);
+  noUnscripted(out);
+  assert.ok(out.build.labels.includes("hasher:freeze:f2"));
+  // the round-3 judge gets every test of the augmentation: the round-2 ones and the replaced control, once
+  const w = inputsOf(call(out, "role:fleet-test-judge:r3").prompt).writer_outputs;
+  assert.equal(w.length, 1);
+  assert.deepEqual(w[0].tests, K2.concat([fixed]));
+  // the round-2 judge: the round-2 tests (no earlier round)
+  assert.deepEqual(inputsOf(call(out, "role:fleet-test-judge:r2").prompt).writer_outputs[0].tests, K2.concat([CTRL]));
+});
+
+test("8.9.37 #180: two reports of one test name (one per survivor) both count; a new report replaces them all", async () => {
+  // ses-portal: one parametrised test reported once per mutant it kills
+  const two = [Object.assign({}, KILL[0], { covers: "AC1: kills m1" }), KILL[0]];
+  const w2 = { "role:fleet-test-writer:AC1:r2": { status: "ok", reason: "kills", criterion_id: "AC1", tests: two.concat([CTRL]), files: [NEW] } };
+  const ok = await run(aug2([CTRL], w2), ARGS);
+  assert.equal(ok.result.status, "ok", ok.result.reason);
+  // round 3 reports that test again for m3 only: its m1 report is replaced, so m1 is no longer named
+  const out = await run(aug2([CTRL, KILL[0]], w2), ARGS);
+  assert.equal(out.result.stop_gate, "role", out.result.reason);
+  assert.equal(out.result.reason, "augmentation round (test round 3): every test must report red_kind kills_mutant and the tests must name each survivor in a covers; not named: m1");
+});
+
+test("8.9.37 #180: a later round that changes a covering test so it no longer names or kills its survivor stops", async () => {
+  for (const [t, why] of [
+    [Object.assign({}, KILL[0], { covers: "AC1: equal inputs" }), /; not named: m3$/],
+    [Object.assign({}, KILL[0], { red_kind: "assertion" }), /covers$/],
+  ]) {
+    const out = await run(aug2([t]), ARGS);
+    assert.equal(out.result.status, "needs_human", out.result.reason);
+    assert.equal(out.result.stop_gate, "role");
+    assert.match(out.result.reason, /^augmentation round \(test round 3\): /);
+    assert.match(out.result.reason, why);
+    assert.ok(!out.build.labels.includes("role:fleet-test-judge:r3"));
+  }
+});
+
+test("8.9.37 #180: a later round that deletes a covering test: the judge gets the deleted test and its revise keeps the file unfrozen", async () => {
+  const gone = { status: "ok", reason: "gone", verdict: "revise", routed_findings: [{ target: "tests", criterion: "AC1", finding: "test_equal_inputs is listed but missing from the file" }], checked: [] };
+  const s = aug2([CTRL], { "role:fleet-test-judge:r3": gone });
+  for (let n = 4; n <= 6; n++)
+    Object.assign(s, {
+      ["role:fleet-test-writer:AC1:r" + n]: { status: "ok", reason: "x", criterion_id: "AC1", tests: [CTRL], files: [NEW] },
+      ["hasher:post-writers:r" + n]: { status: "ok", fingerprint: FP_A, changed: [NEW], hashes: AUG },
+      ["role:fleet-test-judge:r" + n]: gone,
+      ["hasher:fp-post:test-judge:r" + n]: { status: "ok", fingerprint: FP_A },
+    });
+  const out = await run(s, ARGS);
+  assert.equal(out.result.status, "needs_human", out.result.reason);
+  assert.ok(!out.build.labels.includes("hasher:freeze:f2"), "never frozen");
+  for (const l of out.build.labels.filter((x) => /^role:fleet-test-judge:r[3-9]$/.test(x)))
+    assert.ok(inputsOf(call(out, l).prompt).writer_outputs[0].tests.some((x) => x.name === "test_equal_inputs"), l);
+});
+
+test("8.9.37 #180: the reports reset for each augmentation and only an augmentation round's judge gets them", () => {
+  assert.match(SOURCE, /mut: mutT\.map\(\(f\) => f\.mutant\), t: \[\] \};/);
+  assert.match(SOURCE, /: aug \? \[Object\.assign\(\{\}, roundOut\[0\], \{ tests: aug\.t \}\)\] : roundOut,/);
+  const r = (n) => readFileSync(join(HERE, "..", "roles", n + ".md"), "utf8");
+  assert.match(r("fleet-test-judge"), /A listed test missing from the file is a `tests` finding\./);
+  assert.match(r("fleet-test-writer"), /Never delete a test you reported before\./);
+});
