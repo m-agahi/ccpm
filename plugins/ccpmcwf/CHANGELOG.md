@@ -17,8 +17,8 @@ first round's tests covered (ses-portal run wf_d362d053-550).
 - The test judge of a later augmentation round gets every test of all the rounds in
   `writer_outputs`, not only the changed ones. It re-verifies each one (green on the code, red with
   its mutant). A listed test missing from the file is a `tests` finding, so a deleted test never
-  hides behind an earlier report. Role files: `fleet-test-judge.md` (the union and the missing-test
-  finding) and `fleet-test-writer.md` (report the changed tests only; never delete a reported
+  hides behind an earlier report. Role files: `fleet-test-judge.md` (the union, the missing-test
+  finding, and ask for a revise in place, never a deletion) and `fleet-test-writer.md` (report the changed tests only; never delete a reported
   test).
 
 ## [8.9.36] - 2026-12-11

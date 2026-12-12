@@ -1905,7 +1905,7 @@ const ROLE_SHA256 = {
   "fleet-held-out-runner": "ad20c17b87e8fc9842c4f4e0ae355c1e84cd4c475409288a18000a1317f0da69",
   "fleet-intent-judge": "8359606da781c47ef9e21866c4a5cc7e833857ea68d6f15d71220638dcea65ca",
   "fleet-pr-opener": "3d091d4e2093f5b58c511bd4ebcb3806e24a00569e53967a30806d811dcbe054",
-  "fleet-test-judge": "79d0ac0afeae6483c70faf937720342fdc152c6fcd7928d69d57da48cd847d46",
+  "fleet-test-judge": "cc77964965161d9924d2abfd9499d85b4fe73dea4ea9a0299707538ed6f0bc2c",
   "fleet-test-writer": "841da83e43b32a8ea22ce911d79b7ad95f657d07a16e3c71d8e0febc470a9030",
   "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
   "plan-audit": "0c7f34e296f841ee272369e03925245a49857f9308bd68733905933585139b16",
