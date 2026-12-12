@@ -23,6 +23,7 @@ const B = await import(join(PLUGIN, "scripts", "build-workflow.mjs"));
 
 const S = "plugins/ccpmcwf/src/build-engine.js";
 const D = "plugins/ccpmcwf/workflows/build-engine.js";
+const R = "plugins/ccpmcwf/workflows/build-run.js";
 const HEAD = 'export const meta = {\n  name: "x",\n};\n';
 const RUN_META = ["// META_RUN_BEGIN", "// export const meta = {", '//   name: "x-run",', "//", "// };", "// META_RUN_END"].join("\n") + "\n";
 const TWO = [
@@ -97,18 +98,24 @@ test("8.9.40 #113: gen_build(src, name) equals buildWorkflow(source, dist) for e
   assert.equal(jsBuild(SOURCES["no meta block"], "run", TWO), null);
 });
 
-test("8.9.40 #113: with the shipped one-row table a RUN region names no dist in either port; the default name is the engine", () => {
-  const src = HEAD + "// ONLY_RUN_BEGIN\nconst a = 1;\n// ONLY_RUN_END\n";
-  const py = pyBuild([[src, "engine", null], [HEAD + "const  a = 1;\n", "engine", null], [SOURCES["an engine region and a run region"], "engine", null]]);
-  assert.deepEqual(py, [null, HEAD + "const a=1;\n", null]);
+test("8.10.0 #113: with the shipped two-row table a ZED region names no dist in either port; the engine and run views build alike", () => {
+  const src = HEAD + "// ONLY_ZED_BEGIN\nconst a = 1;\n// ONLY_ZED_END\n";
+  const two = SOURCES["an engine region and a run region"];
+  const py = pyBuild([[src, "engine", null], [HEAD + "const  a = 1;\n", "engine", null], [two, "engine", null], [two, "run", null]]);
+  assert.deepEqual(py, [null, HEAD + "const a=1;\n", jsBuild(two, "engine"), jsBuild(two, "run")]);
   assert.equal(jsBuild(src, "engine"), null);
+  assert.ok(py[2] && py[3] && py[2] !== py[3]);
 });
 
-test("8.9.40 #113: the real source builds the real dist in both ports", () => {
+test("8.10.0 #113: the real source builds both real dists in both ports, byte for byte", () => {
   const real = readFileSync(join(PLUGIN, "src", "build-engine.js"), "utf8");
-  const dist = readFileSync(join(PLUGIN, "workflows", "build-engine.js"), "utf8");
-  const [py] = pyBuild([[real, "engine", null]]);
-  assert.ok(py === dist, "gen_build(real source) is not the committed dist");
+  const py = pyBuild(B.DISTS.map((d) => [real, d.name, null]));
+  assert.equal(B.DISTS.length, 2);
+  B.DISTS.forEach((d, i) => {
+    const dist = readFileSync(join(PLUGIN, "workflows", d.file), "utf8");
+    assert.ok(py[i] === dist, "gen_build(real source, " + d.name + ") is not the committed " + d.file);
+    assert.ok(B.buildWorkflow(real, d) === dist, "buildWorkflow(real source, " + d.name + ") is not the committed " + d.file);
+  });
 });
 
 test("8.9.40 #113: GEN_DISTS names every dist of the build's DISTS table, by path, name and meta", () => {
@@ -156,22 +163,26 @@ function scan(baseFiles, treeFiles) {
 }
 
 test("8.9.40 #113: a source with an engine region and a META block: the dist built through the view is generated", () => {
-  const src = HEAD + "// META_ENGINE_BEGIN\n// export const meta = {\n// };\n// META_ENGINE_END\nconst  a = 1;\n// ONLY_ENGINE_BEGIN\nfunction f() {\n  return  a;\n}\n// ONLY_ENGINE_END\n";
+  // (8.10.0: with the child's META block too, and the child dist, which the edit does not change)
+  const src = HEAD + RUN_META + "// META_ENGINE_BEGIN\n// export const meta = {\n// };\n// META_ENGINE_END\nconst  a = 1;\n// ONLY_ENGINE_BEGIN\nfunction f() {\n  return  a;\n}\n// ONLY_ENGINE_END\n";
   const next = src.replace("return  a;", "return  a + 1;");
-  const out = scan({ [S]: src, [D]: B.buildWorkflow(src) }, { [S]: next, [D]: B.buildWorkflow(next) });
+  const run = B.buildWorkflow(src, "run");
+  assert.equal(B.buildWorkflow(next, "run"), run);
+  const out = scan({ [S]: src, [D]: B.buildWorkflow(src), [R]: run }, { [S]: next, [D]: B.buildWorkflow(next) });
   assert.deepEqual(out.generated, [D]);
   // the build without the view (markers kept as a gen table) is not the build: scanned
-  const naive = scan({ [S]: src, [D]: B.buildWorkflow(src) }, { [S]: next, [D]: B.buildLines(next) });
+  const naive = scan({ [S]: src, [D]: B.buildWorkflow(src), [R]: run }, { [S]: next, [D]: B.buildLines(next) });
   assert.notEqual(B.buildLines(next), B.buildWorkflow(next));
   assert.deepEqual(naive.generated, []);
 });
 
 test("8.9.40 #113: a source the view refuses gives no build, so the dist is scanned", () => {
-  const src = HEAD + "const  a = 1;\n// ONLY_RUN_BEGIN\nfunction f() {\n  return  a;\n}\n// ONLY_RUN_END\n";
+  // (8.10.0: a tag the shipped table does not name, since RUN is a dist now)
+  const src = HEAD + "const  a = 1;\n// ONLY_ZED_BEGIN\nfunction f() {\n  return  a;\n}\n// ONLY_ZED_END\n";
   const next = src.replace("return  a;", "return  a + 1;");
   assert.throws(() => B.buildWorkflow(next));
   // whatever the dist holds (the markerless build, the region cut), it is not generated
-  for (const d of [B.buildLines(next), B.buildLines(next.replace(/\/\/ ONLY_RUN_BEGIN\n[^]*\/\/ ONLY_RUN_END\n/, ""))]) {
+  for (const d of [B.buildLines(next), B.buildLines(next.replace(/\/\/ ONLY_ZED_BEGIN\n[^]*\/\/ ONLY_ZED_END\n/, ""))]) {
     const out = scan({ [S]: src, [D]: B.buildLines(src) }, { [S]: next, [D]: d });
     assert.deepEqual(out.generated, []);
   }

@@ -1,5 +1,87 @@
 # Changelog
 
+## [8.10.0] - 2026-12-12
+
+ccpmcwf 8.10.0 (yaadgaar `#113`, ADR-1627): the engine split, PR3 of the train. The single
+workflow file (515,880 B in 8.9.40, 120 B under the 516,000 B stop line) becomes two files that
+run as one workflow run:
+
+- `workflows/build-engine.js` (`ccpmcwf:build-engine`) is the entry for every mode: 327,536 B.
+- `workflows/build-run.js` (`ccpmcwf:build-run`) holds the build: 389,162 B.
+
+The skill and its permission line do not change.
+
+### Changed
+
+- The build runs in the child workflow `ccpmcwf:build-run`.
+  - The engine's `buildFromRef` is a stub. It calls the child with `workflow()` and passes a
+    script-to-script envelope. No model relays it.
+  - The envelope holds:
+    - `FLEET_VERSION` and a digest of the pin tables;
+    - the whole mutable module state: `state`, `TOK`, `tokAt`, `HASH_FILES` and `EMITTED_CMDS`;
+    - the build arguments;
+    - `links`, which lists each object the message holds twice, so that object identity
+      survives the JSON clone.
+  - The child answers with its state and exactly one of `out`, `stop`, `replan` or `crash`.
+  - A `Stop` crosses as data. The engine rebuilds it with the same class, gate, options and order.
+  - A re-plan (`plan_wrong`) runs in the engine.
+- Each seam failure is a safety stop at gate `contract`, with no repair (ADR-1406).
+  `docs/stop-classes.md` is regenerated. The seam fails in these cases:
+  - The child refuses a top-level call. It detects one by Claude Code's nesting rejection text.
+  - Either side refuses the other's fleet version or pin digest.
+  - The engine checks the answer's shape and refuses a bad one.
+  - The child is missing or does not run.
+- Probe mode calls the child and reports it in a new `child` row of the `probe` table.
+- The source stays one file, `src/build-engine.js`.
+  - 119 `ONLY_ENGINE` / `ONLY_RUN` region pairs choose the file for each part. A script placed
+    them by reachability.
+  - A `META_RUN` block holds the child's meta.
+  - `DISTS` (`scripts/build-workflow.mjs`) and `GEN_DISTS` (`scripts/changed_defs.py`) gain the
+    `run` row.
+- `GENERATED_DIST` is now `GENERATED_DISTS` and holds both dist paths. A ccpm build that changes
+  both dists no longer halts.
+- `changed_defs.py` (security review of this PR) now checks the definitions of each dist it
+  skips as generated:
+  - It reports each top-level definition whose presence or body changed in that dist, at the
+    dist path. It does not report one that the src scan already reports at the src, if the dist
+    keeps it.
+  - So a region-marker edit that moves code between dists is reported. Such an edit changes no
+    src definition.
+  - A changed statement that declares nothing is `unattributed` at the dist.
+  - A view that does not build is `unproven`.
+- No behaviour change. The design expected one (D7, which Max accepted): a stop inside an
+  in-run re-plan after update-branch would no longer write the CI outcome back (`ciWriteBack`).
+  The differential run shows that 8.9.40 never ran that write-back either.
+  - Each re-plan site is `return planWrong(...)` inside an async function.
+  - A `try` does not catch the rejection of a promise that it returns.
+    `v8100_split_delta` pins the same behaviour before and after the split.
+- Display:
+  - The build's agents show in one group, `▸ ccpmcwf:build-run`.
+  - The child's log lines carry the prefix `[ccpmcwf:build-run]`.
+
+### Added
+
+- Tests:
+  - `v8100_split_globals`: the mutable module globals are exactly the envelope's `g`.
+  - `v8100_split_gen_scan`: the dist definition compare.
+  - `v8100_split_delta`: D7, the same result as 8.9.40.
+  - Real seam tests in `v8100_split_seam`: refusal, skew, answer shape, stop, crash and probe.
+  - `size_guard`: the per-file 480,000 B stop line.
+- `tests/split_graph.mjs` reports the top-level names that each function body writes.
+- Harness:
+  - `logs` holds each line as the engine wrote it. `rawLogs` holds the runtime's prefixed view.
+  - `onDists(s, f)` injects a fault into every dist.
+  - A fault-injected copy of the real source runs as its two views.
+
+### Docs
+
+- README: the dist layout and the per-file size rules.
+  - The hard cap is 520,000 B per file.
+  - The stop line is 480,000 B per file.
+  - The next child file opens at 460,000 B.
+- `docs/engine-split.md` section 9: as built, the deviations from the design, and the proofs.
+- `skills/build-task/SKILL.md`: the probe's `child` row.
+
 ## [8.9.40] - 2026-12-12
 
 ccpmcwf 8.9.40 (yaadgaar `#113`, ADR-1627): the first step of the engine split, PR1 and PR2 of

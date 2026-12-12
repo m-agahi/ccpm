@@ -17,7 +17,8 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
-import { ARGS, PB, NONCE, DIST, SOURCE, HERE, SCRIPTS_SRC, HASHES, HASHES_FLAT, H, happy, run, runOne, inputsOf, programOf, programSha, relayDigestOf, K, stateJsonOf, commitStub, lockOut, spawnSync } from "./harness.mjs";
+import { ARGS, PB, NONCE, DIST, SOURCE, HERE, SCRIPTS_SRC, HASHES, HASHES_FLAT, H, happy, run, runOne, inputsOf, programOf, programSha, relayDigestOf, K, stateJsonOf, commitStub, lockOut, spawnSync, onDists } from "./harness.mjs";
+const BUILD = await import(join(HERE, "..", "scripts", "build-workflow.mjs"));
 
 const SKILL = readFileSync(join(HERE, "..", "skills", "build-task", "SKILL.md"), "utf8");
 const README = readFileSync(join(HERE, "..", "README.md"), "utf8");
@@ -118,7 +119,7 @@ test("8.9.0: budget, agent cap, hook surface and relay mismatch stops are never 
   const ob = await runOne(b, ARGS);
   assert.equal(ob.result.stop_gate, "budget", ob.result.reason);
   const c = happy();
-  c.__source = DIST.replace("MAX_AGENTS=100", "MAX_AGENTS=12");
+  onDists(c, (t) => t.replace("MAX_AGENTS=100", "MAX_AGENTS=12"));
   assert.notEqual(c.__source, DIST);
   const oc = await runOne(c, ARGS);
   assert.equal(oc.result.stop_gate, "cap", oc.result.reason);
@@ -309,7 +310,7 @@ test("8.9.0: a swallowed cleanup halt after a transient stop never relabels its 
   s["infra:ruleset-surface:plan"] = (p) => rsErr(p, "rules of o/r branch master not readable (HTTP None)");
   const at = "async function dbTeardown(){";
   assert.equal(DIST.split(at).length, 2, "the dist holds " + at + " once");
-  s.__source = DIST.replace(at, at + 'try{halt("s","failed","cleanup y","ci")}catch(e){}');
+  onDists(s, (t) => t.replace(at, at + 'try{halt("s","failed","cleanup y","ci")}catch(e){}'));
   assert.notEqual(s.__source, DIST);
   const out = await runOne(s, ARGS);
   assert.ok(out.result.gate_log.includes("cleanup y"), "the injected halt ran");
@@ -324,7 +325,7 @@ test("8.9.0: a swallowed transient halt in main's cleanup never relabels a safet
   // fault injection: a teardown halts transient (with another gate) and swallows it
   const at = "async function dbTeardown(){";
   assert.ok(DIST.includes(at), "the dist holds " + at);
-  s.__source = DIST.replace(at, at + 'try{halt("t","failed","cleanup x","ci")}catch(e){}');
+  onDists(s, (t) => t.replace(at, at + 'try{halt("t","failed","cleanup x","ci")}catch(e){}'));
   assert.notEqual(s.__source, DIST);
   const out = await run(s, ARGS);
   assert.ok(out.result.gate_log.includes("cleanup x"), "the injected halt ran");
@@ -338,7 +339,7 @@ test("8.9.2 #116 (f0): the lock release runs after the result and the marker: a 
   s["infra:branch-scan"] = [null, null];
   const at = "async function lockRelease(){";
   assert.equal(DIST.split(at).length, 2, "the dist holds " + at + " once");
-  s.__source = DIST.replace(at, at + 'try{halt("s","failed","cleanup z","ci")}catch(e){}');
+  onDists(s, (t) => t.replace(at, at + 'try{halt("s","failed","cleanup z","ci")}catch(e){}'));
   assert.notEqual(s.__source, DIST);
   const out = await runOne(s, ARGS);
   assert.equal(out.result.stop_class, "transient", out.result.reason);
@@ -351,7 +352,7 @@ test("8.9.2 #116 (f0): a stop that escapes main's cleanup never passed the marke
   s["infra:branch-scan"] = [null, null];
   const at = "async function dbTeardown(){";
   assert.equal(DIST.split(at).length, 2, "the dist holds " + at + " once");
-  s.__source = DIST.replace(at, at + 'halt("t","failed","cleanup escaped","ci");');
+  onDists(s, (t) => t.replace(at, at + 'halt("t","failed","cleanup escaped","ci");'));
   assert.notEqual(s.__source, DIST);
   const out = await runOne(s, ARGS);
   assert.equal(out.result.stop_class, "transient", out.result.reason);
@@ -365,7 +366,7 @@ test("8.9.0: a swallowed halt before the real stop does not count (only stops ra
   s["role:fleet-code-judge:r1"] = [null];
   const at = "async function preflightStep(";
   assert.ok(DIST.includes(at), "the dist holds " + at);
-  s.__source = DIST.replace(/async function preflightStep\(([^)]*)\)\{/, (m) => m + 'try{halt("s","failed","early x")}catch(e){}');
+  onDists(s, (t) => t.replace(/async function preflightStep\(([^)]*)\)\{/, (m) => m + 'try{halt("s","failed","early x")}catch(e){}'));
   assert.notEqual(s.__source, DIST);
   const out = await run(s, ARGS);
   assert.ok(out.result.gate_log.includes("early x"), "the injected halt ran");
@@ -439,7 +440,7 @@ test("8.9.0 review B1 (8.9.2: sealed): an unattended plan launch with a relaxed 
   // criterion would stop this scenario at the writers, before the build part this test needs)
   const at = 'budgetStop("the plan commit");';
   assert.equal(DIST.split(at).length, 2, "the dist holds the plan-commit budget check once");
-  s.__source = DIST.replace(at, at + "p.relaxed=[" + JSON.stringify(RELAXED) + "];");
+  onDists(s, (t) => t.replace(at, at + "p.relaxed=[" + JSON.stringify(RELAXED) + "];"));
   assert.notEqual(s.__source, DIST);
   const out = await runOne(s, Object.assign({}, ARGS, { unattended: true }));
   assert.deepEqual(inputsOf(out.calls.find((c) => c.label === "role:fleet-intent-judge").prompt).relaxed, [RELAXED]);
@@ -470,7 +471,7 @@ test("8.9.0 review B1 (8.9.2: sealed): an in-run re-plan with a relaxed list tha
   // fault injection: the re-plan comes back relaxed (its maxRounds 0 run has no audit-fix round of its own)
   const at = "maxRounds:0,\n});";
   assert.equal(DIST.split(at).length, 2, "the dist holds the re-plan call once");
-  s.__source = DIST.replace(at, at + "\np.relaxed=[" + JSON.stringify(RELAXED) + "];");
+  onDists(s, (t) => t.replace(at, at + "\np.relaxed=[" + JSON.stringify(RELAXED) + "];"));
   assert.notEqual(s.__source, DIST);
   const bargs = Object.assign({}, ARGS, { mode: "build", plan_ref: plan.result.plan_ref, unattended: true });
   delete bargs.input;
@@ -584,7 +585,8 @@ test("8.9.0 marker: a stop before the run lock (no task id) gets none; the marke
   assert.match(SOURCE, /async function rerunGuard\(out\) \{\n  const rc = out && out\.recover;\n  if \(!rc \|\| rc\.action !== "rerun"\) return out;/);
   // 8.9.2 #116 (f0): the guard runs in main's finally, before lockRelease; the top level only finishes a Stop raised before main's try
   assert.match(SOURCE, /out = await rerunGuard\(stopped \? finishStop\(stopped\) : out\);\n    \} finally \{\n      await lockRelease\(\);/);
-  assert.match(SOURCE, /\n  out = finishStop\(e\);\n  if \(out\.recover && out\.recover\.action === "rerun"\) out\.recover = \{ class: out\.recover\.class, action: "none", why: "the stop never passed the engine marker step" \};\n\}\nreturn out;\n?$/);
+  // 8.10.0 (#113): the engine view (the child's entry follows the engine's in the source)
+  assert.match(BUILD.viewFor(SOURCE, "engine"), /\n  out = finishStop\(e\);\n  if \(out\.recover && out\.recover\.action === "rerun"\) out\.recover = \{ class: out\.recover\.class, action: "none", why: "the stop never passed the engine marker step" \};\n\}\nreturn out;\n?$/);
 });
 
 test("8.9.0 marker: a judgment stop asks; the marker step does not run", async () => {

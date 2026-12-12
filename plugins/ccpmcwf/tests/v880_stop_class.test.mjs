@@ -72,8 +72,10 @@ test("8.8.0 review S2: a prototype key is no stop class (constructor, toString, 
   assert.equal(cls({ j: ["a", "b"] }), "judgment");
 });
 
-test("8.8.0: only stop() and the park re-throw build a Stop; the direct finish stops set the class", () => {
-  assert.equal((SOURCE.match(/new Stop\(/g) || []).length, 2);
+test("8.8.0: only stop(), the park re-throw (and 8.10.0: the seam's rebuild of a child's Stop) build a Stop; the direct finish stops set the class", () => {
+  assert.equal((SOURCE.match(/new Stop\(/g) || []).length, 3);
+  // 8.10.0 (#113): the engine's buildFromRef stub rebuilds the child's Stop with the child's class, gate, options and order
+  assert.match(SOURCE, /throw new Stop\(r\.stop\.status, r\.stop\.reason, \{ cls: r\.stop\.cls, gate: [^\n]*seq: r\.stop\.seq \}\)/);
   // 8.9.0: the park re-throw carries the real Stop (class, gate, options, order)
   assert.match(SOURCE, /throw new Stop\(e\.status, e\.reason \+ note, e\)/);
   const direct = [...SOURCE.matchAll(/finish\("(needs_human|failed)"/g)];

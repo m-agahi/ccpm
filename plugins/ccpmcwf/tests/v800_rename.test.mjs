@@ -21,7 +21,7 @@ test("8.0.0 R (#38) B1: the marketplace entry is ccpmcwf at ./plugins/ccpmcwf; n
   const e = mk.plugins.filter((p) => p.name === "ccpmcwf");
   assert.equal(e.length, 1);
   assert.equal(e[0].source, "./plugins/ccpmcwf");
-  assert.equal(e[0].version, "8.9.40");
+  assert.equal(e[0].version, "8.10.0");
   assert.equal(mk.plugins.filter((p) => p.name === "fleet").length, 0);
 });
 
@@ -30,13 +30,14 @@ test("8.0.0 R (#38) B2, B3: the manifest names ccpmcwf; plugins/ccpmcwf exists a
   assert.ok(P.endsWith(join("plugins", "ccpmcwf")), P);
   assert.ok(!existsSync(join(REPO, "plugins", "fleet")), "plugins/fleet is gone");
   const readme = readFileSync(join(REPO, "README.md"), "utf8");
-  assert.match(readme, /^### ccpmcwf \(v8\.9\.40\)$/m);
+  assert.match(readme, /^### ccpmcwf \(v8\.10\.0\)$/m);
   assert.doesNotMatch(readme, /^### fleet /m);
   assert.match(read("README.md"), /\/plugin install ccpmcwf@maxagahi-marketplace/);
 });
 
-test("8.0.0 R (#38) B4: the one shipped workflow is build-engine.js, built from src/build-engine.js, meta.name build-engine", () => {
-  assert.deepEqual(readdirSync(join(P, "workflows")), ["build-engine.js"]);
+test("8.0.0 R (#38) B4 (8.10.0: and its child build-run.js): the entry workflow is build-engine.js, built from src/build-engine.js, meta.name build-engine", () => {
+  assert.deepEqual(readdirSync(join(P, "workflows")), ["build-engine.js", "build-run.js"]);
+  assert.match(readFileSync(join(P, "workflows", "build-run.js"), "utf8"), /^export const meta = \{\n {2}name: "build-run",\n/);
   assert.deepEqual(readdirSync(join(P, "src")), ["build-engine.js"]);
   assert.match(readFileSync(DIST_FILE, "utf8"), /^export const meta = \{\n {2}name: "build-engine",\n/);
   assert.match(SOURCE, /^export const meta = \{\n {2}name: "build-engine",\n/);
@@ -63,6 +64,8 @@ test("8.0.0 R (#38) B6: no skill, role, agent, src or workflow names fleet:build
     ...readdirSync(join(P, "agents")).map((f) => ["agents", f]),
     ["src", "build-engine.js"],
     ["workflows", "build-engine.js"],
+    // 8.10.0 (#113): the child dist
+    ["workflows", "build-run.js"],
   ];
   for (const f of files) assert.doesNotMatch(read(...f), /fleet:(build-task-run|judge|ledger-writer)\b/, f.join("/"));
   const skill = read("skills", "build-task", "SKILL.md");
@@ -86,15 +89,15 @@ test("8.0.0 R (#38) B7, B8: the internals keep their names (refs/fleet/*, fleet/
 });
 
 test("8.0.0 R (#38) probe: the preflight globs .../cache/*/ccpmcwf/<version>/scripts and finds the scripts and roles dirs there", async () => {
-  assert.equal(SCRIPTS_DIR, "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.9.40/scripts");
+  assert.equal(SCRIPTS_DIR, "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.10.0/scripts");
   const s = happy();
   delete s.__dispatch;
   const out = await runOne(s, { mode: "probe", repo: "/r", date: ARGS.date });
   assert.equal(out.result.status, "ok", out.result.reason);
   assert.equal(out.result.probe.scripts_dir, SCRIPTS_DIR);
-  assert.equal(out.result.probe.roles_dir, "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.9.40/roles");
-  assert.ok(out.calls[0].prompt.includes('for d in "$HOME"/.claude/plugins/cache/*/ccpmcwf/8.9.40/scripts;'));
-  assert.ok(!out.calls[0].prompt.includes("/fleet/8.9.40/"));
+  assert.equal(out.result.probe.roles_dir, "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.10.0/roles");
+  assert.ok(out.calls[0].prompt.includes('for d in "$HOME"/.claude/plugins/cache/*/ccpmcwf/8.10.0/scripts;'));
+  assert.ok(!out.calls[0].prompt.includes("/fleet/8.10.0/"));
 });
 
 test("8.0.0 R (#38) probe: a scripts dir of the old fleet install is refused, and the reason names ccpmcwf", async () => {
@@ -104,6 +107,6 @@ test("8.0.0 R (#38) probe: a scripts dir of the old fleet install is refused, an
   const out = await runOne(s, ARGS);
   assert.equal(out.result.status, "needs_human");
   assert.equal(out.result.stop_gate, "contract");
-  assert.match(out.result.reason, /install ccpmcwf 8\.9\.40 from the marketplace/);
+  assert.match(out.result.reason, /install ccpmcwf 8\.10\.0 from the marketplace/);
   assert.deepEqual(out.labels, ["preflight"]);
 });

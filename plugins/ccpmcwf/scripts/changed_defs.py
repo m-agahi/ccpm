@@ -1566,8 +1566,8 @@ defs, excluded, unclassified, unattributed = {}, set(), set(), set()
 unproven = set()
 GEN_DIST = 'plugins/ccpmcwf/workflows/build-engine.js'
 # 8.9.40 (yaadgaar #113, ADR-1627): every dist of the one source, {path: (name, meta tag)}, as the DISTS
-# table of scripts/build-workflow.mjs (N = 1: the engine); each is skipped only when all are fresh
-GEN_DISTS = {GEN_DIST: ('engine', None)}
+# table of scripts/build-workflow.mjs (8.10.0: the engine and its child build-run); each is skipped only when all are fresh
+GEN_DISTS = {GEN_DIST: ('engine', None), 'plugins/ccpmcwf/workflows/build-run.js': ('run', 'RUN')}
 GEN_SRC = 'plugins/ccpmcwf/src/build-engine.js'
 GEN_MARK = re.compile(r'// [A-Z0-9_]+_(BEGIN|END)\Z')
 GEN_REGION = re.compile(r'// (ONLY|META)_([A-Z0-9]+)_(BEGIN|END)\Z')
@@ -1801,9 +1801,43 @@ def gen_fresh(rev):
         if d is None or gen_build(s, name) != d:
             return False
     return True
+def gen_segments(view):
+    # 8.10.0 (yaadgaar #113, security review of the split): the top-level statements of a dist view, as the dist
+    # keeps them: ({name: (text, first dist line, last dist line)}, [(text, first dist line)] of the statements that
+    # declare nothing). The meta block is the definition `meta`. A statement starts at a column-0 code line that
+    # does not close a bracket (the source keeps every top-level statement at column 0 and its other lines
+    # indented or closing); None when the view has no meta block
+    head, tail = 'export const meta = {\n', '\n};\n'
+    i = view.find(tail)
+    if not view.startswith(head) or i < 0:
+        return None
+    meta = view[:i + len(tail)]
+    n = meta.count('\n')
+    named, anon, segs = {'meta': (meta, 1, n)}, [], []
+    for line in view[i + len(tail):].split('\n'):
+        t = line.lstrip(' \t')
+        if not t or (t.startswith('//') and not GEN_MARK.match(t)):
+            continue
+        n += 1
+        if t.startswith('//'):
+            continue
+        if line == t and t[0] not in ')]}' or not segs:
+            segs.append([def_names('js', line), n, n, []])
+        segs[-1][2] = n
+        segs[-1][3].append(t)
+    for names, first, last, body in segs:
+        text = '\n'.join(body)
+        if names:
+            for x in names:
+                prev = named.get(x)
+                named[x] = (prev[0] + '\n' + text, prev[1], last) if prev else (text, first, last)
+        else:
+            anon.append((text, first))
+    return named, anon
 def gitlink(rev, p):
     return run('ls-tree', '-z', rev, '--', p).startswith(b'160000 ')
 entries = []
+gen_skipped = []
 # 7.4.0 (X1): the repo's diff.ignoreSubmodules cannot hide a gitlink bump
 st = run('diff', '--ignore-submodules=none', '--name-status', '-z', '-M', base, tree, '--').split(b'\0')
 i = 0
@@ -1829,6 +1863,9 @@ for status, path, newpath in entries:
     # which is scanned; a stale base dist could hide dist-only definitions, so it is scanned
     if path in GEN_DISTS and status in ('M', 'T') and gen_fresh(base) and gen_fresh(tree):
         generated.add(esc(path))
+        # 8.10.0 (#113, security review): a marker edit moves code between dists with no src definition
+        # changed, so the dist's own definitions are compared after the scan (gen_skipped)
+        gen_skipped.append(path)
         continue
     # a gitlink (a submodule commit) at either end has no blob to scan
     if gitlink(base, path) or gitlink(tree, newpath or path):
@@ -2861,6 +2898,36 @@ for status, path, newpath in entries:
             else:
                 for x in pending:
                     an(x)
+# 8.10.0 (yaadgaar #113, security review of the split): a dist skipped as generated still reports each top-level
+# definition whose presence or body changed in that dist (the gen_view of the src at base and at tree), at the
+# dist path, unless the src scan reports that definition at the src itself (path and name, never a same-named one
+# of another file) and the dist keeps it (a definition added to or removed from a dist is always reported); a
+# changed statement that declares nothing is unattributed at the dist; a view that does not build is unproven
+# (fail closed, ADR-1575)
+src_names = {n for (n, at) in defs if at.startswith(esc(GEN_SRC) + ':')}
+for path in gen_skipped:
+    name = GEN_DISTS[path][0]
+    seg = []
+    for rev in (base, tree):
+        sb = gen_blob(rev, GEN_SRC)
+        v = None if sb is None else gen_view(sb.decode('utf-8', 'surrogateescape'), name, list(GEN_DISTS.values()))
+        seg.append(None if v is None else gen_segments(v))
+    if None in seg:
+        unproven.add(esc(path) + ':1')
+        continue
+    (nb, ab), (nt, at_) = seg
+    for x in sorted(set(nb) | set(nt)):
+        if nb.get(x, (None,))[0] == nt.get(x, (None,))[0] or (x in src_names and x in nb and x in nt):
+            continue
+        _, first, last = nt.get(x) or nb[x]
+        defs[(x, esc(path) + ':' + str(first))] = last
+    tb, tt = [t for t, _ in ab], [t for t, _ in at_]
+    for t, first in at_:
+        if tb.count(t) < tt.count(t):
+            unattributed.add(esc(path) + ':' + str(first))
+    for t, first in ab:
+        if tt.count(t) < tb.count(t):
+            unattributed.add(esc(path) + ':' + str(first))
 o = {
     'defs': [{'name': n, 'at': at, 'end': e} for (n, at), e in sorted(defs.items(), key=lambda x: (x[0][1], x[0][0]))],
     'excluded': sorted(excluded),

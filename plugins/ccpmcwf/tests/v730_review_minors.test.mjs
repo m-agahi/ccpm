@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { ARGS, HASHES, DIST, SCRIPTS_SRC, happy, run, runOne, call, inputsOf, stateJsonOf, spawnSync } from "./harness.mjs";
+import { ARGS, HASHES, DIST, SCRIPTS_SRC, happy, run, runOne, call, inputsOf, stateJsonOf, spawnSync, onDists } from "./harness.mjs";
 
 const DEFAULT_CAPS = { pr_ready: true, ci_watch: true, ci_watch_minutes: 60, stats: true, merge: "never", update_branch: "never", ci_trigger: false, review_post: "none" };
 const polOut = (over) => (p) => Object.assign({ status: "ok", reason: "read", profile: null, file: "/h/.config/fleet/policy.json", policy_sha256: null, caps: Object.assign({}, DEFAULT_CAPS), matched: "no policy file", error: null, now: 1000, args: inputsOf(p).args }, over);
@@ -121,7 +121,7 @@ test("7.3.0 review: parked part reads over the agent cap are soft (the draft is 
   const s = happy();
   // 9 agents run before the parts; p1 is the 10th; p2 meets the cap
   // 8.6.0 (ADR-1403): the dist writes `MAX_AGENTS=100` (whitespace collapsed)
-  s.__source = DIST.replace("MAX_AGENTS=100", "MAX_AGENTS=10");
+  onDists(s, (t) => t.replace("MAX_AGENTS=100", "MAX_AGENTS=10"));
   assert.notEqual(s.__source, DIST, "the dist holds MAX_AGENTS=100");
   s["infra:load-parked"] = (p) => {
     const i = inputsOf(p);

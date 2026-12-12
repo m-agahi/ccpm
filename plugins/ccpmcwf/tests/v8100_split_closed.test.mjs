@@ -4,13 +4,14 @@
 // split_graph.mjs parses a dist with Node's bundled acorn (run under
 // `node --expose-internals`; it fails, never skips, without it) and gives the
 // top-level declaration graph. Closed: every free name of a dist is a
-// workflow global or a JS built-in. Plan mode (N = 1, no region marker yet):
-// the future parent is what the entry statements reach without buildFromRef;
-// the future child is what buildFromRef reaches without replan (the child's
-// replan is a stub that hands the re-plan back to the parent). The test
-// checks that the cut is real (the child needs no entry, plan or probe code),
-// that both files land under the 480,000 B per-file stop line, and that every
-// ONLY_ region marker agrees with that reachability.
+// workflow global or a JS built-in. 8.10.0 (the split): each dist is the
+// closure of its own entry statements (no top-level declaration is dead
+// weight, and none is missing); the parent holds the entry, plan, probe,
+// buildMode, replan and the buildFromRef stub; the child holds buildFromRef,
+// the replan stub and its entry; both are under the 480,000 B per-file stop
+// line; and every ONLY_ region marker agrees with that reachability. The
+// mutable module state (every top-level name a function writes) is exactly
+// the seam's g (v8100_split_globals uses the same graph).
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -112,47 +113,49 @@ test("8.9.40 #113: markerConflicts finds a region name the other file reaches", 
   assert.deepEqual(markerConflicts(src, { ENGINE: new Set(["a", "planY", "k"]), RUN: new Set(["a", "buildX", "planY"]) }), ["ONLY_RUN k is reached by ENGINE", "ONLY_ENGINE planY is reached by RUN"]);
 });
 
-const [G] = graphs([DISTS.engine]);
+const GS = graphs(B.DISTS.map((d) => DISTS[d.name]));
+const G = GS[0];
+const entryOf = (g) => g.items.map((it, i) => (it.names.length ? -1 : i)).filter((i) => i >= 0);
+// the one known dead declaration (a source constant a test reads; never referenced by code)
+const DEAD = { engine: ["FLEET_SHIM_MARKER"], run: [] };
 
 test("8.9.40 #113: every dist is closed: each free name is a workflow global or a JS built-in", () => {
-  for (const [name, text] of Object.entries(DISTS)) {
-    const [g] = name === "engine" ? [G] : graphs([text]);
-    assert.deepEqual(g.free.filter((n) => !ALLOWED.has(n)), [], name);
+  B.DISTS.forEach((d, k) => {
+    const g = GS[k];
+    assert.deepEqual(g.free.filter((n) => !ALLOWED.has(n)), [], d.name);
     assert.ok(g.items.length > 0);
-  }
+  });
   assert.ok(G.acorn.startsWith("8."), "Node's bundled acorn " + G.acorn);
-  // every engine dist view is closed too (the view is what the dist is built from)
-  const [v] = graphs([B.viewFor(SOURCE, "engine")]);
-  assert.deepEqual(v.free.filter((n) => !ALLOWED.has(n)), []);
+  // every view is closed too (the view is what the dist is built from)
+  const vs = graphs(B.DISTS.map((d) => B.viewFor(SOURCE, d)));
+  vs.forEach((v, k) => assert.deepEqual(v.free.filter((n) => !ALLOWED.has(n)), [], B.DISTS[k].name + " view"));
 });
 
-test("8.9.40 #113: the planned cut (topology T): the roots exist, the child needs no entry, plan or probe code, both files are under the stop line", () => {
-  const fns = new Set(G.items.filter((it) => it.type === "FunctionDeclaration").flatMap((it) => it.names));
-  for (const f of ["main", "planMode", "probeMode", "buildMode", "buildFromRef", "replan", "planAndAudit"]) assert.ok(fns.has(f), f + " is a top-level function");
-  // the entry: every top-level statement that declares nothing (the arg checks, the try around main)
-  const entry = G.items.map((it, i) => (it.names.length ? -1 : i)).filter((i) => i >= 0);
-  assert.ok(entry.length > 0);
-  // the parent's buildFromRef stub calls the child and runs replan on its answer (design D4), so replan is a parent root
-  assert.ok(!namesOf(G, reach(G, entry, ["buildFromRef"])).has("replan"), "replan is reached only through buildFromRef");
-  const parent = reach(G, entry.concat(["replan"]), ["buildFromRef"]);
-  const child = reach(G, ["buildFromRef"], ["replan"]);
-  const P = namesOf(G, parent);
-  const C = namesOf(G, child);
-  for (const n of ["main", "planMode", "probeMode", "buildMode", "replan", "planAndAudit"]) {
-    assert.ok(P.has(n), "the parent keeps " + n);
-    assert.ok(!C.has(n), "the child reaches " + n);
-  }
-  assert.ok(!P.has("buildFromRef") && C.has("buildFromRef"));
-  // the re-plan call is the one edge out of the child: the child's replan stub
-  assert.ok(G.items.some((it) => it.names.includes("buildFromRef") && it.refs.includes("replan")));
-  const meta = Buffer.byteLength(B.splitMeta(DISTS.engine).meta);
-  const pb = bytesOf(G, parent) + meta;
-  const cb = bytesOf(G, child) + meta;
-  assert.ok(pb < STOP_LINE, "the parent would be " + pb + " B");
-  assert.ok(cb < STOP_LINE, "the child would be " + cb + " B");
-  // the cut is a real one: each file is well under today's single file
-  const all = Buffer.byteLength(DISTS.engine);
-  assert.ok(pb < all - 100000 && cb < all - 100000, "parent " + pb + " B, child " + cb + " B, today " + all + " B");
-  // the markers in the source agree with that reachability (none yet: N = 1)
-  assert.deepEqual(markerConflicts(SOURCE, { ENGINE: P, RUN: C }), []);
+test("8.10.0 #113: each dist is the closure of its entry: every top-level declaration is reached, and the cut is topology T", () => {
+  const names = {};
+  B.DISTS.forEach((d, k) => {
+    const g = GS[k];
+    const seen = reach(g, entryOf(g));
+    const dead = g.items.filter((it, i) => it.names.length && !seen.has(i)).flatMap((it) => it.names);
+    assert.deepEqual(dead, DEAD[d.name], d.name + ": declarations no entry reaches");
+    names[d.name] = namesOf(g, seen);
+  });
+  const P = names.engine;
+  const C = names.run;
+  for (const n of ["main", "planMode", "probeMode", "buildMode", "replan", "planAndAudit", "buildFromRef", "seamProbe", "seamAnswerProblem"]) assert.ok(P.has(n), "the parent has " + n);
+  for (const n of ["buildFromRef", "replan", "runChild"]) assert.ok(C.has(n), "the child has " + n);
+  for (const n of ["main", "planMode", "probeMode", "buildMode", "planAndAudit", "seamProbe", "finishStop"]) assert.ok(!C.has(n), "the child has " + n);
+  assert.ok(!P.has("runChild"));
+  // the real buildFromRef is the child's (it calls replan); the parent's is the stub (it calls workflow)
+  const fn = (g, n) => g.items.find((it) => it.type === "FunctionDeclaration" && it.names.includes(n));
+  assert.ok(fn(GS[1], "buildFromRef").bytes > 100000 && fn(GS[0], "buildFromRef").bytes < 3000);
+  assert.ok(fn(GS[1], "buildFromRef").refs.includes("replan"));
+  assert.ok(fn(GS[0], "buildFromRef").refs.includes("replan") && fn(GS[0], "buildFromRef").refs.includes("seamAdopt"));
+  assert.ok(fn(GS[0], "replan").refs.includes("planAndAudit") && !fn(GS[1], "replan").refs.includes("planAndAudit"));
+  // both files are under the per-file stop line (ADR-1627)
+  B.DISTS.forEach((d) => assert.ok(Buffer.byteLength(DISTS[d.name]) < STOP_LINE, d.file + " is " + Buffer.byteLength(DISTS[d.name]) + " B"));
+  // every region marker agrees with the reachability (the two seam stubs share a name across the regions)
+  const stubs = new Set(["buildFromRef", "replan"]);
+  const keep = (set) => new Set([...set].filter((n) => !stubs.has(n)));
+  assert.deepEqual(markerConflicts(SOURCE, { ENGINE: keep(P), RUN: keep(C) }), []);
 });

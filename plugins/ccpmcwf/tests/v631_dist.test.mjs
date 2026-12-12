@@ -16,7 +16,7 @@ import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { join, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { SOURCE, SRC_PATH, DIST, DIST_PATH, compile } from "./harness.mjs";
+import { SOURCE, SRC_PATH, DIST, DISTS, DIST_PATH, compile } from "./harness.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PLUGIN = join(HERE, "..");
@@ -24,12 +24,14 @@ const BUILD = join(PLUGIN, "scripts", "build-workflow.mjs");
 const B = await import(BUILD);
 const GEN = await import(join(PLUGIN, "scripts", "gen.mjs"));
 
-test("6.3.1 2129: the source lives outside workflows/ and the dist is the only workflow file", () => {
+test("6.3.1 2129 (8.10.0: two dists): the source lives outside workflows/ and the dists are the only workflow files", () => {
   assert.equal(relative(PLUGIN, SRC_PATH), join("src", "build-engine.js"));
   assert.equal(relative(PLUGIN, DIST_PATH), join("workflows", "build-engine.js"));
   assert.equal(B.SRC, SRC_PATH);
   assert.equal(B.DIST, DIST_PATH);
-  assert.deepEqual(readdirSync(join(PLUGIN, "workflows")), ["build-engine.js"]);
+  // 8.10.0 (#113, ADR-1627): the engine and its child build-run, one per row of DISTS
+  assert.deepEqual(readdirSync(join(PLUGIN, "workflows")), ["build-engine.js", "build-run.js"]);
+  assert.deepEqual(B.DISTS.map((d) => d.file).sort(), ["build-engine.js", "build-run.js"]);
   assert.deepEqual(readdirSync(join(PLUGIN, "src")), ["build-engine.js"]);
   assert.equal(SOURCE, readFileSync(SRC_PATH, "utf8"));
   assert.equal(DIST, readFileSync(DIST_PATH, "utf8"));
@@ -42,21 +44,29 @@ test("6.3.1 2129: esbuild is pinned to one exact version", () => {
 
 test("6.3.1 2129: the committed dist is the build of the committed source", () => {
   assert.ok(B.buildWorkflow(SOURCE) === DIST, "workflows/build-engine.js is stale: run `node plugins/ccpmcwf/scripts/build-workflow.mjs` and commit both files");
+  // 8.10.0: every dist
+  for (const d of B.DISTS) assert.ok(B.buildWorkflow(SOURCE, d) === DISTS[d.name], "workflows/" + d.file + " is stale");
 });
 
 test("6.3.1 2129: the source and the dist minify (esbuild --minify-whitespace) to the same bytes; fails, never skips, when esbuild cannot run", () => {
-  let diff;
-  try {
-    diff = B.equivalence(SOURCE, DIST);
-  } catch (e) {
-    assert.fail("cannot run esbuild " + B.ESBUILD_VERSION + " via npx: " + e.message + "\nThis test never skips: it needs Node's npx and the npm registry (or the npx cache).");
+  // 8.10.0 (#113): each dist against its view of the source (the view is what the dist is built from)
+  const view = B.viewFor(SOURCE, "engine");
+  for (const d of B.DISTS) {
+    let diff;
+    try {
+      diff = B.equivalence(B.viewFor(SOURCE, d), DISTS[d.name]);
+    } catch (e) {
+      assert.fail("cannot run esbuild " + B.ESBUILD_VERSION + " via npx: " + e.message + "\nThis test never skips: it needs Node's npx and the npm registry (or the npx cache).");
+    }
+    assert.equal(diff, null, d.name);
   }
-  assert.equal(diff, null);
   // the check sees a change inside a line
   // 8.6.0 (ADR-1403): the dist writes `const FLEET_VERSION="..."` (whitespace collapsed)
   const i = DIST.indexOf('const FLEET_VERSION="');
   assert.ok(i > 0);
-  assert.notEqual(B.equivalence(SOURCE, DIST.slice(0, i) + DIST.slice(i).replace('="', '="x')), null);
+  assert.notEqual(B.equivalence(view, DIST.slice(0, i) + DIST.slice(i).replace('="', '="x')), null);
+  // and a region cut: the engine's view against the run dist
+  assert.notEqual(B.equivalence(view, DISTS.run.replace(B.splitMeta(DISTS.run).meta, B.splitMeta(DIST).meta)), null);
 });
 
 test("6.3.1 2129: build-workflow.mjs --check passes on the committed files", () => {
@@ -65,7 +75,9 @@ test("6.3.1 2129: build-workflow.mjs --check passes on the committed files", () 
 });
 
 test("6.3.1 2129: the dist keeps the meta block byte for byte, the table markers and the lines; it drops only comment lines, empty lines and whitespace", () => {
-  const { meta, body } = B.splitMeta(SOURCE);
+  // 8.10.0 (#113): of its view (the engine's: the source without the run regions, marker lines and META blocks)
+  const { meta, body } = B.splitMeta(B.viewFor(SOURCE, "engine"));
+  assert.equal(meta, B.splitMeta(SOURCE).meta);
   assert.ok(meta.startsWith("export const meta = {\n"));
   assert.ok(meta.endsWith("\n};\n"));
   assert.ok(DIST.startsWith(meta), "dist starts with the source's meta block");

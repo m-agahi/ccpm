@@ -171,6 +171,8 @@ const PARSED_PARK = "parsed: a parked findings.json (JSON.parse of digest-checke
 const PARSED_ROUND = "parsed: the script's round snapshot (or a parked findings.json)";
 const PARSED_ARGS = "parsed: the workflow args";
 const PARSED_LOCAL = "parsed: a script-built value";
+// 8.10.0 (#113): the engine split seam
+const PARSED_SEAM = "parsed: the other workflow file's envelope or answer (a JSON clone of script-built values)";
 const PARSED_TOKEN = "parsed: a token the script split from a typed string";
 
 // fn -> {"<expr> <kind>": spec}. A read with no entry fails; so does an
@@ -1230,6 +1232,62 @@ const READS = {
     "input object": PARSED_ARGS,
     "length number-literal": PARSED_LOCAL,
   },
+  // 8.10.0 (yaadgaar #113): the engine split seam reads the other file's envelope or answer (a JSON clone of a
+  // script-built value; no agent result crosses it)
+  seamStrip: {
+    "x array": [PARSED_SEAM, 3],
+    "x object": PARSED_SEAM,
+  },
+  seamLinks: {
+    "v object": PARSED_SEAM,
+  },
+  seamLinksOk: {
+    "links array": PARSED_SEAM,
+    "l array": PARSED_SEAM,
+    "l.length number-literal": PARSED_SEAM,
+    "q array": PARSED_SEAM,
+    "k string": PARSED_SEAM,
+  },
+  seamRelink: {
+    "o object": PARSED_SEAM,
+    "parent object": PARSED_SEAM,
+    "v object": PARSED_SEAM,
+  },
+  seamGOk: {
+    "g object": PARSED_SEAM,
+    "g.state object": PARSED_SEAM,
+    "g.TOK object": PARSED_SEAM,
+    "g.tokAt number": PARSED_SEAM,
+    "g.HASH_FILES object": PARSED_SEAM,
+    "g.EMITTED_CMDS array": PARSED_SEAM,
+    "e array": PARSED_SEAM,
+    "e.length number-literal": PARSED_SEAM,
+  },
+  seamAnswerProblem: {
+    "r object": PARSED_SEAM,
+    "r array": [PARSED_SEAM, 2],
+    "r.refused string": PARSED_SEAM,
+    "res.length number-literal": PARSED_LOCAL,
+    "s object": PARSED_SEAM,
+    "s.status string": PARSED_SEAM,
+    "s.reason string": PARSED_SEAM,
+    "s.cls string": PARSED_SEAM,
+    "c object": PARSED_SEAM,
+    "c.name string": PARSED_SEAM,
+    "c.message string": PARSED_SEAM,
+    "r.replan object": PARSED_SEAM,
+  },
+  seamProbe: {
+    "r object": PARSED_SEAM,
+    "r.refused string": PARSED_SEAM,
+    "r.probe boolean": PARSED_SEAM,
+  },
+  runChild: {
+    "env object": PARSED_SEAM,
+    "env.probe boolean": PARSED_SEAM,
+    "env.a object": PARSED_SEAM,
+    "out object": PARSED_LOCAL,
+  },
 };
 
 test("4.0.3 1998: every type-sensitive read in the workflow has a READS entry, and every agent path it names is typed for that read", () => {
@@ -1441,7 +1499,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.9\.40\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.9\.40\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.0\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.0\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);

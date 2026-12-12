@@ -613,7 +613,7 @@ and binary diffs), `unattributed` (`<path>:<line>` of a change proven to be modu
 such as an added import) and `unproven` (8.9.33, yaadgaar `#174`, ADR-1575: `<path>:<line>` of a
 change the program cannot attribute safely: every fail-closed path above writes there, never to
 `unattributed`). Path names are printed with non-printable characters escaped. The
-relayed lists must match the program's digest. The program also prints `generated`, the fleet dist `plugins/ccpmcwf/workflows/build-engine.js` when its blob equals the build of `plugins/ccpmcwf/src/build-engine.js` at both the base and the tree; that dist is not scanned (a stale base dist is scanned), and the workflow logs it as skipped (generated from src).
+relayed lists must match the program's digest. The program also prints `generated`, each fleet dist (8.10.0: `plugins/ccpmcwf/workflows/build-engine.js` and `build-run.js`) when every dist's blob equals the build of `plugins/ccpmcwf/src/build-engine.js` at both the base and the tree; that dist's lines are not scanned (a stale base dist is scanned), and the workflow logs it as skipped (generated from src). Since 8.10.0 the program still compares the top-level definitions of each skipped dist at the base and the tree: a definition added to, removed from or changed in that dist is reported at the dist path, unless the src scan reports it at the src itself and the dist keeps it. A region-marker edit moves code between dists with no src definition changed, so this check finds it.
 
 The fixer program (3.0.0) runs the hooks in a scratch checkout of HEAD under `scratch_dir`
 (`git worktree add --detach`, hooks off for that checkout only): only the selected files are
@@ -1793,13 +1793,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.9.40 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.0 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.40/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.9.40/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.0/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.0/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
@@ -3207,3 +3207,44 @@ then checks that esbuild `--minify-whitespace` (pinned `ESBUILD_VERSION`, run by
 same bytes for the source and the workflow, and fails when they differ (a string or comment that
 spans a line) or when esbuild cannot run. The workflow must stay at most 520000 bytes (ADR-1353;
 was 495000, and 480000 under ADR-1189; Claude Code skips a workflow file over 524288 bytes).
+
+### Two workflow files from one source (8.10.0, yaadgaar #113, ADR-1627)
+
+The build writes one dist per row of the `DISTS` table in `scripts/build-workflow.mjs`:
+
+| File                        | Workflow               | Holds                                                                                                                         |
+| --------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `workflows/build-engine.js` | `ccpmcwf:build-engine` | The entry for every mode: plan, probe, build mode, re-plan, preflight, lock, workspace, teardowns, and a `buildFromRef` stub. |
+| `workflows/build-run.js`    | `ccpmcwf:build-run`    | `buildFromRef` (the build itself), a `replan` stub and the child entry.                                                       |
+
+- One run uses both files. The engine calls the child with `workflow("ccpmcwf:build-run", envelope)`.
+  The skill and its permission line still name `ccpmcwf:build-engine` only.
+- The envelope and the answer go from script to script. No model relays them. The envelope carries
+  `FLEET_VERSION`, a digest of the pin tables, the whole mutable module state and the build arguments.
+- The child refuses a top-level call. Each side refuses the other's fleet version or pin digest.
+  Any seam failure is a safety stop at gate `contract`, with no repair (ADR-1406).
+- Probe mode calls the child and reports it in the `child` row of its `probe` table.
+- The build's agents show in one group, `▸ ccpmcwf:build-run`, and the child's log lines carry the
+  prefix `[ccpmcwf:build-run]`.
+- No behaviour changed. A differential run of every scenario on the single 8.9.40 file and on the
+  pair gives the same labels, prompts and results (`docs/engine-split.md` section 9).
+
+The source stays one file. Region markers choose the file for each part:
+
+- Lines from `// ONLY_ENGINE_BEGIN` to `// ONLY_ENGINE_END` go only to `build-engine.js`.
+- Lines from `// ONLY_RUN_BEGIN` to `// ONLY_RUN_END` go only to `build-run.js`.
+- The `// META_RUN_BEGIN` .. `_END` comment block is the child's meta block.
+- Unmarked code goes to both files.
+
+A new top-level declaration with no marker is in both files. That is correct, and it costs only
+bytes. `v8100_split_closed` checks the markers: each file must be closed, and every declaration must
+be reached from that file's entry. `v8100_split_globals` checks that every top-level value a function
+writes crosses the seam.
+
+Size rules (ADR-1627, per file):
+
+- The hard cap is 520,000 bytes. Claude Code skips a workflow file over 524,288 bytes.
+- The stop line is 480,000 bytes. A builder stops before it pushes a file over it.
+- At 460,000 bytes, the next child file opens.
+
+At 8.10.0, `build-engine.js` is about 327.5 KB and `build-run.js` about 389 KB.

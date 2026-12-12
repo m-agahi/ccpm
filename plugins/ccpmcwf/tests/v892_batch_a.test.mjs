@@ -11,7 +11,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ARGS, PB, NONCE, DIST, SOURCE, HERE, HASHES, happy, runOne, inputsOf, stateJsonOf, sha256, canon } from "./harness.mjs";
+import { ARGS, PB, NONCE, DIST, SOURCE, HERE, HASHES, happy, runOne, inputsOf, stateJsonOf, sha256, canon, onDists } from "./harness.mjs";
 
 const README = readFileSync(join(HERE, "..", "README.md"), "utf8");
 

@@ -13,6 +13,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const PROGRAM = resolve(HERE, "..", "scripts", "changed_defs.py");
 const S = "plugins/ccpmcwf/src/build-engine.js";
 const D = "plugins/ccpmcwf/workflows/build-engine.js";
+const R = "plugins/ccpmcwf/workflows/build-run.js";
 const OTHER = "export function keep(x) {\n  return x;\n}\n";
 const SRC0 =
   [
@@ -29,6 +30,12 @@ const SRC0 =
     "  return r;",
     "}",
     "const TOP = 1;",
+    // 8.10.0 (#113): the child dist's meta block (both dists are built from the one source)
+    "// META_RUN_BEGIN",
+    "// export const meta = {",
+    '//   name: "x-run",',
+    "// };",
+    "// META_RUN_END",
   ].join("\n") + "\n";
 
 function git(cwd, ...args) {
@@ -67,13 +74,15 @@ function scan(baseFiles, treeFiles, exclude = [], afterTree = null) {
   }
 }
 
-const baseFiles = () => ({ [S]: SRC0, [D]: buildWorkflow(SRC0), "lib/other.js": OTHER });
+// 8.10.0 (#113): every dist of the source
+const dists = (src) => ({ [D]: buildWorkflow(src, "engine"), [R]: buildWorkflow(src, "run") });
+const baseFiles = () => ({ [S]: SRC0, ...dists(SRC0), "lib/other.js": OTHER });
 const withA2 = SRC0.replace("a + 1", "a + 2");
 
 test("AC1: main: fresh dist is generated and not scanned", () => {
   // AC1: main example
-  const o = scan(baseFiles(), { [S]: withA2, [D]: buildWorkflow(withA2) });
-  assert.deepStrictEqual(o.generated, [D]);
+  const o = scan(baseFiles(), { [S]: withA2, ...dists(withA2) });
+  assert.deepStrictEqual(o.generated, [D, R]);
   assert.deepStrictEqual(o.defs, [{ name: "alpha", at: S + ":5", end: 7 }]);
   assert.deepStrictEqual(o.excluded, []);
   assert.deepStrictEqual(o.unattributed, []);
@@ -83,16 +92,16 @@ test("AC1: main: fresh dist is generated and not scanned", () => {
 test("AC1: triangulation: another src change, fresh dist", () => {
   // AC1: main example with b * 2 -> b * 5
   const src = SRC0.replace("b * 2", "b * 5");
-  const o = scan(baseFiles(), { [S]: src, [D]: buildWorkflow(src) });
-  assert.deepStrictEqual(o.generated, [D]);
+  const o = scan(baseFiles(), { [S]: src, ...dists(src) });
+  assert.deepStrictEqual(o.generated, [D, R]);
   assert.deepStrictEqual(o.defs, [{ name: "beta", at: S + ":9", end: 11 }]);
   assert.deepStrictEqual(o.unattributed, []);
 });
 
 test("AC1: boundary: the check reads tree blobs, not the disk", () => {
   // AC1: worktree file D overwritten with garbage after write-tree
-  const o = scan(baseFiles(), { [S]: withA2, [D]: buildWorkflow(withA2) }, [], (wt) => writeFileSync(join(wt, D), "garbage\n"));
-  assert.deepStrictEqual(o.generated, [D]);
+  const o = scan(baseFiles(), { [S]: withA2, ...dists(withA2) }, [], (wt) => writeFileSync(join(wt, D), "garbage\n"));
+  assert.deepStrictEqual(o.generated, [D, R]);
   assert.deepStrictEqual(o.defs, [{ name: "alpha", at: S + ":5", end: 7 }]);
 });
 
@@ -101,7 +110,7 @@ test("AC1: boundary: stale base dist is scanned", () => {
   // Base D is a hand-edited stale build (an extra top-level const); the tree regenerates D from src.
   // The dropped const is a changed dist definition with no changed src line, so D must be scanned.
   const stale = buildWorkflow(SRC0) + "const staleProbe = 2;\n";
-  const o = scan({ ...baseFiles(), [D]: stale }, { [S]: withA2, [D]: buildWorkflow(withA2) });
+  const o = scan({ ...baseFiles(), [D]: stale }, { [S]: withA2, ...dists(withA2) });
   assert.deepStrictEqual(o.generated, []);
   assert.ok(
     o.defs.some((d) => d.name === "staleProbe" && d.at.startsWith(D + ":")),
@@ -127,7 +136,7 @@ test("AC1: triangulation: dist not in the diff, other comment text", () => {
 
 test("AC1: boundary: exclude wins over generated", () => {
   // AC1: main tree with D excluded
-  const o = scan(baseFiles(), { [S]: withA2, [D]: buildWorkflow(withA2) }, [D]);
+  const o = scan(baseFiles(), { [S]: withA2, ...dists(withA2) }, [D]);
   assert.deepStrictEqual(o.excluded, [D]);
-  assert.deepStrictEqual(o.generated, []);
+  assert.deepStrictEqual(o.generated, [R]);
 });

@@ -382,14 +382,27 @@ export function isJsonFixed(x) {
   }
 }
 const jsonClone = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
-// {"ccpmcwf:<meta.name>": dist text} of every dist but the entry one (N = 1: none)
+// the meta name of a dist or view text
+function metaName(text, dist) {
+  const m = /^ {2}name: "([^"]+)",$/m.exec(BUILD.splitMeta(text).meta);
+  if (!m) throw new Error("dist " + dist + " has no meta name");
+  return m[1];
+}
+// 8.10.0: a source text with region markers (the real source), and the ROLE_DISPATCH table
+const SPLIT_RE = /^\/\/ (ONLY|META)_[A-Z0-9]+_BEGIN$/m;
+const DISPATCH_RE = /^\/\/ ROLE_DISPATCH_BEGIN$/m;
+const ROLE_TABLE_RE = /^\/\/ ROLE_SHA256_BEGIN$/m;
+// 8.10.0 (#113): script s with f applied to the text of every dist: the engine's as s.__source, each child's in
+// s.__children (a fault a test injects into a dist reaches the file that holds the code)
+export function onDists(s, f) {
+  s.__source = f(DIST);
+  s.__children = Object.fromEntries(Object.entries(childDists()).map(([k, t]) => [k, f(t)]));
+  return s;
+}
+// {"ccpmcwf:<meta.name>": dist text} of every dist but the entry one (8.10.0: build-run)
 export function childDists() {
   const out = {};
-  for (const d of BUILD.DISTS.slice(1)) {
-    const m = /^ {2}name: "([^"]+)",$/m.exec(BUILD.splitMeta(DISTS[d.name]).meta);
-    if (!m) throw new Error("dist " + d.name + " has no meta name");
-    out["ccpmcwf:" + m[1]] = DISTS[d.name];
-  }
+  for (const d of BUILD.DISTS.slice(1)) out["ccpmcwf:" + metaName(DISTS[d.name], d.name)] = DISTS[d.name];
   return out;
 }
 // children: {name: script text}; runChild(name, text, clonedArgs) runs one child and returns its value
@@ -426,6 +439,9 @@ export async function runOne(script, args0) {
   const calls = [];
   const unscripted = [];
   const logs = [];
+  // 8.10.0 (#113): the log as the runtime shows it (a child line has the `[<name>] ` prefix); logs holds each
+  // line as the engine wrote it, in the same order, so a test reads the same text from either file
+  const rawLogs = [];
   // 8.9.25 (#143): the phase() titles, in call order
   const phases = [];
   const counters = {};
@@ -876,6 +892,11 @@ export async function runOne(script, args0) {
   // 6.3.1: the shipped dist (it keeps gen's table markers), unless the
   // scenario injects a fault-injected copy of the source
   let src = script.__source || DIST;
+  // 8.10.0 (#113): a fault-injected copy of the real source (it has region markers) runs as its two views, the
+  // engine's here and the child's below, the way the build splits it
+  const marked = !!script.__source && SPLIT_RE.test(script.__source);
+  const srcChildren = marked ? Object.fromEntries(BUILD.DISTS.slice(1).map((d) => { const v = BUILD.viewFor(script.__source, d); return ["ccpmcwf:" + metaName(v, d.name), v]; })) : null;
+  if (marked) src = BUILD.viewFor(script.__source, BUILD.DISTS[0]);
   if (ROLE_NAMES.some((r) => roleText[r] !== ROLE_TEXT[r])) {
     const disp = Object.fromEntries(ROLE_NAMES.map((r) => [r, (/^DISPATCH:.*$/m.exec(roleText[r]) || [null])[0]]));
     src = GEN.withDispatchTable(GEN.withRoleTable(src, roleTable), disp);
@@ -898,11 +919,13 @@ export async function runOne(script, args0) {
   // (a scenario's changed role texts are pinned in each child too, as in the parent)
   const roleSwap = ROLE_NAMES.some((r) => roleText[r] !== ROLE_TEXT[r]);
   const dispOf = () => Object.fromEntries(ROLE_NAMES.map((r) => [r, (/^DISPATCH:.*$/m.exec(roleText[r]) || [null])[0]]));
-  const children = script.__children || Object.fromEntries(Object.entries(childDists()).map(([k, t]) => [k, roleSwap ? GEN.withDispatchTable(GEN.withRoleTable(t, roleTable), dispOf()) : t]));
-  const runChild = (name, text, a) => compile(text)(agent, parallel, pipeline, (t) => phases.push(t), (m) => logs.push("[" + name + "] " + m), a, budget, nested, ThrowingDate, SafeMath);
-  const result = await fn(agent, parallel, pipeline, (t) => phases.push(t), (m) => logs.push(m), args, budget, makeWorkflow({ children, runChild, faults }), ThrowingDate, SafeMath).catch(crashed);
+  // (8.10.0: ROLE_DISPATCH is the engine's only, so a child gets it only when its text has the table)
+  const swapChild = (t) => (!roleSwap || !ROLE_TABLE_RE.test(t) ? t : DISPATCH_RE.test(t) ? GEN.withDispatchTable(GEN.withRoleTable(t, roleTable), dispOf()) : GEN.withRoleTable(t, roleTable));
+  const children = Object.fromEntries(Object.entries(script.__children || srcChildren || childDists()).map(([k, t]) => [k, swapChild(t)]));
+  const runChild = (name, text, a) => compile(text)(agent, parallel, pipeline, (t) => phases.push(t), (m) => (logs.push(m), rawLogs.push("[" + name + "] " + m)), a, budget, nested, ThrowingDate, SafeMath);
+  const result = await fn(agent, parallel, pipeline, (t) => phases.push(t), (m) => (logs.push(m), rawLogs.push(m)), args, budget, makeWorkflow({ children, runChild, faults }), ThrowingDate, SafeMath).catch(crashed);
   if (faults.length) throw new Error(faults.join("\n"));
-  return { result, calls, unscripted, logs, phases, labels: calls.map((c) => c.label) };
+  return { result, calls, unscripted, logs, rawLogs, phases, labels: calls.map((c) => c.label) };
 }
 
 // Plan mode, then (when it returns awaiting_confirmation) build mode with the
@@ -1380,7 +1403,7 @@ export function verifyStub(store) {
 // script's own check (its PROGRAM_SHA256 table entry, 4.0.1) meets the file's. A stub that
 // names a program, or a __raw stub, is left alone.
 export const SCRIPTS_SRC = join(HERE, "..", "scripts");
-export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.9.40/scripts";
+export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.10.0/scripts";
 const GEN = await import(join(SCRIPTS_SRC, "gen.mjs"));
 // [[program name, sha256 the workflow's PROGRAM_SHA256 table holds]] (4.0.1)
 export const PROGRAMS = Object.entries(GEN.programs(SOURCE));
