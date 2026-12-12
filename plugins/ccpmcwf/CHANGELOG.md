@@ -26,8 +26,11 @@ refusal of a plan ref sealed by another fleet version. 8.10.1 is PR #159.
     and every Zs) and line terminators (LF, CR, U+2028, U+2029). A line comment and a hashbang
     end at the first line terminator. Identifiers use the Unicode ID_Start and ID_Continue
     categories.
-  - A file that holds `ccpmcwf:` (as written, or with `\x`/`\u` escapes decoded) and is no
-    decidable workflow is undecided. It is never skipped.
+  - A file that is not a decidable workflow is undecided, never skipped, when it may spell the
+    name. That is: with its `\x`/`\u` escapes decoded, every backslash and line terminator
+    dropped and the case folded, it holds `ccpm`. The rule is broad on purpose (review of #161):
+    identity escapes and line continuations can spell the name. No `.claude/workflows` dir
+    exists on Max's machine today, so the false-stop cost is zero there.
   - The relay is bound to the run. Its `cwd` must be the digest-checked `session_project` cwd.
     Its `candidates` must list every `<dir>/.claude/workflows` from that cwd up to `/`, after
     the user dir. Every dir it read must be one it listed. So a `session_project` relay that is

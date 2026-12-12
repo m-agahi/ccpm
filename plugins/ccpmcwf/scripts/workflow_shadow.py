@@ -46,8 +46,9 @@ except Exception:
 # statement is `export const meta = {` is read as Claude Code reads its meta: a pure literal object; every
 # top-level `name` key whose value decodes to a string that starts with `ccpmcwf:` is a shadow. A meta object
 # this program cannot decode is undecided (fail closed). A file that does not start with the meta statement is
-# not a workflow (Claude Code refuses its meta) and is skipped, unless it holds `ccpmcwf:` (as written, or with
-# its \x and \u escapes decoded): then it is undecided (security review: never skip what may be one).
+# not a workflow (Claude Code refuses its meta) and is skipped, unless it may spell the name: with its \x and \u
+# escapes decoded, every backslash and line terminator dropped and the case folded, it holds `ccpm` (security
+# review and review of #161: never skip what may be one; broad on purpose). Then it is undecided.
 # Tokens are separated as JS separates them: JS whitespace (TAB, VT, FF, SP, NBSP, ZWNBSP and every Zs) and line
 # terminators (LF, CR, LS, PS); a line comment and a hashbang end at the first line terminator; an identifier is
 # ID_Start then ID_Continue by Unicode category, so an unknown character ends it (and the file then is undecided
@@ -76,6 +77,14 @@ def line_end(t, i):
             return j
     return len(t)
 ESC = re.compile(r'\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})')
+def maybe_ccpm(t):
+    # review of #161: a file not proven to be a workflow may still spell the name through escapes decoded() does not
+    # read (identity escapes, line continuations): with the \x and \u escapes decoded, every backslash and line
+    # terminator dropped and the case folded, any `ccpm` is enough (broad on purpose; fail closed)
+    for s in (t, decoded(t)):
+        if 'ccpm' in ''.join(c for c in s if c != '\\' and c not in LT).casefold():
+            return True
+    return False
 def decoded(t):
     # t with its \x and \u escapes decoded (a code point past U+10FFFF stays as written)
     def one(m):
@@ -308,7 +317,7 @@ for d in read:
         except (Undecided, RecursionError, ValueError, OverflowError):
             undecided.append(p)
             continue
-        if vs is None and (PREFIX in t or PREFIX in decoded(t)):
+        if vs is None and maybe_ccpm(t):
             undecided.append(p)
             continue
         for v in vs or []:
