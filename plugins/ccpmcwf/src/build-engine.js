@@ -159,7 +159,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.10.0";
+const FLEET_VERSION = "8.10.1";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 // ONLY_ENGINE_BEGIN
@@ -1916,7 +1916,7 @@ const PROGRAM_SHA256 = {
   "branch_scan": "b74d9dd5692933e455dbe90923b9687e27ac63a8c73234a8d57f97587cbf8feb",
   "build_dir": "ed37b63a41c2cebb3821cabf723330464da4ccf6711bbc83e833c509309a4f6a",
   "callers": "8aee44358efd7a7b1de4965c0043d83b37bb7a27712d9e0de89ef1b0ee9ee039",
-  "changed_defs": "5fe95d181359b22bcd098d16801777b6e767b6f93ef1fdbace750938a292c0e2",
+  "changed_defs": "6c0fc5f3dd4238ec1f41b5f38e6610f22659767845f59adde7870729903a23c3",
   "ci_watch": "23838fa468ec93a14c1ef094f9ab82388780ca903cab26c826faf4cd5663ac1b",
   "clippy_check": "e872e891539e474433fdd66fd468b4f227aadd49c37cac3bfa08d9db27c65649",
   "cover_diff": "9b03ab47e911b44586a5283a44b34e331f37e2f4289794e862ecaadef3424660",

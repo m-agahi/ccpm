@@ -1,5 +1,56 @@
 # Changelog
 
+## [8.10.1] - 2026-12-12
+
+ccpmcwf 8.10.1 (yaadgaar `#168`, `#162`, `#178`): residual fail-opens of `changed_defs.py`. In
+8.10.0 a planned file passed each case below: the program named no changed definition and wrote
+no unproven line. Fail closed throughout (ADR-1575): when unsure, the line is `unproven`.
+
+### Fixed
+
+- Perl, shell, Ruby and Lua (`#168`, `#162.4`, `#178.2`) had no guard on a column-0 definition a
+  hunk adds: `}` plus `sub y {` inserted mid-body took over the base tail. A fail-closed line
+  scanner (`ks_line`) now reads quotes, heredocs, POD (a `=cut` line opens POD too), Ruby
+  `=begin` and `%` literals, Lua long brackets, `__END__`, shell `$(...)` across lines and block
+  depth. A new column-0 definition is an addition only when it starts at depth 0 in NEW, the base
+  after the hunk is at depth 0, and its block closes in the hunk (or it replaces a removed
+  column-0 definition whose block goes on past the hunk). After each hunk the NEW scanner state
+  must equal the base state: a hunk that opens POD, a heredoc, `=begin` or `--[[` around base
+  definitions is unproven. A line inside a literal names the owner of its statement; the indent
+  walk steps over literal lines (a heredoc body at column 0 ends no block).
+- A column-0 definition line with code after its statement's end (`function zz() {} function
+victim() {`, `const a = 1; function victim() {`, `sub zz {} sub victim {`, `zz() { :; };
+victim() {`) is unproven (`#162.2`).
+- Rust (`#162.1`): after `#!` only `//` or `/*` fails closed; `#!/usr/bin/env ...` is a shebang,
+  as rustc reads it.
+- Module-level proof (`#178.1`, `#162.6`): the column-0 line the brace walk proves top-level must
+  also be at bracket depth 0 counted from the file start (`pdepth`). This closes a run of
+  column-0 statements in a body, a C preprocessor line in a body, and the column-0 text of a
+  multi-line string. In C, C++ and C# a `#else`/`#elif`, or a preprocessor line that changes the
+  depth or ends in `\`, makes every later depth uncountable.
+- Shapes the new fuzz found: a column-0 assignment at depth over 0 is a body line (its owner is
+  named, else unproven); a close-only line added inside a template or heredoc is a changed line;
+  the indent walk steps over template text at column 0; an added `}` then `{` in shell is the
+  tail steal guard (`closed`).
+- `#178.5`: a C# interpolation hole that spans lines, and a PHP dead line, make every later line
+  uncountable (an empty line too).
+- Review of PR #159: an `unattributed` line is a stop in a file outside the plan scope
+  (`buildCallerFindings`), so losing one is a loosening. Shell keeps every line 8.10.0 reported
+  as unattributed (a heredoc or string line in a function, a removed or changed column-0 `}`, an
+  Allman `f()` / `{` body) and names the owner it now finds too. A shell `{` steps to the line
+  above only when that line is a function header: a top-level `{ }` group owns no line above it.
+  A Ruby setter (`def x=(v)`) is no endless def: it opens a block.
+
+### Accepted honest stops (not loosened)
+
+- `#162.5`: Rust column-0 `///`, `use`, `mod`, `where`, `macro_rules!`, `extern "C" fn` and a
+  column-0 multi-line raw or template string keep their 8.9.26 stops.
+- A multi-line Ruby or Lua definition appended at the end (its `end` line is unproven, as in
+  8.10.0); the JS top-level statement after an indented line (`#162.6`, about 1% of formatted
+  JS) keeps its stop: the walk is kept and the depth proof is added to it.
+- Collapsed code (the dist when it is not the fresh build of the src) now stops on changes inside
+  functions, which 8.10.0 read as module-level.
+
 ## [8.10.0] - 2026-12-12
 
 ccpmcwf 8.10.0 (yaadgaar `#113`, ADR-1627): the engine split, PR3 of the train. The single

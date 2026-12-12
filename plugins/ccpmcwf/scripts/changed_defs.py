@@ -173,7 +173,9 @@ def rs_lex(text, stack=(), mode=None, top=False, end=None):
             k = text.find('\n', i)
             # security review: skip only rustc's Pattern_White_Space, never str.strip()'s wider set
             rest = text[i + 2:n if k < 0 else k].lstrip(RS_PWS)
-            if not rest or rest[0] == '/' or ord(rest[0]) > 126 or ord(rest[0]) < 32:
+            # 8.10.1 (yaadgaar #162.1): only a // or /* (a comment rustc may skip across lines) is err; a
+            # / that starts no comment (#!/usr/bin/env ...) is no [ token, so rustc skips the line
+            if not rest or rest.startswith(('//', '/*')) or ord(rest[0]) > 126 or ord(rest[0]) < 32:
                 return st, 'err', low
             if not rest.startswith('['):
                 i = n if k < 0 else k
@@ -519,7 +521,8 @@ def php_counts(X):
             if re.match(r'\s*' + re.escape(label) + r'\b', t):
                 label = None
             continue
-        d, i, n, bad = 0, 0, len(t), False
+        # 8.10.1 (yaadgaar #178.5c): a line after a dead one cannot be counted, an empty one too
+        d, i, n, bad = 0, 0, len(t), st == 'dead'
         while i < n and not bad:
             if st == 'html':
                 k = t.find('<?', i)
@@ -618,8 +621,8 @@ def cs_counts(X):
     out, sts, st, st_end = [], [], 'code', ['']
     for t in X:
         sts.append((st, st_end[0]))
-        d, i, n, bad = 0, 0, len(t), st == 'v'
-        while i < n:
+        d, i, n, bad = 0, 0, len(t), st in ('v', 'dead')
+        while i < n and st != 'dead':
             if st == 'v':
                 k = t.find(st_end[0], i)
                 if k < 0:
@@ -646,7 +649,9 @@ def cs_counts(X):
                 # review of 25d2e5f: an interpolated string: its holes are code (cs_istr)
                 j = cs_istr(t, i + 2)
                 if j is None:
-                    bad = True
+                    # 8.10.1 (yaadgaar #178.5a): a hole or string that does not close on its line (a C# 11
+                    # hole may span lines): this line and every later one cannot be counted
+                    bad, st = True, 'dead'
                     break
                 i = j
                 continue
@@ -719,6 +724,592 @@ def cs_istr(t, i):
     return None
 def brace_line_bad(t, later, js):
     return brace_scan(t, later, js)[0]
+def brace_more(t, js):
+    # 8.10.1 (yaadgaar #162.2): a column-0 definition line whose statement ends on the line (its
+    # brackets back to depth 0, or a ; at depth 0) with more code after it (`function zz() {}
+    # function victim() {`, `const a = 1; function victim() {`): the later definition has no name
+    # here. A /* or a quote or regex left open: True (fail closed)
+    i, n, d = 0, len(t), 0
+    while i < n:
+        if t.startswith('//', i):
+            return False
+        if t.startswith(('/*', '*/'), i):
+            return True
+        c = t[i]
+        if js and c == '/' and JS_RX_BEFORE.search(t, 0, i):
+            i, cls = i + 1, False
+            while i < n and (cls or t[i] != '/'):
+                cls = (cls or t[i] == '[') and t[i] != ']'
+                i += 2 if t[i] == '\\' else 1
+            if i >= n:
+                return True
+            i += 1
+            continue
+        q = '"""' if t.startswith('"""', i) else c if c in '"\'`' else None
+        if q:
+            i += len(q)
+            while i < n and not t.startswith(q, i):
+                i += 2 if t[i] == '\\' else 1
+            if i >= n:
+                return True
+            i += len(q)
+            continue
+        d += (c in '([{') - (c in ')]}')
+        i += 1
+        if d == 0 and c in ';}':
+            if c == '}' and re.match(r'\s*[{)\],.?:<>|&]', t[i:]):
+                # (a type or literal inside the header, Go `<-chan struct{} {`: the statement goes on)
+                continue
+            rest = t[i:]
+            k = rest.find('//')
+            rest = (rest if k < 0 else rest[:k]).strip()
+            return bool(rest.strip(';,'))
+    return False
+# 8.10.1 (yaadgaar #168, #162.4, #178.2): the scripting languages with no lexer (Perl, shell, Ruby, Lua)
+# get a small line scanner, fail closed. ks_line reads one line from the state st at its start and
+# returns (state after it, net block depth change or None, z, cpos). States: 'c' code; ('q', ch) a
+# quote that goes on past the line end; ('P', open, close, depth) a Ruby % literal that does; ('h',
+# labels) heredoc bodies (each label with its loose flag: an indented terminator); 'pod' (Perl POD),
+# 'rbdoc' (Ruby =begin), 'fmt' (a Perl format), ('L', n) a Lua long bracket of level n, 'end' (the
+# data after __END__ or __DATA__); None: undecidable (every later line too). The depth counts Perl
+# ( [ {; shell { and } words at a command start; Ruby brackets and block keywords (a modifier if,
+# unless, while or until is no block); Lua brackets and function, do, if, repeat against end and
+# until. A construct the scanner does not read is uncountable (None) or, when it may hide a line end,
+# undecidable. z: the index after the first token at which the depth (from d0 at the line start)
+# drops to 0; -1 if none. cpos: where a trailing comment starts (else the line length)
+KS_KIND = {'.pl': 'pl', '.pm': 'pl', '.rb': 'rb', '.lua': 'lua'}
+KS_NOTE = {'pl': re.compile(r'\s*#'), 'sh': re.compile(r'\s*#'), 'rb': re.compile(r'\s*#'), 'lua': re.compile(r'\s*--(?!\[=*\[)')}
+KS_PAIR = {'(': ')', '[': ']', '{': '}', '<': '>'}
+KS_ID = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+PL_QOP = re.compile(r'(?:qq|qw|qr|q|m|s|tr|y)(?![A-Za-z0-9_])')
+PL_RX_KW = {'split', 'grep', 'map', 'join', 'if', 'unless', 'and', 'or', 'not', 'return', 'while', 'until', 'push', 'unshift', 'when', 'x', 'lt', 'gt', 'le', 'ge', 'eq', 'ne', 'cmp'}
+RB_RX_KW = {'if', 'unless', 'when', 'and', 'or', 'not', 'return', 'puts', 'p', 'print', 'split', 'scan', 'gsub', 'sub', 'match', 'elsif', 'while', 'until', 'then', 'else', 'do', 'in'}
+RB_START_KW = {'then', 'else', 'do', 'begin', 'and', 'or', 'not', 'elsif', 'ensure', 'rescue', 'when', 'in'}
+RB_KW = {'def', 'class', 'module', 'case', 'begin', 'do', 'for', 'while', 'until', 'if', 'unless', 'end'}
+LUA_OPEN = {'function', 'do', 'if', 'repeat'}
+OPS = '=(,{[;!~&|?:+-*<>%^/.'
+def ks_line(t, kind, st, d0=0):
+    if t.endswith('\r'):
+        t = t[:-1]
+    n = len(t)
+    if st is None:
+        return None, None, -1, n
+    if st == 'end':
+        return 'end', 0, -1, n
+    if st in ('pod', 'rbdoc', 'fmt'):
+        e = {'pod': r'=cut\b', 'rbdoc': r'=end\b', 'fmt': r'\.\s*$'}[st]
+        return ('c' if re.match(e, t) else st), 0, -1, n
+    if st[0] == 'h':
+        lab, loose = st[1][0]
+        if (t.lstrip() if loose else t) == lab:
+            return (('h', st[1][1:]) if len(st[1]) > 1 else 'c'), 0, -1, n
+        return st, 0, -1, n
+    S = {'d': d0, 'z': -1, 'unc': False, 'cp': n, 'hd': [], 'loop': False, 'pw': '', 'bs': False, 'fr': []}
+    dead = (None, None, -1, n)
+    def bump(v, at):
+        S['d'] += v
+        if v < 0 and S['d'] == 0 and S['z'] < 0:
+            S['z'] = at
+    def quote(i, q):
+        # i after the opening q: the index after the closing q; n + 1 when the line ends inside;
+        # None when the quote cannot be read
+        while i < n:
+            c = t[i]
+            if c == '\\' and not (kind == 'sh' and q == "'"):
+                i += 2
+                continue
+            if c == q:
+                return i + 1
+            if kind == 'sh' and q == '"':
+                if t.startswith('$((', i):
+                    k = t.find('))', i)
+                    if k < 0:
+                        return None
+                    i = k + 2
+                    continue
+                if t.startswith('$(', i):
+                    # a command substitution: the caller reads it inline as code (it may go on past the
+                    # line end), then the rest of this string
+                    return ('sub', i + 2)
+                if t.startswith('${', i):
+                    i = sub(i + 2, '}')
+                    if i is None or i > n:
+                        return None
+                    continue
+                if c == '`':
+                    j = quote(i + 1, '`')
+                    if j is None or j > n:
+                        return None
+                    i = j
+                    continue
+            if kind == 'rb' and q in '"`' and t.startswith('#{', i):
+                i = sub(i + 2, '}')
+                if i is None or i > n:
+                    return None
+                continue
+            if kind == 'pl' and q != "'" and (t.startswith('@{', i) or t.startswith('${\\', i)):
+                return None
+            i += 1
+        return n + 1
+    def sub(i, close):
+        # nested code (a shell $( ) or ${ }, a Ruby #{ }) from i up to its closer: the index after it, or None
+        dep = 0
+        while i < n:
+            c = t[i]
+            if c == '\\':
+                i += 2
+                continue
+            if c in '"\'`':
+                j = quote(i + 1, c)
+                if j is None or isinstance(j, tuple) or j > n:
+                    return None
+                i = j
+                continue
+            if kind == 'sh' and t.startswith('$((', i):
+                k = t.find('))', i)
+                if k < 0:
+                    return None
+                i = k + 2
+                continue
+            if kind == 'sh' and (t.startswith('$(', i) or t.startswith('${', i)):
+                i = sub(i + 2, ')' if t[i + 1] == '(' else '}')
+                if i is None or isinstance(i, tuple):
+                    return None
+                continue
+            if t.startswith('<<<', i):
+                i += 3
+                continue
+            if (c == '#' and close == ')' and t[i - 1] in ' \t') or t.startswith('<<', i):
+                return None
+            if c in '({[':
+                dep += 1
+            elif c in ')}]':
+                if dep == 0:
+                    return i + 1 if c == close else None
+                dep -= 1
+            i += 1
+        return None
+    def delim(i, o, interp=False):
+        # a delimited literal body from i (after the opener o): the index after its closer, n + 1 at the
+        # line end (with the nesting depth left), or None
+        cl = KS_PAIR.get(o, o)
+        dep = 0
+        while i < n:
+            c = t[i]
+            if c == '\\':
+                i += 2
+                continue
+            if c == o and cl != o:
+                dep += 1
+            elif c == cl:
+                if dep == 0:
+                    return i + 1
+                dep -= 1
+            i += 1
+        return n + 1
+    def prev_sig(i):
+        j = i - 1
+        while j >= 0 and t[j] in ' \t':
+            j -= 1
+        if j < 0:
+            return '', ''
+        if t[j].isalnum() or t[j] == '_':
+            k = j
+            while k >= 0 and (t[k].isalnum() or t[k] == '_'):
+                k -= 1
+            return t[j], t[k + 1:j + 1]
+        return t[j], ''
+    i = 0
+    if st != 'c' and st != 'k':
+        if st[0] == 'S':
+            S['fr'] = [list(x) for x in st[1]]
+        elif st[0] == 'q':
+            S['fr'] = [list(x) for x in st[2]] if len(st) > 2 else []
+            j = quote(0, st[1])
+            if j is None:
+                return dead
+            if isinstance(j, tuple):
+                # (a $( in the string: read inline, a frame that returns to the string at its ))
+                S['fr'].append([1, True])
+                j = j[1]
+            elif j > n:
+                return st, 0, -1, n
+            i = j
+        elif st[0] == 'P':
+            # a Ruby % literal: its closer, with nesting
+            o, cl, dep = st[1], st[2], st[3]
+            while i < n:
+                c = t[i]
+                if c == '\\':
+                    i += 2
+                    continue
+                if c == o and cl != o:
+                    dep += 1
+                elif c == cl:
+                    if dep == 0:
+                        break
+                    dep -= 1
+                i += 1
+            if i >= n:
+                return ('P', o, cl, dep), 0, -1, n
+            i += 1
+        elif st[0] == 'L':
+            k = t.find(']' + '=' * st[1] + ']')
+            if k < 0:
+                return st, 0, -1, n
+            i = k + 2 + st[1]
+    else:
+        if kind in ('pl', 'rb') and re.match(r'__END__\s*$', t) or kind == 'pl' and re.match(r'__DATA__\s*$', t):
+            return 'end', 0, -1, n
+        if kind == 'pl' and re.match(r'=[A-Za-z]', t):
+            # (a =cut line where a statement may start opens POD too; it ends after the next =cut line)
+            return 'pod', 0, -1, n
+        if kind == 'pl' and re.match(r'format\b[^=]*=\s*$', t):
+            return 'fmt', 0, -1, n
+        if kind == 'rb' and re.match(r'=begin\b', t):
+            return 'rbdoc', 0, -1, n
+    while i < n:
+        c = t[i]
+        if c in ' \t':
+            i += 1
+            continue
+        # comments
+        if kind == 'lua' and t.startswith('--', i):
+            m = re.compile(r'--\[(=*)\[').match(t, i)
+            if m:
+                k = t.find(']' + m.group(1) + ']', m.end())
+                if k < 0:
+                    return (None if S['hd'] else ('L', len(m.group(1)))), (None if S['unc'] else S['d'] - d0), S['z'], n
+                i = k + 2 + len(m.group(1))
+                continue
+            S['cp'] = i
+            break
+        if c == '#' and kind != 'lua':
+            if kind == 'pl' and i > 0 and t[i - 1] == '$':
+                i += 1
+                continue
+            if kind == 'sh' and i > 0 and t[i - 1] not in ' \t;&|()':
+                i += 1
+                continue
+            S['cp'] = i
+            break
+        # strings
+        if kind == 'lua' and c == '[':
+            m = re.compile(r'\[(=*)\[').match(t, i)
+            if m:
+                k = t.find(']' + m.group(1) + ']', m.end())
+                if k < 0:
+                    return (None if S['hd'] else ('L', len(m.group(1)))), (None if S['unc'] else S['d'] - d0), S['z'], n
+                i = k + 2 + len(m.group(1))
+                S['pw'] = 'a'
+                continue
+        if c in '"\'' or (c == '`' and kind != 'lua'):
+            if c == "'" and kind in ('pl', 'rb') and i > 0 and (t[i - 1].isalnum() or t[i - 1] == '_') and kind == 'pl':
+                return dead
+            if kind == 'rb' and c == "'" and i > 0 and t[i - 1] == '$':
+                i += 1
+                continue
+            j = quote(i + 1, c)
+            if j is None:
+                return dead
+            if isinstance(j, tuple):
+                S['fr'].append([1, True])
+                i = j[1]
+                continue
+            if j > n:
+                if kind == 'lua' or S['hd']:
+                    return dead
+                fr = tuple(tuple(x) for x in S['fr'])
+                return (('q', c, fr) if fr else ('q', c)), (None if S['unc'] else S['d'] - d0), S['z'], n
+            i = j
+            S['pw'] = '\x01' if kind == 'pl' else 'a'
+            continue
+        if c == '\\':
+            if i == n - 1:
+                S['bs'] = True
+            i += 2
+            S['pw'] = '\x01' if kind == 'pl' else 'a'
+            continue
+        if c == '$' and kind in ('pl', 'rb'):
+            if i + 1 < n and t[i + 1] in '\'"`#;,()&\\[]$':
+                i += 2
+                S['pw'] = '\x01' if kind == 'pl' else 'a'
+                continue
+            i += 1
+            continue
+        if kind == 'sh':
+            if t.startswith('$((', i) or (t.startswith('((', i) and not t[:i].strip()):
+                k = t.find('))', i)
+                if k < 0:
+                    return dead
+                i = k + 2
+                continue
+            if t.startswith('$(', i):
+                # a command substitution is read inline (it may go on past the line end): a frame of
+                # [its open parentheses, whether it sits inside a "..."]
+                S['fr'].append([1, False])
+                i += 2
+                continue
+            if S['fr'] and c in '()':
+                f = S['fr'][-1]
+                f[0] += 1 if c == '(' else -1
+                i += 1
+                if not f[0]:
+                    S['fr'].pop()
+                    if f[1]:
+                        # the substitution closed inside a "...": the rest of that string
+                        j = quote(i, '"')
+                        if j is None:
+                            return dead
+                        if isinstance(j, tuple):
+                            S['fr'].append([1, True])
+                            i = j[1]
+                            continue
+                        if j > n:
+                            if S['hd']:
+                                return dead
+                            fr = tuple(tuple(x) for x in S['fr'])
+                            return (('q', '"', fr) if fr else ('q', '"')), (None if S['unc'] else S['d'] - d0), S['z'], n
+                        i = j
+                continue
+            if t.startswith('${', i):
+                j = sub(i + 2, '}')
+                if j is None:
+                    return dead
+                i = j
+                continue
+            if t.startswith('<<<', i):
+                i += 3
+                continue
+            if t.startswith('<<', i):
+                m = re.compile(r'<<(-?)\s*(\\?)(["\']?)([A-Za-z_][A-Za-z0-9_]*)\3').match(t, i)
+                if not m:
+                    return dead
+                S['hd'].append((m.group(4), m.group(1) == '-'))
+                i = m.end()
+                continue
+            if c in '{}':
+                b = t[:i].rstrip()
+                cmd = ((not b and st != 'k') or b.endswith((';', '&', '|', '(', ')', '{', '}')) or re.search(r'(?:^|[\s;&|])(?:then|do|else|elif|!)$', b) is not None
+                       or (c == '}' and re.search(r'(?:^|[\s;&|])(?:fi|done|esac)$', b) is not None)
+                       or re.match(r'\s*function\s+[A-Za-z_][\w:.-]*(?:\s*\(\))?$', b) is not None)
+                aft = i + 1 >= n or t[i + 1] in ' \t' or (c == '}' and t[i + 1] in ';&|)')
+                if cmd and aft:
+                    bump(1 if c == '{' else -1, i + 1)
+                    i += 1
+                    continue
+                if c == '{':
+                    # a brace expansion word ({a,b}, {1..3}, {}): its } in the same word
+                    m = re.compile(r'\{[^\s{}]*\}').match(t, i)
+                    if m:
+                        i = m.end()
+                        continue
+                S['unc'] = True
+                i += 1
+                continue
+            i += 1
+            continue
+        if kind == 'pl':
+            if c == '<' and t.startswith('<<', i):
+                m = re.compile(r'<<(~?)(?:\s*(["\'])([^"\'\n]*)\2|([A-Za-z_][A-Za-z0-9_]*))').match(t, i)
+                if m:
+                    S['hd'].append((m.group(3) if m.group(3) is not None else m.group(4), m.group(1) == '~'))
+                    i = m.end()
+                    continue
+                i += 2
+                continue
+            if c.isalpha() or c == '_':
+                m = KS_ID.match(t, i)
+                w = m.group(0)
+                pc = t[i - 1] if i > 0 else ' '
+                q = PL_QOP.match(w)
+                if q and q.end() == len(w) and pc not in '$@%&*-' and not t.startswith('->', i - 2) and not t.startswith('::', i - 2):
+                    k = m.end()
+                    while k < n and t[k] in ' \t':
+                        k += 1
+                    o = t[k] if k < n else ''
+                    if o and not (o.isalnum() or o in '_,;)}' or t.startswith('=>', k) or (o == '=' and k > m.end()) or (o == '#' and k > m.end())):
+                        parts = 2 if w in ('s', 'tr', 'y') else 1
+                        j = delim(k + 1, o)
+                        if j > n:
+                            return dead
+                        if parts == 2:
+                            if o in KS_PAIR:
+                                while j < n and t[j] in ' \t':
+                                    j += 1
+                                if j >= n:
+                                    return dead
+                                j = delim(j + 1, t[j])
+                            else:
+                                j = delim(j, o)
+                            if j > n:
+                                return dead
+                        while j < n and t[j].isalpha():
+                            j += 1
+                        i = j
+                        S['pw'] = '\x01'
+                        continue
+                i = m.end()
+                # (a name after a sigil or ->, or a number, is an operand: \x01; an operator: '')
+                S['pw'] = w
+                if pc in '$@%&#' or (i - len(w) >= 2 and t[i - len(w) - 2:i - len(w)] == '->'):
+                    S['pw'] = '\x01'
+                continue
+            if c == '/':
+                if S['pw'] == '\x01':
+                    i += 2 if t.startswith('//', i) else 1
+                    S['pw'] = ''
+                    continue
+                if S['pw'] == '' or S['pw'] in PL_RX_KW:
+                    j = delim(i + 1, '/')
+                    if j > n:
+                        return dead
+                    while j < n and t[j].isalpha():
+                        j += 1
+                    i = j
+                    S['pw'] = '\x01'
+                    continue
+                if i + 1 < n and t[i + 1] in ' =':
+                    i += 1
+                    S['pw'] = ''
+                    continue
+                return dead
+            if c in '([{':
+                bump(1, i + 1)
+                S['pw'] = ''
+                i += 1
+                continue
+            if c in ')]}':
+                bump(-1, i + 1)
+                S['pw'] = '\x01'
+                i += 1
+                continue
+            S['pw'] = '\x01' if c.isdigit() else ''
+            i += 1
+            continue
+        if kind == 'rb':
+            if t.startswith('<<', i):
+                m = re.compile(r'<<([~-]?)(["\'`]?)([A-Za-z_][A-Za-z0-9_]*)\2').match(t, i)
+                if m and (m.group(1) or m.group(2) or re.match(r'[A-Z_][A-Z0-9_]*$', m.group(3)) or S['pw'] in ('', 'o')):
+                    S['hd'].append((m.group(3), bool(m.group(1))))
+                    i = m.end()
+                    continue
+                i += 2
+                S['pw'] = 'o'
+                continue
+            if c == '?' and S['pw'] in ('', 'o') and i + 1 < n and t[i + 1] not in ' \t':
+                k = i + (3 if t[i + 1] == '\\' else 2)
+                if k >= n or not (t[k].isalnum() or t[k] == '_'):
+                    i = k
+                    S['pw'] = 'a'
+                    continue
+            if c == '%':
+                m = re.compile(r'%([qQwWiIrsx]?)([^\w\s=])').match(t, i)
+                lit = m and (m.group(1) or S['pw'] in ('', 'o'))
+                if m and lit:
+                    o = m.group(2)
+                    j = delim(m.end(), o)
+                    if j > n:
+                        if S['hd']:
+                            return dead
+                        cl = KS_PAIR.get(o, o)
+                        # the depth of the nesting left open: count again
+                        dep = 0
+                        for x in t[m.end():]:
+                            dep += (x == o and cl != o) - (x == cl)
+                        return ('P', o, cl, max(dep, 0)), (None if S['unc'] else S['d'] - d0), S['z'], n
+                    i = j
+                    S['pw'] = 'a'
+                    continue
+                i += 1
+                S['pw'] = 'o'
+                continue
+            if c == '/':
+                if S['pw'] in ('', 'o') or S['pw'] in RB_RX_KW:
+                    j = delim(i + 1, '/')
+                    if j > n:
+                        return dead
+                    while j < n and t[j].isalpha():
+                        j += 1
+                    i = j
+                    S['pw'] = 'a'
+                    continue
+                if S['pw'] == 'a' and not (i > 0 and t[i - 1] == ' ' and i + 1 < n and t[i + 1] not in ' ='):
+                    i += 1
+                    S['pw'] = 'o'
+                    continue
+                return dead
+        if kind in ('rb', 'lua'):
+            if c.isalpha() or c == '_':
+                m = KS_ID.match(t, i)
+                w = m.group(0)
+                k = m.end()
+                pc = t[i - 1] if i > 0 else ' '
+                nc = t[k] if k < n else ' '
+                key = (kind == 'rb' and (pc == '.' and not t.startswith('..', i - 2) or (pc == ':' and not t.startswith('::', i - 2)) or (nc == ':' and not t.startswith('::', k)) or nc in '?!'
+                                         or S['pw'] == 'def'))
+                if kind == 'lua' and pc in '.:':
+                    key = True
+                if not key and kind == 'lua':
+                    if w in LUA_OPEN:
+                        bump(1, k)
+                    elif w in ('end', 'until'):
+                        bump(-1, k)
+                elif not key and w in RB_KW:
+                    if w == 'end':
+                        bump(-1, k)
+                    elif w == 'def':
+                        # an endless def (def y = 1, def y(a) = 1) opens no block; a setter (def x=(v)) does
+                        if not re.compile(r'\s+(?:self\.)?[^\s(=;]+(?:\s*\([^)]*\)\s*|\s+)=(?![=~>])').match(t, k):
+                            bump(1, k)
+                    elif w in ('class', 'module', 'case', 'begin'):
+                        bump(1, k)
+                    elif w == 'do':
+                        if S['loop']:
+                            S['loop'] = False
+                        else:
+                            bump(1, k)
+                    else:
+                        ps, pw = prev_sig(i)
+                        if w == 'for' or ps == '' or ps in ';(=,[{|&!?:' or pw in RB_START_KW:
+                            bump(1, k)
+                            S['loop'] = w in ('while', 'until', 'for')
+                        elif not (ps.isalnum() or ps in '_)]}"\'`'):
+                            S['unc'] = True
+                S['pw'] = w if w in ('def',) or w in RB_RX_KW or w in LUA_OPEN or w in RB_KW else 'a'
+                i = k
+                continue
+            if c in '([{':
+                bump(1, i + 1)
+                S['pw'] = 'o'
+                i += 1
+                continue
+            if c in ')]}':
+                bump(-1, i + 1)
+                S['pw'] = 'a'
+                i += 1
+                continue
+            S['pw'] = 'a' if c.isdigit() else 'o'
+            i += 1
+            continue
+        i += 1
+    if S['fr']:
+        if S['hd']:
+            return dead
+        return ('S', tuple(tuple(x) for x in S['fr'])), (None if S['unc'] else S['d'] - d0), S['z'], S['cp']
+    if S['hd']:
+        hst = ('h', tuple(S['hd']))
+        return hst, (None if S['unc'] else S['d'] - d0), S['z'], S['cp']
+    return ('k' if kind == 'sh' and S.get('bs') else 'c'), (None if S['unc'] else S['d'] - d0), S['z'], S['cp']
+def ks_states(X, kind):
+    # the state at the start of each line (and after the last) and each line's net depth change
+    sts, cnt, st = [], [], 'c'
+    for t in X:
+        sts.append(st)
+        st, d, _, _ = ks_line(t, kind, st)
+        cnt.append(d)
+    sts.append(st)
+    return sts, cnt
 # 8.9.30 (yaadgaar #164): the multi-line string kind of a file with no lexer, by extension (a JS
 # shebang file: js). Go: ` raw strings. JS/TS: ` templates. Kotlin, Swift, Scala, Java: """ strings.
 # C and C++: R"d(...)d" raw strings and \ line continuations in strings
@@ -1530,6 +2121,9 @@ CONTAINER = re.compile(r'^\s*(?:(?:export|default|pub(?:\([^)]*\))?|public|priva
 CLOSE_ONLY = re.compile(r'^\s*[)}\]]+[;,]?\s*$')
 # a line that only opens a block (Allman style: the brace under its signature)
 OPEN_ONLY = re.compile(r'^\s*\{\s*$')
+# 8.10.1 (review of PR #159): a shell function header alone on its line (name() or function name [()]):
+# the only line a shell Allman { belongs to
+SH_ALLMAN = re.compile(r'\s*(?:function\s+[A-Za-z_][\w:.-]*(?:\s*\(\s*\))?|[A-Za-z_][\w:.-]*\s*\(\s*\))\s*$')
 # the closing line of a multi-line signature: ")", ") -> T:", "):", ") {", "): T {", ") T {"
 SIG_CLOSE = re.compile(r'^\s*\)\s*(?:->\s*[^:{]+)?(?::\s*[^{]*)?(?:[A-Za-z_][\w.\[\]*<>, ]*)?\s*[:{]?\s*$')
 def parens(line):
@@ -1913,13 +2507,16 @@ for status, path, newpath in entries:
             if m and m.group(1) not in KW:
                 return m.group(1)
         return None
-    def enclosing(L, ind, mid=False):
+    def enclosing(L, ind, mid=False, kss=False, sh40=False):
         # (name, index) of the innermost definition above lines[L] with a smaller indent, or None.
-        # mid (8.9.33): a Python line that starts inside a bracket or string, or after a \, is stepped over
+        # mid (8.9.33): a Python line that starts inside a bracket or string, or after a \, is stepped over.
+        # kss (8.10.1): a line that starts inside a literal (a heredoc, POD, a long bracket or a string of
+        # Perl, shell, Ruby or Lua; a multi-line string, template or comment of a scanned brace
+        # language), or where that scan is undecidable, is stepped over
         k = L
         while k >= 0:
             t = lines[k]
-            if not t.strip() or indent(t) >= ind or (mid and py_mid('b', k) and not SIG_CLOSE.match(t)):
+            if not t.strip() or indent(t) >= ind or (mid and py_mid('b', k) and not SIG_CLOSE.match(t)) or (kss and lit_mid(k)):
                 k -= 1
                 continue
             d = dn(t)
@@ -1949,8 +2546,9 @@ for status, path, newpath in entries:
                         return (d, q)
                     k = q - 1
                     continue
-            if braces and OPEN_ONLY.match(t):
-                # an Allman brace: its signature is the line above
+            if (braces or lang == 'sh' and not sh40 and k > 0 and SH_ALLMAN.match(lines[k - 1])) and OPEN_ONLY.match(t):
+                # an Allman brace: its signature is the line above (shell, 8.10.1: only a function
+                # header there; a top-level { } group owns no line above it; sh40: the 8.10.0 walk)
                 k -= 1
                 continue
             if indent(t) == 0:
@@ -1983,6 +2581,21 @@ for status, path, newpath in entries:
         while j > 0 and at(j) != ML_TOP:
             j -= 1
         return j
+    def lit_mid(k):
+        # 8.10.1: base line k starts inside a literal of a Perl, shell, Ruby or Lua file (line scanner) or
+        # of a scanned brace language (ml_states), or the scan is undecidable there
+        if ks:
+            return ks_at('b', k) != 'c'
+        x = ml_side('b')
+        return x[min(k, len(x) - 1)] != ML_TOP
+    def ks_start(side, j):
+        # 8.10.1: line j of a Perl, shell, Ruby or Lua file: the line its statement starts on (the line
+        # scanner's state there is code), or None when the scan is undecidable at j
+        if ks_at(side, j) is None:
+            return None
+        while j > 0 and ks_at(side, j) != 'c':
+            j -= 1
+        return j
     def stmt_owner(side, s, L):
         # 8.9.33: the definition that owns the statement opened at line s of that side (a NEW line the
         # hunk adds: the enclosing base definition at its indent, from L); False: a Python decorator
@@ -1998,12 +2611,48 @@ for status, path, newpath in entries:
         if lang == 'py':
             return py_owner(s)
         d = dn(t)
+        if d and not indent(t) and (ks or (braces and os.path.splitext(path)[1].lower() != '.rs')) and (pdepth('b', s) or 0) > 0:
+            # 8.10.1 (the JS fuzz): a column-0 definition-shaped statement (var h = `...) at a counted depth
+            # over 0 is a body statement: it is named, and its owner needs the proof (None)
+            record(d, s)
+            return None
         return (d, s) if d else enclosing(s - 1, indent(t))
-    def attribute(L, ind, at_line, j=None, side='b'):
+    def attribute(L, ind, at_line, j=None, side='b', o40=True):
         # j: the changed line itself (0-based, on that side) when known. 8.9.33 (yaadgaar #174): a line
         # that starts inside a string, comment or bracket is a line of the statement that opened it (its
         # indent says nothing there); an undecidable scan at it: unproven (and the definition its indent
         # names, if any, is still recorded)
+        if lang == 'sh' and o40 and enclosing(L, ind, sh40=True) is None:
+            # 8.10.1 (review of PR #159): an unattributed line is a stop outside the plan scope: a shell
+            # line 8.10.0 reported there stays reported (the owner found below is named too)
+            unattributed.add(esc(path) + ':' + str(at_line))
+        if ks and j is not None:
+            # 8.10.1 (yaadgaar #178.2): Perl, shell, Ruby, Lua: a line inside a heredoc, POD, a long
+            # bracket or a multi-line string is a line of the statement that opened it: that statement's
+            # owner is named too (the reading below, from the line itself, stays); undecidable: unproven
+            s2 = ks_start(side, j)
+            if s2 is None:
+                unprove(at_line)
+            elif s2 != j:
+                e2 = stmt_owner(side, s2, L)
+                if not e2:
+                    sb2 = s2 if side == 'b' else py_n2b(s2)
+                    e2 = enclosing(sb2 - 1, indent(lines[sb2]), kss=True) if sb2 is not None else enclosing(L, indent(new_file_lines()[s2]), kss=True)
+                if e2:
+                    record(*e2)
+                    if lang == 'sh':
+                        # (shell had no module-level proof before 8.10.1: the owner of the statement the line
+                        # is in is the answer; the 8.9.38 indent reading is still recorded)
+                        e3 = enclosing(L, ind)
+                        if e3:
+                            record(*e3)
+                        return
+        if ks or ml_kind_b not in (None, 'none'):
+            # 8.10.1 (the shell and JS fuzz): and the definition the indent walk finds when it steps over
+            # lines inside a literal (a heredoc body or template text at column 0 ends no block)
+            e2 = enclosing(L, ind, kss=True)
+            if e2:
+                record(*e2)
         s = j if j is None else lit_start(side, j)
         if j is not None and s is None:
             e = enclosing(L, ind)
@@ -2028,7 +2677,7 @@ for status, path, newpath in entries:
             e = enclosing(L2, i2, True)
         x = (lines if side == 'b' else new_file_lines())[s] if j is not None and lang == 'py' else ''
         lead = x[:len(x) - len(x.lstrip(' \t\x0c'))]
-        if e is None and j is not None and braces:
+        if e is None and j is not None and (braces or ks):
             e = brace_top(side, s)
             if e is False:
                 # no proof that the line is module-level code
@@ -2060,6 +2709,14 @@ for status, path, newpath in entries:
                 # an item keyword the definition patterns do not read (impl<F: Fn() -> T> X<F> {): unproven
                 return False if s < len(X) and RS_OWNER_WORD.search(X[s]) and not X[s].lstrip().startswith('//') else None
             return (rs_owner(s) if side == 'b' else None) or False
+        # 8.10.1 (yaadgaar #178.1, #178.2, #162.6): and the bracket depth from the file start (pdepth) is
+        # 0 at the column-0 line the walk below proves top-level. It closes a run of column-0 statements
+        # in a body, preprocessor lines in a body, and the column-0 text of a multi-line string in a
+        # body. Shell (no walk before 8.10.1): the depth proof only, at s itself at column 0, else at
+        # the nearest column-0 line above it that starts in code
+        if lang == 'sh':
+            k0 = s if s < len(X) and not indent(X[s]) else next((x for x in range(min(s, len(X) - 1), -1, -1) if X[x].strip() and not KS_NOTE['sh'].match(X[x]) and not indent(X[x]) and ks_at(side, x) == 'c'), None)
+            return None if k0 is not None and pdepth(side, k0) == 0 else False
         code = lambda q: X[q].strip() and not BRACE_NOTE.match(X[q])
         col0 = lambda q: next((x for x in range(min(q, len(X) - 1), -1, -1) if code(x) and not indent(X[x])), None)
         at0 = s < len(X) and not indent(X[s])
@@ -2080,6 +2737,8 @@ for status, path, newpath in entries:
                 return False
             k = col0(p)
         else:
+            return False
+        if pdepth(side, k) != 0:
             return False
         if 'none' in (ml_kind, ml_kind_b) and re.search(r'@"|"""|<<<', '\n'.join(X)):
             return False
@@ -2118,6 +2777,41 @@ for status, path, newpath in entries:
             return e[1:]
         return 'js' if LANG.get(e) == 'js' or (not e and lang == 'js') else ML_KIND.get(e)
     ml_kind, ml_kind_b = ml_kind_of(newpath or path), ml_kind_of(path)
+    def ks_kind_of(q):
+        # 8.10.1: the line-scanner kind of a path (Perl, shell, Ruby, Lua), or None
+        e = os.path.splitext(q.rsplit('/', 1)[-1])[1].lower()
+        return KS_KIND.get(e) or ('sh' if LANG.get(e) == 'sh' or (not e and lang == 'sh') else None)
+    ks_kind, ks_kind_b = ks_kind_of(newpath or path), ks_kind_of(path)
+    ks = ks_kind_b is not None
+    def ks_side(side):
+        # the line-scanner states and counts of the base ('b') or NEW ('n') file
+        if 'ks' + side not in rs_st:
+            rs_st['ks' + side] = ks_states(new_file_lines() if side == 'n' else lines, ks_kind if side == 'n' else ks_kind_b)
+        return rs_st['ks' + side]
+    def ks_at(side, j):
+        x = ks_side(side)[0]
+        return x[min(j, len(x) - 1)]
+    pre = {}
+    def pdepth(side, k):
+        # 8.10.1 (yaadgaar #178.1): the bracket depth at the start of line k of that side, counted from
+        # the file start (bdepth per line), or None when a line before it cannot be counted. C, C++ and
+        # C#: a #else or #elif line (both branches are counted), or a preprocessor line that changes the
+        # depth or goes on with a \, makes every later depth None
+        if side not in pre:
+            X = new_file_lines() if side == 'n' else lines
+            e = os.path.splitext((newpath or path) if side == 'n' else path)[1].lower()
+            cpp = (ml_kind if side == 'n' else ml_kind_b) == 'c' or e == '.cs'
+            out, d = [0], 0
+            for x in range(len(X)):
+                dd = None if d is None else bdepth(side, x, 1)
+                if cpp and dd is not None and re.match(r'\s*#', X[x]) and (not (ks_kind if side == 'n' else ks_kind_b)):
+                    if re.match(r'\s*#\s*(?:else|elif)\b', X[x]) or dd or X[x].rstrip().endswith('\\'):
+                        dd = None
+                d = None if d is None or dd is None else d + dd
+                out.append(d)
+            pre[side] = out
+        x = pre[side]
+        return x[min(k, len(x) - 1)]
     def ml_side(side):
         # the multi-line string states of the base ('b') or NEW ('n') file
         if side == 'n':
@@ -2148,6 +2842,10 @@ for status, path, newpath in entries:
         # that opens one (code, then the literal to the line end) or closes one (the literal, then
         # code) holds its delimiter once: the code part is counted. Any other line (two delimiters,
         # a JSX or interpolation edge, an undecidable scan) cannot be counted
+        if (ks_kind if side == 'n' else ks_kind_b):
+            # 8.10.1: Perl, shell, Ruby and Lua: the line scanner's counts (ks_states)
+            dd = ks_side(side)[1][k0:k0 + n]
+            return None if None in dd else sum(dd)
         k = ml_kind if side == 'n' else ml_kind_b
         X = new_file_lines() if side == 'n' else lines
         if k == 'none':
@@ -2416,17 +3114,31 @@ for status, path, newpath in entries:
                     unattributed.add(esc(path) + ':' + str(L + 1))
             elif d:
                 record(d, L)
+                if (ks or (braces and os.path.splitext(path)[1].lower() != '.rs')) and not indent(t) and (pdepth('b', L) or 0) > 0:
+                    # 8.10.1 (the shell fuzz): a column-0 definition-shaped line (an assignment) at a counted
+                    # depth over 0 is a body line too: its owner is named, or it is unproven (an uncountable
+                    # depth keeps the 8.10.0 reading)
+                    attribute(L - 1, 0, L + 1, L, o40=False)
             elif deco(t):
                 nd = next_base_def(L + 1)
                 if nd:
                     record(*nd)
                 else:
                     attribute(L - 1, indent(t), L + 1, L)
-            elif braces and indent(t) == 0 and CLOSE_ONLY.match(t):
+            elif (braces or lang == 'sh') and indent(t) == 0 and CLOSE_ONLY.match(t):
                 # the closing brace of a column-0 block: that block changed
+                if lang == 'sh':
+                    # 8.10.1 (review of PR #159): the 8.10.0 reading (a module-level line) stays reported
+                    unattributed.add(esc(path) + ':' + str(L + 1))
                 e = enclosing(L - 1, 1)
                 if e:
                     record(*e)
+                if ks or ml_kind_b not in (None, 'none'):
+                    # 8.10.1 (the JS fuzz): and the block the indent walk finds when it steps over lines
+                    # inside a literal (template text at column 0 ends no block)
+                    e = enclosing(L - 1, 1, kss=True)
+                    if e:
+                        record(*e)
             else:
                 attribute(L - 1, indent(t), L + 1, L)
         # every added non-blank line. A new definition at column 0 that opens a
@@ -2464,7 +3176,7 @@ for status, path, newpath in entries:
                 record(*e)
             return True
         def an(k):
-            if brace and closed[k] and not indent(added[k]) and not steal_none():
+            if (brace or ks) and closed[k] and not indent(added[k]) and not steal_none():
                 # 8.9.33: a column-0 line after an added }, ) or ] that closed a block the hunk did not
                 # open: the base lines after the hunk may now belong to a block it opens (the C1 tail steal)
                 unprove(max(a, 1))
@@ -2485,8 +3197,14 @@ for status, path, newpath in entries:
             # file must be in the multi-line string state the base is in, else the hunk opens or closes a
             # template, string or comment around unchanged base lines: unproven
             unprove(max(a, 1))
+        if ks and status != 'D' and (ks_kind != ks_kind_b or ks_at('b', a - 1 + b if b > 0 else a) is None
+                                     or ks_at('b', a - 1 + b if b > 0 else a) != ks_at('n', c - 1 + len(added) if added else c)):
+            # 8.10.1 (yaadgaar #162.4): Perl, shell, Ruby, Lua: after the hunk the NEW file must be in the
+            # line-scanner state the base is in, else the hunk opens or closes a heredoc, POD, =begin, a
+            # long bracket or a string around unchanged base lines (a whole definition hidden): unproven
+            unprove(max(a, 1))
         qa = a - 1 + b if b > 0 else a
-        if brace and status != 'D':
+        if (brace or ks) and status != 'D':
             # 8.9.33 (review of PR #152, the bracket-depth hunk-end check): the running bracket depth
             # (added minus removed, over every hunk so far) must be zero after the hunk, else the base
             # lines up to the next hunk changed their block (a function left open swallows the next
@@ -2649,6 +3367,45 @@ for status, path, newpath in entries:
                         e = (d, pb) if d else enclosing(pb - 1, indent(lines[pb]), True)
                         if e:
                             record(*e)
+        def ks_item(i):
+            # 8.10.1 (yaadgaar #168, #162.4): the column-0 definition at added[i] of a Perl, shell, Ruby or
+            # Lua file is whole and top-level: the NEW file at it is in code; the depth from the file
+            # start (pdepth) is 0 there and at the base line after the hunk (an insertion inside a body
+            # is not 0); its block closes in the added lines of the hunk (the line scanner's running
+            # depth from it back to 0, every line counted); and only a ; or a comment follows a closer
+            # that ends it on its line (`sub zz {} sub victim {`, `}` then more code: unproven). Or a
+            # rewritten header: the hunk removes a base column-0 definition line at depth 0 whose block
+            # is still open once at the base line after the hunk (that base tail is its body, and the
+            # removed line names it), and the last column-0 definition the hunk adds is open once at the
+            # hunk end (it takes that tail); every one before it must close in the hunk. The index of
+            # the added line it ends on, or None
+            def run_(i):
+                # (the added line its block closes on; -1: open once at the hunk end; None: neither)
+                d = 0
+                for k in range(i, len(added)):
+                    _, dd, z, cp = ks_line(added[k], ks_kind, ks_at('n', c - 1 + k), d)
+                    if dd is None or (z >= 0 and added[k][z:cp].strip().strip(';')):
+                        return None
+                    d += dd
+                    if d < 0:
+                        return None
+                    if d == 0:
+                        # (nothing opened on the line, as `sub f;` or `def f = 1`: a ; outside quotes may end it)
+                        return k if z >= 0 or not re.search(r';\s*[^\s;]', re.sub(r'"(?:\\.|[^"\\])*"|\'[^\']*\'', '', added[k][:cp])) else None
+                return -1 if d == 1 else None
+            ok = lambda j: ks_kind == ks_kind_b and ks_at('n', c - 1 + j) == 'c' and pdepth('n', c - 1 + j) == 0
+            pb = pdepth('b', qa)
+            if not ok(i) or pb not in (0, 1):
+                return None
+            e = run_(i)
+            if pb == 0:
+                return e if e is not None and e >= 0 else None
+            last = max(j for j in range(len(added)) if not indent(added[j]) and dn(added[j]))
+            if not any(not indent(lines[D]) and dn(lines[D]) and pdepth('b', D) == 0 and bdepth('b', D, qa - D) == 1 for D in range(a - 1, a - 1 + b)):
+                return None
+            if i < last:
+                return e if e is not None and e >= 0 and e < last else None
+            return len(added) - 1 if e == -1 else None
         def py_proven(i):
             # 8.9.31 (yaadgaar #136): a column-0 Python definition at added[i] is whole and top-level: the
             # NEW file at it and the base after the hunk are in plain code; the nearest base code line
@@ -2724,6 +3481,17 @@ for status, path, newpath in entries:
                 _, dd, lo = brace_scan(x, (), lang == 'js')
                 hit, dep = hit or dep + lo < 0, dep + dd
                 closed.append(hit)
+        if ks:
+            # 8.10.1 (the shell fuzz): the same running depth for Perl, shell, Ruby and Lua (the line
+            # scanner from the NEW state at each added line; a line it cannot count closes too). An
+            # added `}` then `{` moves the base tail of a function into a new block
+            closed, dep, hit = [], 0, False
+            for k_, x in enumerate(added):
+                if not hit:
+                    _, dd, z, _ = ks_line(x, ks_kind, ks_at('n', c - 1 + k_), dep + 1)
+                    hit = dd is None or z >= 0
+                    dep += dd or 0
+                closed.append(hit)
         # review r129: a new member must not take over existing lines (the tail of the method it
         # was inserted into, string text). The base line after the hunk (comments stepped over)
         # must not be deeper than the member, and the base line before it must end a member
@@ -2791,6 +3559,10 @@ for status, path, newpath in entries:
             if lang != 'mk' and CLOSE_ONLY.match(t):
                 # a line that only closes a block adds no behaviour; the lines it
                 # moves in or out of a block are changed lines of their own
+                if (ks and ks_at('n', c - 1 + i) != 'c') or (brace and ml_open(c - 1 + i)):
+                    # 8.10.1 (the JS fuzz): one inside a literal (template, string, heredoc text) changes
+                    # that literal: a changed line
+                    an(i)
                 for x in notes:
                     an(x)
                 pending, notes = [], []
@@ -2805,6 +3577,17 @@ for status, path, newpath in entries:
                 notes.append(i)
                 continue
             d = dn(t)
+            if d and ks and ks_at('n', c - 1 + i) != 'c':
+                # 8.10.1 (the nix replay): a definition-shaped line inside a heredoc, POD, a long bracket or
+                # a string (or where the scan is undecidable) is text of its statement: a changed line (the
+                # re-add rule still records the base definitions of its name)
+                for x in def_names(lang, t):
+                    for n in by_name.get(x, []):
+                        record(x, n)
+                for x in pending + notes + [i]:
+                    an(x)
+                pending, notes = [], []
+                continue
             if d:
                 if ind == 0 and lang == 'py' and py_state('n', c - 1 + i) == PY_TOP:
                     py_shadow(t, max(a, 1))
@@ -2840,15 +3623,31 @@ for status, path, newpath in entries:
                         pending, notes, cur = [], [], None
                         continue
                     pe = e
-                elif ind == 0 and brace and (brace_line_bad(t, added[i + 1:], lang == 'js') or not top(i) or (closed[i] and not steal_none()) or ml_open(c - 1 + i)):
+                elif ind == 0 and brace and (brace_line_bad(t, added[i + 1:], lang == 'js') or not top(i) or (closed[i] and not steal_none()) or ml_open(c - 1 + i)
+                                             or brace_more(t, lang == 'js') or (pdepth('n', c - 1 + i) or 0) > 0):
                     # 8.9.27 (yaadgaar #160): no lexer; the cheap line rule (brace_line_bad), the nearest
                     # code line before it at column 0, opening nothing, and no block closed early above it.
-                    # 8.9.30 (yaadgaar #164): and the NEW file before it is in code (ml_open)
+                    # 8.9.30 (yaadgaar #164): and the NEW file before it is in code (ml_open).
+                    # 8.10.1 (yaadgaar #162.2): and no code after its statement's end on the line (brace_more);
+                    # (the JS fuzz) and the NEW file is not at a counted depth over 0 there (a nested function
+                    # added at column 0 in an unformatted body)
                     unprove(max(a, 1))
                     for x in notes:
                         an(x)
                     pending, notes, cur = [], [], None
                     continue
+                elif ind == 0 and ks:
+                    # 8.10.1 (yaadgaar #168, #162.4): Perl, shell, Ruby, Lua (an addition with no guard
+                    # before): a column-0 definition is an addition only when ks_item proves it whole and
+                    # top-level, else unproven (it may take over the base tail of the body it sits in)
+                    e = ks_item(i)
+                    if e is None:
+                        unprove(max(a, 1))
+                        for x in notes:
+                            an(x)
+                        pending, notes, cur = [], [], None
+                        continue
+                    pe = e
                 if ind > 0 and brace and ml_open(c - 1 + i):
                     # 8.9.30 (yaadgaar #164): an indented definition line inside a multi-line string (or
                     # an undecidable state) is unproven; the lines are still attributed as before

@@ -536,9 +536,22 @@ no block in the owner search, and a form feed in the indent is unproven. Rust: a
 before it is none, or at column 0 and opening nothing, or indented while the column-0 line starts
 with a closer such as `} catch {`, then the same proof one block up), and a changed column-0 line
 must not be followed by a column-0 closer; C# and PHP (no scan): and the file holds no `@"`,
-`"""` or `<<<`. Known residual: a run of column-0 statements inside an unformatted body (or C
-preprocessor runs after a column-0 statement) can still read as module-level; Ruby, Perl, Lua and
-shell keep the indent walk. Since 8.9.33 (Max's ruling on PR #152, fewer false stops) more lines
+`"""` or `<<<`. Since 8.10.1 (yaadgaar `#178`) that column-0 line must also be at bracket depth 0
+counted from the file start (an uncountable line before it: unproven; in C, C++ and C# a `#else`
+or `#elif`, or a preprocessor line that changes the depth or ends in `\`, makes every later depth
+uncountable), so a run of column-0 statements, a preprocessor line or the column-0 text of a
+multi-line string inside a body is unproven. Perl, shell, Ruby and Lua (8.10.1, yaadgaar `#168`,
+`#162`, `#178`) get a fail-closed line scanner: quotes, heredocs, POD (`=cut` included), Ruby
+`=begin` and `%` literals, Lua long brackets, `__END__`, shell `$(...)` across lines, and block
+depth (Perl `( [ {`; shell `{` and `}` words at a command start; Ruby and Lua brackets and block
+keywords, a Ruby modifier `if` counts nothing). A line inside a literal names the owner of the
+statement that opened it; after each hunk the NEW scanner state must equal the base state (a
+hunk that opens POD, a heredoc, `=begin` or `--[[` around base definitions is unproven); a
+column-0 line is module-level only at depth 0; a new column-0 definition is an addition only when
+it starts at depth 0 in NEW, the base after the hunk is at depth 0, and its block closes in the
+hunk (or it replaces a removed column-0 definition whose block goes on past the hunk). A column-0
+definition line in any brace or scripting language with code after its statement's end on the
+same line (`function zz() {} function victim() {`) is unproven. Since 8.9.33 (Max's ruling on PR #152, fewer false stops) more lines
 are placed: a Python column-0 line inside a string or bracket names its statement's definition
 (and the column-0 definition before the hunk); an indented base statement after a Python hunk
 whose parent statement changes (an `if x:` added at column 0 inside a def takes the def's tail)
@@ -1793,13 +1806,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.0 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.1 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.0/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.0/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.1/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.1/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
