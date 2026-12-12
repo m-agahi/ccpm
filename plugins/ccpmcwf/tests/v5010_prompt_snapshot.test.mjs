@@ -157,10 +157,11 @@ const SCENARIOS = {
 // 8.9.23 (yaadgaar #151): format_files gains the digested key check_notes (the format-plan, format-tests and format-code prompts name it, the program-output schema types it); same call counts: the three plan/build pins move, probe unchanged. Checked: with only that key stripped from the src PROGRAM_KEYS and PROGRAM_OUT, every pin is 8.9.22's
 // 8.9.25 (yaadgaar #143): each agent's opts.phase gains the run tag "<repo> #<task> <mode>: " (prompts and labels unchanged); same call counts: all four pins move. Checked: with only that tag stripped from opts.phase in a scratch copy of this test, every pin is 8.9.24's
 // 8.9.33 (yaadgaar #174): changed_defs prints and relays the digested key unproven (the surfaces prompt names it, both changed_defs schemas type it); same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with only that key removed from PROGRAM_KEYS, the two schemas and the harness relay (and the engine's list check) every pin is 8.9.32's.
+// 8.9.38 (yaadgaar #181): the code-judge schema's mutant_rulings items gain the optional criterion (string or null), and the code-judge role sha moves (masked); same call counts: the three plan/build pins move, probe unchanged. Checked: with only that schema property dropped from src every pin is 8.9.37's
 const PINS = {
-  "plan then build (confirm ask)": { calls: 93, sha256: "1eb0617476901f8ce542efd31615dd8910002bbd4ad78c761375e24e89b44cab" },
-  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "bf032fdd6a002372de0493629b6b4ba4eeb093d692d7d9fd77b80316fa1b9ca0" },
-  "short path (one test writer)": { calls: 92, sha256: "5681b1190e806bd172ba32e041cf6690608238102e9f6335a0225ce2f33d28bc" },
+  "plan then build (confirm ask)": { calls: 93, sha256: "76d5ebe470e32601ce8f9ae5295d431ee578fc89ebc3d155219752bf489a6f92" },
+  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "972016c8af97167ca23e1097d41bb46eb3757545f18fe5f2f7db6473ecdb2d11" },
+  "short path (one test writer)": { calls: 92, sha256: "9d74437a998938de7c80986f40f91e76605f6dd16bf63d503953d73620514f47" },
   "probe": { calls: 3, sha256: "e394cdfb2de2be5eb8b8b1ffff2f3e02d2a678766355130ea33a1b6372edcac0" },
 };
 
