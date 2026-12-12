@@ -80,6 +80,14 @@ test("5.0.9 write-back: no project in the answer + no proof -> unavailable (soft
     s["infra:yaadgaar-read"] = read({});
     s["infra:yaadgaar-writeback"] = written;
     const out = await runOne(s, { mode: "build", plan_ref: plan.result.plan_ref, date: ARGS.date, project: "yadgarhq/docs" });
+    // 8.10.2 (yaadgaar #187, security review): the workflow_shadow relay is bound to the digest-checked session_project
+    // cwd, so no digest-checked session_project relay stops the run at preflight; a relay that resolved no project
+    // (null) still checks out and stays soft
+    if (how !== "null") {
+      assert.equal(out.result.status, "needs_human", how);
+      assert.match(out.result.reason, /^preflight: workflow_shadow ran in .*, not in the session's start directory \(unknown: no digest-checked session_project\)/, how);
+      continue;
+    }
     assert.equal(out.result.status, "ok", how + ": " + out.result.reason);
     const e = entry(out);
     assert.equal(e.status, "unavailable", how + ": " + e.reason);
@@ -140,7 +148,7 @@ test("5.0.9 preflight: the prompt runs session_project.py from the start directo
   assert.match(p, /sha256sum -- <scripts_dir>\/session_project\.py && python3 -I <scripts_dir>\/session_project\.py\n/);
   assert.match(p, /never cd first/);
   // 8.9.20 (#142): the census is its own step
-  assert.match(p, /session_project, reason\}/);
+  assert.match(p, /session_project, workflow_shadow, reason\}/);
 });
 
 // the program itself: the yaadgaar client's rule (yadgar-client project.rs)

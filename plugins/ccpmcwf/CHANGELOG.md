@@ -1,5 +1,91 @@
 # Changelog
 
+## [8.10.2] - 2026-12-12
+
+ccpmcwf 8.10.2 (yaadgaar `#113` PR4, `#187`): seam hardening after the engine split, and the
+refusal of a plan ref sealed by another fleet version. 8.10.1 is PR #159.
+
+### Added
+
+- `#187`: preflight refuses a user or project workflow file that can replace a ccpmcwf
+  workflow. Claude Code 2.1.330 names a user or project workflow by its bare `meta.name`, which
+  may hold a `:`. Such an entry replaces the plugin workflow of the same name when it parses.
+  The new program `scripts/workflow_shadow.py` runs from the session's start directory. It reads
+  `$CLAUDE_CONFIG_DIR/workflows` (else `~/.claude/workflows`) and each `.claude/workflows` from
+  the start directory upward. It decodes each `*.js` meta block as Claude Code does (a pure
+  literal, JS escapes decoded) and lists every top-level `name` that starts `ccpmcwf:`.
+  Preflight stops for a human (gate `contract`) on any of these:
+
+  - a shadow;
+  - a file the program cannot decode (fail closed);
+  - no digest-checked relay.
+
+  Hardened after the security review of this PR:
+
+  - Tokens are separated as JS separates them. That is JS whitespace (including NBSP, ZWNBSP
+    and every Zs) and line terminators (LF, CR, U+2028, U+2029). A line comment and a hashbang
+    end at the first line terminator. Identifiers use the Unicode ID_Start and ID_Continue
+    categories.
+  - Only a positively parsed file is safe (review of #161). It must start with the meta
+    statement, and each top-level `name` must hold a plain string literal (`"..."` or `'...'`).
+    Every escape is decoded as JS decodes it, and `\u{...}` takes any number of hex digits. The
+    name must not start `ccpmcwf:`. Every other `*.js` file in a workflow dir is undecided and
+    stops the run: no meta, no name, a numeric, template or expression name, or a refused escape.
+    No `.claude/workflows` dir exists under `~/.claude`, `~/git` or `~/quinyx` on Max's
+    machine today (read-only scan), so the false-stop cost is zero there.
+  - The relay is bound to the run. Its `cwd` must be the digest-checked `session_project` cwd.
+    Its `candidates` must list every `<dir>/.claude/workflows` from that cwd up to `/`, after
+    the user dir. Every dir it read must be one it listed. So a `session_project` relay that is
+    not digest-checked now stops the run at preflight. Before, it only made the session project
+    unknown. A relay that resolved no project still checks out.
+  - A relay copy slip (no digest-checked relay) is transient. It comes before the run lock, so
+    no automatic re-run follows; the user runs `/build-task` again.
+
+  Residuals: a file written after preflight, and a user dir in a remote storage backend. The
+  evidence is in `docs/engine-split.md` section 10.
+
+### Fixed
+
+- An own `__proto__` key crosses the seam as data. `seamStrip`, `seamRelink` and `seamAdopt`
+  define each key as an own data property. Before, the prototype setter dropped a string value
+  and swapped the prototype for an object value.
+- `changed_defs.py`: the dist-compare suppression of 8.10.0 was by name only. With two
+  same-named definitions (the seam stubs `buildFromRef` and `replan`, one per region), a swap of
+  the two between the dists plus a trivial src change to one was hidden. A dist finding is now
+  suppressed only when the name has exactly one column-0 declaration in the src, at base and at
+  tree. A src change to a duplicated name is reported at its dist too (fail closed). This is the
+  minimal sound form of "the same definition"; it was chosen over a src line-range or body match.
+- A seam failure of a build no longer skips the teardown of what the child made. The seam stop
+  stands (no repair, ADR-1406), but first `seamSalvage` gives main's teardowns their targets:
+  - the run's build dirs, from the parent's own scratch dir (`lay.scratch`), cleaned once;
+  - the child's test database, from its answer (`td`, else `g.state.dbTarget`), only when it is
+    a `fleet-db-*` name of this run's nonce and not `tf-local`;
+  - the larger agent count.
+    A plain refusal (the child adopted nothing) adds nothing. The child now makes its answer inside
+    a `try` and checks that it serializes, so `workflow()` does not reject after the build; when the
+    answer cannot be made, the child refuses and carries the teardown targets in `td`. When
+    `workflow()` rejects anyway, no database name is known; the database ends by its own expiry.
+
+### Changed
+
+- The child's code is pinned. The source carries `RUN_SHA256`: the sha256 of the child's
+  source view (`viewFor(source, "run")`) with that digest zeroed. `build-workflow.mjs` writes it
+  after `gen.mjs`, and `--check` refuses a stale one. `PINS_DIGEST` covers it, so the seam
+  handshake refuses a child of this fleet version that was built from other code (a seam stop
+  at gate `contract`, "pin tables (with the child code digest)"). This proves build skew only:
+  a workflow file that shadows `ccpmcwf:build-run` can echo any digest.
+- A plan ref sealed by another fleet version, or with no fleet version sealed, is refused in
+  the build (docs/engine-split.md D5, Max's ruling: no cross-version plan refs). It is a safety
+  stop with no repair: "plan ref <ref> was sealed by ccpmcwf X; this is ccpmcwf Y: a plan ref
+  never crosses fleet versions, so re-run plan". Before, the build only logged the sealed
+  version. A plan that waits for confirmation across a plugin update, and a frozen or run-state
+  resume across one, need a new plan run. `docs/stop-classes.md` is regenerated.
+  - A re-planned ref now seals the run's preflight record (`history.preflight`), so the build
+    of an in-run re-plan, and a later build of its ref, find their fleet version.
+- The harness's `isJsonFixed` calls `assert.deepStrictEqual` by name. It was already strict
+  through the `node:assert/strict` import; a test now pins `-0`, a null-prototype object and a
+  boxed value.
+
 ## [8.10.1] - 2026-12-12
 
 ccpmcwf 8.10.1 (yaadgaar `#168`, `#162`, `#178`): residual fail-opens of `changed_defs.py`. In

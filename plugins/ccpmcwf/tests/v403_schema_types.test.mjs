@@ -1277,6 +1277,26 @@ const READS = {
     "c.message string": PARSED_SEAM,
     "r.replan object": PARSED_SEAM,
   },
+  // 8.10.2 (yaadgaar #113 PR4): the teardown targets of a failed build call (the child's answer, or the parent's lay)
+  seamSalvage: {
+    "r object": PARSED_SEAM,
+    "o.refused string": PARSED_SEAM,
+    "o.td object": PARSED_SEAM,
+    "o.g object": PARSED_SEAM,
+    "o.g.state object": PARSED_SEAM,
+    "lay.scratch string": "parsed: the parent's own layout (layoutKey), never the child's",
+    "t object": PARSED_SEAM,
+    "t.name string": PARSED_SEAM,
+    "t.name string-re": PARSED_SEAM,
+    "st.agents integer": PARSED_SEAM,
+  },
+  // 8.10.2 (yaadgaar #187): workflow_shadow.py's relay, digest-checked in the same condition
+  workflowShadowCheck: {
+    "w object": "preflight:workflow_shadow",
+    "w.cwd string": "prog:workflow_shadow:cwd",
+    "l array": "parsed: shadows, undecided, dirs or candidates (each typed an array of strings by PROGRAM_OUT)",
+    "x string": "parsed: an item of shadows, undecided, dirs or candidates (each typed an array of strings by PROGRAM_OUT)",
+  },
   seamProbe: {
     "r object": PARSED_SEAM,
     "r.refused string": PARSED_SEAM,
@@ -1440,16 +1460,16 @@ test("5.0.0 R1 (was 4.0.3 1998 repro wf_d6901710-32d): the preflight and role sc
   const pre = out.calls.find((c) => c.label === "preflight").opts.schema;
   // 5.0.0 (R2): the census ledger_tools is a list of strings; PR #48 ruling 1:
   // advisory, so optional and nullable (was: required)
-  assert.deepEqual(validate(pre, { ledger_tools: [], scripts_probe: ["home=/h"], scripts_dir: null, path_check: null, session_project: null, reason: "ok" }), []);
-  assert.ok(validate(pre, { ledger_tools: [], scripts_probe: [1], scripts_dir: null, path_check: null, session_project: null, reason: "ok" }).length);
-  assert.deepEqual(validate(pre, { scripts_probe: ["home=/h"], scripts_dir: null, path_check: null, session_project: null, reason: "ok" }), [], "no census");
-  assert.deepEqual(validate(pre, { ledger_tools: null, scripts_probe: ["home=/h"], scripts_dir: null, path_check: null, session_project: null, reason: "ok" }), [], "a null census");
+  assert.deepEqual(validate(pre, { ledger_tools: [], scripts_probe: ["home=/h"], scripts_dir: null, path_check: null, session_project: null, workflow_shadow: null, reason: "ok" }), []);
+  assert.ok(validate(pre, { ledger_tools: [], scripts_probe: [1], scripts_dir: null, path_check: null, session_project: null, workflow_shadow: null, reason: "ok" }).length);
+  assert.deepEqual(validate(pre, { scripts_probe: ["home=/h"], scripts_dir: null, path_check: null, session_project: null, workflow_shadow: null, reason: "ok" }), [], "no census");
+  assert.deepEqual(validate(pre, { ledger_tools: null, scripts_probe: ["home=/h"], scripts_dir: null, path_check: null, session_project: null, workflow_shadow: null, reason: "ok" }), [], "a null census");
   // PR #48 ruling 1: a null memory_notes / follow_ups fits the coder schema
   const coderSch = out.calls.find((c) => c.label === "role:fleet-coder:r1").opts.schema;
   const coderOk = { status: "ok", reason: "x", role_file: { name: "fleet-coder", sha256: "a".repeat(64) }, changed_paths: [], suite_result: {}, added_symbols: [], frozen_tests_red_at_start: true, obligations_done: [] };
   assert.deepEqual(validate(coderSch, Object.assign({}, coderOk, { memory_notes: null, follow_ups: null })), []);
   assert.deepEqual(validate(coderSch, coderOk), [], "both absent");
-  assert.ok(validate(pre, { ledger_tools: [7], scripts_probe: [], scripts_dir: null, path_check: null, session_project: null, reason: "ok" }).length, "a numeric tool name");
+  assert.ok(validate(pre, { ledger_tools: [7], scripts_probe: [], scripts_dir: null, path_check: null, session_project: null, workflow_shadow: null, reason: "ok" }).length, "a numeric tool name");
   const sch = out.calls.find((c) => c.label === "role:plan-audit").opts.schema;
   // 5.0.0 R3: plan-audit also carries the shared_file it read
   const good = { status: "ok", reason: "x", verdict: "approve", routed_findings: [], role_file: { name: "plan-audit", sha256: "a".repeat(64) }, shared_file: { name: "test-cmd-allowlist", sha256: "b".repeat(64) } };
@@ -1499,12 +1519,12 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.1\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.1\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.2\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.2\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);
   // 5.0.0 (R2): plus the ledger tool census
-  assert.match(pre, /Return \{ledger_tools, scripts_probe, scripts_dir, path_check, session_project, reason\}\./);
+  assert.match(pre, /Return \{ledger_tools, scripts_probe, scripts_dir, path_check, session_project, workflow_shadow, reason\}\./);
 });
 
 // ---------------------------------------------------------------- 4.0.3 review

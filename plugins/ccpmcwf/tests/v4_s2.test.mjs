@@ -363,7 +363,7 @@ test("1992: a sealed project that is not a non-empty string or null is a changed
 // record ({fleet_version, versions, dispatch, contract}) is accepted, its maps
 // ignored (the build checks the role files again). Was: versions, dispatch and
 // contract required as objects.
-test("5.0.0 R1: history.preflight is optional; when present it has a fleet_version, role_sha256 an object if given; 4.x records pass", async () => {
+test("5.0.0 R1 (8.10.2: then refused unless it is this version, #113 PR4): history.preflight is optional; when present it has a fleet_version, role_sha256 an object if given; 4.x records pass the shape check", async () => {
   const good = { fleet_version: "4.0.3", role_sha256: { "plan-audit": "a".repeat(64) } };
   const v4 = { fleet_version: "4.0.0", versions: { "plan-audit": 17 }, dispatch: { "plan-audit": "DISPATCH: model=opus" }, contract: { "plan-audit": "CONTRACT: fleet-v4" } };
   for (const [pf, ok] of [
@@ -386,8 +386,11 @@ test("5.0.0 R1: history.preflight is optional; when present it has a fleet_versi
       else r.history.preflight = pf;
     });
     const out = await runOne(s, buildArgs(t));
-    if (ok) assert.equal(out.result.status, "ok", JSON.stringify(pf) + ": " + out.result.reason);
-    else {
+    // 8.10.2 (#113 PR4): a record that passes the shape check but names no or another fleet version is refused
+    if (ok) {
+      assert.equal(out.result.status, "needs_human", JSON.stringify(pf));
+      assert.match(out.result.reason, /a plan ref never crosses fleet versions, so re-run plan$/, JSON.stringify(pf));
+    } else {
       assert.equal(out.result.status, "needs_human", JSON.stringify(pf));
       assert.match(out.result.reason, /plan ref missing or changed.*history\.preflight/);
     }

@@ -32,7 +32,7 @@ Sources: the 2.1.330 binary (`/nix/store/7bhxy9pajd0116rjma7gc23vx8v1dkfz-claude
 | Display                                 | `phase()` is a no-op in a child. Every child agent is forced into one group `▸ <name>`. Child `log()` lines get the prefix `[<name>] `.                                                             | binary (`phase:d2e(()=>{})`, `{...opts, phase: r}`)                                 |
 | Name resolution                         | At call time, from the session registry. A user or project workflow file with the same name replaces the plugin one if it parses.                                                                   | binary (`M()`: `E(i,d)` over plugin entries)                                        |
 
-Not verified: whether a project file may set a `meta.name` that contains `:`. Treat it as possible (risk R4). The same exposure exists today for `ccpmcwf:build-engine`.
+Not verified: whether a project file may set a `meta.name` that contains `:`. Treat it as possible (risk R4). The same exposure exists today for `ccpmcwf:build-engine`. 8.10.2: verified, it may (section 10).
 
 ## 2. The cut
 
@@ -221,7 +221,7 @@ PR #157 (+542 B, 515,880 B) fits before PR1. PR1 and PR2 add 0 dist bytes, so th
 ## 7. Unverified, stated plainly
 
 - Child agents were not run in the probe (0 agents). Grouping and permissions come from the binary only.
-- Whether a project `meta.name` may contain `:` (R4).
+- Whether a project `meta.name` may contain `:` (R4). 8.10.2: verified, it may; preflight checks for it (section 10).
 - JSON-safety of `lay`, `ws`, `opt`, the re-plan `ctx` and every `state` field: read as plain data, not proven. PR3's harness assertion proves it.
 - `STRICT`, `HASH_FILES`, `EMITTED_CMDS` as init-time only.
 - Seam byte counts are estimates. The 321,523 B and 388,579 B figures are exact for the statement sets, without seam code and with the parent's meta block in both.
@@ -311,3 +311,42 @@ Proofs (PR3 evidence; the scripts stay in `/tmp`, as the brief says):
 - esbuild equivalence for each dist: `build-workflow.mjs --check` and `v631_dist`.
 - Twin parity for both dists: `v8100_split_twin`.
 - A differential run of every scenario: the whole suite ran twice, each run in a copy of the branch whose harness records every `runOne` (labels, every prompt, logs, phases and result). One copy has the new pair. The other has master's source and single dist, with the two moved pins (`FLEET_VERSION`, the `changed_defs` sha), so fault-injected copies of the source run there as they did in 8.9.40. The runs of each test file were paired by their args (LCS), with temp paths normalized. 5,979 runs were paired; 5,945 are identical (57 of them on a fault-injected source); 29 differ only by the new probe row; 5 differ: 2 in the `GENERATED_DISTS` stop text (expected), and 3 in `v506_build_env` hash-diff ids that also differ between two runs of the same copy (noise). 40 runs exist only on the pair: the real-seam tests and `v8100_split_delta`. 0 runs exist only on master's file. The D7 scenario, run separately on master's file, gives equal labels, prompts and results.
+
+## 10. As built in 8.10.2 (PR4: seam hardening, D5, yaadgaar #187)
+
+From the review nits of PR #160:
+
+- **`__proto__`.** `seamStrip`, `seamRelink` and `seamAdopt` write each key with `seamPut` (`Object.defineProperty`). An own `__proto__` key is data, so it crosses the seam. Before, the prototype setter dropped a string value, and an object value became the prototype. Test: `v8102_seam_hardening`.
+- **Teardown after a seam failure.** Before the seam stop of a build call, `seamSalvage` gives main's teardowns what the child may have made. The stop stands (ADR-1406).
+  - The build dirs: the parent's own `lay.scratch`, cleaned once. A clean of nothing reports "already gone".
+  - The test database: the child's `dbTarget` from its answer (`td`, else `g.state`). It is taken only when it is a `fleet-db-*` name of this run's nonce and not `tf-local`.
+  - A plain refusal (the child adopted nothing) adds nothing.
+  - The child makes its answer inside a `try` and checks that it serializes. When it cannot make one, it refuses with `td`.
+  - When `workflow()` rejects with no answer, no database name is known. The database ends by its own expiry.
+- **The dist-compare suppression of `changed_defs.py`.** A dist finding is suppressed only for a name with exactly one column-0 declaration in the src, at base and at tree. A same-named pair (the seam stubs) can be swapped between the dists, so its dist findings always stand. A line-range or body match was not built: the uniqueness rule is the minimal sound form, and it fails closed. Test: `v8100_split_gen_scan`.
+- **`isJsonFixed`** calls `assert.deepStrictEqual` by name. The `node:assert/strict` import had already made it strict, so this was no fix. A test pins it.
+- **The child's code is pinned.**
+  - The source carries `RUN_SHA256`, the sha256 of `viewFor(source, "run")` with that digest zeroed. `build-workflow.mjs` writes it after `gen.mjs`, and `--check` refuses a stale one.
+  - `PINS_DIGEST` covers it. A child of this fleet version that was built from other code is refused.
+  - This proves build skew only. A file that shadows the child can echo the digest. The #187 preflight check below is that defence.
+- **D5: no cross-version plan refs.**
+  - The build refuses a ref sealed by another fleet version. It also refuses a ref with no `history.preflight` record: a safety stop, "re-run plan".
+  - A re-planned ref now seals the run's preflight record. Before, it sealed none, so the "missing" rule would have stopped every build of a re-planned ref.
+- **R4 / #187 (a user or project workflow shadows `ccpmcwf:*`): reachable, and now checked.**
+  - Evidence from the 2.1.330 binary:
+    - The meta check `L()` needs only a non-empty string `meta.name`, so a `:` is allowed.
+    - The user and project loader names an entry by its bare `meta.name`. The plugin loader uses `` `${plugin}:${meta.name}` ``.
+    - `M()` lets a user or project entry replace a plugin entry of the same name when the script parses (`y()`, `J3a`).
+    - The project dirs are each `<dir>/.claude/workflows` from the session cwd upward (`pie("workflows")`, to home or the repo root). The user dir is `<config dir>/workflows`.
+  - Preflight runs `scripts/workflow_shadow.py` from the session's start directory. It reads each `*.js` meta block as Claude Code does: a pure literal, with JS string escapes decoded. It reports every top-level `name` that starts `ccpmcwf:`.
+  - Tokens split at JS whitespace (Zs, NBSP, ZWNBSP) and at line terminators (CR, LF, U+2028, U+2029). Comments and the hashbang end at a line terminator. Identifiers follow the Unicode ID_Start and ID_Continue rules. A file is safe only when it is positively parsed (review of #161). That means: the meta statement comes first, and every top-level `name` holds a plain string literal. Each escape is decoded as JS decodes it; `\u{...}` takes any number of hex digits. The name does not start `ccpmcwf:`. Every other `*.js` file in a workflow dir is undecided. That covers no meta, no name, a numeric, template or expression name, and a refused escape.
+  - The engine stops for a human, at gate `contract`, on any of these:
+    - a shadow;
+    - a file the program cannot decide (fail closed);
+    - a relay whose `cwd` is not the digest-checked `session_project` cwd;
+    - a relay whose `candidates` lack a `<dir>/.claude/workflows` on the walk from that cwd up to `/`;
+    - a relay that read a dir it did not list.
+  - No digest-checked relay is a transient stop (a copy slip). It comes before the run lock, so it is not re-run automatically.
+  - Residuals:
+    - a file written after preflight (the name resolves when the workflow runs);
+    - a user workflow dir that lives in a remote storage backend.
