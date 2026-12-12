@@ -171,7 +171,8 @@ test("4.0.2 1997: every shipped program a prompt can run has a PROGRAM_SLOTS ent
   const builders = SOURCE.split("\n").filter((l) => l.includes('"sha256sum -- ') && !l.includes("roleFilePath("));
   // 5.0.9 (ledger 2032): the preflight session_project command is the third; 8.0.0 (G1): gate_tools the fourth
   // 8.9.20 (#142): gate_tools runs through progCmd (its own census step), so three
-  assert.equal(builders.length, 3, builders.join("\n"));
+  // 8.10.2 (yaadgaar #187): + the preflight workflow_shadow command, so four
+  assert.equal(builders.length, 4, builders.join("\n"));
   for (const l of builders) assert.match(l, /emitProg\(/, l);
 });
 

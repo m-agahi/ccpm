@@ -158,11 +158,12 @@ const SCENARIOS = {
 // 8.9.25 (yaadgaar #143): each agent's opts.phase gains the run tag "<repo> #<task> <mode>: " (prompts and labels unchanged); same call counts: all four pins move. Checked: with only that tag stripped from opts.phase in a scratch copy of this test, every pin is 8.9.24's
 // 8.9.33 (yaadgaar #174): changed_defs prints and relays the digested key unproven (the surfaces prompt names it, both changed_defs schemas type it); same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with only that key removed from PROGRAM_KEYS, the two schemas and the harness relay (and the engine's list check) every pin is 8.9.32's.
 // 8.9.38 (yaadgaar #181): the code-judge schema's mutant_rulings items gain the optional criterion (string or null), and the code-judge role sha moves (masked); same call counts: the three plan/build pins move, probe unchanged. Checked: with only that schema property dropped from src every pin is 8.9.37's
+// 8.10.2 (yaadgaar #187): the preflight prompt runs workflow_shadow.py and returns workflow_shadow {shadows, undecided, dirs, candidates, cwd, args} (its return list and schema gain the slot); same call counts: all four pins move. Checked in a scratch copy: with only the preflight prompt sentence, the return-list key and the schema property reverted, every scenario gives the old pins.
 const PINS = {
-  "plan then build (confirm ask)": { calls: 93, sha256: "76d5ebe470e32601ce8f9ae5295d431ee578fc89ebc3d155219752bf489a6f92" },
-  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "972016c8af97167ca23e1097d41bb46eb3757545f18fe5f2f7db6473ecdb2d11" },
-  "short path (one test writer)": { calls: 92, sha256: "9d74437a998938de7c80986f40f91e76605f6dd16bf63d503953d73620514f47" },
-  "probe": { calls: 3, sha256: "e394cdfb2de2be5eb8b8b1ffff2f3e02d2a678766355130ea33a1b6372edcac0" },
+  "plan then build (confirm ask)": { calls: 93, sha256: "2c4b2486211a9172bb3959f374a19a5fd0d3f41a8b0ef9fdd3460d55aaa910bc" },
+  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "68b285adc0f26a945f477fc498f5c51824aee0c6e3f9c3d4cae9633f71f22ccf" },
+  "short path (one test writer)": { calls: 92, sha256: "dd661a82bb3654d814413a493ca71307cac7986229e5d2c42b62c029ab79dcd7" },
+  "probe": { calls: 3, sha256: "9051b786622d162453f7811dc0c8d6398578e763d012f86d5dc8a748259eaeef" },
 };
 
 for (const [name, fn] of Object.entries(SCENARIOS)) {

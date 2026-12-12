@@ -2206,6 +2206,8 @@ test("2.1.4 a coder round that moves the plan ref is rejected", async () => {
 // ---------------------------------------------------------------- plan mode on a built branch
 
 // A sealed ref as an earlier plan run of task y42 wrote it (the tag message).
+// 8.10.2 (#113 PR4): the fleet version this source seals
+const SEALED_VERSION = /\nconst FLEET_VERSION = "([^"]+)";\n/.exec(SOURCE)[1];
 function priorRef(planPath, over) {
   const o = Object.assign(
     {
@@ -2218,7 +2220,8 @@ function priorRef(planPath, over) {
       slug: "add-thing",
       tldr: "t",
       plan_facts: { allowed_additions: null, est_diff_lines: 10 },
-      history: { runs: 1, replans: 0, agents: 8 },
+      // 8.10.2 (#113 PR4): a hand-made ref of this fleet version seals its preflight record
+      history: { runs: 1, replans: 0, agents: 8, preflight: { fleet_version: SEALED_VERSION } },
     },
     over || {},
   );

@@ -265,16 +265,16 @@ test("5.0.0 R1: plan mode seals history.preflight {fleet_version, role_sha256}, 
   assert.deepEqual(p.role_sha256, PIN);
 });
 
-test("5.0.0 R1: a 4.x plan ref, none, or another version builds with the shipped role files; a broken record fails", async () => {
+test("5.0.0 R1 (8.10.2: refused, #113 PR4 D5): a 4.x plan ref, none, or another version stops before any role; a broken record fails", async () => {
   const old = { fleet_version: "4.0.2", versions: { "plan-audit": 17 }, dispatch: { "plan-audit": "DISPATCH: model=opus" }, contract: { "plan-audit": "CONTRACT: fleet-v4" } };
   for (const fix of [(o) => (o.history.preflight = old), (o) => delete o.history.preflight, (o) => (o.history.preflight = { fleet_version: "4.0.3" })]) {
     const s = happy();
     const plan = await runOne(s, ARGS);
     const tiny = reseal(s, plan.result.plan_ref, fix);
     const b = await runOne(s, { mode: "build", plan_ref: tiny, date: ARGS.date, project: "o/r" });
-    noUnscripted(b);
-    assert.equal(b.result.status, "ok", b.result.reason);
-    assert.equal(b.calls.find((c) => c.label === "role:fleet-coder:r1").opts.model, "sonnet");
+    assert.equal(b.result.status, "needs_human", b.result.reason);
+    assert.match(b.result.reason, /a plan ref never crosses fleet versions, so re-run plan$/);
+    assert.ok(!b.calls.some((c) => /^role:/.test(c.label)));
   }
   const s = happy();
   const plan = await runOne(s, ARGS);

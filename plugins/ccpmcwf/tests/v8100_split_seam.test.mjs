@@ -33,6 +33,11 @@ test("8.9.40 #113: isJsonFixed is true only for a value JSON round-trips unchang
   assert.equal(isJsonFixed(undefined), true);
 });
 
+test("8.10.2 #113 PR4: isJsonFixed is strict: -0, a null-prototype object and a boxed value are not fixed points", () => {
+  const bad = [-0, { z: -0 }, Object.create(null), { o: Object.assign(Object.create(null), { a: 1 }) }, [new Number(1)]];
+  bad.forEach((x, i) => assert.equal(isJsonFixed(x), false, "case " + i));
+});
+
 test("8.9.40 #113: a parent calls a child by its plugin-qualified name; args and return are clones; the child has its own scope", async () => {
   const parent = toy(
     "const sent = { n: 1, nested: { a: [1, 2] } };\n" +
@@ -181,7 +186,8 @@ test("8.10.0 #113: a child of another fleet version or other pin tables is a saf
 });
 
 test("8.10.0 #113: the parent checks the answer's shape: an unknown key, two results, no state", async () => {
-  const RET = "return seamPack(Object.assign({v:FLEET_VERSION,pins:PINS_DIGEST,g:seamG()},res));";
+  // 8.10.2 (#113 PR4): the answer is made and checked to clone inside a try
+  const RET = "const ans=seamPack(Object.assign({v:FLEET_VERSION,pins:PINS_DIGEST,g:seamG()},res));\nJSON.stringify(ans);\nreturn ans;";
   for (const [ret, re] of [
     ["return seamPack(Object.assign({v:FLEET_VERSION,pins:PINS_DIGEST,g:seamG(),extra:1},res));", /unknown key\(s\) extra/],
     ["return seamPack(Object.assign({v:FLEET_VERSION,pins:PINS_DIGEST,g:seamG(),crash:{name:'E',message:'m'}},res));", /has (out|replan|stop), crash, not exactly one/],

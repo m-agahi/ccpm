@@ -3269,3 +3269,14 @@ Size rules (ADR-1627, per file):
 - At 460,000 bytes, the next child file opens.
 
 At 8.10.0, `build-engine.js` is about 327.5 KB and `build-run.js` about 389 KB.
+
+8.10.2 (yaadgaar #113 PR4, #187) hardens the seam:
+
+- An own `__proto__` key crosses as data.
+- A seam failure of a build still tears down the child's build dirs and test database.
+- `RUN_SHA256` (the digest of the child's source view, in `PINS_DIGEST`) refuses a same-version
+  child built from other code.
+- The build refuses a plan ref sealed by another fleet version, or with none sealed.
+- Preflight runs `workflow_shadow.py` from the session's start directory. It stops on a user or
+  project workflow file whose `meta.name` starts `ccpmcwf:`: Claude Code lets such a file replace
+  `ccpmcwf:build-engine` or `ccpmcwf:build-run`.

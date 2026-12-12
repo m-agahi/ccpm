@@ -73,7 +73,8 @@ test("4.0.0 1993 AC-2 (4.0.1): every program ships as scripts/<name>.py and the 
   // 8.1.0 (#75): + sandbox
   // 8.9.14 (yaadgaar #119): + runtime_docs
   // 8.9.22 (yaadgaar #150): + clippy_check
-  assert.equal(PROGRAMS.length, 52);
+  // 8.10.2 (yaadgaar #187): + workflow_shadow
+  assert.equal(PROGRAMS.length, 53);
   const files = readdirSync(SCRIPTS_SRC).filter((f) => f.endsWith(".py")).sort();
   assert.deepEqual(files, PROGRAMS.map(([n]) => n + ".py").sort(), "no extra and no missing file");
   for (const [name, sha] of PROGRAMS) {
@@ -766,7 +767,7 @@ test("4.0.0 security 2: every fingerprint hashes the shipped programs; a change 
     const out = await run(s, ARGS);
     assert.equal(out.result.status, "needs_human", label);
     assert.equal(out.result.stop_gate, "hash", label);
-    assert.equal(out.result.reason, "hasher " + label + ": the shipped fleet programs were changed: the 52 program(s) in " + SCRIPTS_DIR + " do not hash to this fleet's table of 52", label);
+    assert.equal(out.result.reason, "hasher " + label + ": the shipped fleet programs were changed: the 53 program(s) in " + SCRIPTS_DIR + " do not hash to this fleet's table of 53", label);
   }
   // every program must be present and match; an unknown extra or the overflow sentinel is refused
   const missingOne = Object.assign({}, all);
