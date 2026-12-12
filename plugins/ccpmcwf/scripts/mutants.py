@@ -71,6 +71,13 @@ import hashlib, io, json, os, re, shlex, shutil, signal, stat, subprocess, sys, 
 CAP = 200
 SANDBOX_SHA256 = '6ef231433b0333775fc85b0762caff74edd2ae862a3a1bd4b5a73264cfb3fd43'
 SBX = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'sandbox.py')
+# 8.10.3 (yaadgaar #186, option A): a `uv run` test_cmd first fills the gate uv cache and venv from the plan base's
+# pyproject.toml and uv.lock, outside the sandbox, with cover_diff.py's host prefill (one copy of that code: the
+# block between its UV_PREFILL_BEGIN and UV_PREFILL_END lines, read once, its sha256 checked against this pin, then
+# run; programs run under python3 -I, so no sibling import). The gate's UV_CACHE_DIR is fresh per run and the
+# sandbox has no network: on a frozen resume no gate-tier role warms it first, and the baseline exited 2.
+UV_PREFILL_SHA256 = 'b23abdf39589bf0668b456581316ca5a9cfb28e2ab23d97ddfe02e37a27676c9'
+COVER = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'cover_diff.py')
 _dl = os.environ.get('FLEET_MUTANTS_DEADLINE') or ''
 # a test may lower the deadline, never raise it
 DEADLINE = min(540, int(_dl)) if re.match(r'^[1-9][0-9]{0,3}$', _dl) else 540
@@ -204,6 +211,9 @@ if any(os.path.basename(x) in REFUSED for x in argv):
     sys.exit('refusing a terraform-family program in test_cmd')
 scratch = os.path.join(os.path.realpath(os.path.dirname(os.path.realpath(wt))), 'scratch')
 path = clean_path((wt, scratch))
+# the host prefill's PATH: the agent PATH with no entry inside the worktree or the scratch dir (never an env PATH)
+host_path = path
+uv_cmd = argv[:2] == ['uv', 'run']
 if 'PATH' in env_in:
     ents = [e for e in env_in.pop('PATH').split(':') if e]
     if not all(os.path.isabs(e) for e in ents) or any(os.path.lexists(os.path.join(e, n)) for e in ents for n in REFUSED):
@@ -343,12 +353,34 @@ try:
     log = os.path.join(work, 'log')
     killed, surv, done = 0, [], 0
     late = lambda n: emit('partial', '; '.join(['%d of %d not run: the %d s deadline was hit' % (n, M, DEADLINE)] + notes), killed, surv, n, True)
+    if uv_cmd:
+        # the shared block: hashed and run from the same bytes; any other bytes or none: not_run, no sync
+        try:
+            with open(COVER, 'rb') as fh:
+                src = fh.read(1 << 22)
+        except OSError:
+            src = b''
+        m = re.search(rb'\n# UV_PREFILL_BEGIN\n(.*?\n)# UV_PREFILL_END\n', src, re.S)
+        if not m or hashlib.sha256(m.group(1)).hexdigest() != UV_PREFILL_SHA256:
+            emit('not_run', 'uv cache prefill not run: the UV_PREFILL block of cover_diff.py does not hash to its pinned sha256')
+        exec(compile(m.group(1).decode('utf-8'), COVER + ' (UV_PREFILL)', 'exec'), globals())
+        why = prefill(env, 'uv cache prefill not run: uv is not on PATH')
+        # no sync started (no gate uv dirs, no clean uv, no base lock): nothing was wiped, so the runs go on as in
+        # 8.10.1 (a warm cache still works) with the reason noted; a refused or failed sync: not_run
+        if why and why.startswith('uv cache prefill not run: '):
+            notes.append(why)
+        elif why:
+            emit('not_run', why)
     keep = dbsnap(env)
     t0 = time.monotonic()
     try:
         code = run(run_argv, tmp, env, log)
     except Late:
         late(M)
+    if code != 0 and uv_cmd and any(blob(base, n) != blob(tree, n) for n in ('uv.lock', 'pyproject.toml')):
+        # 8.10.3 (#186): the offline venv holds the plan base lock only; a tree that needs other packages is red
+        # there whatever its tests do, so no "tree red, base green" stop
+        emit('not_run', 'tree red with a uv.lock or pyproject.toml that differs from the plan base (exit %d): the sandbox has no network and the gate uv cache holds the plan base lock only' % code)
     if code != 0:
         # car F (G2 ruling): once more at the plan base; green there is the change's fault (the workflow stops)
         # security review: a fresh copy, so no untracked or ignored file of the tree's run reaches the base run
