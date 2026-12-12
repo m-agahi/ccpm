@@ -145,7 +145,7 @@ const RETRY_UP = { haiku: "sonnet", sonnet: "opus", opus: "opus", fable: "fable"
 const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.9.36";
+const FLEET_VERSION = "8.9.37";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 const SCRIPTS_DIR_RE = new RegExp("^/[A-Za-z0-9._/-]+/" + PLUGIN_NAME + "/" + FLEET_VERSION.replace(/\./g, "\\.") + "/scripts$");
@@ -1905,8 +1905,8 @@ const ROLE_SHA256 = {
   "fleet-held-out-runner": "ad20c17b87e8fc9842c4f4e0ae355c1e84cd4c475409288a18000a1317f0da69",
   "fleet-intent-judge": "8359606da781c47ef9e21866c4a5cc7e833857ea68d6f15d71220638dcea65ca",
   "fleet-pr-opener": "3d091d4e2093f5b58c511bd4ebcb3806e24a00569e53967a30806d811dcbe054",
-  "fleet-test-judge": "0ec5f354a6b7805ced6905c92d9fe38f31738dab5d7f704a94ccf75e1b3d3408",
-  "fleet-test-writer": "7e613148a3a73a0e7ee057f48231be1d7b15c36b9045b30aaf5e523ef8eada99",
+  "fleet-test-judge": "cc77964965161d9924d2abfd9499d85b4fe73dea4ea9a0299707538ed6f0bc2c",
+  "fleet-test-writer": "841da83e43b32a8ea22ce911d79b7ad95f657d07a16e3c71d8e0febc470a9030",
   "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
   "plan-audit": "0c7f34e296f841ee272369e03925245a49857f9308bd68733905933585139b16",
   "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
@@ -9543,8 +9543,11 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     if (foreign.length) await writerStop(n, post, "writer touched " + foreign.map(logPath).join(", ") + " in test round " + n + " (not a test file of " + ids + ")", foreign.some((p) => og(p) === "hash") ? "hash" : "ownership");
     for (const p of uniq) if (!reported[p]) await writerStop(n, post, "writer touched " + logPath(p) + " in test round " + n + " but it was not reported in any writer's files", "ownership");
     // G6: each test reports kills_mutant; each survivor id is named in a covers (the next code round's mutation run checks it)
+    // 8.9.37 (#180): over all rounds of the augmentation; a test reported again replaces all its earlier reports
     if (aug) {
-      const t = [].concat(...roundOut.map((o) => o.tests));
+      const r = [].concat(...roundOut.map((o) => o.tests));
+      const k = (x) => x && x.file + "\0" + x.name;
+      const t = (aug.t = aug.t.filter((x) => !r.some((y) => k(y) === k(x))).concat(r));
       const miss = aug.mut.filter((v) => !t.some((x) => x && new RegExp("\\b" + v.id + "\\b").test(x.covers)));
       if (!t.length || t.some((x) => !x || x.red_kind !== "kills_mutant") || miss.length)
         halt("s", "needs_human", "augmentation round (test round " + n + "): every test must report red_kind kills_mutant and the tests must name each survivor in a covers" + (miss.length ? "; not named: " + miss.map((v) => v.id).join(", ") : ""), "role");
@@ -9621,7 +9624,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         plan_commit: planBase,
         freeze_tree: freezeTree,
         code_tree: codeTree,
-        writer_outputs: judgeFirst ? testable.map((c) => writerOut[c.id]).filter(Boolean) : roundOut,
+        // 8.9.37 (#180): an augmentation round's judge re-verifies every test of all its rounds
+        writer_outputs: judgeFirst ? testable.map((c) => writerOut[c.id]).filter(Boolean) : aug ? [Object.assign({}, roundOut[0], { tests: aug.t })] : roundOut,
         script_findings: SCRIPT_FINDINGS_NOT_RUN,
         ...roleEnv("tjudge", "tjudge-r" + n),
       }, aug ? { surviving_mutants: aug.mut } : {}, clipRound ? { clippy_round: clipRound } : {});
@@ -10055,7 +10059,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         // the round's new file: the first test file of the first testable criterion, _mut<m> before its suffix
         const c0 = testable[0] || halt("s", "needs_human", "code round " + m + ": surviving mutant(s) ruled tests, but no criterion has a test file", "gates");
         const files = [augName(testable, m)];
-        aug = { c: Object.assign({}, c0, { test_files: files }), orig: frozenFiles.slice(), files, mut: mutT.map((f) => f.mutant) };
+        aug = { c: Object.assign({}, c0, { test_files: files }), orig: frozenFiles.slice(), files, mut: mutT.map((f) => f.mutant), t: [] };
         frozenFiles.push(...(state.augFiles = files));
         gate("code round " + m + ": mutation gate: augmentation round for " + aug.mut.map((v) => v.id).join(", ") + " -> " + files.join(", "));
         const prev = writerOut[c0.id];

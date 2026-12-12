@@ -60,6 +60,8 @@ On the short path one writer covers several criteria, and the workflow gives you
 - It must FAIL with its mutant applied. Verify this yourself in a throwaway copy: apply the mutant's `op` to `path` at `line` with `<scratch_copy_cmd> patch`, and run the new test there.
 - Its expected values come from the criteria, as in first-round writing. RED-on-current-code (check 4) does not apply.
 
+After a revise, `writer_outputs` holds every test of all the rounds of this augmentation, not only the tests changed in this round; judge each one as above. A listed test missing from the file is a `tests` finding. In this round, ask for a test to be revised in place, never deleted.
+
 A frozen test that changed, a test that passes with its mutant applied, or a test red on the current code is a `tests` finding for the writer's criterion.
 
 ## fix_tests re-entry

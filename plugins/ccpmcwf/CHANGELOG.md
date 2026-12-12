@@ -1,5 +1,26 @@
 # Changelog
 
+## [8.9.37] - 2026-12-12
+
+ccpmcwf 8.9.37 (yaadgaar `#180`): the mutation-augmentation gate checked only the last test
+round's reports. A test-judge revise for an unrelated defect sent the writer back. The writer
+reported only the test it changed, and the gate stopped with "not named" for survivors that the
+first round's tests covered (ses-portal run wf_d362d053-550).
+
+### Fixed
+
+- The gate now checks every survivor and every `red_kind` over all the rounds of the
+  augmentation. A new report of a test (same file and name) replaces all its earlier reports. A
+  test that a later round re-reports with other `covers` or another `red_kind` therefore counts
+  only as re-reported, and a survivor it no longer names stops the run. Two reports of one test
+  name in one round (one per survivor it kills) both count.
+- The test judge of a later augmentation round gets every test of all the rounds in
+  `writer_outputs`, not only the changed ones. It re-verifies each one (green on the code, red with
+  its mutant). A listed test missing from the file is a `tests` finding, so a deleted test never
+  hides behind an earlier report. Role files: `fleet-test-judge.md` (the union, the missing-test
+  finding, and ask for a revise in place, never a deletion) and `fleet-test-writer.md` (report the changed tests only; never delete a reported
+  test).
+
 ## [8.9.36] - 2026-12-11
 
 ccpmcwf 8.9.36 (yaadgaar `#179`, HIGH): `changed_defs.py` sometimes recorded the class and not the
