@@ -292,7 +292,9 @@ test("8.9.26 review B3: an earlier hunk that opens a string in the NEW file hide
 test("8.9.26 review B4: a first-line shebang is a comment to the lexer, so its quote opens nothing", { skip: !HAVE_PY }, () => {
   const SBb = "#!/usr/bin/env -S run-it \"--flag\n" + "pub struct Foo;\nimpl Foo {\n    pub fn n() -> i32 { 1 }\n}\npub const TEMPLATE: &str = \"\nuse x;\n";
   const SBa = "fn z() {}\n\";\nfn main() { print!(\"{}\", TEMPLATE.len()); let _ = Foo::n(); }\n";
-  assert.deepEqual(defsOf("a.rs", SBb + SBa, SBb + BLK + SBa).defs, ["Foo@a.rs:2", "Foo@a.rs:3"]);
+  // 8.10.1 (yaadgaar #162.1): #!/usr/bin/env is a shebang (a / that starts no comment), so the new block sits in
+  // TEMPLATE's string and names it too (the unproven line stays)
+  assert.deepEqual(defsOf("a.rs", SBb + SBa, SBb + BLK + SBa).defs, ["Foo@a.rs:2", "Foo@a.rs:3", "TEMPLATE@a.rs:6"]);
   const code =
     "import json,sys\ns=open(sys.argv[1]).read()\nexec('import re\\n'+s[s.index('RS_RAW ='):s.index('# a column-0 line that starts a Rust item')])\n" +
     "r=[rs_lex('#! run \"\\n{', top=True), rs_lex('#! run \"\\n{'), rs_lex('#![allow(x)] {', top=True), rs_lex('#! [a] {', top=True), rs_lex('{', ['{'], 'err'),\n" +
@@ -302,11 +304,11 @@ test("8.9.26 review B4: a first-line shebang is a comment to the lexer, so its q
   const r = spawnSync("python3", ["-I", "-c", code, PROG], { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   // a shebang only on line 1 (top); #![..] and #! [..] are inner attributes; an err state stays err.
-  // Reviews B5/B6: after #!, an empty rest or one that starts with / (rustc may skip a comment there,
+  // Reviews B5/B6: after #!, an empty rest or one that starts with // or /* (8.10.1, #162.1; rustc may skip a comment there,
   // across lines) is err; one leading BOM is stripped first
   // Security review: after #! only rustc's Pattern_White_Space is skipped (U+200E is in it); any other
   // non-ASCII or control first character (U+00A0, U+3000) is err
-  assert.deepEqual(JSON.parse(r.stdout), [["{", null], ["", ["s"]], ["{", null], ["{", null], ["{", "err"], ["", "err"], ["", "err"], ["{", null], ["{", null], ["", "err"], ["{", null], ["{", null], ["", "err"]]);
+  assert.deepEqual(JSON.parse(r.stdout), [["{", null], ["", ["s"]], ["{", null], ["{", null], ["{", "err"], ["{", null], ["", "err"], ["{", null], ["{", null], ["", "err"], ["{", null], ["{", null], ["", "err"]]);
   // end to end: #!<U+00A0>[allow(x)] on line 1 makes a new block unprovable (the re-add rule applies)
   const nb = "#! [allow(x)]\n" + B("impl Display for A", 1);
   // 8.9.27: an err state leaves the new lines unattributed and attributed on their own
@@ -319,7 +321,7 @@ const SH_TAIL = "fn z() {}\n\";\nfn main() { print!(\"{}\", TEMPLATE.len()); let
 
 test("8.9.26 review B5: a BOM before a shebang is stripped first, as rustc does", { skip: !HAVE_PY }, () => {
   const H1 = "﻿#!/usr/bin/env -S run-it \"--flag\n";
-  assert.deepEqual(defsOf("a.rs", H1 + SH_BODY + SH_TAIL, H1 + SH_BODY + BLK + SH_TAIL).defs, ["Foo@a.rs:2", "Foo@a.rs:3"]);
+  assert.deepEqual(defsOf("a.rs", H1 + SH_BODY + SH_TAIL, H1 + SH_BODY + BLK + SH_TAIL).defs, ["Foo@a.rs:2", "Foo@a.rs:3", "TEMPLATE@a.rs:6"]); // 8.10.1 (#162.1): TEMPLATE too
 });
 
 test("8.9.26 review B6: #! then a comment that leads to [ is an inner attribute, not a shebang (fail closed)", { skip: !HAVE_PY }, () => {
