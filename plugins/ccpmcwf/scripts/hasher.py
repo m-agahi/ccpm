@@ -707,10 +707,24 @@ def rc_section(rel, data):
     # with "[" (indented or not) must be a plain unindented [name] header. iniconfig itself is not
     # imported: every program uses the standard library only (3.0.0 review 8)
     # PR #154 review B3: iniconfig splits lines with str.splitlines, configparser on LF only; a
-    # line break other than LF or CRLF makes the file unparseable
+    # line break other than LF or CRLF makes the file unparseable. 8.10.3 (yaadgaar #183): in
+    # tox.ini and setup.cfg only where the two views could differ on the pytest section: on an LF
+    # line of that section (as configparser reads it), on a line that starts with "[" (a header in
+    # either view), or where a piece after it would start with "[" (a header iniconfig alone sees).
+    # With the header lines the same in both views, the section of every line is the same too.
+    # pytest.ini and .pytest.ini: anywhere
     text = text.replace('\r\n', '\n')
-    if any(c in text for c in '\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029'):
-        raise ValueError('a line break other than LF or CRLF')
+    brk = '\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029'
+    cur = None
+    for line in text.split('\n'):
+        m = re.fullmatch(r'\[([^\]#;]+)\]\s*', line)
+        if m:
+            cur = m.group(1)
+        if not any(c in line for c in brk):
+            continue
+        if (os.path.basename(rel) not in ('tox.ini', 'setup.cfg') or cur == name or line.lstrip()[:1] == '['
+                or any(x.lstrip()[:1] == '[' for x in line.splitlines()[1:])):
+            raise ValueError('a line break other than LF or CRLF')
     heads = set()
     for line in text.splitlines():
         if line.lstrip()[:1] == '[':
@@ -832,7 +846,8 @@ def rc_effective(start, side):
         if not d:
             break
         d = os.path.dirname(d)
-    d = os.path.dirname(os.path.abspath(wt))
+    # 8.10.3 (yaadgaar #183): from the real path, as pytest (os.getcwd()) does
+    d = os.path.dirname(os.path.realpath(wt))
     while True:
         for n in RC_ORDER:
             if rc_used_outside(os.path.join(d, n)):
@@ -873,6 +888,10 @@ def rc_precedence():
     # where pytest starts its search when the tests are its args. pytest walks on past the
     # worktree; rc_check refuses removing the file or section pytest uses, so a config outside
     # the worktree never takes effect where an in-worktree one did
+    # 8.10.3 (yaadgaar #183): a frozen test path that is absolute or has a `..` segment is refused,
+    # never dropped from the start dirs (pytest would search from its dir, outside the worktree)
+    SUSPICIOUS.extend('frozen test path outside the worktree: ' + f for f in explicit
+                      if f.endswith('.py') and (os.path.isabs(f) or '..' in f.split('/')))
     dirs = [d for d in (os.path.dirname(os.path.normpath(f)) for f in explicit if f.endswith('.py'))
             if not os.path.isabs(d) and d != '..' and not d.startswith('../')]
     common = os.path.commonpath(dirs) if dirs else ''

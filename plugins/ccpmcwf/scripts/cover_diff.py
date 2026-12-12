@@ -84,8 +84,6 @@ DEADLINE, CAP = 540, 400
 SANDBOX_SHA256 = '6ef231433b0333775fc85b0762caff74edd2ae862a3a1bd4b5a73264cfb3fd43'
 UV_TIER = 'uv run --frozen coverage'
 UV_HEAD = ['uv', 'run', '--frozen', '--offline', '--no-sync', 'coverage']
-UV_SYNC = ['sync', '--frozen', '--no-install-project', '--no-build', '--all-extras', '--all-groups', '--verbose']
-BLOB_CAP = 16777216
 PYPI = {'registry': 'https://pypi.org/simple'}
 SBX = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'sandbox.py')
 # the python -m pytest shape's coverage launcher: coverage from the interpreter (-I: no cwd) or a PYTHONPATH dir
@@ -246,6 +244,13 @@ if head[0] == 'coverage' and not shutil.which('coverage', path=path):
 uv_route = uv_tier and head[0] == 'uv' and argv[:2] != ['uv', 'run']
 if uv_route and not shutil.which('uv', path=path):
     emit('not_run', 'no coverage tool: uv is not on PATH')
+# 8.10.3 (yaadgaar #186): the host uv prefill below is shared with mutants.py, which reads this file once, checks the
+# block between the two marker lines against its pin (UV_PREFILL_SHA256) and runs it (programs run under python3 -I, so
+# no import of a sibling). After any change between the markers, set the pin in mutants.py to the block's new sha256.
+# The block reads the caller's globals wt, base, work, tmp, host_path, left and lift (and G, os, re, ...).
+# UV_PREFILL_BEGIN
+UV_SYNC = ['sync', '--frozen', '--no-install-project', '--no-build', '--all-extras', '--all-groups', '--verbose']
+BLOB_CAP = 16777216
 def blob(rev, n):
     # a git object's bytes; None when absent, False when over BLOB_CAP (the size is read first)
     z = subprocess.run(G + ['-C', wt, 'cat-file', '-s', rev + ':' + n], capture_output=True, stdin=subprocess.DEVNULL)
@@ -255,27 +260,10 @@ def blob(rev, n):
         return False
     r = subprocess.run(G + ['-C', wt, 'cat-file', 'blob', rev + ':' + n], capture_output=True, stdin=subprocess.DEVNULL)
     return r.stdout if r.returncode == 0 else None
-def uv_refusal():
-    # an accident guard, not a hostile-coder check: the judged uv.lock (its git object) still pins coverage from PyPI
-    b = blob(tree, 'uv.lock')
-    if b is None:
-        return 'the judged tree has no uv.lock'
-    if b is False:
-        return 'the judged uv.lock is over 16 MiB'
-    try:
-        import tomllib
-        t = tomllib.loads(b.decode('utf-8'))
-    except Exception:
-        return 'the judged uv.lock is not TOML'
-    pk = t.get('package') if isinstance(t, dict) else None
-    ct = [e for e in pk if isinstance(e, dict) and e.get('name') == 'coverage'] if isinstance(pk, list) else []
-    if not ct or not all(e.get('source') == PYPI for e in ct):
-        return 'the judged uv.lock does not pin coverage from PyPI'
-    return None
 def under(p, d):
     p, d = os.path.realpath(p), os.path.realpath(d)
     return p == d or p.startswith(d.rstrip('/') + '/')
-def prefill(env):
+def prefill(env, nouv='no coverage tool: uv is not on PATH'):
     # F1: the gate's uv cache and venv from the plan base's files, outside the sandbox; None, or the not_run reason
     if not all(os.path.isabs(env.get(k) or '') for k in ('UV_CACHE_DIR', 'UV_PROJECT_ENVIRONMENT')):
         return 'uv cache prefill not run: the gate env has no absolute UV_CACHE_DIR and UV_PROJECT_ENVIRONMENT'
@@ -296,7 +284,7 @@ def prefill(env):
     # uv from the trusted PATH only (a uv planted in a worktree or scratch dir never runs on the host)
     uvb = shutil.which('uv', path=host_path)
     if not uvb:
-        return 'no coverage tool: uv is not on PATH'
+        return nouv
     # the agent env, no UV_*, VIRTUAL_ENV or PYTHON* of its own or of the plan env: only the two gate dirs, this
     # program's interpreter, no downloads, no config
     # (and no RUST_LOG, which would override --verbose and hide the workspace line the check below reads)
@@ -343,6 +331,24 @@ def ws_refusal(log, proj):
         return 'uv cache prefill refused: uv used the workspace root ' + other[0] + ', not the plan base project (an ancestor pyproject.toml)'
     if not seen:
         return 'uv cache prefill refused: uv --verbose did not log that it used the plan base project as its root'
+    return None
+# UV_PREFILL_END
+def uv_refusal():
+    # an accident guard, not a hostile-coder check: the judged uv.lock (its git object) still pins coverage from PyPI
+    b = blob(tree, 'uv.lock')
+    if b is None:
+        return 'the judged tree has no uv.lock'
+    if b is False:
+        return 'the judged uv.lock is over 16 MiB'
+    try:
+        import tomllib
+        t = tomllib.loads(b.decode('utf-8'))
+    except Exception:
+        return 'the judged uv.lock is not TOML'
+    pk = t.get('package') if isinstance(t, dict) else None
+    ct = [e for e in pk if isinstance(e, dict) and e.get('name') == 'coverage'] if isinstance(pk, list) else []
+    if not ct or not all(e.get('source') == PYPI for e in ct):
+        return 'the judged uv.lock does not pin coverage from PyPI'
     return None
 if uv_route:
     why = uv_refusal()

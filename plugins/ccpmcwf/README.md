@@ -1806,13 +1806,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.1 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.3 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.1/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.1/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.3/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.3/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
@@ -2783,6 +2783,14 @@ The script pins the role contract, not the prose:
   coder, and `tests` goes to the augmentation round (below). An approve with an unruled survivor
   becomes `fix_code`. There is no kill rate. There is no result cache:
   a digest retry runs the gate again (code under test can write the scratch dir).
+  Since 8.10.3 (yaadgaar `#186`) a `uv run` test_cmd first fills the gate uv cache and venv from
+  the plan base lock, outside the sandbox, with the coverage gate's host prefill (the
+  `UV_PREFILL` block of `cover_diff.py`, pinned in `mutants.py`): the sandbox has no network, and
+  on a frozen resume no role warms the per-run cache first. A refused or failed prefill, or a
+  changed block, gives `not_run`; a missing precondition (no gate uv dirs, no clean uv, no base
+  `uv.lock`) runs no sync and is noted in the reason. A red tree whose `uv.lock` or
+  `pyproject.toml` differs from the base is `not_run`. A project with a `[build-system]` still
+  needs a warm cache (yaadgaar `#190`).
 - **Security gate (8.0.0, G7).** `sec_scan.py` is the 3rd slot (`security_scan`) of
   `infra:gates:r<n>`. Findings `[{path, lines, rule, kind: code|secret}]` are on the added
   production lines only. Always on: a risky-API grep (shell=True, eval/exec, yaml.load without

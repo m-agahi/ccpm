@@ -1,5 +1,45 @@
 # Changelog
 
+## [8.10.3] - 2026-12-12
+
+ccpmcwf 8.10.3 (yaadgaar `#183`, `#186`): program-side fixes in `hasher.py` and `mutants.py`. Only
+the sha pins of `hasher`, `cover_diff` and `mutants` move in the dist; its sizes are unchanged
+(build-engine.js 327,536 B, build-run.js 389,162 B).
+
+### Fixed
+
+- `#186`, option A: the mutation gate on a `uv run` test_cmd no longer gives not_run "baseline red
+  ... (exit 2, 2): the environment" on a cold gate uv cache (a frozen resume runs no gate-tier role
+  before the gates, and the sandbox has no network). Before the baseline, `mutants.py` fills the
+  gate cache and venv outside the sandbox with `cover_diff.py`'s host prefill: `uv sync --frozen
+--no-install-project --no-build --all-extras --all-groups --verbose` over a copy of the plan
+  BASE's `pyproject.toml` and `uv.lock`, uv from the clean agent PATH, a scrubbed env, the
+  workspace-root check and the wipe of a refused or failed sync. One copy of the code: the block
+  between `# UV_PREFILL_BEGIN` and `# UV_PREFILL_END` in `cover_diff.py`, which `mutants.py` reads
+  once, checks against its pin `UV_PREFILL_SHA256` and runs (programs run under `python3 -I`, so
+  no sibling import). A changed block or a refused or failed prefill gives not_run before any test run. A missing
+  precondition (no gate uv dirs, no clean uv, no base `uv.lock`) runs no sync and wipes nothing:
+  the runs go on as in 8.10.1, with the reason noted. A `uv run` mutation gate on a full run
+  prefills too (a warm cache is synced again from the base lock).
+- `#186`: on that path, a red tree whose `uv.lock` or `pyproject.toml` differs from the plan base
+  gives not_run, never the "tree red, base green" stop (the offline venv holds the base lock only).
+- `#183.1`: the hasher walks up past the worktree from its real path, as pytest does.
+- `#183.2`: in `tox.ini` and `setup.cfg`, a line break other than LF or CRLF (a form feed among
+  them) is refused only on a line of the pytest section, on a line that starts with `[`, or where
+  a piece after it starts with `[` (a header pytest's iniconfig alone would see). `pytest.ini` and
+  `.pytest.ini` stay refused whole.
+- `#183.3`: a frozen test path that is absolute or has a `..` segment is suspicious ("frozen test
+  path outside the worktree: ..."), not dropped silently from the precedence start dirs.
+
+### Known limits
+
+- A packaged project (one with a `[build-system]`) still gives not_run on a cold cache: the
+  prefill installs no project (`--no-install-project`), so the build backend wheel is not in the
+  cache, and the sandboxed `uv run` cannot fetch it (yaadgaar `#190`).
+- A private or authenticated index: the prefill drops every `UV_*` var, so its sync fails, wipes
+  the gate cache and gives not_run, on a full run too (yaadgaar `#190`).
+- `#183.4` stays as it is (fail closed).
+
 ## [8.10.1] - 2026-12-12
 
 ccpmcwf 8.10.1 (yaadgaar `#168`, `#162`, `#178`): residual fail-opens of `changed_defs.py`. In
