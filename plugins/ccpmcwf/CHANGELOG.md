@@ -1,5 +1,35 @@
 # Changelog
 
+## [8.9.36] - 2026-12-11
+
+ccpmcwf 8.9.36 (yaadgaar `#179`, HIGH): `changed_defs.py` sometimes recorded the class and not the
+changed member. The callers gate greps `-w` for each recorded name, so a class record covers no
+`obj.m()` caller: a fail-open, also outside planned files. This is a gate change (ADR-0645).
+
+### Fixed
+
+- Python: a hunk that moves the base statement after it into another block (a column-0 `def`,
+  `class`, `if`, `try` or `with` added in a class tail takes the methods after it, and `C().m()`
+  raises AttributeError) recorded only the class. Each base definition at that statement's indent,
+  up to a shallower line or the next hunk, is now recorded (a decorator names its definition); any
+  other statement of a class body there (an attribute) is unproven (ADR-1575). Not inside a
+  function body (a nested def is local; the function is already named). A hunk that only
+  rewrites the parent's header (same indent; the same block keyword, or a `def`/`class` of the same
+  name, or a rename that leaves no header of the old name in the NEW file) records no member.
+- Java and the C family: a header that starts with `void` (a package-private Java method, a C
+  function) was rejected because `void` is a JS keyword. A Java generic method (`<T> T m(`,
+  `public static <K, V> Map<K, V> m(`) is read too. Statements (`return foo(`, `throw new E(`,
+  `else if (`) stay non-headers.
+- C# (`.cs` only): properties with an accessor list on their line (`int P { get; set; }`), and
+  members with an access modifier that are expression-bodied (`public int M() => 1;`,
+  `public int P => x;`), open a block (`public int P {`, `public event E X {`) or end at their name
+  (an Allman property) are definitions. A switch-expression arm (`Circle c => c.R,`), a LINQ clause,
+  an indexer and a conversion operator are not.
+- TypeScript: a generic method (`foo<T>(x: T): T {`) is a definition.
+- Known limits, still recorded as their class (filed as yaadgaar `#184`): fields and class
+  attributes, indexers, operators, JS/TS class-property arrow functions, Swift and Kotlin computed
+  properties.
+
 ## [8.9.35] - 2026-12-11
 
 ccpmcwf 8.9.35 (yaadgaar `#176`, freeze side; the plan-stage check is deferred to 9.0.0): the
