@@ -112,7 +112,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.9.38";
+const FLEET_VERSION="8.9.40";
 const PLUGIN_NAME="ccpmcwf";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -1624,7 +1624,7 @@ const PROGRAM_SHA256 = {
 "branch_scan": "b74d9dd5692933e455dbe90923b9687e27ac63a8c73234a8d57f97587cbf8feb",
 "build_dir": "ed37b63a41c2cebb3821cabf723330464da4ccf6711bbc83e833c509309a4f6a",
 "callers": "8aee44358efd7a7b1de4965c0043d83b37bb7a27712d9e0de89ef1b0ee9ee039",
-"changed_defs": "a6bce8353923f0360d934d80bc725e2bf9ff77da0ff21ccb2aaf3eccca394421",
+"changed_defs": "7ca8679d9e0826bc1d775f658a0783964bf22f92fed8577f9eed98bd582423b4",
 "ci_watch": "23838fa468ec93a14c1ef094f9ab82388780ca903cab26c826faf4cd5663ac1b",
 "clippy_check": "e872e891539e474433fdd66fd468b4f227aadd49c37cac3bfa08d9db27c65649",
 "cover_diff": "9b03ab47e911b44586a5283a44b34e331f37e2f4289794e862ecaadef3424660",

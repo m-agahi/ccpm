@@ -1,5 +1,40 @@
 # Changelog
 
+## [8.9.40] - 2026-12-12
+
+ccpmcwf 8.9.40 (yaadgaar `#113`, ADR-1627): the first step of the engine split, PR1 and PR2 of
+the train combined. The build can now emit several workflow files from the one source. It still
+emits one, and the build of the 8.9.38 source is the 8.9.38 dist byte for byte. No engine
+behaviour changes. The committed dist changes in two lines only: `FLEET_VERSION` and the
+`changed_defs` entry of `PROGRAM_SHA256`. Version 8.9.39 is skipped on purpose: the parallel
+`changed_defs.py` batch PR uses it. The region markers of the real source move from this release
+to the split itself (PR3): a marker tag must name a row of `DISTS`, and the `run` row comes with
+the split.
+
+### Added
+
+- `docs/engine-split.md`: the split design (two workflow files joined by `workflow()`, the
+  envelope seam, the region markers, the PR train). Section 8 records where this release differs
+  from it.
+- `scripts/build-workflow.mjs`: the `DISTS` table (one row, `engine`), `viewFor(source, dist)`,
+  `buildWorkflow(source, dist)`, `buildAll`, and a duplicate top-level name check. The esbuild
+  check and `--check` run per dist, on the dist's view. Region markers `// ONLY_<TAG>_BEGIN` and
+  `// ONLY_<TAG>_END` keep lines for one dist; `// META_<TAG>_BEGIN` .. `_END` holds a dist's meta
+  block as comments. A marker that is not at column 0, nests, does not close or names no dist
+  fails the build. The source has no marker yet.
+- `scripts/changed_defs.py`: `GEN_DISTS`, `gen_view` and `gen_build(src, name)`, the ports of the
+  above. A dist is skipped as generated only when every dist is fresh at the base and the tree
+  (ADR-1281). Where the JS view throws, the port gives no build, so the dist is scanned.
+- `tests/harness.mjs`: `DISTS`, `compile(src, dist)` and a real `workflow()` emulation of Claude
+  Code 2.1.330: plugin-qualified names, JSON-cloned args and return, the child in its own scope,
+  the exact nesting rejection text, a child throw as a plain `Error`. Every value that crosses
+  must be a JSON fixed point, or the run fails. The engine calls no child yet.
+- Tests: `v8100_split_build`, `v8100_split_seam`, `v8100_split_twin`, `v8100_split_closed` (with
+  `tests/split_graph.mjs`, a scope-aware top-level graph on the acorn that Node ships). The
+  closure test checks that each dist is closed and that the planned cut (`buildFromRef` in the
+  child, `replan` in the parent) holds: the child reaches no entry, plan or probe code, and both
+  files fall under the 480,000 B per-file stop line.
+
 ## [8.9.38] - 2026-12-12
 
 ccpmcwf 8.9.38 (yaadgaar `#181`): the mutation-augmentation file had no owner. The script filed it

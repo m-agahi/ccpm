@@ -29,6 +29,18 @@
 // outer name (args -> args2) and rewrites `undefined` to `void 0`.
 // scripts/changed_defs.py gen_build is a byte-for-byte port of buildWorkflow.
 //
+// 8.9.40 (yaadgaar #113, ADR-1627, docs/engine-split.md): one source, N dists.
+// The DISTS table lists them (N = 1 for now: the engine). viewFor(source, dist)
+// is the text a dist is built from: the lines between `// ONLY_<TAG>_BEGIN`
+// and `// ONLY_<TAG>_END` (column 0, never nested; TAG is a dist name in upper
+// case) go only to that dist; the marker lines go to no dist; every
+// `// META_<TAG>_BEGIN` .. `_END` comment block is cut, and a dist row with a
+// `meta` tag gets that block, uncommented, as its meta block. Unmarked code goes
+// to every dist. The view runs before stripLines, so MARKER_RE never sees a
+// region marker. A bad marker throws (gen_build gives None: the dist is
+// scanned). The esbuild check runs per dist, on its view; a view with two
+// top-level declarations of one name fails the build.
+//
 //   node plugins/ccpmcwf/scripts/build-workflow.mjs           gen.mjs (tables into the source), then write the dist
 //   node plugins/ccpmcwf/scripts/build-workflow.mjs --check   exit 1 when gen.mjs --check fails, the dist is stale,
 //                                                           or the esbuild check differs
@@ -45,7 +57,12 @@ import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const SRC = join(HERE, "..", "src", "build-engine.js");
-export const DIST = join(HERE, "..", "workflows", "build-engine.js");
+// 8.9.40 (#113): the dists one source builds, in build order; the first is the entry workflow.
+// name: the dist's region tag in lower case; file: under workflows/; meta: null for the
+// source's own meta block, or the TAG of the META_<TAG> block that is the dist's meta
+export const DISTS = [{ name: "engine", file: "build-engine.js", meta: null }];
+export const distPath = (d) => join(HERE, "..", "workflows", d.file);
+export const DIST = distPath(DISTS[0]);
 export const GEN = join(HERE, "gen.mjs");
 export const ESBUILD_VERSION = "0.28.2";
 export const ESBUILD_SPEC = "esbuild@" + ESBUILD_VERSION;
@@ -211,9 +228,107 @@ export function collapse(text) {
   return out.join("");
 }
 
-// the dist text for a source text (pure; no esbuild): stripLines, then each
+// 8.9.40 (#113): a region or meta marker line, exact; and any line that looks like one
+const REGION_RE = /^\/\/ (ONLY|META)_([A-Z0-9]+)_(BEGIN|END)$/;
+const REGION_LIKE = /^[ \t]*\/\/[ \t]*(ONLY|META)_[A-Za-z0-9_]*_(BEGIN|END)(?![A-Za-z0-9_])/i;
+
+const distOf = (dist, dists) => {
+  const d = typeof dist === "string" ? dists.find((x) => x.name === dist) : dist;
+  if (!d || !dists.includes(d)) throw new Error("no dist named " + JSON.stringify(typeof dist === "string" ? dist : dist && dist.name));
+  return d;
+};
+
+// 8.9.40 (#113): the source text the dist is built from (pure). Throws on a bad marker:
+// one not at column 0 or with other text, a region that nests, does not close or names
+// no dist, a META block twice or with a line that is not a `//` comment, or a dist
+// whose META block is missing or is not an `export const meta = {` .. `};` block
+export function viewFor(source, dist = DISTS[0], dists = DISTS) {
+  const d = distOf(dist, dists);
+  const tags = new Set(dists.map((x) => x.name.toUpperCase()));
+  const own = d.name.toUpperCase();
+  const out = [];
+  const metas = {};
+  let region = null;
+  source.split("\n").forEach((line, k) => {
+    const m = REGION_RE.exec(line);
+    if (!m) {
+      if (REGION_LIKE.test(line)) throw new Error("line " + (k + 1) + ": a region marker is `// ONLY_<DIST>_BEGIN` or `_END` (or META_) alone at column 0: " + JSON.stringify(line));
+      if (!region) out.push(line);
+      else if (region.kind === "META") {
+        if (line !== "//" && !line.startsWith("// ")) throw new Error("line " + (k + 1) + ": a META block line is a `//` comment: " + JSON.stringify(line));
+        metas[region.tag].push(line.slice(3));
+      } else if (region.tag === own) out.push(line);
+      return;
+    }
+    const [, kind, tag, edge] = m;
+    if (!tags.has(tag)) throw new Error("line " + (k + 1) + ": " + line + " names no dist (" + [...tags].join(", ") + ")");
+    if (edge === "BEGIN") {
+      if (region) throw new Error("line " + (k + 1) + ": " + line + " inside " + region.kind + "_" + region.tag + " (regions never nest)");
+      if (kind === "META" && metas[tag]) throw new Error("line " + (k + 1) + ": a second META_" + tag + " block");
+      region = { kind, tag };
+      if (kind === "META") metas[tag] = [];
+    } else {
+      if (!region || region.kind !== kind || region.tag !== tag) throw new Error("line " + (k + 1) + ": " + line + " closes no open " + kind + "_" + tag + " region");
+      region = null;
+    }
+  });
+  if (region) throw new Error(region.kind + "_" + region.tag + "_BEGIN does not close");
+  const view = out.join("\n");
+  if (!d.meta) return view;
+  if (!metas[d.meta]) throw new Error("dist " + d.name + ": the source has no META_" + d.meta + " block");
+  const meta = metas[d.meta].join("\n") + "\n";
+  if (!meta.startsWith(META_HEAD) || meta.indexOf(META_TAIL) !== meta.length - META_TAIL.length)
+    throw new Error("dist " + d.name + ": the META_" + d.meta + " block is not one `export const meta = {` .. `};` block");
+  return meta + splitMeta(view).body;
+}
+
+// 8.9.40 (#113): the binding names of a destructuring pattern that starts `pat` (`{` or `[`), up to its
+// closing bracket on the line: a name followed by `,`, `}`, `]` or a default `=`; never a key (before `:`)
+// nor a default value (after `=`)
+function patternNames(pat) {
+  let depth = 0;
+  let end = pat.length;
+  for (let i = 0; i < pat.length; i++) {
+    if (pat[i] === "{" || pat[i] === "[") depth++;
+    else if ((pat[i] === "}" || pat[i] === "]") && --depth === 0) {
+      end = i + 1;
+      break;
+    }
+  }
+  const out = [];
+  for (const m of pat.slice(0, end).matchAll(/(=\s*)?(?<![\w$])(?<!(?:^|[^.])\.)([A-Za-z_$][\w$]*)\s*(?=[,}\]]|=(?![=>]))/g)) if (!m[1]) out.push(m[2]);
+  return out;
+}
+
+// 8.9.40 (#113): the names a view declares twice at column 0 (function, class, const, let, var,
+// and the names of a column-0 destructuring), sorted
+export function duplicateNames(view) {
+  const seen = new Set();
+  const dup = new Set();
+  for (const line of view.split("\n")) {
+    const m = /^(?:export )?(?:async )?(?:function\*?|class|const|let|var) ?([A-Za-z_$][\w$]*)/.exec(line);
+    const d = m ? null : /^(?:export )?(?:const|let|var) *([{[].*)$/.exec(line);
+    for (const n of m ? [m[1]] : d ? patternNames(d[1]) : []) {
+      if (seen.has(n)) dup.add(n);
+      seen.add(n);
+    }
+  }
+  return [...dup].sort();
+}
+
+// the dist text of one dist (pure; no esbuild): the dist's view through buildLines
+export function buildWorkflow(source, dist = DISTS[0], dists = DISTS) {
+  return buildLines(viewFor(source, dist, dists));
+}
+
+// 8.9.40 (#113): {dist name: dist text} of every dist
+export function buildAll(source, dists = DISTS) {
+  return Object.fromEntries(dists.map((d) => [d.name, buildWorkflow(source, d, dists)]));
+}
+
+// the dist text for a view (pure; no esbuild): stripLines, then each
 // run of lines outside the BEGIN..END marker tables through collapse
-export function buildWorkflow(source) {
+export function buildLines(source) {
   const stripped = stripLines(source);
   const { meta, body } = splitMeta(stripped);
   const out = [];
@@ -282,22 +397,41 @@ function main(argv) {
   const check = argv.includes("--check");
   if (!gen(check)) return 1;
   const source = readFileSync(SRC, "utf8");
-  const dist = buildWorkflow(source);
-  if (check && readFileSync(DIST, "utf8") !== dist) {
-    console.error(DIST + " is stale: run node plugins/ccpmcwf/scripts/build-workflow.mjs and commit it with the source");
-    return 1;
+  // 8.9.40 (#113): every dist is built and checked before any is written
+  const built = [];
+  for (const d of DISTS) {
+    const file = distPath(d);
+    let view;
+    try {
+      view = viewFor(source, d);
+    } catch (e) {
+      console.error("dist " + d.name + ": " + e.message);
+      return 1;
+    }
+    const dups = duplicateNames(view);
+    if (dups.length) {
+      console.error("dist " + d.name + " declares a top-level name twice: " + dups.join(", "));
+      return 1;
+    }
+    const dist = buildLines(view);
+    if (check && readFileSync(file, "utf8") !== dist) {
+      console.error(file + " is stale: run node plugins/ccpmcwf/scripts/build-workflow.mjs and commit it with the source");
+      return 1;
+    }
+    const diff = equivalence(view, dist);
+    if (diff) {
+      console.error(file + " is not the source's code (a string, template or comment spans a line?): " + diff);
+      return 1;
+    }
+    built.push([file, dist]);
   }
-  const diff = equivalence(source, dist);
-  if (diff) {
-    console.error("the dist is not the source's code (a string, template or comment spans a line?): " + diff);
-    return 1;
+  for (const [file, dist] of built) {
+    if (check) console.log(file + " is the build of " + SRC + " (" + Buffer.byteLength(dist) + " bytes; esbuild " + ESBUILD_VERSION + " check passed)");
+    else {
+      writeFileSync(file, dist);
+      console.log("wrote " + file + ": " + Buffer.byteLength(dist) + " bytes from " + Buffer.byteLength(source) + " source bytes (esbuild " + ESBUILD_VERSION + " check passed)");
+    }
   }
-  if (check) {
-    console.log(DIST + " is the build of " + SRC + " (" + Buffer.byteLength(dist) + " bytes; esbuild " + ESBUILD_VERSION + " check passed)");
-    return 0;
-  }
-  writeFileSync(DIST, dist);
-  console.log("wrote " + DIST + ": " + Buffer.byteLength(dist) + " bytes from " + Buffer.byteLength(source) + " source bytes (esbuild " + ESBUILD_VERSION + " check passed)");
   return 0;
 }
 

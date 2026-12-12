@@ -1565,8 +1565,14 @@ defs, excluded, unclassified, unattributed = {}, set(), set(), set()
 # not the plan names its file
 unproven = set()
 GEN_DIST = 'plugins/ccpmcwf/workflows/build-engine.js'
+# 8.9.40 (yaadgaar #113, ADR-1627): every dist of the one source, {path: (name, meta tag)}, as the DISTS
+# table of scripts/build-workflow.mjs (N = 1: the engine); each is skipped only when all are fresh
+GEN_DISTS = {GEN_DIST: ('engine', None)}
 GEN_SRC = 'plugins/ccpmcwf/src/build-engine.js'
 GEN_MARK = re.compile(r'// [A-Z0-9_]+_(BEGIN|END)\Z')
+GEN_REGION = re.compile(r'// (ONLY|META)_([A-Z0-9]+)_(BEGIN|END)\Z')
+# (review of #158: re.A, so re.I folds no non-ASCII letter (U+017F, U+0131, U+212A) into ASCII, as JS /i without u)
+GEN_REGION_LIKE = re.compile(r'[ \t]*//[ \t]*(ONLY|META)_[A-Za-z0-9_]*_(BEGIN|END)(?![A-Za-z0-9_])', re.I | re.A)
 generated = set()
 # 8.6.0 (ADR-1403): port of collapse (scripts/build-workflow.mjs), char for char (8.9.4, yaadgaar #114: trailing-dot numbers, ++ and --, property names, statement heads)
 GEN_RX_AFTER = {'return', 'typeof', 'instanceof', 'in', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await'}
@@ -1699,9 +1705,63 @@ def gen_collapse(t):
     if tpl:
         raise ValueError('template')
     return ''.join(out)
-def gen_build(src):
+def gen_view(t, name, dists):
+    # 8.9.40 (#113): port of viewFor (scripts/build-workflow.mjs) on text; None where viewFor throws. The lines of an
+    # ONLY_<TAG> region go only to the dist TAG, the marker lines to none; META_<TAG> comment blocks are cut, and a dist
+    # with a meta tag gets that block, uncommented, as its meta block
+    tags = {n.upper() for n, _ in dists}
+    meta_tag = dict(dists).get(name, 0)
+    if meta_tag == 0:
+        return None
+    own, out, metas, region = name.upper(), [], {}, None
+    for line in t.split('\n'):
+        m = GEN_REGION.match(line)
+        if not m:
+            if GEN_REGION_LIKE.match(line):
+                return None
+            if region is None:
+                out.append(line)
+            elif region[0] == 'META':
+                if line != '//' and not line.startswith('// '):
+                    return None
+                metas[region[1]].append(line[3:])
+            elif region[1] == own:
+                out.append(line)
+            continue
+        kind, tag, edge = m.groups()
+        if tag not in tags:
+            return None
+        if edge == 'BEGIN':
+            if region is not None or (kind == 'META' and tag in metas):
+                return None
+            region = (kind, tag)
+            if kind == 'META':
+                metas[tag] = []
+        else:
+            if region != (kind, tag):
+                return None
+            region = None
+    if region is not None:
+        return None
+    view = '\n'.join(out)
+    if not meta_tag:
+        return view
+    if meta_tag not in metas:
+        return None
+    meta = '\n'.join(metas[meta_tag]) + '\n'
+    head, tail = 'export const meta = {\n', '\n};\n'
+    i = view.find(tail)
+    if not meta.startswith(head) or meta.find(tail) != len(meta) - len(tail) or not view.startswith(head) or i < 0:
+        return None
+    return meta + view[i + len(tail):]
+def gen_build(src, name='engine', dists=None):
     # port of buildWorkflow (scripts/build-workflow.mjs): keep the meta block, cut each body line's indent, drop blank and
-    # comment-only lines, then collapse the whitespace of each run of lines outside the BEGIN..END marker tables (8.6.0)
+    # comment-only lines, then collapse the whitespace of each run of lines outside the BEGIN..END marker tables (8.6.0);
+    # 8.9.40 (#113): of the view of dist `name` (dists: [(name, meta tag)], default GEN_DISTS)
+    view = gen_view(src.decode('utf-8', 'surrogateescape'), name, list(GEN_DISTS.values()) if dists is None else dists)
+    if view is None:
+        return None
+    src = view.encode('utf-8', 'surrogateescape')
     head, tail = b'export const meta = {\n', b'\n};\n'
     i = src.find(tail)
     if not src.startswith(head) or i < 0:
@@ -1732,9 +1792,15 @@ def gen_blob(rev, p):
     r = subprocess.run(G + ['cat-file', 'blob', rev + ':' + p], capture_output=True)
     return r.stdout if r.returncode == 0 else None
 def gen_fresh(rev):
-    # the dist at rev is the build of the src at rev
-    s, d = gen_blob(rev, GEN_SRC), gen_blob(rev, GEN_DIST)
-    return s is not None and d is not None and gen_build(s) == d
+    # every dist at rev is the build of the src at rev (8.9.40, #113: each dist of GEN_DISTS)
+    s = gen_blob(rev, GEN_SRC)
+    if s is None:
+        return False
+    for p, (name, _) in GEN_DISTS.items():
+        d = gen_blob(rev, p)
+        if d is None or gen_build(s, name) != d:
+            return False
+    return True
 def gitlink(rev, p):
     return run('ls-tree', '-z', rev, '--', p).startswith(b'160000 ')
 entries = []
@@ -1761,7 +1827,7 @@ for status, path, newpath in entries:
         continue
     # fresh at BOTH ends (review S1): then every changed dist line comes from a changed src line,
     # which is scanned; a stale base dist could hide dist-only definitions, so it is scanned
-    if path == GEN_DIST and status in ('M', 'T') and gen_fresh(base) and gen_fresh(tree):
+    if path in GEN_DISTS and status in ('M', 'T') and gen_fresh(base) and gen_fresh(tree):
         generated.add(esc(path))
         continue
     # a gitlink (a submodule commit) at either end has no blob to scan
