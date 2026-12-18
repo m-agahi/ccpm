@@ -29,6 +29,16 @@ import { ARGS, SOURCE, SCRIPTS_SRC, happy, run, runOne, inputsOf, scratchRepo, s
 const RE_PLAN = "role:scope-and-plan:audit-fix";
 const TESTS = ["tests/test_a.py"];
 const RC_PY = join(SCRIPTS_SRC, "runner_cfg.py");
+// a repo with one empty commit: the plan worktree of the direct runs (no runner config at HEAD)
+let EMPTY = null;
+function emptyRepo() {
+  if (!EMPTY) {
+    EMPTY = scratchRepo("fleet-8105-empty-");
+    sh(EMPTY, "git", "commit", "-q", "--allow-empty", "-m", "base");
+    process.on("exit", () => rmSync(EMPTY, { recursive: true, force: true }));
+  }
+  return EMPTY;
+}
 
 // ---------------------------------------------------------------- the plan stage (P)
 
@@ -36,12 +46,14 @@ function argOf(prompt) {
   const m = /runner_cfg\.py'((?: '(?:[^']|'\\'')*')+)/.exec(prompt);
   return [...m[1].matchAll(/'((?:[^']|'\\'')*)'/g)].map((x) => x[1].replace(/'\\''/g, "'"));
 }
-// the real program on the prompt's argument (its program and digest refilled by the harness)
+// the real program on the prompt's JSON argument, with an empty repo for the scenario's worktree (the
+// relayed args stay the prompt's; its program and digest refilled by the harness)
 function realRc(prompt) {
   const args = argOf(prompt);
-  const r = spawnSync("python3", ["-I", RC_PY].concat(args), { encoding: "utf8" });
+  const r = spawnSync("python3", ["-I", RC_PY, args[0], emptyRepo()], { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   const o = JSON.parse(r.stdout);
+  o.args = args;
   delete o.program;
   delete o.digest;
   return Object.assign({ status: "ok", reason: "read" }, o);
@@ -111,7 +123,7 @@ test("8.10.5 P3: a planned pytest.ini with no declaration, and a plan with no ru
 });
 
 test("8.10.5 P4: the relayed runner_cfg must carry the hasher pin and the step's own arguments", { skip: !HAVE_PY && "no python" }, async () => {
-  for (const [mut, what] of [[(o) => (o.shared_sha256 = "0".repeat(64)), "hasher sha"], [(o) => (o.args = ["[null, [], []]"]), "args"]]) {
+  for (const [mut, what] of [[(o) => (o.shared_sha256 = "0".repeat(64)), "hasher sha"], [(o) => (o.args = ["[null, [], []]", o.args[1]]), "args"]]) {
     const s = rcScenario({});
     s["infra:runner-cfg:plan"] = (p) => {
       const o = realRc(p);
@@ -233,7 +245,7 @@ test("8.10.5 S1: the allowlist has one copy: runner_cfg.py runs hasher.py's shar
   // the block reads no hasher global (the plan stage runs it alone)
   assert.doesNotMatch(block, /\bexplicit\b|\bGIT\b|\bwt\b|SUSPICIOUS/);
   if (!HAVE_PY) return;
-  const r = spawnSync("python3", ["-I", RC_PY, JSON.stringify([null, [], []])], { encoding: "utf8" });
+  const r = spawnSync("python3", ["-I", RC_PY, JSON.stringify([null, [], []]), emptyRepo()], { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(JSON.parse(r.stdout).shared_sha256, programSha("hasher"));
   // run from stdin (no file beside it), it refuses
@@ -253,7 +265,7 @@ test("8.10.5 S2: the planner role text: declare the keys, keep the greenfield py
 // ---------------------------------------------------------------- the program's own findings (P6) and the build's shape check (P7)
 
 const rcRun = (aa, planDiff, tests) => {
-  const r = spawnSync("python3", ["-I", RC_PY, JSON.stringify([aa, planDiff, tests])], { encoding: "utf8" });
+  const r = spawnSync("python3", ["-I", RC_PY, JSON.stringify([aa, planDiff, tests]), emptyRepo()], { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   // the closing hint (dont_care: its wording) follows every non-empty list but the non-object one
   const f = JSON.parse(r.stdout).findings;
@@ -263,17 +275,16 @@ const rcRun = (aa, planDiff, tests) => {
 
 test("8.10.5 P6: runner_cfg.py's findings, each text pinned", { skip: !HAVE_PY && "no python" }, () => {
   const T = [["tests/test_a.py"]];
-  const r = spawnSync("python3", ["-I", RC_PY, JSON.stringify([{ runner_config: "x" }, [], T])], { encoding: "utf8" });
+  const r = spawnSync("python3", ["-I", RC_PY, JSON.stringify([{ runner_config: "x" }, [], T]), emptyRepo()], { encoding: "utf8" });
   assert.deepEqual(JSON.parse(r.stdout).findings, ["allowed_additions.runner_config must be an object {<path>: {<pytest key>: <value>}}"]);
   assert.deepEqual(rcRun({ runner_config: { "src/app.toml": {} } }, [], T), ["allowed_additions.runner_config names src/app.toml, which is not a pytest runner config file (.pytest.ini, .pytest.toml, pyproject.toml, pytest.ini, pytest.toml, setup.cfg, tox.ini)"]);
   assert.deepEqual(rcRun({ runner_config: { "../pytest.ini": {} } }, [], T), ["allowed_additions.runner_config names ../pytest.ini, which is not a path inside the repo"]);
   assert.deepEqual(rcRun({ runner_config: { "pytest.ini": ["testpaths"] } }, [], T), ["allowed_additions.runner_config[pytest.ini] must be an object {<pytest key>: <value>} ({} for none)"]);
   assert.deepEqual(rcRun({ runner_config: { "pytest.ini": { addopts: "-q -p xdist" } } }, [], T), ["runner config key outside the allowlist: addopts -p (pytest.ini)", "runner config key outside the allowlist: addopts xdist (pytest.ini)"]);
   assert.deepEqual(rcRun({ runner_config: { "pytest.ini": { testpaths: ["other"] } } }, [], T), ["runner config narrows the tests: testpaths leaves out tests/test_a.py (pytest.ini)"]);
-  // a declared removal of python_files is checked at pytest's default
-  assert.deepEqual(rcRun({ runner_config: { "pytest.ini": { python_files: null } } }, [], [["tests/check_a.py"]]), ["runner config narrows the tests: python_files leaves out tests/check_a.py (pytest.ini)"]);
-  // a bare name in prose matches a declared file of that name in a subdir; a path must match exactly
-  assert.deepEqual(rcRun({ runner_config: { "sub/pytest.ini": {} } }, ["edit pytest.ini"], T), []);
+  // a declared removal of python_files is checked at pytest's default (and HEAD, empty here, must hold the key: R2)
+  assert.deepEqual(rcRun({ runner_config: { "pytest.ini": { python_files: null } } }, [], [["tests/check_a.py"]]), ["runner config narrows the tests: python_files leaves out tests/check_a.py (pytest.ini)", "runner config key declared removed is not in HEAD: python_files (pytest.ini)"]);
+  // a path must match a declared path exactly (a bare name: R3)
   assert.deepEqual(rcRun({ runner_config: { "sub/pytest.ini": {} } }, ["edit other/pytest.ini"], T), ["the plan names other/pytest.ini but allowed_additions.runner_config does not declare its pytest keys"]);
   // no runner config named: nothing to declare
   assert.deepEqual(rcRun({ files: ["src/app.py", "README.md"] }, ["add a flag to src/app.py"], T), []);
@@ -294,4 +305,92 @@ test("8.10.5 P7: a sealed runner_config that is not an object stops the build (g
   assert.equal(b.result.status, "needs_human", b.result.reason);
   assert.equal(b.result.stop_gate, "contract");
   assert.equal(b.result.reason, "plan ref: allowed_additions.runner_config is not an object");
+});
+
+// ---------------------------------------------------------------- review of PR #164 (R)
+
+const RC_DECL = { "pyproject.toml": { testpaths: ["tests"] } };
+function declScenario(short) {
+  const s = happy();
+  const p = s["role:scope-and-plan"];
+  p.criteria[0].test_files = ["tests/test_a.py", "pyproject.toml"];
+  p.plan_diff = ["AC1's writer adds the first pyproject.toml with testpaths"];
+  p.allowed_additions = { files: [], symbols: [], deps: [], settings: [], runner_config: RC_DECL };
+  if (short) Object.assign(p, { est_diff_lines: 5, new_behaviour: false });
+  return s;
+}
+
+test("8.10.5 R1 (review of #164 B1): each test writer gets the declaration of the runner config files in its test_files; the test judge gets the sealed one", async () => {
+  // the writer stubs report no pyproject.toml, so these builds stop after the writers: only their prompts count here
+  const out = await run(declScenario(false), ARGS);
+  assert.ok(out.build, out.result.reason);
+  const w1 = inputsOf(out.build.calls.find((c) => c.label === "role:fleet-test-writer:AC1:r1").prompt);
+  assert.deepEqual(w1.runner_config, RC_DECL);
+  const w2 = inputsOf(out.build.calls.find((c) => c.label === "role:fleet-test-writer:AC2:r1").prompt);
+  assert.ok(!("runner_config" in w2), "AC2 owns no runner config file");
+  const sp = await run(declScenario(true), ARGS);
+  assert.ok(sp.build, sp.result.reason);
+  assert.deepEqual(inputsOf(sp.build.calls.find((c) => c.label === "role:fleet-test-writer:short:r1").prompt).runner_config, RC_DECL);
+  // a declared file in no criterion's test_files: no writer gets it; the test judge gets the sealed declaration
+  const s3 = happy();
+  s3["role:scope-and-plan"].allowed_additions = { files: [], symbols: [], deps: [], settings: [], runner_config: RC_DECL };
+  const o3 = await run(s3, ARGS);
+  assert.equal(o3.result.status, "ok", o3.result.reason);
+  for (const c of o3.build.calls.filter((x) => /^role:fleet-test-writer:/.test(x.label))) assert.ok(!("runner_config" in inputsOf(c.prompt)), c.label);
+  assert.deepEqual(inputsOf(o3.build.calls.find((c) => c.label === "role:fleet-test-judge:r1").prompt).allowed_additions.runner_config, RC_DECL);
+});
+
+test("8.10.5 R1: the writer and test-judge role text on the declared runner config", () => {
+  assert.match(ROLE_TEXT["fleet-test-writer"], /`runner_config`[^\n]*write exactly these pytest keys with exactly these values, and no other pytest key[^\n]*`\{\}` means add or change no pytest key/);
+  assert.match(ROLE_TEXT["fleet-test-judge"], /`allowed_additions\.runner_config`[^\n]*exactly the declared pytest keys and values[^\n]*finding/);
+});
+
+// a repo whose HEAD holds the given files; runner_cfg.py runs with it as the worktree
+function rcRepo(files, aa, planDiff) {
+  const wt = scratchRepo("fleet-8105-rc-");
+  try {
+    for (const [f, b] of Object.entries(files)) {
+      mkdirSync(dirname(join(wt, f)), { recursive: true });
+      writeFileSync(join(wt, f), b);
+    }
+    sh(wt, "git", "add", "-A");
+    sh(wt, "git", "commit", "-q", "-m", "base", "--allow-empty");
+    const r = spawnSync("python3", ["-I", RC_PY, JSON.stringify([aa, planDiff, [["tests/test_a.py"]]]), wt], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const f = JSON.parse(r.stdout).findings;
+    if (f.length) f.pop();
+    return f;
+  } finally {
+    rmSync(wt, { recursive: true, force: true });
+  }
+}
+
+test("8.10.5 R2 (review of #164 S1): at plan time a declared key whose value is HEAD's, or a removal of a key HEAD lacks, is refused", { skip: !HAVE_PY && "no tomllib" }, () => {
+  const pp = '[project]\nname = "x"\nversion = "0"\n\n[tool.pytest.ini_options]\naddopts = "-q"\nmarkers = ["slow"]\n';
+  const aa = (d) => ({ runner_config: { "pyproject.toml": d } });
+  assert.deepEqual(rcRepo({ "pyproject.toml": pp }, aa({ addopts: "-q" }), ["bump flask in pyproject.toml"]), ["runner config key declared by the plan has HEAD's value: addopts (pyproject.toml); declare only the keys whose value differs from HEAD"]);
+  assert.deepEqual(rcRepo({ "pyproject.toml": pp }, aa({ addopts: ["-q"] }), []), ["runner config key declared by the plan has HEAD's value: addopts (pyproject.toml); declare only the keys whose value differs from HEAD"]);
+  assert.deepEqual(rcRepo({ "pyproject.toml": pp }, aa({ xfail_strict: null }), []), ["runner config key declared removed is not in HEAD: xfail_strict (pyproject.toml)"]);
+  // a real change, a removal of a key HEAD has, and {} pass
+  assert.deepEqual(rcRepo({ "pyproject.toml": pp }, aa({ addopts: "-q -ra", markers: null }), []), []);
+  assert.deepEqual(rcRepo({ "pyproject.toml": pp }, aa({}), []), []);
+  // no file at HEAD: every declared key is new
+  assert.deepEqual(rcRepo({}, { runner_config: { "pytest.ini": { testpaths: "tests" } } }, []), []);
+  assert.deepEqual(rcRepo({ "pytest.ini": "[pytest]\ntestpaths = tests\n" }, { runner_config: { "pytest.ini": { testpaths: "tests" } } }, []), ["runner config key declared by the plan has HEAD's value: testpaths (pytest.ini); declare only the keys whose value differs from HEAD"]);
+});
+
+test("8.10.5 R2: the plan surfaces step passes runner_cfg the plan worktree", async () => {
+  const out = await runOne(happy(), ARGS);
+  const c = out.calls.find((x) => x.label === "infra:surfaces:plan");
+  assert.equal(argOf(c.prompt)[1], inputsOf(c.prompt).worktree);
+  assert.equal(argOf(c.prompt).length, 2);
+});
+
+test("8.10.5 R3 (review of #164 N1): a bare runner config name counts as declared only by a declared path with no dir", { skip: !HAVE_PY && "no python" }, () => {
+  assert.deepEqual(rcRun({ runner_config: { "sub/pytest.ini": {} } }, ["edit pytest.ini"], [["tests/test_a.py"]]), ["the plan names pytest.ini but allowed_additions.runner_config does not declare its pytest keys"]);
+  assert.deepEqual(rcRun({ runner_config: { "pytest.ini": {} } }, ["edit pytest.ini"], [["tests/test_a.py"]]), []);
+});
+
+test("8.10.5 R4 (review of #164 N2): the freeze halt names the runner config declaration findings", () => {
+  assert.match(SOURCE, /"suspicious paths or runner config findings at freeze \(':' or '#' in a name, runner config in a skipped cache dir, or runner config the allowlist refuses or the plan does not declare\): " \+/);
 });

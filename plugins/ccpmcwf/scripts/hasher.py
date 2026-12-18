@@ -805,7 +805,6 @@ def narrowing(rel, keys, tests):
                         or k == 'norecursedirs' and any(fnmatch.fnmatch(seg, x) for seg in r.split('/')[:-1] for x in pats)):
                     out.append(NARROWS + k + ' leaves out ' + f)
     return [x + ' (' + rel + ')' for x in out]
-# RUNNER_CFG_SHARED_END
 # 8.10.5: the keys whose declared value the freeze compares (the keys narrowing() reads)
 VALUE_KEYS = ('addopts', 'testpaths', 'python_files', 'norecursedirs')
 def rc_value(v):
@@ -814,6 +813,7 @@ def rc_value(v):
         return shlex.split(v) if isinstance(v, str) else v
     except ValueError:
         return ['(unreadable)', v]
+# RUNNER_CFG_SHARED_END
 def rc_declared(rel, base, new, declared):
     # 8.10.5 (yaadgaar #176, Max): the pytest keys added, changed or removed against HEAD must be the
     # keys the plan declares for rel, in both directions; a declared null is a removal; the declared

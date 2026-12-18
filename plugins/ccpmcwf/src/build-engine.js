@@ -1933,7 +1933,7 @@ const PROGRAM_SHA256 = {
   "gate_tools": "3f492577b49ecbebe80130029573b66faa9f137f717a0e933f0f26a71ee4cee6",
   "gh_identity": "99b67e019edd377735e3a919b1ec66746d73ace9b420aad3756a235e3384418f",
   "hash_diff": "c2316c9d945dfdde8f085458f814fc3c7731f39db7e9df9d5b88d84b71702859",
-  "hasher": "c36aa7047f435702a756e198e8dcfd2d5e1320182bc82ab0d67bc2ffa9123123",
+  "hasher": "9909dd51f87924958b0eccc9b4d34673a4fd0dbc67f0e5760974a9a30b7fbd00",
   "held_out": "bf0a828f8463a1029b29430e2e27c1d55b1df0cdb06bf193051a7d018103c8f0",
   "hook_surface": "14e0c99c025fa9c7035c7ea357f36aabb7a9066851c5242d020ccd17913936bc",
   "mutants": "020dcd474dca0fed64ad7aa557ed9757433d714fe1bc4ac27c56b4081153dc09",
@@ -1958,7 +1958,7 @@ const PROGRAM_SHA256 = {
   "remote_url": "d517d6bd1a652378825e115db0ecd01bfe562ca5355a460285327fd7d3b47dfb",
   "review_paths": "5ceb77f6ea2e07085bc282d83542a6b3af812e9e89695fa245e6f72c426667bf",
   "ruleset_surface": "37fb467c0f9208ddd1b798cbba209cbf9732923bcd0bc25a407fbd2f3c46475b",
-  "runner_cfg": "1d14cd89559438cfb3e2b30401f5d9134c7fb812b5c907ee855e16f098d111b5",
+  "runner_cfg": "d1c0e12f1ab3c679dc4d9a2556b4d98c68f99496d78efcf813ea75ee869b88f5",
   "runtime_docs": "a302940e60db2a040bd185b57ebef0912d2416605e7c228a9c87a433e241bd32",
   "sandbox": "6ef231433b0333775fc85b0762caff74edd2ae862a3a1bd4b5a73264cfb3fd43",
   "scratch_copy": "f5e0a7bc1b20ac3188cad8bd100436958fd825813667b894fa8af52742793046",
@@ -1985,12 +1985,12 @@ const ROLE_SHA256 = {
   "fleet-held-out-runner": "ad20c17b87e8fc9842c4f4e0ae355c1e84cd4c475409288a18000a1317f0da69",
   "fleet-intent-judge": "8359606da781c47ef9e21866c4a5cc7e833857ea68d6f15d71220638dcea65ca",
   "fleet-pr-opener": "3d091d4e2093f5b58c511bd4ebcb3806e24a00569e53967a30806d811dcbe054",
-  "fleet-test-judge": "cc77964965161d9924d2abfd9499d85b4fe73dea4ea9a0299707538ed6f0bc2c",
-  "fleet-test-writer": "841da83e43b32a8ea22ce911d79b7ad95f657d07a16e3c71d8e0febc470a9030",
+  "fleet-test-judge": "98db5cc93ce660810f9a4d59fb54c7abeab8e35cc1b66e82a9a1b6fb624d49a2",
+  "fleet-test-writer": "1a2afaa3af472e7db1128683c8dcac5a847d4ca427937f985822b9dde6c35589",
   "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
   "plan-audit": "0c7f34e296f841ee272369e03925245a49857f9308bd68733905933585139b16",
   "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
-  "scope-and-plan": "4ad2c62e9b91830a20f49069b114c3af931df5eadb38d1aeb1d5392139dcef08"
+  "scope-and-plan": "0cd7fd454b68fa0691f74bb4d155dbb48f94a4acb85bba70d6e0fbd27369a76e"
 };
 // ROLE_SHA256_END
 // ONLY_ENGINE_BEGIN
@@ -6643,7 +6643,8 @@ async function planAndAudit(ctx0) {
   const planT = [pnt, pst, pxt].filter((x, i, a) => x && a.indexOf(x) === i);
   const ghA = ghArgs(ctx.common.worktree, ctx.remoteSlug, ctx.common.default_branch);
   // 8.10.5 (#176, Max): the declared runner config keys, checked by the freeze's own allowlist code (runner_cfg.py)
-  const rcA = [JSON.stringify([plan.allowed_additions === undefined ? null : plan.allowed_additions, plan.plan_diff, criteria.map((c) => c.test_files)])];
+  // review of #164 S1: and the worktree, whose HEAD (the plan base) the declared values must differ from
+  const rcA = [JSON.stringify([plan.allowed_additions === undefined ? null : plan.allowed_additions, plan.plan_diff, criteria.map((c) => c.test_files)]), ctx.common.worktree];
   const planGot = await surfaces(
     surfL,
     { worktree: ctx.common.worktree, rev: "HEAD", targets: planT, args: ghA },
@@ -9685,6 +9686,12 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   }
 
   // the short path's one writer for every pending criterion
+  // 8.10.5 (review of #164 B1): the declared runner config of the files a writer owns ({} entries too); none: no key
+  function writerRc(files) {
+    const o = {};
+    for (const k of Object.keys(state.rc || {})) if (files.indexOf(normPath(k)) >= 0) o[normPath(k)] = state.rc[k];
+    return Object.keys(o).length ? { runner_config: o } : {};
+  }
   async function shortWriter(n, pending, codeFindings) {
     state.agents += 1;
     const ids = pending.map((p) => p.criterion.id);
@@ -9701,7 +9708,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         ...roleEnv("w_short", writerKey(null, n)),
         routed_findings: pending.flatMap((p) => p.findings),
       },
-      codeFindings ? { code_judge_findings: codeFindings.filter((f) => ids.indexOf(f.criterion) >= 0) } : {}, augIn()),
+      codeFindings ? { code_judge_findings: codeFindings.filter((f) => ids.indexOf(f.criterion) >= 0) } : {}, writerRc(files), augIn()),
     );
     const opts = { schema: SCHEMAS["fleet-test-writer"], phase: "Tests" };
     let r = await roleAgent("fleet-test-writer", label, prompt, opts);
@@ -9757,7 +9764,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
               ...roleEnv("w_" + c.id, writerKey(c, n)),
               routed_findings: p.findings,
             },
-            codeFindings ? { code_judge_findings: codeFindings.filter((f) => f.criterion === c.id) } : {}, augIn()),
+            codeFindings ? { code_judge_findings: codeFindings.filter((f) => f.criterion === c.id) } : {}, writerRc(c.test_files), augIn()),
           ),
           { schema: SCHEMAS["fleet-test-writer"], phase: "Tests" },
         ];
@@ -9989,7 +9996,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     if (h.hashes.suspicious.length)
       halt("s",
         "needs_human",
-        "suspicious paths in the worktree at freeze (':' or '#' in a name, or runner config in a skipped cache dir): " +
+        "suspicious paths or runner config findings at freeze (':' or '#' in a name, runner config in a skipped cache dir, or runner config the allowlist refuses or the plan does not declare): " +
           logPath(h.hashes.suspicious.join(", ")),
         "hash",
       );
@@ -11229,7 +11236,7 @@ const RUN_WORKFLOW = "ccpmcwf:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows ccpmcwf:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "30c231308d9629023577f90d935744c1707c8e9d58569ef01f4edc3c4fc37af6";
+const RUN_SHA256 = "9ce6b72db156bafd0c8236d3cf29d0b930708c6a01554e7f32f384b833b90b72";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

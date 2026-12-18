@@ -22,7 +22,11 @@ this is the plan side, deferred by ADR-1611 until the 8.9.40 workflow split.
   workflow checks it against the `hasher` pin). It refuses a declared key outside the allowlist, a
   refused `addopts` token, a `testpaths`, `python_files` or `norecursedirs` value that drops a
   criterion test file, and a runner config file named in `plan_diff`, `allowed_additions.files` or
-  a criterion's `test_files` that is not declared. A finding is a re-plan round
+  a criterion's `test_files` that is not declared (a bare name in prose matches only a declared
+  path with no dir). It also gets the plan worktree and refuses a declared key whose value is
+  HEAD's ("runner config key declared by the plan has HEAD's value") and a declared removal of a
+  key HEAD lacks ("runner config key declared removed is not in HEAD"), which the freeze would
+  refuse as "not changed". A finding is a re-plan round
   (`planFindingsStop`, stop class safety, gate `hash` when it stops).
 - The freeze: a build passes the hasher `{tests, runner_config}`. For each runner config file that
   differs from HEAD, the changed pytest keys must equal the declared keys in both directions, and
@@ -32,11 +36,18 @@ this is the plan side, deferred by ADR-1611 until the 8.9.40 workflow split.
   `runner_config` field passes `runner_config: null`: every changed key is undeclared (fail
   closed). (A ref sealed before 8.10.5 never builds here: since 8.10.2 a plan ref never crosses
   fleet versions.) A plain list
-  (no build) keeps the 8.9.35 check.
+  (no build) keeps the 8.9.35 check. The freeze halt now reads "suspicious paths or runner config
+  findings at freeze (...)".
+- Each test writer gets `runner_config`, the declaration of the runner config files in its own
+  `test_files` (`{}` entries too), and its role says to write exactly those pytest keys and
+  values and no other. The test judge (which gets the sealed `allowed_additions`) checks the same
+  (check 10). Before, the writers never saw the declaration, so a writer that added a key or
+  wrote another value reached a freeze stop after the writers and the judge had run (review of
+  PR #164, B1).
 
 ### Changed
 
-- The planner role: declare the keys; the greenfield `pyproject.toml` stays in a criterion's
+- The planner role: declare the keys (only keys whose value differs from HEAD); the greenfield `pyproject.toml` stays in a criterion's
   `test_files` with its keys declared.
 - ADR-0645 sweep: over 132 runner config fixtures, the new hasher with a plain list refuses exactly
   what 8.10.4 refuses, and with a matching, an empty or a null declaration a superset.

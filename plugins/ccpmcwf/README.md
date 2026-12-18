@@ -2536,9 +2536,10 @@ declares a removal; `{}` declares a file whose pytest keys do not change. At pla
 declaration with the freeze's own allowlist code: the `RUNNER_CFG_SHARED` block of `hasher.py`,
 the one copy, read from beside it (the workflow checks the sha256 of the bytes it read against the
 `hasher` pin). A finding ("runner config key outside the allowlist", "the plan names <file> but
-allowed_additions.runner_config does not declare its pytest keys") goes back to the planner as a
-re-plan round; a repeat stops with gate `hash`. In a build the hasher gets `{tests,
-runner_config}`: for a runner config file that differs from HEAD, the keys added, changed or
+allowed_additions.runner_config does not declare its pytest keys", "runner config key declared by
+the plan has HEAD's value") goes back to the planner as a re-plan round; a repeat stops with gate `hash`. Each test writer gets the declaration of the runner config files in its own `test_files`
+(`runner_config`) and writes exactly those keys; the test judge checks it. In a build the hasher
+gets `{tests, runner_config}`: for a runner config file that differs from HEAD, the keys added, changed or
 removed must be the declared keys, in both directions ("runner config key not declared by the
 plan", "runner config key declared by the plan is not changed"), and each of the four value keys
 must hold its declared value ("runner config value differs from the plan"). A plan ref with no

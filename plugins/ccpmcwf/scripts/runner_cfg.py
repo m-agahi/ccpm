@@ -34,7 +34,11 @@ try:
         _PROG = {'name': _o.path.basename(_fh.name)[:-3], 'sha256': _hl.sha256(_fh.read(1 << 22)).hexdigest()}
 except Exception:
     _PROG = {'name': None, 'sha256': None}
-import configparser, fnmatch, hashlib, json, os, re, shlex, sys
+import configparser, fnmatch, hashlib, json, os, re, shlex, subprocess, sys
+try:
+    import tomllib
+except ImportError:
+    tomllib = None
 # 8.10.5 (yaadgaar #176, Max): the plan stage's runner config check. A plan that adds or changes
 # pytest runner config declares its keys in allowed_additions.runner_config, {<path>: {<pytest key>:
 # <value, or null for a removal>}} ({} for a file whose pytest keys it does not change). This
@@ -42,7 +46,8 @@ import configparser, fnmatch, hashlib, json, os, re, shlex, sys
 # RUNNER_CFG_SHARED markers of hasher.py, read from this program's own dir (one copy; the workflow
 # checks the sha256 of the bytes read, shared_sha256, against its hasher.py pin). A finding goes back
 # to the planner before plan-audit; the freeze then checks the files against the same declaration.
-# Argument: JSON [allowed_additions, plan_diff, [test_files of each criterion]]
+# Arguments: JSON [allowed_additions, plan_diff, [test_files of each criterion]], and the plan worktree:
+# review of #164 (S1): a declared key must change HEAD's value (the plan base), as the freeze requires
 # a pasted copy (no file, _PROG name null) has no hasher.py beside it
 if _PROG['name'] is None:
     sys.exit('runner_cfg: run from its file (it reads hasher.py beside it)')
@@ -52,14 +57,24 @@ with open(_HP, 'rb') as fh:
 _SM = re.findall(rb'\n# RUNNER_CFG_SHARED_BEGIN\n(.*?)\n# RUNNER_CFG_SHARED_END\n', _HB, re.S)
 if len(_SM) != 1 or _HB.count(b'\n# RUNNER_CFG_SHARED_BEGIN\n') != 1:
     sys.exit('runner_cfg: hasher.py has no single shared block')
-# the block's rc_section (the freeze's file parser) is never called here: no tomllib
-RC = {'__name__': 'runner_cfg_shared', 'configparser': configparser, 'fnmatch': fnmatch, 'os': os, 're': re, 'shlex': shlex, 'sys': sys, 'tomllib': None}
+RC = {'__name__': 'runner_cfg_shared', 'configparser': configparser, 'fnmatch': fnmatch, 'os': os, 're': re, 'shlex': shlex, 'sys': sys, 'tomllib': tomllib}
 exec(compile(_SM[0].decode('utf-8'), _HP, 'exec'), RC)
 RC_FILES, RC_DEFAULTS, PYTEST_KEYS = RC['RC_FILES'], RC['RC_DEFAULTS'], RC['PYTEST_KEYS']
 # a runner config file name in a plan string (a path or prose)
 RC_NAME = re.compile(r'(?<![\w.-])((?:[\w.-]+/)*(?:pyproject\.toml|\.?pytest\.(?:ini|toml)|tox\.ini|setup\.cfg))(?![\w-]|\.\w)')
 
-def plan_check(aa, plan_diff, tests):
+def head_section(git, rel):
+    # rel's pytest section at HEAD as {key: value}; {} when HEAD has no such file, no section, or
+    # one the freeze's parser cannot read (the freeze then counts every key as changed)
+    r = subprocess.run(git + ['cat-file', 'blob', 'HEAD:' + rel], capture_output=True)
+    if r.returncode != 0:
+        return {}
+    try:
+        return RC['rc_section'](rel, r.stdout) or {}
+    except Exception:
+        return {}
+
+def plan_check(aa, plan_diff, tests, git):
     aa = aa if isinstance(aa, dict) else {}
     tests = [t for ts in (tests if isinstance(tests, list) else []) if isinstance(ts, list) for t in ts if isinstance(t, str)]
     named = [x for x in (plan_diff if isinstance(plan_diff, list) else []) + (aa.get('files') if isinstance(aa.get('files'), list) else []) + tests if isinstance(x, str)]
@@ -82,11 +97,18 @@ def plan_check(aa, plan_diff, tests):
             flat = RC['rc_flat'](keys)
             kv = dict((k, RC_DEFAULTS[k] if v is None else v) for k, v in flat.items() if v is not None or k in RC_DEFAULTS)
             out += RC['narrowing'](rel, kv, tests)
+            base = head_section(git, rel)
+            for k, v in sorted(flat.items()):
+                if v is None and k not in base:
+                    out.append('runner config key declared removed is not in HEAD: ' + k + ' (' + rel + ')')
+                elif v is not None and k in base and RC['rc_value'](v) == RC['rc_value'](base[k]):
+                    out.append('runner config key declared by the plan has HEAD\'s value: ' + k + ' (' + rel + "); declare only the keys whose value differs from HEAD")
     seen = set()
     for s in named:
         for m in RC_NAME.findall(s):
             p = os.path.normpath(m)
-            if p in seen or p in rc or ('/' not in p and any(os.path.basename(x) == p for x in rc)):
+            # review of #164 (N1): a bare name matches only a declared path with no dir
+            if p in seen or p in rc:
                 continue
             seen.add(p)
             out.append('the plan names ' + p + ' but allowed_additions.runner_config does not declare its pytest keys')
@@ -94,14 +116,21 @@ def plan_check(aa, plan_diff, tests):
         out.append('declare in allowed_additions.runner_config, per runner config file the plan adds, changes or names, every pytest key it adds, changes or removes ({} when it changes none, e.g. a dependency-only pyproject.toml edit), with the value of addopts, testpaths, python_files and norecursedirs (null for a removal); allowed keys: ' + ', '.join(sorted(PYTEST_KEYS)) + '. With no test setup, prefer requirements-test.txt (or a uv extra) and a root conftest.py over new runner config')
     return out
 
-arg = sys.argv[1] if len(sys.argv) > 1 else ''
+if len(sys.argv) != 3:
+    sys.exit('runner_cfg: two arguments expected: the JSON and the plan worktree')
+arg, wt = sys.argv[1], sys.argv[2]
 try:
     data = json.loads(arg)
 except ValueError:
     sys.exit('runner_cfg: the argument is not JSON')
 if not isinstance(data, list) or len(data) != 3:
     sys.exit('runner_cfg: the argument is not [allowed_additions, plan_diff, test files]')
-out = {'findings': plan_check(*data), 'shared_sha256': hashlib.sha256(_HB).hexdigest(), 'args': [arg]}
+os.environ['GIT_CONFIG_NOSYSTEM'] = '1'
+os.chdir('/')
+GIT = ['git', '-c', 'core.fsmonitor=false', '-C', wt]
+if not os.path.isabs(wt) or subprocess.run(GIT + ['rev-parse', '-q', '--verify', 'HEAD^{commit}'], capture_output=True).returncode != 0:
+    sys.exit('runner_cfg: the plan worktree has no HEAD commit: ' + wt)
+out = {'findings': plan_check(*data, GIT), 'shared_sha256': hashlib.sha256(_HB).hexdigest(), 'args': [arg, wt]}
 out['program'] = _PROG
 out['digest'] = hashlib.sha256(json.dumps(out, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
 print(json.dumps(out, ensure_ascii=False))

@@ -37,7 +37,7 @@ const rsRelay = (p, over) => relay("ruleset_surface", Object.assign({ surface: [
 // 8.5.5 (#108 step 2): the early DSN read on the planner's draft, a slot of the plan surfaces step
 const pdRelay = (p) => relay("plan_dsn", { holds: false, lines: [], plan_sha256: null, args: [inputsOf(p).worktree, "docs/plans/x.md"] });
 // 8.10.5 (#176): the plan's runner config check, a slot of the same step (no finding)
-const rcRelay = (p) => relay("runner_cfg", { findings: [], shared_sha256: programSha("hasher"), args: [/runner_cfg\.py' '((?:[^']|'\\'')*)'/.exec(p)[1].replace(/'\\''/g, "'")] });
+const rcRelay = (p) => relay("runner_cfg", { findings: [], shared_sha256: programSha("hasher"), args: [.../runner_cfg\.py' '((?:[^']|'\\'')*)' '((?:[^']|'\\'')*)'/.exec(p).slice(1, 3)].map((x) => x.replace(/'\\''/g, "'")) });
 const pcRelay = (p) =>
   relay("pr_convention", {
     title: { style: "conventional", types: ["feat", "fix"], key_required: false },
