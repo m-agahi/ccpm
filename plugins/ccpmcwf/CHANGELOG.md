@@ -15,7 +15,10 @@ PR #156 and PR #157, the pytest rootdir and config pin for the gates, and the re
   coder, the judges, the held-out runner, and the coverage and mutation gates. That is pytest's
   own choice in that case, so no result changes. A config or `conftest.py` written outside the
   worktree after the freeze is never read, and every gate has the held-out run's rootdir. With a
-  runner config in the worktree, pytest's walk stops inside it and nothing is pinned. The hook
+  runner config at the worktree root, pytest's walk stops there and nothing is pinned. With a
+  runner config only in a subdir, nothing is pinned either (a full-suite run and a targeted run
+  use different configs, so no one `-c` fits both); a full-suite run can then still walk outside,
+  and only the hasher's "runner config outside the worktree" check of each run covers it. The hook
   env still gets no `PYTEST_ADDOPTS` (ruling D1). `--confcutdir` is needed: with `-c /dev/null`
   alone, pytest 8.3.4 and 9.1.1 load a `conftest.py` above the worktree and take about 27 s to
   start.
@@ -26,9 +29,12 @@ PR #156 and PR #157, the pytest rootdir and config pin for the gates, and the re
   in every round, and the run ended at the `rounds` cap.
 - `#185` items 3 and 7: the augmented mutants (path, line, op) stay in state and in the run-state
   (`aug_mut`, with `aug_files` only). A later code-judge ruling `equivalent` on one of them stops
-  the run (gate `gates`, judgment class), before any verdict is routed. A re-freeze that removes
-  the augmentation file stops at `hash`. A change of the file stays the owner's fix_tests
-  (8.9.38); the next mutation run checks it, and a survivor needs a ruling again.
+  the run (gate `gates`, judgment class), before any verdict is routed. That covers item 7: a
+  change or a deletion of the augmentation file stays the owner's fix_tests (8.9.38), and the
+  next mutation run reports its mutants again; a `tests` ruling then stops (one augmentation per
+  run), `equivalent` stops (this check), `code` goes to the coder. (A re-freeze stop on deletion
+  alone cannot be told from a change: the hasher keeps a deleted frozen file as `MISSING`, which
+  `hash_diff` reports as `changed`.)
 - `#185` item 6: the in-run augmentation stops at `gates` when its file name is already a frozen
   test file (the run-state path's check).
 - `#185` item 8: a dirty frozen resume over a test-named file (the `augName` pattern) that is

@@ -6543,8 +6543,6 @@ const changed=[];
 const keys=await expandKeys(changedKeys(frozen,h.hashes,mainWt),frozen,h.hashes,"refreeze:f"+freezes,"Freeze",null,Object.keys(allowed));
 for(const k of keys){
 if(k.more&&k.map!=="ignored")halt("s","needs_human","re-freeze: "+MORE_OUTSIDE+" ("+k.more+" more)","hash");
-if(k.map==="files"&&k.kind==="removed"&&(state.augFiles||[]).indexOf(k.key)>=0)
-halt("s","needs_human","re-freeze removed the augmentation test file "+logPath(k.key)+" (code round "+refreeze.round+"); its tests must still kill the augmented mutants","hash");
 if(k.map!=="files"||k.key===MAP_ALL||!allowed[k.key]||(refreeze.files&&k.kind!=="added")||(refreeze.only&&k.kind!=="changed"))
 halt("s","needs_human","re-freeze touched unrouted path "+logPath(k.map==="ignored"&&(k.expanded||k.unavailable)?keyNames(keys.filter((x)=>x.map==="ignored")).join(", "):violationName(k)),"hash");
 changed.push({path:k.name,change:k.kind});
@@ -7477,7 +7475,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "4f07cf9eba935c7c0d17d6b83fa837121e0e085043c6ee0c500a3ed7c9f8e0f4";
+const RUN_SHA256 = "629091434a6408cec80537b23a4298e5c704ea1051b2181a1ce9c2a6d4f559a1";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

@@ -6,9 +6,9 @@
 //   role says never to rename one without it. Before, the old name stayed in the union, the judge ruled it missing in
 //   every round and the run ended at the rounds cap.
 // - items 3 and 7: the augmented mutants (path, line, op) stay in state (and in the run-state, aug_mut). A later
-//   code-judge ruling `equivalent` on one of them stops the run (gate gates), before any verdict is routed. A
-//   re-freeze that removes the augmentation file stops at hash (a change of it is the owner's fix_tests, 8.9.38; the
-//   next mutation run checks it).
+//   code-judge ruling `equivalent` on one of them stops the run (gate gates), before any verdict is routed. That covers
+//   item 7 too: a fix_tests change or deletion of the augmentation file (the owner's, 8.9.38) leaves its mutants
+//   surviving in the next mutation run, and each ruling then stops (tests, equivalent) or goes to the coder (code).
 // - item 6: the in-run augmentation stops at gates when its file name is already a frozen test file.
 // - item 8: a dirty frozen resume over a test-named file that no judge approved (not frozen) is refused (gate resume).
 //
@@ -192,25 +192,6 @@ test("8.10.6 #185 item 3: the run-state carries aug_mut with aug_files; a resume
   delete st3.aug_files;
   s["infra:read-state"] = Object.assign({}, s["infra:read-state"], { message: JSON.stringify(st3) });
   assert.match((await runOne(s, bargs)).result.reason, /^run-state mismatch: aug_mut/);
-});
-
-// code round 2: fix_tests routed to AC1 (the owner); its writer removes the augmentation file
-test("8.10.6 #185 item 7: a re-freeze that removes the augmentation file stops at hash", async () => {
-  const f = { target: "tests", criterion: "AC1", finding: "the equal-inputs test is wrong" };
-  const s = aug({
-    "role:fleet-code-judge:r2": { status: "ok", reason: "x", verdict: "fix_tests", routed_findings: [f], hash_check: { match: true, mismatched: [] }, suite_result: { command: "pytest", exit_code: 0 } },
-    "role:fleet-test-judge:r3": { status: "ok", reason: "x", verdict: "revise", routed_findings: [f], checked: [] },
-    "hasher:fp-post:test-judge:r3": { status: "ok", fingerprint: FP_K2 },
-    "role:fleet-test-writer:AC1:r4": { status: "ok", reason: "fixed", criterion_id: "AC1", tests: [], files: [NEW] },
-    "hasher:post-writers:r4": { status: "ok", fingerprint: FP_M3, changed: [NEW], hashes: H(HASHES_FLAT) },
-    "role:fleet-test-judge:r4": { status: "ok", reason: "good", verdict: "approve", routed_findings: [], checked: [] },
-    "hasher:fp-post:test-judge:r4": { status: "ok", fingerprint: FP_M3 },
-    "hasher:freeze:f3": { status: "ok", fingerprint: FP_M3, hashes: H(HASHES_FLAT) },
-  });
-  const out = await run(s, ARGS);
-  assert.equal(out.result.status, "needs_human", out.result.reason);
-  assert.equal(out.result.stop_gate, "hash");
-  assert.match(out.result.reason, new RegExp("^re-freeze removed the augmentation test file " + NEW + " "));
 });
 
 // ---------------------------------------------------------------- item 6
