@@ -127,7 +127,8 @@ test("8.0.0 G5-1: a weak-test fixture (real pytest) gives a survivor with path, 
   assert.equal(y.r.status, 0, y.r.stderr);
   assert.equal(y.out.status, "ran", y.out.reason);
   // line 6: if x < lo: flip (< -> >=) is killed, boundary (< -> <=) survives; line 12: == -> != is killed
-  assert.deepEqual(y.out.survived, [{ id: "m2", path: "pkg/mod.py", line: 6, op: "boundary: < -> <=" }]);
+  // 8.10.6 (review of #165): site, the sha256 of the line's text, NUL and the token's column (stable when lines shift)
+  assert.deepEqual(y.out.survived, [{ id: "m2", path: "pkg/mod.py", line: 6, op: "boundary: < -> <=", site: sha256("    if x < lo:\u00009") }]);
   assert.equal(y.out.killed, 2);
   assert.equal(y.out.not_run, 0);
   assert.equal(y.out.budget_hit, false);

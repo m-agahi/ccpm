@@ -25,9 +25,9 @@ const SURV = {
   reason: "0 killed, 3 survived of 3 mutant(s)",
   killed: 0,
   survived: [
-    { id: "m1", path: "src/x.py", line: 3, op: "boundary: < -> <=" },
-    { id: "m3", path: "src/x.py", line: 9, op: "flip: == -> !=" },
-    { id: "m4", path: "src/x.py", line: 12, op: "bool: and -> or" },
+    { id: "m1", path: "src/x.py", line: 3, op: "boundary: < -> <=", site: "a".repeat(64) },
+    { id: "m3", path: "src/x.py", line: 9, op: "flip: == -> !=", site: "c".repeat(64) },
+    { id: "m4", path: "src/x.py", line: 12, op: "bool: and -> or", site: "d".repeat(64) },
   ],
   not_run: 0,
   budget_hit: false,
@@ -213,7 +213,7 @@ test("8.9.38 #181: a frozen resume over a stopped round's unfrozen augmentation 
 test("8.9.38 #181: a dirty frozen resume with no augmentation file resumes at the coder; a clean one runs no second hasher", async () => {
   const { s, out, planRef } = await midAugStop();
   s["hasher:resume-frozen"] = frozenAt(planRef, "K1");
-  s["hasher:resume-left"] = { status: "ok", fingerprint: { head: PB, tree: "K1" }, changed: ["src/x.py"] };
+  s["hasher:resume-left"] = { status: "ok", fingerprint: { head: PB, tree: "K1" }, changed: ["src/x.py"], added: [] };
   s["role:fleet-code-judge:r1"] = approve();
   s["infra:gates:r1"] = gates(NONE);
   const r = await runOne(s, resumeArgs(planRef, out.result.freeze_digest));

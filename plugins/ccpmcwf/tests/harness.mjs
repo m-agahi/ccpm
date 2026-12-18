@@ -556,7 +556,7 @@ export async function runOne(script, args0) {
     // 8.9.22 (#150): an unscripted narrow-edit check finds every change on a cited line
     if (!(label in script) && /^infra:clippy-lines:/.test(label)) return { status: "ok", reason: "checked", lines: clippyOut(prompt, { status: "ran", reason: "" }) };
     // 8.9.38 (#181): an unscripted dirty-tree check of a frozen resume finds no augmentation file
-    if (!(label in script) && label === "hasher:resume-left") script[label] = { status: "ok", fingerprint: { head: PB, tree: "K1" }, changed: [] };
+    if (!(label in script) && label === "hasher:resume-left") script[label] = { status: "ok", fingerprint: { head: PB, tree: "K1" }, changed: [], added: [] };
     // the bytecode purge is mechanical; unscripted purges succeed by default
     if (!(label in script) && /^infra:purge-bytecode:/.test(label)) return { status: "ok", reason: "purged", purged: 0 };
     // 4.0.0 (1986): unscripted parked-run reads find no parked draft
@@ -855,6 +855,8 @@ export async function runOne(script, args0) {
       if (!("digest" in r)) {
         const o = { fingerprint: r.fingerprint, hashes: r.hashes };
         if (inputsOf(prompt).base_tree) o.changed = r.changed;
+        // 8.10.6 (review of #165): the base mode's added list (null when a stub gives none)
+        if (inputsOf(prompt).base_tree) o.added = r.added === undefined ? null : r.added;
         // 8.10.6 (#182): rc_none is a relayed key (null when a stub gives none)
         o.rc_none = r.rc_none === undefined ? null : r.rc_none;
         r.digest = sha256(canon(o));

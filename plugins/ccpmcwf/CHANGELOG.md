@@ -27,9 +27,12 @@ PR #156 and PR #157, the pytest rootdir and config pin for the gates, and the re
   `renamed_from` that names no earlier report of that file stops at `role`. The writer role
   says never to rename one without it. Before, the old name stayed, the judge ruled it missing
   in every round, and the run ended at the `rounds` cap.
-- `#185` items 3 and 7: the augmented mutants (path, line, op) stay in state and in the run-state
-  (`aug_mut`, with `aug_files` only). A later code-judge ruling `equivalent` on one of them stops
-  the run (gate `gates`, judgment class), before any verdict is routed. That covers item 7: a
+- `#185` items 3 and 7: the augmented mutants (path, line, op, site) stay in state and in the
+  run-state (`aug_mut`, with `aug_files` only). `mutants.py` prints `site` for each survivor: the
+  sha256 of the mutated line's text, NUL and the token's column. A later code-judge ruling
+  `equivalent` on a survivor with the same path, op and site stops the run (gate `gates`, judgment
+  class): a line that an edit above it moved still matches, and two mutants of one line differ by
+  column. The stop comes after the coder contract check and before any verdict is routed. That covers item 7: a
   change or a deletion of the augmentation file stays the owner's fix_tests (8.9.38), and the
   next mutation run reports its mutants again; a `tests` ruling then stops (one augmentation per
   run), `equivalent` stops (this check), `code` goes to the coder. (A re-freeze stop on deletion
@@ -37,8 +40,11 @@ PR #156 and PR #157, the pytest rootdir and config pin for the gates, and the re
   `hash_diff` reports as `changed`.)
 - `#185` item 6: the in-run augmentation stops at `gates` when its file name is already a frozen
   test file (the run-state path's check).
-- `#185` item 8: a dirty frozen resume over a test-named file (the `augName` pattern) that is
-  not frozen is refused (gate `resume`): no judge approved it.
+- `#185` item 8: a dirty frozen resume over a new test-named code file (the `augName` pattern and
+  a code extension) that is not frozen is refused (gate `resume`): no judge approved it. New means
+  absent from the freeze tree: the hasher's base mode prints `added` (`git diff --diff-filter=A`),
+  so a tracked test the coder modified or deleted passes, and so does a test fixture or a doc
+  (`fixtures/sample.test.json`, `docs/Test.md`). A relay with no `added` list is refused.
 
 ### Changed
 

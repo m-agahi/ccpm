@@ -35,8 +35,8 @@ const SURV = {
   reason: "1 killed, 2 survived of 3 mutant(s)",
   killed: 1,
   survived: [
-    { id: "m1", path: "src/x.py", line: 3, op: "boundary: < -> <=" },
-    { id: "m3", path: "src/x.py", line: 9, op: "flip: == -> !=" },
+    { id: "m1", path: "src/x.py", line: 3, op: "boundary: < -> <=", site: "a".repeat(64) },
+    { id: "m3", path: "src/x.py", line: 9, op: "flip: == -> !=", site: "c".repeat(64) },
   ],
   not_run: 0,
   budget_hit: false,

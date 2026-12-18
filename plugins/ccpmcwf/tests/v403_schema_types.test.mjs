@@ -485,7 +485,7 @@ const READS = {
   // 8.0.0 (G5): the code judge's mutant rulings; a non-list rules nothing
   mutantsLeft: { "rul array": CJ + "mutant_rulings" },
   // 8.10.6 (#185 items 3, 7): the same rulings, for the augmented mutants
-  augEquivalent: { "rul array": CJ + "mutant_rulings" },
+  augEquivalent: { "rul array": CJ + "mutant_rulings", "v.site string": "prog:mutants:survived[].site" },
   // 8.10.6 (#182): the hasher's rc_none (a freeze, or a resume's frozen maps)
   pytestPinOf: { "h.rc_none boolean": "hasher:rc_none" },
   preflightStep: { "pre.ledger_tools array": "preflight:ledger_tools", "pre.ledger_tools string": "parsed: a census that is not a list (off schema), shown in the gate line only", "x string": ["preflight:ledger_tools[]", 2], "sj object": "preflight:session_project", "sj.project string": "prog:session_project:project" },
@@ -1054,6 +1054,9 @@ const READS = {
     "u.path string": "parsed: a field of an aug_mut entry of the run-state",
     "u.line integer": "parsed: a field of an aug_mut entry of the run-state",
     "u.op string": "parsed: a field of an aug_mut entry of the run-state",
+    "u.site string": "parsed: a field of an aug_mut entry of the run-state",
+    // review of #165: the frozen resume's added list (hasher:resume-left, base mode)
+    "hl.added array": "hasher:added",
     // 8.10.6 (#185 item 2): a renamed test of an augmentation round names its old name
     "x.renamed_from string": "role:fleet-test-writer:tests[].renamed_from",
     "f string": "parsed: an entry of the run-state's aug_files (checked as an array first)",

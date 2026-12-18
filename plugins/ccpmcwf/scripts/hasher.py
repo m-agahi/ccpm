@@ -612,6 +612,8 @@ tree = work_tree()
 out = {'fingerprint': {'head': git('rev-parse', 'HEAD').decode().strip(), 'tree': tree}}
 if base_tree:
     out['changed'] = sorted(set(f.decode() for f in git('diff', '--ignore-submodules=none', '--name-only', '-z', '--no-renames', base_tree, tree).split(b'\x00') if f))
+    # 8.10.6 (review of PR #165): the paths absent from base_tree (a frozen resume's unjudged-test check)
+    out['added'] = sorted(set(f.decode() for f in git('diff', '--ignore-submodules=none', '--name-only', '-z', '--no-renames', '--diff-filter=A', base_tree, tree).split(b'\x00') if f))
 
 # one map per key kind, so a real file name can never mask a synthetic key
 files, sections, gitmap, symlinks = {}, {}, {}, {}
@@ -1095,6 +1097,7 @@ if len(text.encode('utf-8')) > RELAY_CAP:
     sizes = [(len(out['hashes']['git']['inline']), 'git'), (len(out['hashes']['suspicious']), 'suspicious')]
     if 'changed' in out:
         sizes.append((len(out['changed']), 'changed'))
+        sizes.append((len(out['added']), 'added'))
     sizes = sorted(sizes, reverse=True)
     # a fixed marker: the workflow maps it to its own stop text (stop_gate relay-size)
     sys.exit('FLEET_HASHER_RELAY_CAP: the hasher output is over the %d-byte relay cap (%d bytes; largest: %s)' % (

@@ -5664,6 +5664,8 @@ const ARRAY_SITES = {
   "it.tried @ noLedgerStop": "intake:tried",
   "h.suspicious @ hasher": "hasher:hashes.suspicious",
   "r.changed @ hasher": "hasher:changed",
+  // 8.10.6 (review of #165): the frozen resume's added list
+  "hl.added @ buildFromRef": "hasher:added",
   "b.sources @ briefProblem": "intake:brief.sources",
   "it.tried @ intakeHaltReason": "intake:tried",
   "plan.criteria @ planAndAudit": "role:scope-and-plan:criteria",
@@ -6193,6 +6195,8 @@ function hasherDigest(r, withChanged) {
   if (r.program !== undefined) o.program = r.program;
   if (r.scripts !== undefined) o.scripts = r.scripts;
   if (withChanged) o.changed = r.changed;
+  // 8.10.6 (review of #165): the base mode's added list
+  if (withChanged) o.added = r.added;
   // 8.10.6 (#182): rc_none
   if (r.rc_none !== undefined) o.rc_none = r.rc_none;
   return sha256(canon(o));

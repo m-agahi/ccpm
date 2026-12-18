@@ -785,6 +785,7 @@ status:{type:"string",enum:["ok","failed"]},
 reason:STR,
 fingerprint:FINGERPRINT,
 changed:STRS,
+added:STRS,
 rc_none:BOOL,
 program:PROGRAM_PROP,
 file_sha256:STR,
@@ -1405,10 +1406,10 @@ const PROGRAM_SHA256 = {
 "gate_tools": "3f492577b49ecbebe80130029573b66faa9f137f717a0e933f0f26a71ee4cee6",
 "gh_identity": "99b67e019edd377735e3a919b1ec66746d73ace9b420aad3756a235e3384418f",
 "hash_diff": "c2316c9d945dfdde8f085458f814fc3c7731f39db7e9df9d5b88d84b71702859",
-"hasher": "1451ff7d1f3384f7ae39c218dcf93d8d656a1b8a767df78f6c1616fab3de76d8",
+"hasher": "bc16f5004c35ebb9ad6a08e0d293dff8efd0e4f0dfa25b9124d105b5e58f6cd5",
 "held_out": "bf0a828f8463a1029b29430e2e27c1d55b1df0cdb06bf193051a7d018103c8f0",
 "hook_surface": "14e0c99c025fa9c7035c7ea357f36aabb7a9066851c5242d020ccd17913936bc",
-"mutants": "020dcd474dca0fed64ad7aa557ed9757433d714fe1bc4ac27c56b4081153dc09",
+"mutants": "a5facd719c33e00e24379035483bae2d5a09b8f8f2338e537f3a7139ddcd91af",
 "orch_scan": "f258c42373a7061959dab45d630af903d749a2b249dd9d3b46e19a57d707a45a",
 "parked": "60f378be58e54214b9d8688a0ba905feac5ab053f7e52981faeb7cbd2970d6ff",
 "path_check": "6a4b0802e16d87850763935068826f1c9c4671ca458a93165c997721921658d7",
@@ -1586,7 +1587,7 @@ const PROGRAM_KEYS={
 "held_out:show":["examples","sha256","store_digest","args"],
 "gh_identity":["origin","repos","args"],
 "hasher":["fingerprint","hashes","scripts","rc_none"],
-"hasher:base":["fingerprint","hashes","changed","scripts","rc_none"],
+"hasher:base":["fingerprint","hashes","changed","added","scripts","rc_none"],
 "branch_scan":["head","commits","refs","plan_tip_time"],
 "test_db_decl":["decl","error","args"],
 "runtime_docs":["docs","error","args"],
@@ -1685,7 +1686,7 @@ held_out:{store_digest:STR,sha256:STR_OR_NULL,count:INT,per_criterion:{type:"obj
 cover_diff:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT}}}},args:STRS,digest:STR},
 clippy_check:{status:STR,reason:STR,findings:{type:"array",items:{type:"object",properties:{path:STR,line:INT,lint:STR}}},args:STRS,digest:STR},
 sec_scan:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT},rule:STR,kind:STR}}},args:STRS,digest:STR},
-mutants:{status:STR,reason:STR_OR_NULL,killed:INT,survived:{type:"array",items:{type:"object",properties:{id:STR,path:STR,line:INT,op:STR}}},not_run:INT,budget_hit:BOOL,args:STRS,digest:STR},
+mutants:{status:STR,reason:STR_OR_NULL,killed:INT,survived:{type:"array",items:{type:"object",properties:{id:STR,path:STR,line:INT,op:STR,site:STR}}},not_run:INT,budget_hit:BOOL,args:STRS,digest:STR},
 branch_scan:{
 head:STR,
 commits:{type:"array",items:{type:"object",properties:{sha:STR,subject:STR,files:STRS}}},
@@ -6209,7 +6210,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "629091434a6408cec80537b23a4298e5c704ea1051b2181a1ce9c2a6d4f559a1";
+const RUN_SHA256 = "f4498a871b327efdf3eca1e537ce4d90f69fc531dc7c39b9eb34bc63d3f80166";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

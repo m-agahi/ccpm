@@ -10,22 +10,26 @@
 //   item 7 too: a fix_tests change or deletion of the augmentation file (the owner's, 8.9.38) leaves its mutants
 //   surviving in the next mutation run, and each ruling then stops (tests, equivalent) or goes to the coder (code).
 // - item 6: the in-run augmentation stops at gates when its file name is already a frozen test file.
-// - item 8: a dirty frozen resume over a test-named file that no judge approved (not frozen) is refused (gate resume).
+// - item 8: a dirty frozen resume over a new (absent from the freeze tree) test-named code file that no judge approved
+//   (not frozen) is refused (gate resume).
+// - review of #165: the augmented mutants match by site (mutants.py: the sha256 of the line text and the column), so a
+//   line shifted by an edit above it still matches; the coder contract check runs before that stop.
 //
 // dont_care: the wording after the first clause of each stop reason.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { HERE, SOURCE, ARGS, H, HASHES_FLAT, FP_K2, FP_M3, PB, happy, run, runOne, inputsOf, call, noUnscripted, stateJsonOf } from "./harness.mjs";
+import { HERE, SOURCE, ARGS, H, HASHES_FLAT, FP_K2, FP_M3, PB, happy, run, runOne, inputsOf, call, noUnscripted, stateJsonOf, scratchRepo, sh, runHasherRaw, HAVE_PY } from "./harness.mjs";
 
 const NEW = "tests/test_a_mut1.py";
 const B1 = "tests/test_b_mut1.py";
 const FP_A = { head: PB, tree: "A2" };
 const AUG = H(Object.assign({}, HASHES_FLAT, { [NEW]: "hm" }));
-const M1 = { id: "m1", path: "src/x.py", line: 3, op: "boundary: < -> <=" };
-const M3 = { id: "m3", path: "src/x.py", line: 9, op: "flip: == -> !=" };
+// review of #165: mutants.py prints site, the sha256 of the mutated line's text and the token's column
+const M1 = { id: "m1", path: "src/x.py", line: 3, op: "boundary: < -> <=", site: "a".repeat(64) };
+const M3 = { id: "m3", path: "src/x.py", line: 9, op: "flip: == -> !=", site: "c".repeat(64) };
 const SURV = { status: "ran", reason: "1 killed, 2 survived of 3 mutant(s)", killed: 1, survived: [M1, M3], not_run: 0, budget_hit: false };
 const NONE = { status: "ran", reason: "1 killed, 0 survived of 1 mutant(s)", killed: 1, survived: [], not_run: 0, budget_hit: false };
 const NR = { status: "not_run", reason: "no coverage tool: coverage is not on PATH", findings: [] };
@@ -123,7 +127,7 @@ test("8.10.6 #185 item 2: the writer role says never to rename a reported test w
 // ---------------------------------------------------------------- items 3 and 7
 
 const M3B = Object.assign({}, M3, { id: "m7" });
-test("8.10.6 #185 item 3: a later equivalent ruling on an augmented mutant (same path, line and op) stops at gates", async () => {
+test("8.10.6 #185 item 3: a later equivalent ruling on an augmented mutant (same path, op and site) stops at gates", async () => {
   const s = aug({
     "infra:gates:r2": gates({ status: "ran", reason: "0 killed, 1 survived of 1 mutant(s)", killed: 0, survived: [M3B], not_run: 0, budget_hit: false }),
     "role:fleet-code-judge:r2": approve([{ id: "m7", target: "equivalent", reason: "no input reaches it" }]),
@@ -145,8 +149,19 @@ test("8.10.6 #185 item 3: the stop comes before a fix_code verdict is routed (sa
   assert.ok(!out.build.labels.includes("role:fleet-coder:r3"));
 });
 
-test("8.10.6 #185 item 3: an equivalent ruling on another mutant, or on the augmented one before the round, passes", async () => {
-  const other = Object.assign({}, M3, { id: "m8", line: 10 });
+test("8.10.6 review of #165: the match is by site, not line: a line shifted by a coder edit above it still stops", async () => {
+  const moved = Object.assign({}, M3, { id: "m9", line: 14 });
+  const s = aug({
+    "infra:gates:r2": gates({ status: "ran", reason: "0 killed, 1 survived of 1 mutant(s)", killed: 0, survived: [moved], not_run: 0, budget_hit: false }),
+    "role:fleet-code-judge:r2": approve([{ id: "m9", target: "equivalent", reason: "x" }]),
+  });
+  const out = await run(s, ARGS);
+  assert.equal(out.result.stop_gate, "gates", out.result.reason);
+  assert.match(out.result.reason, /^code round 2: the code judge ruled mutant m9 \(src\/x\.py:14 flip: == -> !=\) equivalent/);
+});
+
+test("8.10.6 #185 item 3: an equivalent ruling on another mutant (another site, even at the same line), or before the augmentation, passes", async () => {
+  const other = Object.assign({}, M3, { id: "m8", site: "d".repeat(64) });
   const s = aug({
     "infra:gates:r2": gates({ status: "ran", reason: "0 killed, 1 survived of 1 mutant(s)", killed: 0, survived: [other], not_run: 0, budget_hit: false }),
     "role:fleet-code-judge:r2": approve([{ id: "m8", target: "equivalent", reason: "x" }]),
@@ -174,21 +189,21 @@ test("8.10.6 #185 item 3: the run-state carries aug_mut with aug_files; a resume
   assert.equal(first.result.status, "needs_human", first.result.reason);
   const st = states.pushed;
   assert.deepEqual(st.aug_files, [NEW]);
-  assert.deepEqual(st.aug_mut, [{ path: "src/x.py", line: 9, op: "flip: == -> !=" }]);
+  assert.deepEqual(st.aug_mut, [{ path: "src/x.py", line: 9, op: "flip: == -> !=", site: "c".repeat(64) }]);
   s["role:fleet-pr-opener"] = opener;
   s["infra:verify-plan"] = { ...happy()["infra:verify-plan"], head: st.approved_sha, commits_since: [{ sha: st.approved_sha, subject: "feat(thing): add thing" }], changed_since: ["src/x.py", "tests/test_a.py", NEW] };
   s["infra:read-state"] = { status: "ok", reason: "read", exists: true, target: st.approved_sha, message: JSON.stringify(st), head: st.approved_sha, head_tree: st.code_tree, clean: true };
   s["hasher:resume"] = { status: "ok", fingerprint: { head: st.approved_sha, tree: st.code_tree }, hashes: AUG };
   const second = await runOne(s, bargs);
   assert.equal(second.result.status, "ok", second.result.reason);
-  for (const bad of [undefined, [], [{ path: "src/x.py", line: "9", op: "x" }], [{ path: "src/x.py", line: 9 }], "x"]) {
+  for (const bad of [undefined, [], [{ path: "src/x.py", line: "9", op: "x", site: "c" }], [{ path: "src/x.py", line: 9, site: "c" }], [{ path: "src/x.py", line: 9, op: "x" }], "x"]) {
     const st2 = Object.assign({}, st, { aug_mut: bad });
     s["infra:read-state"] = Object.assign({}, s["infra:read-state"], { message: JSON.stringify(st2) });
     const r = await runOne(s, bargs);
     assert.match(r.result.reason, /^run-state mismatch: aug_mut/, JSON.stringify(bad));
   }
   // no augmentation: no aug_mut either
-  const st3 = Object.assign({}, st, { aug_mut: [{ path: "src/x.py", line: 9, op: "x" }] });
+  const st3 = Object.assign({}, st, { aug_mut: [{ path: "src/x.py", line: 9, op: "x", site: "c" }] });
   delete st3.aug_files;
   s["infra:read-state"] = Object.assign({}, s["infra:read-state"], { message: JSON.stringify(st3) });
   assert.match((await runOne(s, bargs)).result.reason, /^run-state mismatch: aug_mut/);
@@ -228,27 +243,71 @@ function frozenAt(planRef, tree) {
   return { status: "ok", fingerprint: { head: PB, tree }, hashes: h };
 }
 
-test("8.10.6 #185 item 8: a dirty frozen resume over a test-named file that is not frozen is refused before the coder", async () => {
+// review of #165 (blocking): only a file absent from the freeze tree counts (the hasher's added list, git diff
+// --diff-filter=A); a modified or deleted tracked test is the coder's edit (changed_symbols), never refused here. The
+// name is a test name with a code extension (review nit 4): a test fixture or a doc is not a test file
+const left = (changed, added) => ({ status: "ok", fingerprint: { head: PB, tree: "K1" }, changed, added });
+test("8.10.6 #185 item 8: a dirty frozen resume over a new test-named code file that is not frozen is refused before the coder", async () => {
   const { s, out, planRef } = await midAugStop();
   s["hasher:resume-frozen"] = frozenAt(planRef, "K1");
-  for (const f of ["tests/test_extra.py", "tests/extra_test.py", "web/x.spec.ts", "tests/test_a.py.orig"]) {
-    s["hasher:resume-left"] = { status: "ok", fingerprint: { head: PB, tree: "K1" }, changed: ["src/x.py", f] };
+  for (const f of ["tests/test_extra.py", "tests/extra_test.py", "web/x.spec.ts", "src/FooTest.java"]) {
+    s["hasher:resume-left"] = left(["src/x.py", f], [f]);
     const r = await runOne(s, resumeArgs(planRef, out.result.freeze_digest));
-    if (f === "tests/test_a.py.orig") {
-      // test_ as a name prefix counts, whatever the suffix
-      assert.equal(r.result.stop_gate, "resume", f);
-      continue;
-    }
     assert.equal(r.result.status, "needs_human", f + ": " + r.result.reason);
     assert.equal(r.result.stop_gate, "resume");
-    assert.match(r.result.reason, new RegExp("^frozen resume refused: test file " + f.replace(/\./g, "\\.") + " in the dirty tree is not frozen \\(no judge approved it\\); delete it "));
+    assert.match(r.result.reason, new RegExp("^frozen resume refused: test file " + f.replace(/\./g, "\\.") + " in the dirty tree is new and not frozen \\(no judge approved it\\); delete it "));
     assert.ok(!r.labels.some((l) => /^role:/.test(l)), r.labels.join(", "));
   }
-  // production files only: resumes at the coder
-  s["hasher:resume-left"] = { status: "ok", fingerprint: { head: PB, tree: "K1" }, changed: ["src/x.py", "src/testing.py", "docs/test.md"] };
+});
+
+test("8.10.6 #185 item 8: a modified or deleted tracked test, a new test fixture or doc, and production files resume at the coder", async () => {
+  const { s, out, planRef } = await midAugStop();
+  s["hasher:resume-frozen"] = frozenAt(planRef, "K1");
   s["role:fleet-code-judge:r1"] = approve();
   s["infra:gates:r1"] = gates(NONE);
-  const ok = await runOne(s, resumeArgs(planRef, out.result.freeze_digest));
-  assert.equal(ok.result.status, "ok", ok.result.reason);
-  assert.ok(ok.labels.includes("role:fleet-coder:r1"));
+  for (const [changed, added] of [
+    [["src/x.py", "tests/test_old.py"], []],
+    [["src/x.py", "tests/test_gone.py"], []],
+    [["src/x.py", "fixtures/sample.test.json", "docs/Test.md"], ["fixtures/sample.test.json", "docs/Test.md"]],
+    [["src/x.py", "src/testing.py", "docs/test.md"], ["src/testing.py"]],
+  ]) {
+    s["hasher:resume-left"] = left(changed, added);
+    const ok = await runOne(s, resumeArgs(planRef, out.result.freeze_digest));
+    assert.equal(ok.result.status, "ok", changed.join(", ") + ": " + ok.result.reason);
+    assert.ok(ok.labels.includes("role:fleet-coder:r1"));
+  }
+});
+
+test("8.10.6 #185 item 8: a resume-left relay with no added list is refused (fail closed)", async () => {
+  const { s, out, planRef } = await midAugStop();
+  s["hasher:resume-frozen"] = frozenAt(planRef, "K1");
+  s["hasher:resume-left"] = { status: "ok", fingerprint: { head: PB, tree: "K1" }, changed: ["src/x.py"] };
+  const r = await runOne(s, resumeArgs(planRef, out.result.freeze_digest));
+  assert.equal(r.result.stop_gate, "resume", r.result.reason);
+  assert.match(r.result.reason, /^frozen resume refused: the hasher's added list is missing/);
+});
+
+test("8.10.6 #185 item 8: the hasher's base mode lists the added paths apart (git diff --diff-filter=A)", { skip: !HAVE_PY && "no python" }, () => {
+  const wt = scratchRepo("fleet-8106a-");
+  try {
+    mkdirSync(join(wt, "tests"), { recursive: true });
+    for (const f of ["tests/test_old.py", "tests/test_gone.py"]) writeFileSync(join(wt, f), "def test_a():\n    pass\n");
+    sh(wt, "git", "add", "-A");
+    sh(wt, "git", "commit", "-q", "-m", "base");
+    const base = sh(wt, "git", "rev-parse", "HEAD^{tree}").trim();
+    writeFileSync(join(wt, "tests/test_old.py"), "def test_a():\n    assert 1\n");
+    rmSync(join(wt, "tests/test_gone.py"));
+    writeFileSync(join(wt, "tests/test_new.py"), "def test_b():\n    pass\n");
+    const out = runHasherRaw(wt, "hash", [], base);
+    assert.deepEqual(out.changed, ["tests/test_gone.py", "tests/test_new.py", "tests/test_old.py"]);
+    assert.deepEqual(out.added, ["tests/test_new.py"]);
+  } finally {
+    rmSync(wt, { recursive: true, force: true });
+  }
+});
+
+test("8.10.6 review of #165 nit 3: the coder contract check runs before the augmented-mutant stop", () => {
+  const a = SOURCE.indexOf('if (tc && cj.verdict !== "plan_wrong" && cj.verdict !== "fix_tests") requireOk("fleet-coder", coder);');
+  const b = SOURCE.indexOf("const eqA = augEquivalent(cj.mutant_rulings, m);");
+  assert.ok(a > 0 && b > a, a + " " + b);
 });
