@@ -36,6 +36,8 @@ const hsRelay = (p, over) => relay("hook_surface", Object.assign({ surface: [], 
 const rsRelay = (p, over) => relay("ruleset_surface", Object.assign({ surface: [], sources: [], read: ["x"], unreadable: [], error: null, args: inputsOf(p).args }, over));
 // 8.5.5 (#108 step 2): the early DSN read on the planner's draft, a slot of the plan surfaces step
 const pdRelay = (p) => relay("plan_dsn", { holds: false, lines: [], plan_sha256: null, args: [inputsOf(p).worktree, "docs/plans/x.md"] });
+// 8.10.5 (#176): the plan's runner config check, a slot of the same step (no finding)
+const rcRelay = (p) => relay("runner_cfg", { findings: [], shared_sha256: programSha("hasher"), args: [/runner_cfg\.py' '((?:[^']|'\\'')*)'/.exec(p)[1].replace(/'\\''/g, "'")] });
 const pcRelay = (p) =>
   relay("pr_convention", {
     title: { style: "conventional", types: ["feat", "fix"], key_required: false },
@@ -279,7 +281,7 @@ test("8.0.0 B2 (review): a failed status no slot explains halts before an npm wa
   // an ok step: the walk-up finding as before
   const t = happy();
   t["role:scope-and-plan"] = Object.assign({}, t["role:scope-and-plan"], { test_cmd: { command: "npm test", paths_placeholder: null, env: {}, tools: [] } });
-  t["infra:surfaces:plan"] = (p) => ({ plan_dsn: pdRelay(p), status: "ok", reason: "v", hook_surface: hsRelay(p), ruleset_surface: rsRelay(p), pr_convention: pcRelay(p) });
+  t["infra:surfaces:plan"] = (p) => ({ plan_dsn: pdRelay(p), runner_cfg: rcRelay(p), status: "ok", reason: "v", hook_surface: hsRelay(p), ruleset_surface: rsRelay(p), pr_convention: pcRelay(p) });
   const o2 = await runOne(t, ARGS);
   assert.ok(o2.labels.includes("role:scope-and-plan:audit-fix"), o2.labels.join(", "));
 });

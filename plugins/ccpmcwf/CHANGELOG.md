@@ -1,5 +1,47 @@
 # Changelog
 
+## [8.10.5] - 2026-12-18
+
+ccpmcwf 8.10.5 (yaadgaar `#176`, Max's ruling of 2026-12-07): the plan declares its pytest runner
+config keys, and the plan stage checks them with the freeze's own code. Before, a plan that added
+runner config the freeze refuses (ses-portal: a new `pyproject.toml` with `pythonpath`) passed
+plan-audit, and the freeze stopped it after about 25 agents. The freeze side shipped in 8.9.35;
+this is the plan side, deferred by ADR-1611 until the 8.9.40 workflow split.
+
+### Added
+
+- `allowed_additions.runner_config`: `{"<path>": {"<pytest key>": <value or null>}}` for every
+  runner config file (`pyproject.toml` `[tool.pytest*]`, `pytest.ini`, `.pytest.ini`,
+  `pytest.toml`, `.pytest.toml`, `tox.ini` `[pytest]`, `setup.cfg` `[tool:pytest]`) that the plan
+  adds, changes or names. `{}` declares no pytest key change; `null` declares a removal; the
+  value of `addopts`, `testpaths`, `python_files` and `norecursedirs` is required. It is sealed in
+  the plan ref with `allowed_additions`.
+- `scripts/runner_cfg.py` (program 54): one more slot of the `infra:surfaces:plan` step, after the
+  DSN read and before plan-audit (no new agent). It runs the `RUNNER_CFG_SHARED` block of
+  `hasher.py` (the one copy of the allowlist; it prints the sha256 of the bytes it read and the
+  workflow checks it against the `hasher` pin). It refuses a declared key outside the allowlist, a
+  refused `addopts` token, a `testpaths`, `python_files` or `norecursedirs` value that drops a
+  criterion test file, and a runner config file named in `plan_diff`, `allowed_additions.files` or
+  a criterion's `test_files` that is not declared. A finding is a re-plan round
+  (`planFindingsStop`, stop class safety, gate `hash` when it stops).
+- The freeze: a build passes the hasher `{tests, runner_config}`. For each runner config file that
+  differs from HEAD, the changed pytest keys must equal the declared keys in both directions, and
+  each of the four value keys must hold the declared value. New refusals: "runner config key not
+  declared by the plan: <k> (<file>)", "runner config key declared by the plan is not changed: <k>
+  (<file>)", "runner config value differs from the plan: <k> (<file>)". A ref sealed before
+  8.10.5 passes `runner_config: null`: every changed key is undeclared (fail closed). A plain list
+  (no build) keeps the 8.9.35 check.
+
+### Changed
+
+- The planner role: declare the keys; the greenfield `pyproject.toml` stays in a criterion's
+  `test_files` with its keys declared.
+- ADR-0645 sweep: over 132 runner config fixtures, the new hasher with a plain list refuses exactly
+  what 8.10.4 refuses, and with a matching, an empty or a null declaration a superset.
+- Review nits of PR #161: `workflow_shadow.py` no longer calls its walk "a superset"; the shadow
+  halt and pass texts name the dirs of the start-dir walk, not "every workflow dir Claude Code
+  reads"; `docs/engine-split.md` says the check covers the child only.
+
 ## [8.10.4] - 2026-12-18
 
 ccpmcwf 8.10.4 (yaadgaar `#113` PR4, `#187`, PR #161): seam hardening after the engine split, and

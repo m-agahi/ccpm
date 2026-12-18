@@ -42,8 +42,8 @@ except Exception:
 # 8.10.4 (review of #161, B2): this check protects the CHILD (ccpmcwf:build-run) only. The parent is launched by
 # name before preflight runs, so a file that shadows ccpmcwf:build-engine has already run in its place.
 # No args. Run from the session's start directory (never after a cd): the project dirs are each
-# <dir>/.claude/workflows from it upward (Claude Code stops at home and the repo root; this program walks to /,
-# a superset), and the user dir is $CLAUDE_CONFIG_DIR/workflows, else ~/.claude/workflows.
+# <dir>/.claude/workflows from it upward (Claude Code stops at home and the repo root; this program walks to /),
+# and the user dir is $CLAUDE_CONFIG_DIR/workflows, else ~/.claude/workflows.
 # Residual (B2): Claude Code 2.1.330 walks from its context cwd, which follows a cd and projectConfigRoot, not from
 # the start directory. A session that moved its cwd elsewhere can load a dir this program does not read.
 # A dir or a listed *.js that cannot be stat'ed (EACCES, EPERM, ELOOP: any error but ENOENT and ENOTDIR) is

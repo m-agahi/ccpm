@@ -1,0 +1,107 @@
+
+# resource caps (3.1.0): every embedded program bounds its own address space
+# and CPU time, and git's children are tuned to stay inside them
+import os as _o, resource as _r
+for _k, _v in ((_r.RLIMIT_AS, 1 << 30), (_r.RLIMIT_CPU, 300)):
+    _h = _r.getrlimit(_k)[1]
+    _r.setrlimit(_k, (_v if _h == _r.RLIM_INFINITY else min(_v, _h), _h))
+_o.environ['MALLOC_ARENA_MAX'] = '2'
+# 6.0.0 security review: git never reads refs/replace/* objects in place of sealed ids
+_o.environ['GIT_NO_REPLACE_OBJECTS'] = '1'
+_n = int(_o.environ.get('GIT_CONFIG_COUNT') or 0)
+for _i, _kv in enumerate((('core.packedGitWindowSize', '32m'), ('core.packedGitLimit', '256m'), ('core.bigFileThreshold', '16m'), ('pack.threads', '1'))):
+    _o.environ['GIT_CONFIG_KEY_%d' % (_n + _i)], _o.environ['GIT_CONFIG_VALUE_%d' % (_n + _i)] = _kv
+_o.environ['GIT_CONFIG_COUNT'] = str(_n + 4)
+_RAW_PATH = _o.environ.get('PATH', '')
+def clean_path(inside=()):
+    # PATH for children: absolute entries only, none inside the given dirs
+    keep = []
+    for e in _RAW_PATH.split(':'):
+        if not e or not _o.path.isabs(e):
+            continue
+        r = _o.path.realpath(e)
+        if any(r == _o.path.realpath(d) or r.startswith(_o.path.realpath(d).rstrip('/') + '/') for d in inside):
+            continue
+        keep.append(e)
+    return ':'.join(keep)
+_o.environ['PATH'] = clean_path()
+# fleet 4.0.0 (1993): the program hashes its own file. The workflow compares
+# the name and the sha256 with the shipped copy; a pasted or re-typed copy
+# has no file and prints nulls.
+import hashlib as _hl
+try:
+    with open(globals()['__file__'], 'rb') as _fh:
+        _PROG = {'name': _o.path.basename(_fh.name)[:-3], 'sha256': _hl.sha256(_fh.read(1 << 22)).hexdigest()}
+except Exception:
+    _PROG = {'name': None, 'sha256': None}
+import configparser, fnmatch, hashlib, json, os, re, shlex, sys
+# 8.10.5 (yaadgaar #176, Max): the plan stage's runner config check. A plan that adds or changes
+# pytest runner config declares its keys in allowed_additions.runner_config, {<path>: {<pytest key>:
+# <value, or null for a removal>}} ({} for a file whose pytest keys it does not change). This
+# program checks the declaration with the freeze's own allowlist code: the lines between the
+# RUNNER_CFG_SHARED markers of hasher.py, read from this program's own dir (one copy; the workflow
+# checks the sha256 of the bytes read, shared_sha256, against its hasher.py pin). A finding goes back
+# to the planner before plan-audit; the freeze then checks the files against the same declaration.
+# Argument: JSON [allowed_additions, plan_diff, [test_files of each criterion]]
+# a pasted copy (no file, _PROG name null) has no hasher.py beside it
+if _PROG['name'] is None:
+    sys.exit('runner_cfg: run from its file (it reads hasher.py beside it)')
+_HP = os.path.join(os.path.dirname(os.path.abspath(_fh.name)), 'hasher.py')
+with open(_HP, 'rb') as fh:
+    _HB = fh.read(1 << 22)
+_SM = re.findall(rb'\n# RUNNER_CFG_SHARED_BEGIN\n(.*?)\n# RUNNER_CFG_SHARED_END\n', _HB, re.S)
+if len(_SM) != 1 or _HB.count(b'\n# RUNNER_CFG_SHARED_BEGIN\n') != 1:
+    sys.exit('runner_cfg: hasher.py has no single shared block')
+# the block's rc_section (the freeze's file parser) is never called here: no tomllib
+RC = {'__name__': 'runner_cfg_shared', 'configparser': configparser, 'fnmatch': fnmatch, 'os': os, 're': re, 'shlex': shlex, 'sys': sys, 'tomllib': None}
+exec(compile(_SM[0].decode('utf-8'), _HP, 'exec'), RC)
+RC_FILES, RC_DEFAULTS, PYTEST_KEYS = RC['RC_FILES'], RC['RC_DEFAULTS'], RC['PYTEST_KEYS']
+# a runner config file name in a plan string (a path or prose)
+RC_NAME = re.compile(r'(?<![\w.-])((?:[\w.-]+/)*(?:pyproject\.toml|\.?pytest\.(?:ini|toml)|tox\.ini|setup\.cfg))(?![\w-]|\.\w)')
+
+def plan_check(aa, plan_diff, tests):
+    aa = aa if isinstance(aa, dict) else {}
+    tests = [t for ts in (tests if isinstance(tests, list) else []) if isinstance(ts, list) for t in ts if isinstance(t, str)]
+    named = [x for x in (plan_diff if isinstance(plan_diff, list) else []) + (aa.get('files') if isinstance(aa.get('files'), list) else []) + tests if isinstance(x, str)]
+    rc = aa.get('runner_config')
+    if rc is None:
+        rc = {}
+    elif not isinstance(rc, dict):
+        return ['allowed_additions.runner_config must be an object {<path>: {<pytest key>: <value>}}']
+    rc = dict((os.path.normpath(k), v) for k, v in rc.items())
+    out = []
+    for rel, keys in sorted(rc.items()):
+        if os.path.isabs(rel) or rel.split('/')[0] == '..':
+            out.append('allowed_additions.runner_config names ' + rel + ', which is not a path inside the repo')
+        elif os.path.basename(rel) not in RC_FILES:
+            out.append('allowed_additions.runner_config names ' + rel + ', which is not a pytest runner config file (' + ', '.join(sorted(RC_FILES)) + ')')
+        elif not isinstance(keys, dict):
+            out.append('allowed_additions.runner_config[' + rel + '] must be an object {<pytest key>: <value>} ({} for none)')
+        else:
+            # a removal (null) is not read; a removed python_files or norecursedirs falls back to pytest's default
+            flat = RC['rc_flat'](keys)
+            kv = dict((k, RC_DEFAULTS[k] if v is None else v) for k, v in flat.items() if v is not None or k in RC_DEFAULTS)
+            out += RC['narrowing'](rel, kv, tests)
+    seen = set()
+    for s in named:
+        for m in RC_NAME.findall(s):
+            p = os.path.normpath(m)
+            if p in seen or p in rc or ('/' not in p and any(os.path.basename(x) == p for x in rc)):
+                continue
+            seen.add(p)
+            out.append('the plan names ' + p + ' but allowed_additions.runner_config does not declare its pytest keys')
+    if out:
+        out.append('declare in allowed_additions.runner_config, per runner config file the plan adds, changes or names, every pytest key it adds, changes or removes ({} when it changes none, e.g. a dependency-only pyproject.toml edit), with the value of addopts, testpaths, python_files and norecursedirs (null for a removal); allowed keys: ' + ', '.join(sorted(PYTEST_KEYS)) + '. With no test setup, prefer requirements-test.txt (or a uv extra) and a root conftest.py over new runner config')
+    return out
+
+arg = sys.argv[1] if len(sys.argv) > 1 else ''
+try:
+    data = json.loads(arg)
+except ValueError:
+    sys.exit('runner_cfg: the argument is not JSON')
+if not isinstance(data, list) or len(data) != 3:
+    sys.exit('runner_cfg: the argument is not [allowed_additions, plan_diff, test files]')
+out = {'findings': plan_check(*data), 'shared_sha256': hashlib.sha256(_HB).hexdigest(), 'args': [arg]}
+out['program'] = _PROG
+out['digest'] = hashlib.sha256(json.dumps(out, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
+print(json.dumps(out, ensure_ascii=False))

@@ -228,7 +228,8 @@ test("5.0.2 2007: the digest checks and the prompts read the one key table (sour
     // the hasher prompt picks its mode: printsKeys(hid), hid "hasher" or "hasher:base"
     const re = n === "hasher" ? /const hid = inputs\.base_tree \? "hasher:base" : "hasher";[^]*?printsKeys\(hid\)/ : new RegExp('printsKeys\\("' + n + '[":]');
     // 8.0.0 (#62 B2): a surfaces step builds each program's list with printsKeys(p.name)
-    const surf = n === "changed_defs" || n === "pr_convention" ? /\nfunction surfacesPrompt\([^]*?printsKeys\(p\.name\)/ : null;
+    // 8.10.5 (#176): runner_cfg too
+    const surf = n === "changed_defs" || n === "pr_convention" || n === "runner_cfg" ? /\nfunction surfacesPrompt\([^]*?printsKeys\(p\.name\)/ : null;
     // 8.0.0 (G2): the gate step builds each gate program's list with printsKeys(id)
     // 8.0.0 (G7): sec_scan too
     const gate = n === "cover_diff" || n === "mutants" || n === "sec_scan" ? /\nfunction gatePrompt\([^]*?printsKeys\(id\)/ : null;

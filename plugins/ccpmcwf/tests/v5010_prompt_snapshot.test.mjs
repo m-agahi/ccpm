@@ -159,10 +159,11 @@ const SCENARIOS = {
 // 8.9.33 (yaadgaar #174): changed_defs prints and relays the digested key unproven (the surfaces prompt names it, both changed_defs schemas type it); same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with only that key removed from PROGRAM_KEYS, the two schemas and the harness relay (and the engine's list check) every pin is 8.9.32's.
 // 8.9.38 (yaadgaar #181): the code-judge schema's mutant_rulings items gain the optional criterion (string or null), and the code-judge role sha moves (masked); same call counts: the three plan/build pins move, probe unchanged. Checked: with only that schema property dropped from src every pin is 8.9.37's
 // 8.10.2 (yaadgaar #187): the preflight prompt runs workflow_shadow.py and returns workflow_shadow {shadows, undecided, dirs, candidates, cwd, args} (its return list and schema gain the slot); same call counts: all four pins move. Checked in a scratch copy: with only the preflight prompt sentence, the return-list key and the schema property reverted, every scenario gives the old pins.
+// 8.10.5 (yaadgaar #176): infra:surfaces:plan runs runner_cfg.py as a 2nd slot (its prompt command and the slot's schema), the scope-and-plan schema's allowed_additions gains runner_config, and every build hasher command passes {tests, runner_config} (null here); the scope-and-plan role sha and the version move (masked); same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with only the slot, its check, the schema property and the hasher argument reverted, every scenario gives the 8.10.4 pins.
 const PINS = {
-  "plan then build (confirm ask)": { calls: 93, sha256: "2c4b2486211a9172bb3959f374a19a5fd0d3f41a8b0ef9fdd3460d55aaa910bc" },
-  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "68b285adc0f26a945f477fc498f5c51824aee0c6e3f9c3d4cae9633f71f22ccf" },
-  "short path (one test writer)": { calls: 92, sha256: "dd661a82bb3654d814413a493ca71307cac7986229e5d2c42b62c029ab79dcd7" },
+  "plan then build (confirm ask)": { calls: 93, sha256: "f44d3b8baed7298254e568200b3826c6dc2f49b65467f8f3f66e90745eea8a51" },
+  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "021b1f7a0980efc0ae517ea8049ec4c97c4a89165b0725ff6407b6a1b66919c5" },
+  "short path (one test writer)": { calls: 92, sha256: "1bcc44cde0961abe32e6a42b14341c969f432bd22c96391594b8ff8f27706b4f" },
   "probe": { calls: 3, sha256: "9051b786622d162453f7811dc0c8d6398578e763d012f86d5dc8a748259eaeef" },
 };
 
