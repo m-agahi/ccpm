@@ -242,6 +242,8 @@ if any(shutil.which(n, path=path) != shutil.which(n, path=_RAW_PATH) for n in RE
 if head[0] == 'coverage' and not shutil.which('coverage', path=path):
     emit('not_run', 'no coverage tool: coverage is not on PATH')
 uv_route = uv_tier and head[0] == 'uv' and argv[:2] != ['uv', 'run']
+# 8.10.7 (yaadgaar #190): a `uv run` test_cmd (the uv tier or not) runs the host prefill below too
+uv_cmd = argv[:2] == ['uv', 'run']
 if uv_route and not shutil.which('uv', path=path):
     emit('not_run', 'no coverage tool: uv is not on PATH')
 # 8.10.3 (yaadgaar #186): the host uv prefill below is shared with mutants.py, which reads this file once, checks the
@@ -333,6 +335,11 @@ def ws_refusal(log, proj):
         return 'uv cache prefill refused: uv --verbose did not log that it used the plan base project as its root'
     return None
 # UV_PREFILL_END
+# 8.10.7 (#190): the offline venv holds the plan base lock only; a `uv run` tree whose uv.lock or pyproject.toml
+# differs from the base fails there whatever its tests do, so not_run, never "tree red, base green"
+LOCK_MOVED = 'a uv.lock or pyproject.toml that differs from the plan base (%s): the sandbox has no network and the gate uv cache holds the plan base lock only'
+def lock_moved():
+    return uv_cmd and any(blob(base, n) != blob(tree, n) for n in ('uv.lock', 'pyproject.toml'))
 def uv_refusal():
     # an accident guard, not a hostile-coder check: the judged uv.lock (its git object) still pins coverage from PyPI
     b = blob(tree, 'uv.lock')
@@ -408,18 +415,32 @@ try:
     if uv_tier and head[0] == 'uv':
         env['UV_NO_CONFIG'] = '1'
     cov = ['--rcfile=' + rc, '--data-file=' + data]
+    pnote = None
     if uv_route:
         why = prefill(env)
         if why:
+            emit('not_run', why)
+    elif uv_cmd:
+        # 8.10.7 (yaadgaar #190): a `uv run` test_cmd gets the same prefill (as mutants.py since 8.10.3). No sync
+        # started (no gate uv dirs, no clean uv, no base lock): nothing was wiped, the runs go on as in 8.10.6 with the
+        # reason noted; a refused or failed sync: not_run
+        why = prefill(env, 'uv cache prefill not run: uv is not on PATH')
+        if why and why.startswith('uv cache prefill not run: '):
+            pnote = why
+        elif why:
             emit('not_run', why)
     keep = dbsnap(env)
     try:
         code, tail = run(head + ['--version'], tmp, env, log)
         if code != 0 and uv_route:
             emit('not_run', 'no coverage tool in the venv prefilled from the base lock (' + shown + ' --version exit %d): %s' % (code, tail.strip()[-300:]))
+        if code != 0 and lock_moved():
+            emit('not_run', LOCK_MOVED % (shown + ' --version exit %d' % code))
         if code != 0:
-            emit('not_run', 'no coverage tool: ' + shown + ' --version exit %d' % code)
+            emit('not_run', 'no coverage tool: ' + shown + ' --version exit %d' % code + ('; ' + pnote if pnote else ''))
         code, tail = run(argv, tmp, env, log)
+        if code != 0 and lock_moved():
+            emit('not_run', LOCK_MOVED % ('tree red, exit %d' % code))
         if code != 0:
             # car F (G2 ruling): once more at the plan base; green there is the change's fault (the workflow stops)
             git(tmp, 'read-tree', '-u', '--reset', base)

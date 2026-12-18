@@ -223,12 +223,15 @@ test("8.9.7 #110: uv tier + a `uv run` test_cmd behaves as before (its own flags
   assert.equal(a.r.status, 0, a.r.stderr);
   assert.equal(a.out.status, "not_run");
   assert.equal(a.out.reason, "no coverage tool: uv run --no-sync coverage --version exit 1");
-  assert.deepEqual(a.calls, ["uv run --no-sync coverage --version"]);
+  // 8.10.7 (#190): a `uv run` test_cmd now runs the host prefill first (once, before any sandboxed run)
+  assert.match(a.calls[0], /^uv sync /);
+  assert.deepEqual(a.calls.slice(1), ["uv run --no-sync coverage --version"]);
   const b = fixture({ cmd: "uv run --frozen pytest -q <paths>" });
   assert.equal(b.out.status, "ran", b.out.reason);
-  assert.equal(b.calls[1], "uv run --frozen pytest -q");
+  assert.match(b.calls[0], /^uv sync /);
+  assert.equal(b.calls[2], "uv run --frozen pytest -q");
   assert.match(runCall(b.calls, "uv run --frozen coverage"), /^uv run --frozen coverage run --rcfile=\S+ --data-file=\S+ -m pytest -q$/);
-  assert.ok(!b.calls.some((c) => c.startsWith("uv sync")), "no prefill for a uv run test_cmd");
+  assert.equal(b.calls.filter((c) => c.startsWith("uv sync")).length, 1, "one prefill for a uv run test_cmd");
 });
 
 test("8.9.7 #110: a non-uv tier with no host coverage still gives not_run", { skip: !HAVE_PY }, () => {
@@ -328,15 +331,17 @@ test("8.9.7 #110 review: the uv tier runs uv with UV_NO_CONFIG=1 (no uv.toml or 
   assert.ok(x.envs.every((e) => e === "UV_NO_CONFIG=1"), x.envs.join("\n"));
 });
 
-test("8.9.7 #110 review F2: a `uv run` test_cmd on the uv tier gets UV_NO_CONFIG=1 too (no lock guard, no prefill)", { skip: !HAVE_PY }, () => {
+test("8.9.7 #110 review F2: a `uv run` test_cmd on the uv tier gets UV_NO_CONFIG=1 too (no lock guard; 8.10.7: the prefill runs)", { skip: !HAVE_PY }, () => {
   const x = fixture({ cmd: "uv run --frozen pytest -q", judged: { "uv.toml": "x = 1\n" }, tier: UV_TIER });
   assert.equal(x.out.status, "ran", x.out.reason);
   assert.ok(x.envs.length >= 3, x.envs.join("\n"));
   assert.ok(x.envs.every((e) => e === "UV_NO_CONFIG=1"), x.envs.join("\n"));
-  // off the uv tier, a uv run test_cmd is as before
+  // off the uv tier, a uv run test_cmd is as before (8.10.7, #190: but for its host prefill, which always sets it)
   const y = fixture({ cmd: "uv run --frozen pytest -q", tier: "coverage" });
   assert.equal(y.out.status, "ran", y.out.reason);
-  assert.ok(y.envs.every((e) => e === "UV_NO_CONFIG="), y.envs.join("\n"));
+  assert.match(y.calls[0], /^uv sync /);
+  assert.equal(y.envs[0], "UV_NO_CONFIG=1");
+  assert.ok(y.envs.slice(1).every((e) => e === "UV_NO_CONFIG="), y.envs.join("\n"));
 });
 
 test("8.9.7 #110 accident guard: the judged uv.lock must still pin coverage from PyPI, else not_run", { skip: !HAVE_PY }, () => {

@@ -67,7 +67,9 @@ test("8.4.1 AC4: a uv test_cmd with --frozen probes `uv run --frozen coverage --
   // AC4: main example: exit 0, not_run, the reason names the --frozen probe
   assert.equal(x.r.status, 0, x.r.stderr);
   assert.equal(x.out.status, "not_run");
-  assert.equal(x.out.reason, "no coverage tool: uv run --frozen coverage --version exit 1");
+  // 8.10.7 (#190): a `uv run` test_cmd runs the host prefill first; this fixture has no gate uv dirs, so no sync
+  // starts and the reason notes it
+  assert.equal(x.out.reason, "no coverage tool: uv run --frozen coverage --version exit 1; uv cache prefill not run: the gate env has no absolute UV_CACHE_DIR and UV_PROJECT_ENVIRONMENT");
   assert.deepEqual(x.calls, ["uv run --frozen coverage --version"]);
 });
 
@@ -76,7 +78,9 @@ test("8.4.1 AC4: flags after --frozen are kept in the probe (boundary)", { skip:
   // AC4: boundary example: --frozen --extra test
   assert.equal(x.r.status, 0, x.r.stderr);
   assert.equal(x.out.status, "not_run");
-  assert.equal(x.out.reason, "no coverage tool: uv run --frozen --extra test coverage --version exit 1");
+  // 8.10.7 (#190): a `uv run` test_cmd runs the host prefill first; this fixture has no gate uv dirs, so no sync
+  // starts and the reason notes it
+  assert.equal(x.out.reason, "no coverage tool: uv run --frozen --extra test coverage --version exit 1; uv cache prefill not run: the gate env has no absolute UV_CACHE_DIR and UV_PROJECT_ENVIRONMENT");
   assert.deepEqual(x.calls, ["uv run --frozen --extra test coverage --version"]);
 });
 
@@ -85,6 +89,8 @@ test("8.4.1 AC4: triangulation: another flag set is kept as given, so a hardcode
   // AC4: the gate keeps the test_cmd's own flags (no --frozen added or fixed)
   assert.equal(x.r.status, 0, x.r.stderr);
   assert.equal(x.out.status, "not_run");
-  assert.equal(x.out.reason, "no coverage tool: uv run --no-sync coverage --version exit 1");
+  // 8.10.7 (#190): a `uv run` test_cmd runs the host prefill first; this fixture has no gate uv dirs, so no sync
+  // starts and the reason notes it
+  assert.equal(x.out.reason, "no coverage tool: uv run --no-sync coverage --version exit 1; uv cache prefill not run: the gate env has no absolute UV_CACHE_DIR and UV_PROJECT_ENVIRONMENT");
   assert.deepEqual(x.calls, ["uv run --no-sync coverage --version"]);
 });
