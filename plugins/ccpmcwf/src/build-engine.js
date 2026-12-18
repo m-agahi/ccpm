@@ -130,6 +130,8 @@ const INFRA_TIER = [
   ["infra:surfaces:", "sonnet"],
   // 8.0.0 (G2): a code round's gate programs (cover_diff runs the suite under coverage)
   ["infra:gates:", "sonnet"],
+  // 8.10.7 (#190): a frozen resume's gate uv cache warm (the test_cmd once, as the test judge runs it)
+  ["infra:uv-warm", "sonnet"],
   // 8.9.22 (#150): the narrow-edit check of a clippy round
   ["infra:clippy-lines:", "sonnet"],
   ["infra:replan-", "sonnet"],
@@ -159,7 +161,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.10.6";
+const FLEET_VERSION = "8.10.7";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 // ONLY_ENGINE_BEGIN
@@ -1926,7 +1928,7 @@ const PROGRAM_SHA256 = {
   "changed_defs": "221199b9e922ec65a3efc3b23e114c7849590db87c032bcac9ae7169d80507f1",
   "ci_watch": "23838fa468ec93a14c1ef094f9ab82388780ca903cab26c826faf4cd5663ac1b",
   "clippy_check": "e872e891539e474433fdd66fd468b4f227aadd49c37cac3bfa08d9db27c65649",
-  "cover_diff": "e38573810ac5d42773c1cb61c3ab558a3436080cd274fae70d160ca8250b6fd2",
+  "cover_diff": "0b79c6e142255216def06140472033837a215cce7ca4577c69647dd42f8e4fad",
   "db_down": "ededfa1ee5ca70cdf5e12dae831fb46a4f0b27ee246ff19cb81924f5480d092b",
   "db_sweep": "f557b6d5d55d0139b0340a5d6653847566e6d105ab476e017c7f1bc2213a3f80",
   "db_up": "02675bec7b81431aebca49fb129baed379ff3b1f53f2bb6ba5fba26678e17c3c",
@@ -5108,6 +5110,44 @@ function gateLeft(g, ex, m) {
   const flat = (a, f) => [].concat(...a.map(f));
   const rul = flat(Array.isArray(ex) ? ex : [], (e) => (e && e.gate === g && Array.isArray(e.lines) ? e.lines.map((l) => ({ id: e.path + ":" + l, reason: e.reason })) : []));
   return unruled(flat(x.findings, (f) => f.lines.map((l) => ({ id: f.path + ":" + l }))), rul).map((f) => f.id);
+}
+
+// 8.10.7 (yaadgaar #190, option b): a frozen resume runs no test judge, so the gate uv cache (fresh per run nonce)
+// is cold at the gates, and a packaged project's sandboxed `uv run` (no network) lacks its build backend wheel. With
+// a uv test_cmd, warm it as the test judge does on a full run: the test_cmd once, with network, in the worktree,
+// with the test judge's env (roleEnv: the gate cache, its own venv). No verdict: the exit code is only logged, a
+// failed warm stops nothing (the gates keep their own not_run) and no gate reads it (ADR-0645). The hasher after it
+// must see the state before it (pre), as a judge's fp-post hasher; it returns that state.
+async function uvWarm(mainWt, frozenFiles, pre, files) {
+  const tc = state.testCmd;
+  if (!tc || !/^uv\s/.test(String(tc.command).trim())) return pre;
+  const k = "uvwarm";
+  const label = "infra:uv-warm";
+  reserve(3, "the uv cache warm");
+  await resetBuild("uv-warm", [k], "Code");
+  const e = roleEnv("tjudge", k);
+  const ph = tc.paths_placeholder;
+  const c = e.test_cmd.command;
+  const { test_env, test_env_prefix } = e;
+  const inputs = {
+    main_worktree: mainWt,
+    test_env,
+    test_env_prefix,
+    command: "cd " + shQuote(mainWt) + " && " + (tc.env && Object.keys(tc.env).length ? "env " + hookEnvPrefix(tc.env) : "") + e.test_env_prefix + (ph ? c.split(ph).join(frozenFiles.map(shQuote).join(" ")) : c),
+  };
+  state.agents++;
+  const r = await agentT(
+    nonced(
+      INFRA_STEP + "warm this run's gate uv cache (a frozen resume runs no test judge, which warms it on a full run). Change no file: no edit, commit, checkout, stash, reset or clean.\n" +
+        inputsLine(inputs) + RUN_600S + inputs.command +
+        "\nIts exit code is no verdict (red tests are expected here). Return {status: \"ok\", reason: \"exit <its exit code>\"}; status failed only when the command did not start.",
+    ),
+    { schema: INFRA_SCHEMA, agentType: JUDGE_AGENT, phase: "Code", label, model: infraModel(label) },
+  );
+  gate("uv cache warm: " + (r ? r.status + " (" + String(r.reason || "").slice(0, 200) + ")" : "no result") + "; no verdict, the gates decide");
+  const post = await hasher("hasher:uv-warm", mainWt, files, "Code");
+  if (!sameState(pre, post, mainWt)) halt("s", "needs_human", "the uv cache warm changed the worktree (" + label + "); the build stops before the coder", "fingerprint");
+  return post;
 }
 
 // 8.0.0 (G4, ADR-1152): the held-out runner role; every outcome sets state.gates.held_out for round m.
@@ -10108,6 +10148,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     last = frozenResume;
     setFreezeDigest();
     gate("resuming at the coder (frozen): no writer and no test judge runs; freeze tree " + freezeTree);
+    // 8.10.7 (#190): a uv test_cmd's gate cache, warmed before the coder and the first gates step
+    last = await uvWarm(mainWt, frozenFiles, last, hashedFiles);
   } else {
     Ph("Tests");
     const tl = await testLoop(
@@ -11308,7 +11350,7 @@ const RUN_WORKFLOW = "ccpmcwf:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows ccpmcwf:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "11a6c10ef1e3c571cb88a97afaae215bf22b0ccb9428db058c0e93956b568201";
+const RUN_SHA256 = "594717acd7a04bbb04cd21a1792d1398433173e548a18976c566e173618958d1";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

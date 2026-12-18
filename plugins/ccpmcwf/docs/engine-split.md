@@ -200,9 +200,11 @@ PR #157 (+542 B, 515,880 B) fits before PR1. PR1 and PR2 add 0 dist bytes, so th
 
 ### 5.2 Known behaviour delta in PR3
 
-- Master: a `Stop` thrown inside an in-run re-plan, after `update-branch` (`state.prUpdated`), passes the catch at src:10223 and writes the CI stop code back (`ciWriteBack`, a closure of `buildFromRef`).
-- Split: the re-plan runs in the parent after the child returned, so that write-back does not run. The stop itself is unchanged.
-- Decision D7: accept it and state it in the PR and CHANGELOG. It is a report in a rare path (plan_wrong in a CI-fix round after update-branch), not a gate. If the reviewer objects: the child's `replan` stub halts with a human stop when `state.prUpdated` is true (an honest extra stop).
+- Correction (8.10.7, yaadgaar #189): the first bullet below was wrong. The delta does not exist. Section 7 ("D7 is not a delta") gives the proof, and `v8100_split_delta` pins it.
+- Master (assumed, wrong): a `Stop` thrown inside an in-run re-plan, after `update-branch` (`state.prUpdated`), passes the catch at src:10223 and writes the CI stop code back (`ciWriteBack`, a closure of `buildFromRef`).
+- Master (observed, 8.9.40): every plan_wrong site in that `try` is `return planWrong(...)` (or `return testJudgeReplan(tl)`) in an async function. A `try` does not catch the rejection of a promise that it returns, so the catch never sees that `Stop`, and `ciWriteBack` never ran for it.
+- Split: the re-plan runs in the parent after the child returned. The write-back does not run, as in master. The stop itself is unchanged.
+- Decision D7 (ruling, ADR-1627): accept it. A stop inside an in-run re-plan after update-branch does not run `ciWriteBack`. The path is rare (plan_wrong in a CI-fix round after update-branch), the stop outcome is still reported, and the write-back is a report, not a gate, so there is no safety cost. No seam change.
 
 ## 6. Risks
 

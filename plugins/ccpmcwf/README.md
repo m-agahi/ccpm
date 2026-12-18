@@ -1806,13 +1806,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.6 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.7 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.6/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.6/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.7/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.7/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
@@ -2432,6 +2432,13 @@ the script does not create it.
   and y are incompatible with the conflicts"). A uv whose `--verbose` log words the workspace
   decision differently from uv 0.13 gives not_run too (fail closed). A refused or failed prefill
   deletes the gate uv cache and venv.
+- Private or authenticated package index (yaadgaar `#190` residual 1b, no code change): the host
+  uv prefill (coverage and mutation gates, on the uv tier and on a `uv run` test_cmd) drops every
+  uv environment variable on purpose, the index credentials included, so that no credential
+  reaches it.
+  With such an index its sync fails, deletes the gate uv cache and venv (also one the test judge
+  or the frozen-resume warm filled with credentials), and the gate gives `not_run`, on a full run
+  too. It never gives a pass.
 
 ### Frozen set
 
@@ -2809,8 +2816,14 @@ The script pins the role contract, not the prose:
   on a frozen resume no role warms the per-run cache first. A refused or failed prefill, or a
   changed block, gives `not_run`; a missing precondition (no gate uv dirs, no clean uv, no base
   `uv.lock`) runs no sync and is noted in the reason. A red tree whose `uv.lock` or
-  `pyproject.toml` differs from the base is `not_run`. A project with a `[build-system]` still
-  needs a warm cache (yaadgaar `#190`).
+  `pyproject.toml` differs from the base is `not_run`. A project with a `[build-system]` also
+  needs its build backend wheel, which is not in `uv.lock`. Since 8.10.7 (yaadgaar `#190`) a
+  frozen resume with a `uv ...` test_cmd warms the gate cache before the coder, as the test judge
+  does on a full run: one judge-type step (`infra:uv-warm`) runs the test_cmd once in the
+  worktree, with network, with the test judge's env (the gate `UV_CACHE_DIR`, its own venv).
+  Its exit code is no verdict, a failed warm stops nothing, and no gate reads it. A hasher after
+  it must see the worktree unchanged, else the run stops at `fingerprint`. Since 8.10.7 the
+  coverage gate runs the same prefill for a `uv run` test_cmd too, with the same rules.
 - **Security gate (8.0.0, G7).** `sec_scan.py` is the 3rd slot (`security_scan`) of
   `infra:gates:r<n>`. Findings `[{path, lines, rule, kind: code|secret}]` are on the added
   production lines only. Always on: a risky-API grep (shell=True, eval/exec, yaml.load without

@@ -4978,3 +4978,53 @@ before the audit (the audit runs writeback=false). planAndAudit returns it as au
 approving round; commitPlanAndRef compares stagedSha with it at both call sites (plan and
 re-plan), before heldOutWrite.
 ```
+
+### 8.10.7 (yaadgaar #189): no CI write-back for a stop inside an in-run re-plan after update-branch
+
+```text
+buildFromRef's code-round loop runs in try { ... } catch (e) { if (e instanceof Stop && state.prUpdated)
+await ciWriteBack(ciStopCode(e.gate, e.reason)); throw e; }. Every plan_wrong site in that try is
+return planWrong(...) (or return testJudgeReplan(tl)); planWrong returns replan's promise. In an async
+function a try does not catch the rejection of a promise it returns (only return await is caught), so a
+Stop thrown inside an in-run re-plan never reaches that catch, and ciWriteBack does not run for it.
+This was so in 8.9.40 (one dist) and is so after the split (8.10.0): there replan runs in the parent
+after the child returned, and ciWriteBack lives in the child. engine-split.md section 5.2 (D7) assumed
+8.9.40 wrote back; that was wrong (corrected there).
+Ruling (ADR-1627): accept it. A Stop inside an in-run re-plan after update-branch runs no ciWriteBack.
+The path is rare, the stop outcome is still reported, and the write-back is a report, not a gate: no
+safety cost. No code change; tests/v8100_split_delta.test.mjs pins the behaviour. A change would need a
+seam change (a parent-side write-back or a child call), since replan runs in the engine.
+```
+
+### 8.10.7 (yaadgaar #190): the gate uv cache on a frozen resume; cover_diff on a `uv run` test_cmd
+
+```text
+Residual 1 (option b): the gate UV_CACHE_DIR is fresh per run nonce, and on a full run the test judge
+(gate tier, network) warms it before any gate. A frozen resume runs no test judge. The 8.10.3 prefill
+(uv sync --frozen --no-install-project --no-build from the base lock) fills the locked wheels only; a
+packaged project's sandboxed uv run installs the project editable and needs its build backend (e.g.
+hatchling), which is not in uv.lock: not_run "baseline red ... (exit 2, 2): the environment".
+uvWarm (child): on a frozen resume with a test_cmd that starts with "uv ", before the coder (so before
+the first gates step), after resetBuild("uv-warm", ["uvwarm"]), one judge-type agent infra:uv-warm runs
+the test_cmd once in the worktree, with network, exactly as the test judge runs it: env <test_cmd.env>
+<test_env_prefix> plus uvTestCmd's UV_PROJECT_ENVIRONMENT and UV_CACHE_DIR (roleEnv("tjudge",
+"uvwarm"): the gate cache, its own venv), <paths> = the frozen test files. Option (a) (fetch
+build-system.requires on the host: unpinned, unhashed) and option (c) were rejected.
+No verdict: the exit code is logged only, a failed or missing result stops nothing, and no gate reads it
+(ADR-0645: a warm cache only lets the gates run; no gate verdict logic changed). hasher:uv-warm after it
+must equal the state before it (sameState with the resume hasher's state); else the run stops at
+fingerprint, as a judge that mutated the worktree. It touches no frozen file.
+Exposure: the warm runs the live worktree, which on a frozen resume can hold an earlier run's coder
+edits (pyproject.toml included). That is the same exposure as the round-1 code judge on any run: it runs
+the coder's tree with network on the same gate cache.
+Residual 2: cover_diff.py runs the shared UV_PREFILL block for a `uv run` test_cmd too (as mutants.py
+since 8.10.3). A sync that does not start is noted and the runs go on; a refused or failed sync is
+not_run and wipes the gate cache. A judged uv.lock or pyproject.toml that differs from the base gives
+not_run with that reason on a failed sandboxed run; on a red tree run the reason starts with "tree red
+with a uv.lock ..." (as mutants.py), so runGate's /^tree red/ still stops at gates (security review of
+b85d3ab: the first push worded it without that prefix, which turned that stop into a skipped gate). The
+block is unchanged, so UV_PREFILL_SHA256 holds.
+Residual 1b (no code change, a known limitation): the host prefill drops every UV_* var, credentials
+included, on purpose. With a private or authenticated index the sync fails, wipes the gate cache and the
+gate gives not_run, never a pass.
+```

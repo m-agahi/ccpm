@@ -1,5 +1,46 @@
 # Changelog
 
+## [8.10.7] - 2026-12-18
+
+ccpmcwf 8.10.7 (yaadgaar `#190`, `#189`): the cold gate uv cache on a frozen resume of a packaged
+project, the coverage gate's prefill on a `uv run` test_cmd, and the documented ruling on the CI
+write-back of a re-plan stop.
+
+### Added
+
+- `#190` residual 1 (option b): a frozen resume runs no test judge, so the gate uv cache (fresh per
+  run nonce) was cold at the gates. The 8.10.3 prefill fills the locked wheels only; a project with
+  a `[build-system]` (e.g. hatchling) is installed editable by the sandboxed `uv run`, which needs
+  the build backend wheel, and the sandbox has no network: not_run "baseline red ... (exit 2, 2):
+  the environment". Now a frozen resume with a `uv ...` test_cmd warms the gate cache before the
+  coder (so before the first gates step), as the test judge does on a full run: after a reset of
+  its own build dir, one judge-type step (`infra:uv-warm`) runs the test_cmd once in the worktree,
+  with network, with the test judge's env (the gate `UV_CACHE_DIR`, its own
+  `UV_PROJECT_ENVIRONMENT`), the frozen test files for `<paths>`. Its exit code is no verdict, a
+  failed or missing result stops nothing (the gates keep their own not_run), and no gate reads it
+  (ADR-0645: a warm cache only lets the gates run; no gate verdict logic changed). A hasher after it
+  must see the state before it, else the run stops at `fingerprint`. Options (a) (fetch
+  `build-system.requires` on the host: unpinned and unhashed) and (c) were rejected.
+- `#190` residual 2: `cover_diff.py` runs the shared `UV_PREFILL` block for a `uv run` test_cmd too
+  (before: only on the uv tier with a bare pytest or `python -m pytest`), as `mutants.py` does since
+  8.10.3. A sync that does not start is noted in the reason and the runs go on; a refused or failed
+  sync is not_run and deletes the gate cache and venv. A judged `uv.lock` or `pyproject.toml` that
+  differs from the plan base gives not_run with that reason when a sandboxed run fails. A red tree
+  run keeps a reason that starts with "tree red with a uv.lock ..." (as `mutants.py`), so the run
+  still stops at `gates`: a red tree never becomes a non-stopping not_run (security review). The
+  block is unchanged, so `UV_PREFILL_SHA256` in `mutants.py` holds.
+
+### Documented
+
+- `#190` residual 1b (known limitation, no code change): the host prefill drops every `UV_*`
+  variable on purpose, credentials included. With a private or authenticated index its sync fails,
+  deletes the gate cache and the gate gives not_run, never a pass (README, Known limits).
+- `#189` (ADR-1627 ruling, no code change): a `Stop` inside an in-run re-plan after update-branch
+  does not run `ciWriteBack`. Every plan_wrong site is `return planWrong(...)`, and a `try` does not
+  catch a returned promise's rejection, so 8.9.40 never wrote back either. Rare, the outcome is still
+  reported, no safety cost. `docs/build-engine-notes.md` records it; `docs/engine-split.md` section
+  5.2 (D7) corrects its wrong assumption. `tests/v8100_split_delta` keeps pinning the behaviour.
+
 ## [8.10.6] - 2026-12-18
 
 ccpmcwf 8.10.6 (yaadgaar `#185`, `#182`): the augmentation round's loose ends from the reviews of
