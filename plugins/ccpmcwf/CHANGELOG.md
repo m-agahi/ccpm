@@ -1,5 +1,61 @@
 # Changelog
 
+## [8.10.8] - 2026-12-18
+
+ccpmcwf 8.10.8 (yaadgaar `#184`, `#188`): `changed_defs.py` names more member kinds, and a lone `{`
+after a line that ends a statement is no Allman body of that line.
+
+### Fixed
+
+- `#184`: the callers gate greps -w each recorded name, so a class record covers no `obj.member`
+  caller. These member kinds were recorded as their class only; now the member's name is recorded
+  too: C# generic methods with a block or Allman body (`public T Get<T>(int x) where T : new()`,
+  `T Get<T>(int x) {`), tuple return types (`public (int a, int b) M() {`), attributes on the
+  member's line (`[Obsolete] public void M() {`), expression-bodied members with no access modifier
+  (`int M() => 1;`, `int P => x;`, `static int M() => 1;`) or with `=>` at the end of the line,
+  type declarations with modifiers such as `partial` or `sealed`
+  (`public partial class Foo : Bar`); JS/TS class-property functions (`handle = () => {`, `private load = async (x) => {`);
+  Swift computed properties (`var x: Int {`); Kotlin properties with a getter or setter.
+  - The member is recorded IN ADDITION to the owner the 8.10.7 walk finds (the class stays), and
+    the new kinds are read only by a new `member_of()` on base lines (the indent walk and the
+    changed base lines). `defname`, and so every proof (new-member skip, column-0 proofs, depth
+    checks), is unchanged. So no name 8.10.7 recorded is dropped (ADR-0645).
+  - A shape that can also be a statement in a body is a member only in a class-like body (the
+    nearest code line above at a smaller indent, through an Allman `{`, is a class header):
+    `x = () => {` in a method and a C# local function `int Add(int a) => a + 1;` are no members.
+  - A Swift computed property of an opaque type (`var body: some View {`) is not named: no code
+    spells it, and `body` is over the callers gate's read budget in a real SwiftUI app (596
+    `git grep -w` hits in one), so every view edit would stop. The view stays named.
+  - A conversion operator to a keyword type (`operator int(`, C++ `operator bool()`): C_FUNC read
+    the name `int`. A keyword type is no name, so the line is now unproven (ADR-1575: the callers of
+    a conversion spell no name the gate can grep; 8.10.7's `int` record was over every read budget,
+    so this stops as before, with a true reason). Any C-family record whose name is a keyword type
+    goes the same way.
+  - Out of scope, the owner only (documented in the README): indexers, the other operators, fields
+    and properties with an initializer and no accessor, Python class attributes.
+  - Open decision (not changed here): in two real Kotlin/Swift apps 12 of 59 new member names in a
+    sweep are over the caller read budget (over 200 `git grep -w` hits, e.g. `eventName` 815,
+    `properties` 1137, mostly `override val ... get() =` properties), so an edit to such a member
+    now gets the plan-side "map exactly the code hits" finding where 8.10.7 named only the class.
+    These are true names (8.10.7 failed open for their `obj.eventName` callers), as a method of the
+    same name already is; keeping such members class-only would be a scope decision.
+- `#188`: in the brace languages `enclosing()` stepped over a line holding only `{` and took the line
+  above as the block header, so `const a = 1;` / `{` / `x();` / `}` named `a`. Now the step is
+  refused when the nearest non-blank line above ends a statement: a `;` at its end (a `//` comment
+  cut when no quote precedes it) or a close-only line. A K&R C parameter list
+  (`int f(a)` / `int a;` / `{`) still leads to its header. The change is then module-level with the proof
+  (`brace_top`), else unproven. The column-0 closer of such a block (8.10.7 gave it to the line above
+  the `{`; now no definition owns it) is a changed line of its own (module-level with the proof,
+  else unproven): with no owner, 8.10.7 recorded nothing for a closer. Any other closer with no
+  owner (a module-level `if`, a top-level call's callback `});`) keeps that reading: a sweep showed
+  ~6% of edits on this repo's test files hit such closers.
+  - Deviation from the task text (an allowlist: step only after a definition or control header): a
+    denylist keeps the step after header continuation lines no pattern reads (`where T : new()`,
+    `: base(x)`, `) const`, a multi-line parameter list); the allowlist would turn those Allman
+    methods into module-level lines.
+  - Known limit: with no `;` (JS with no semicolons, `const a = 1` / `{`) the line above is still
+    read as the owner, as in 8.10.7 (pinned by a test).
+
 ## [8.10.7] - 2026-12-18
 
 ccpmcwf 8.10.7 (yaadgaar `#190`, `#189`): the cold gate uv cache on a frozen resume of a packaged
