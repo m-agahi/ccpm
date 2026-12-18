@@ -111,7 +111,7 @@ test("5.0.5 2018: 3000 ignored target/ files: the relay stays under 16 KiB; the 
     assert.equal(ig.sha256, sha256(canon(rest(m))));
     assert.equal(ig.settings, m[SETTINGS]);
     // the digest covers the summary the relay carries
-    assert.equal(r.relay.digest, sha256(canon({ fingerprint: r.relay.fingerprint, hashes: r.relay.hashes, scripts: r.relay.scripts, program: r.relay.program })));
+    assert.equal(r.relay.digest, sha256(canon({ fingerprint: r.relay.fingerprint, hashes: r.relay.hashes, scripts: r.relay.scripts, program: r.relay.program, rc_none: r.relay.rc_none })));
   } finally {
     f.done();
   }

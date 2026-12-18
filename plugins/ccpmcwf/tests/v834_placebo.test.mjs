@@ -13,7 +13,7 @@ import { mkdtempSync, writeFileSync, chmodSync, rmSync, mkdirSync, readFileSync,
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HERE, HAVE_PY, spawnSync, passBwrap, bwrapOk } from "./harness.mjs";
+import { HERE, HAVE_PY, spawnSync, passBwrap, bwrapOk, sha256 } from "./harness.mjs";
 
 const PROG = join(HERE, "..", "scripts", "mutants.py");
 const PY = HAVE_PY ? spawnSync("python3", ["-I", "-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).stdout.trim() : null;
@@ -108,7 +108,8 @@ test("8.3.4 #79: a normal weak-test fixture: the same killed and survived as 8.3
   const y = once({ add: WEAK, test: WEAK_TEST, real: true, files: { "tests/conftest.py": CONFTEST } }, { cmd: "python3 -m pytest -q" });
   assert.equal(y.r.status, 0, y.r.stderr);
   assert.equal(y.out.status, "ran", y.out.reason);
-  assert.deepEqual(y.out.survived, [{ id: "m2", path: "pkg/mod.py", line: 6, op: "boundary: < -> <=" }]);
+  // 8.10.6 (review of #165): + site
+  assert.deepEqual(y.out.survived, [{ id: "m2", path: "pkg/mod.py", line: 6, op: "boundary: < -> <=", site: sha256("    if x < lo:\u00009") }]);
   assert.equal(y.out.killed, 2);
   assert.equal(y.out.reason, "2 killed, 1 survived of 3 mutant(s)");
   assert.equal(y.calls.length, 5, "the baseline, the placebo and 3 mutants");

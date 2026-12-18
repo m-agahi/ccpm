@@ -49,7 +49,7 @@ except Exception:
 # (a fresh file, never written through a link) and checked byte for byte, and a final hash check
 # compares the mutated files with their blobs in the tree: a restore that does not hold exits non-zero. A copy
 # a killed run left behind is removed by the next run. Prints {status: ran|partial|not_run,
-# reason, killed, survived: [{id, path, line, op}], not_run, budget_hit, args}. No result cache
+# reason, killed, survived: [{id, path, line, op, site}], not_run, budget_hit, args}. No result cache
 # (security review): code under test runs as this uid and can write the scratch dir, so a digest
 # retry runs the gate again; a mutants-cache.json an older run left is deleted unread. A run that
 # cannot start the test_cmd (126, 127) or a runner usage error (pytest 4, 5) exits non-zero; any
@@ -433,7 +433,10 @@ try:
                 sys.exit('a mutant run could not run the test_cmd: exit %d (a usage error or no runner)' % code)
             done += 1
             if code == 0:
-                surv.append({'id': 'm%d' % (k + 1), 'path': p, 'line': l, 'op': op})
+                # 8.10.6 (review of PR #165): site, the sha256 of the line's text, NUL and the token's column: the
+                # same mutant after an edit above it moved the line (the workflow's augmented-mutant check)
+                site = hashlib.sha256((orig[p][0].decode('utf-8').split('\n')[l - 1] + '\0' + str(c0)).encode('utf-8')).hexdigest()
+                surv.append({'id': 'm%d' % (k + 1), 'path': p, 'line': l, 'op': op, 'site': site})
             else:
                 killed += 1
     except Late:

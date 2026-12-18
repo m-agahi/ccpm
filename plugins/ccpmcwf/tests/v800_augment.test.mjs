@@ -35,8 +35,8 @@ const SURV = {
   reason: "1 killed, 2 survived of 3 mutant(s)",
   killed: 1,
   survived: [
-    { id: "m1", path: "src/x.py", line: 3, op: "boundary: < -> <=" },
-    { id: "m3", path: "src/x.py", line: 9, op: "flip: == -> !=" },
+    { id: "m1", path: "src/x.py", line: 3, op: "boundary: < -> <=", site: "a".repeat(64) },
+    { id: "m3", path: "src/x.py", line: 9, op: "flip: == -> !=", site: "c".repeat(64) },
   ],
   not_run: 0,
   budget_hit: false,
@@ -152,7 +152,8 @@ test("8.0.0 G6-1: a resumed build hashes the round's file as frozen (aug_files i
     assert.match(r.result.reason, /^run-state mismatch: aug_files/);
   }
   // a run without the round writes no aug_files
-  assert.match(SOURCE, /\.\.\.\(state\.augFiles \? \{ aug_files: state\.augFiles \} : \{\}\)/);
+  // 8.10.6 (#185 item 3): with the augmented mutants
+  assert.match(SOURCE, /\.\.\.\(state\.augFiles \? \{ aug_files: state\.augFiles, aug_mut: state\.augMut \} : \{\}\)/);
   assert.match(SOURCE, /let augAt = state\.augFiles \? -1 : 0;/);
 });
 

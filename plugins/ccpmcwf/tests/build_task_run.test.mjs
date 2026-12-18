@@ -212,7 +212,7 @@ test("5.0.0 R1 (was preflight unreachable yadgar): a missing roles dir stops in 
   s.preflight = { scripts_probe: scriptsProbe({ hits: [{ hit: SCRIPTS_DIR, roles_real: "" }] }), scripts_dir: SCRIPTS_DIR };
   const out = await run(s, ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /roles dir .* resolves to "".*install ccpmcwf 8\.10\.5 from the marketplace/);
+  assert.match(out.result.reason, /roles dir .* resolves to "".*install ccpmcwf 8\.10\.6 from the marketplace/);
   assert.deepEqual(out.labels, ["preflight"]);
 });
 
@@ -5664,6 +5664,8 @@ const ARRAY_SITES = {
   "it.tried @ noLedgerStop": "intake:tried",
   "h.suspicious @ hasher": "hasher:hashes.suspicious",
   "r.changed @ hasher": "hasher:changed",
+  // 8.10.6 (review of #165): the frozen resume's added list
+  "hl.added @ buildFromRef": "hasher:added",
   "b.sources @ briefProblem": "intake:brief.sources",
   "it.tried @ intakeHaltReason": "intake:tried",
   "plan.criteria @ planAndAudit": "role:scope-and-plan:criteria",
@@ -6193,6 +6195,10 @@ function hasherDigest(r, withChanged) {
   if (r.program !== undefined) o.program = r.program;
   if (r.scripts !== undefined) o.scripts = r.scripts;
   if (withChanged) o.changed = r.changed;
+  // 8.10.6 (review of #165): the base mode's added list
+  if (withChanged) o.added = r.added;
+  // 8.10.6 (#182): rc_none
+  if (r.rc_none !== undefined) o.rc_none = r.rc_none;
   return sha256(canon(o));
 }
 
@@ -6360,7 +6366,7 @@ test("5.0.0 R1 (was 2.1.5 contract mismatch reload hint): an unusable scripts or
   const out = await runOne(s, ARGS);
   assert.equal(out.result.status, "needs_human");
   assert.match(out.result.reason, /roles dir .* resolves to ""/);
-  assert.match(out.result.reason, /this workflow is ccpmcwf 8\.10\.5; if the plugin was updated after this session started, run \/reload-plugins or start a new session/);
+  assert.match(out.result.reason, /this workflow is ccpmcwf 8\.10\.6; if the plugin was updated after this session started, run \/reload-plugins or start a new session/);
 });
 
 // 2.1.4 trial bug #7: a criterion about NBSP was written with a raw or
@@ -6548,7 +6554,7 @@ test("2.1.5 canonical JSON sorts keys by code point, as Python sort_keys does", 
     const out = runHasherRaw(wt, "hash", files);
     // the workflow accepts the program's digest for these keys
     const fn = new Function(extractCanonical() + "\nreturn canonical;")();
-    const o = { fingerprint: out.fingerprint, hashes: out.summaries, program: out.program, scripts: out.scripts };
+    const o = { fingerprint: out.fingerprint, hashes: out.summaries, program: out.program, scripts: out.scripts, rc_none: out.rc_none };
     assert.equal(sha256(fn(o)), out.digest);
     // 5.0.7: the keys are in the files map's file, in the same order
     assert.equal(fn(out.hashes.files), out.mapText.files);
@@ -7070,7 +7076,7 @@ test("2.1.6 review: a symbol over the cap stays flagged; narrower symbols only i
 test("5.0.0 R1 (was 2.1.6 page below pin): a role file off its pin names the file, the hashes and the install", async () => {
   const out = await runOne(offPin(happy(), "scope-and-plan"), ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /the shipped fleet role files were changed: \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.5\/roles\/scope-and-plan\.md hashes 1{64}, not [0-9a-f]{64}; install ccpmcwf 8\.10\.5 from the marketplace/);
+  assert.match(out.result.reason, /the shipped fleet role files were changed: \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.6\/roles\/scope-and-plan\.md hashes 1{64}, not [0-9a-f]{64}; install ccpmcwf 8\.10\.6 from the marketplace/);
 });
 
 test("2.1.6 review: a ref sealed before 2.1.6 still builds, and the run says it has no caller coverage", async () => {
@@ -8784,7 +8790,7 @@ test("5.0.0 R1 (was 4.0.0 pins): ROLE_SHA256 holds the sha256 of every shipped r
 test("5.0.0 R1 (was 4.0.0 pins deploy order): a role file off its pin names the install, not a deploy order", async () => {
   const out = await runOne(offPin(happy(), "fleet-code-judge"), ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /fleet-code-judge\.md hashes .*install ccpmcwf 8\.10\.5/);
+  assert.match(out.result.reason, /fleet-code-judge\.md hashes .*install ccpmcwf 8\.10\.6/);
   assert.doesNotMatch(out.result.reason, /deploy order|agent_prompt_get/);
 });
 

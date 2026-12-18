@@ -159,7 +159,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.10.5";
+const FLEET_VERSION = "8.10.6";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 // ONLY_ENGINE_BEGIN
@@ -703,7 +703,7 @@ const SCHEMAS = {
   "fleet-test-writer": roleSchema({
     criterion_id: STR,
     // the short path splits tests by covers (a string)
-    tests: { type: "array", items: { type: ["string", "object"], properties: { file: STR, name: STR, covers: STR, red_kind: STR_OR_NULL, failure_excerpt: STR_OR_NULL } } },
+    tests: { type: "array", items: { type: ["string", "object"], properties: { file: STR, name: STR, covers: STR, red_kind: STR_OR_NULL, failure_excerpt: STR_OR_NULL, renamed_from: STR_OR_NULL } } },
     files: STRS,
     addressed_findings: { type: "array", items: ANY_ITEM },
   }),
@@ -1067,6 +1067,10 @@ const HASHER_SCHEMA = {
     reason: STR,
     fingerprint: FINGERPRINT,
     changed: STRS,
+    // 8.10.6 (review of #165): the base mode's paths absent from base_tree
+    added: STRS,
+    // 8.10.6 (#182): pytest reads no runner config for the frozen tests (pytestPinOf)
+    rc_none: BOOL,
     program: PROGRAM_PROP,
     file_sha256: STR,
     scripts: { type: ["object", "null"], required: ["count", "sha256"], properties: { count: INT, sha256: STR } },
@@ -1933,10 +1937,10 @@ const PROGRAM_SHA256 = {
   "gate_tools": "3f492577b49ecbebe80130029573b66faa9f137f717a0e933f0f26a71ee4cee6",
   "gh_identity": "99b67e019edd377735e3a919b1ec66746d73ace9b420aad3756a235e3384418f",
   "hash_diff": "c2316c9d945dfdde8f085458f814fc3c7731f39db7e9df9d5b88d84b71702859",
-  "hasher": "9909dd51f87924958b0eccc9b4d34673a4fd0dbc67f0e5760974a9a30b7fbd00",
+  "hasher": "bc16f5004c35ebb9ad6a08e0d293dff8efd0e4f0dfa25b9124d105b5e58f6cd5",
   "held_out": "bf0a828f8463a1029b29430e2e27c1d55b1df0cdb06bf193051a7d018103c8f0",
   "hook_surface": "14e0c99c025fa9c7035c7ea357f36aabb7a9066851c5242d020ccd17913936bc",
-  "mutants": "020dcd474dca0fed64ad7aa557ed9757433d714fe1bc4ac27c56b4081153dc09",
+  "mutants": "a5facd719c33e00e24379035483bae2d5a09b8f8f2338e537f3a7139ddcd91af",
   "orch_scan": "f258c42373a7061959dab45d630af903d749a2b249dd9d3b46e19a57d707a45a",
   "parked": "60f378be58e54214b9d8688a0ba905feac5ab053f7e52981faeb7cbd2970d6ff",
   "path_check": "6a4b0802e16d87850763935068826f1c9c4671ca458a93165c997721921658d7",
@@ -1986,7 +1990,7 @@ const ROLE_SHA256 = {
   "fleet-intent-judge": "8359606da781c47ef9e21866c4a5cc7e833857ea68d6f15d71220638dcea65ca",
   "fleet-pr-opener": "3d091d4e2093f5b58c511bd4ebcb3806e24a00569e53967a30806d811dcbe054",
   "fleet-test-judge": "98db5cc93ce660810f9a4d59fb54c7abeab8e35cc1b66e82a9a1b6fb624d49a2",
-  "fleet-test-writer": "1a2afaa3af472e7db1128683c8dcac5a847d4ca427937f985822b9dde6c35589",
+  "fleet-test-writer": "0b5c7b55d736e5886467726c38114e12b1162770575cad9152e29b99eebbb32f",
   "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
   "plan-audit": "0c7f34e296f841ee272369e03925245a49857f9308bd68733905933585139b16",
   "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
@@ -2142,8 +2146,8 @@ const PROGRAM_KEYS = {
   "held_out:show": ["examples", "sha256", "store_digest", "args"],
   // 5.0.8
   "gh_identity": ["origin", "repos", "args"],
-  "hasher": ["fingerprint", "hashes", "scripts"],
-  "hasher:base": ["fingerprint", "hashes", "changed", "scripts"],
+  "hasher": ["fingerprint", "hashes", "scripts", "rc_none"],
+  "hasher:base": ["fingerprint", "hashes", "changed", "added", "scripts", "rc_none"],
   "branch_scan": ["head", "commits", "refs", "plan_tip_time"],
   "test_db_decl": ["decl", "error", "args"],
   // 8.9.14 (yaadgaar #119)
@@ -2258,7 +2262,7 @@ const PROGRAM_OUT = {
   cover_diff: { status: STR, reason: STR_OR_NULL, findings: { type: "array", items: { type: "object", properties: { path: STR, lines: { type: "array", items: INT } } } }, args: STRS, digest: STR },
   clippy_check: { status: STR, reason: STR, findings: { type: "array", items: { type: "object", properties: { path: STR, line: INT, lint: STR } } }, args: STRS, digest: STR },
   sec_scan: { status: STR, reason: STR_OR_NULL, findings: { type: "array", items: { type: "object", properties: { path: STR, lines: { type: "array", items: INT }, rule: STR, kind: STR } } }, args: STRS, digest: STR },
-  mutants: { status: STR, reason: STR_OR_NULL, killed: INT, survived: { type: "array", items: { type: "object", properties: { id: STR, path: STR, line: INT, op: STR } } }, not_run: INT, budget_hit: BOOL, args: STRS, digest: STR },
+  mutants: { status: STR, reason: STR_OR_NULL, killed: INT, survived: { type: "array", items: { type: "object", properties: { id: STR, path: STR, line: INT, op: STR, site: STR } } }, not_run: INT, budget_hit: BOOL, args: STRS, digest: STR },
   branch_scan: {
     head: STR,
     commits: { type: "array", items: { type: "object", properties: { sha: STR, subject: STR, files: STRS } } },
@@ -4143,6 +4147,8 @@ const state = {
   buildScratch: null,
   // 8.3.0 (#98): the plan's test_cmd (roleEnv binds a uv one's env into it)
   testCmd: null,
+  // 8.10.6 (#182): PYTEST_PIN is in every test env (pytestPinOf, at each freeze)
+  pytestPin: false,
   scriptsDir: null,
   // its sibling roles dir
   rolesDir: null,
@@ -5155,9 +5161,24 @@ async function heldOutRun(ref, m, inputs) {
 
 // 8.0.0 (G6): the augmentation round's new file: the first test-named file of its owner criterion, _mut<m> before its
 // suffix; 8.9.38 (#181): of the owner, not of the first testable criterion, so the name gives the owner back on a resume
+// 8.10.6 (#185 item 8): a test-named basename (also the frozen resume's unjudged-test check)
+const TEST_NAME_RE = /^test_|_test\.|[.-](test|spec)\.|Test\./;
+// review of #165 (nit 4; security review): the frozen resume's check leaves out a known non-code file (docs, data,
+// config, snapshots, assets), in any case; every other extension counts (fail closed)
+const TEST_NOT_CODE_RE = /\.(md|rst|txt|json|yaml|yml|toml|ini|cfg|csv|tsv|snap|html|htm|css|svg|png|jpe?g|gif|webp|ico|bmp|pdf)$/i;
 function augName(c, m) {
   const t = c.test_files;
-  return (t.find((f) => /^test_|_test\.|[.-](test|spec)\.|Test\./.test(f.split("/").pop())) || t[0]).replace(/^(.*\/)?([^/.]*?)((?:_test)?(?:\.[^/]*)?)$/, "$1$2_mut" + m + "$3");
+  return (t.find((f) => TEST_NAME_RE.test(f.split("/").pop())) || t[0]).replace(/^(.*\/)?([^/.]*?)((?:_test)?(?:\.[^/]*)?)$/, "$1$2_mut" + m + "$3");
+}
+// 8.10.6 (#185 items 3, 7): this round's survivors that are augmented mutants (state.augMut) and that a ruling of the
+// code judge names equivalent. A survivor is one when path and op match and either the site (the sha256 of the line
+// text and column: a line an edit above it moved) or the line (the site text changed in place) does; a site that
+// several survivors share matches each of them
+function augEquivalent(rul, m) {
+  const x = state.gates.mutation;
+  const eq = (Array.isArray(rul) ? rul : []).filter((r) => r && r.target === "equivalent");
+  const a = state.augMut || [];
+  return (x && x.round === m ? x.findings : []).filter((v) => a.some((u) => u.path === v.path && u.op === v.op && ((typeof v.site === "string" && u.site === v.site) || u.line === v.line)) && eq.some((r) => !unruled([v], [r]).length));
 }
 // 8.0.0 (G5, ADR-1316): this round's survivors the code judge did not rule (a target and a non-blank reason), and
 // the coder's findings for those ruled code, and those ruled tests with their mutant (G6: the augmentation round);
@@ -8440,7 +8461,12 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       // 8.0.0 (G7 step 0): one entry, the generated name of a round (normPath-equal, relative, no ..)
       if (af !== undefined && (!Array.isArray(af) || af.length !== 1 || af.some((f) => typeof f !== "string" || normPath(f) !== f || f[0] === "/" || f.split("/").indexOf("..") >= 0 || frozenFiles.indexOf(f) >= 0 || !augOf(f)))) mis("aug_files");
       // 8.9.38 (#181): the file is frozen, and its owner's (the criterion its name derives from)
-      if (af) frozenFiles.push(...(state.augFiles = af)) && augOf(af[0]).test_files.push(af[0]);
+      if (af) frozenFiles.push(...(state.augFiles = af));
+      if (af) augOf(af[0]).test_files.push(af[0]);
+      // 8.10.6 (#185 item 3): the augmented mutants, with aug_files only: a non-empty list of {path, line, op}
+      const am = st.aug_mut;
+      if (af ? !Array.isArray(am) || !am.length || am.some((u) => !u || typeof u !== "object" || typeof u.path !== "string" || !Number.isInteger(u.line) || typeof u.op !== "string" || typeof u.site !== "string") : am !== undefined) mis("aug_mut");
+      if (af) state.augMut = am.map((u) => ({ path: u.path, line: u.line, op: u.op, site: u.site }));
       // 8.9.2 (#116 b): {gate, decision, reason} strings (absent in a run-state of an attended run before 8.9.2)
       const ad = st.auto_decisions;
       if (ad !== undefined && (!Array.isArray(ad) || ad.some((d) => !d || typeof d !== "object" || Array.isArray(d) || ["gate", "decision", "reason"].some((k) => typeof d[k] !== "string")))) mis("auto_decisions");
@@ -8497,8 +8523,14 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     // 8.9.38 (#181): an augmentation file in a dirty tree was never frozen (an aug freeze makes the digest refrozen,
     // refused above): a stopped round's writer output that no judge approved; the coder never runs beside it
     if (hz.fingerprint.tree !== refTree) {
-      const lo = (await hasher("hasher:resume-left", mainWt, hashedFiles, "Verify", refTree)).changed.filter(augOf);
+      const hl = await hasher("hasher:resume-left", mainWt, hashedFiles, "Verify", refTree);
+      const lo = hl.changed.filter(augOf);
       if (lo.length) mis("unfrozen augmentation test file " + lo.map(logPath).join(", ") + " of a stopped augmentation round; delete it");
+      // 8.10.6 (#185 item 8; review of #165): any other new test-named code file (absent from the freeze tree) that is
+      // not frozen: a stopped writer's output no judge approved. A modified or deleted tracked test is the coder's
+      if (!Array.isArray(hl.added)) mis("the hasher's added list is missing");
+      const lt = hl.added.filter((f) => frozenFiles.indexOf(normPath(f)) < 0 && TEST_NAME_RE.test(normPath(f).split("/").pop()) && !TEST_NOT_CODE_RE.test(normPath(f)));
+      if (lt.length) mis("test file " + lt.map(logPath).join(", ") + " in the dirty tree is new and not frozen (no judge approved it); delete it");
     }
     frozenResume = hz;
     gate("frozen resume: " + (hz.fingerprint.tree === refTree ? "worktree is the freeze tree " + refTree : "worktree tree " + hz.fingerprint.tree + " is dirty, every frozen map matches the freeze tree " + refTree + "; the coder continues from it") + " of " + freezeRefName + " and freeze_digest matches");
@@ -8865,7 +8897,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           held_out_seen: !!(state.gates.held_out || {}).seen,
           // 8.0.0 car F (A-H1)
           gates_seen: Object.fromEntries(GATES3.map((g) => [g, (state.gates[g] || {}).seen | 0])),
-          ...(state.augFiles ? { aug_files: state.augFiles } : {}),
+          // 8.10.6 (#185 item 3): with the augmented mutants
+          ...(state.augFiles ? { aug_files: state.augFiles, aug_mut: state.augMut } : {}),
           auto_confirmed: autoConfirmed,
           ...(state.unattended ? { unattended: state.unattended } : {}),
           // 8.9.2 (#116 b): an attended run's automatic decisions too, so a resume keeps them
@@ -9860,8 +9893,15 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     // 8.9.37 (#180): over all rounds of the augmentation; a test reported again replaces all its earlier reports
     if (aug) {
       const r = [].concat(...roundOut.map((o) => o.tests));
-      const k = (x) => x && x.file + "\0" + x.name;
-      const t = (aug.t = aug.t.filter((x) => !r.some((y) => k(y) === k(x))).concat(r));
+      // 8.10.6 (#185 item 1): the file as normPath gives it
+      const k = (x) => x && normPath(x.file) + "\0" + x.name;
+      // 8.10.6 (#185 item 2): a test reported under a new name names its old one in that file (renamed_from); that report goes
+      const rn = r.filter((x) => x && x.renamed_from != null);
+      const bad = rn.filter((x) => typeof x.renamed_from !== "string" || !aug.t.some((y) => k(y) === k({ file: x.file, name: x.renamed_from })));
+      if (bad.length)
+        halt("s", "needs_human", "augmentation round (test round " + n + "): renamed_from names no test reported before in the same file: " + bad.map((x) => logPath(normPath(x.file))).join(", "), "role");
+      const gone = rn.map((x) => k({ file: x.file, name: x.renamed_from }));
+      const t = (aug.t = aug.t.filter((x) => !r.some((y) => k(y) === k(x)) && gone.indexOf(k(x)) < 0).concat(r));
       const miss = aug.mut.filter((v) => !t.some((x) => x && new RegExp("\\b" + v.id + "\\b").test(x.covers)));
       if (!t.length || t.some((x) => !x || x.red_kind !== "kills_mutant") || miss.length)
         halt("s", "needs_human", "augmentation round (test round " + n + "): every test must report red_kind kills_mutant and the tests must name each survivor in a covers" + (miss.length ? "; not named: " + miss.map((v) => v.id).join(", ") : ""), "role");
@@ -10026,6 +10066,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       gate("re-freeze after " + (refreeze.files ? "augmentation" : "fix_tests") + " (code round " + refreeze.round + "): " + (changed.length + allowedMore) + " frozen test file(s) changed");
     }
     frozen = h.hashes;
+    pytestPinOf(h);
     freezeRef = h.fingerprint.head;
     freezeTree = h.fingerprint.tree;
     if (!codeBaseRef) codeBaseRef = freezeRef;
@@ -10048,6 +10089,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     // 2043: the shipped run's frozen maps and freeze tree; HEAD is the approved commit
     freezes = 1;
     frozen = resumeState.hashes;
+    pytestPinOf(resumeState);
     freezeTree = frozen.git[FLEETREF + freezeRefName];
     freezeRef = planBase;
     codeBaseRef = planBase;
@@ -10059,6 +10101,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     // the tests were approved and frozen in an earlier run
     freezes = 1;
     frozen = frozenResume.hashes;
+    pytestPinOf(frozenResume);
     freezeRef = frozenResume.fingerprint.head;
     freezeTree = frozenResume.hashes.git[FLEETREF + freezeRefName];
     codeBaseRef = freezeRef;
@@ -10301,6 +10344,15 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       codeTree = jc.state.fingerprint.tree;
       const routed = cj.routed_findings || [];
       if (tc && cj.verdict !== "plan_wrong" && cj.verdict !== "fix_tests") requireOk("fleet-coder", coder);
+      // 8.10.6 (#185 items 3, 7): an augmented mutant (same path, op and site) that this round's judge rules equivalent;
+      // after the coder contract check, before any verdict is routed
+      const eqA = augEquivalent(cj.mutant_rulings, m);
+      if (eqA.length)
+        halt(updRound ? J_BASE : J_BUILD(state.branch),
+          "needs_human",
+          "code round " + m + ": the code judge ruled mutant " + eqA.map((v) => v.id + " (" + capPath(v.path) + ":" + v.line + " " + v.op + ")").join(", ") + " equivalent; an earlier code round ruled it tests and its augmentation round added tests that kill it",
+          "gates",
+        );
       // 6.1.0 R6: never a test writer, re-freeze or re-plan on the forge's merge
       if (updRound && (cj.verdict === "plan_wrong" || cj.verdict === "fix_tests"))
         halt(J_BASE, "needs_human", "code judge returned " + cj.verdict + " in a code round after update-branch: no test writer, re-freeze or re-plan runs on the forge's merge " + upd.head + "; re-plan on the new base or fix by hand", "review");
@@ -10375,9 +10427,16 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         const cn = cj.mutant_rulings.filter((r) => r && mutT.some((f) => f.mutant.id === r.id)).map((r) => r.criterion);
         const nOf = (c) => cn.filter((x) => x === c.id).length;
         const c0 = testable.slice().sort((a, b) => nOf(b) - nOf(a))[0] || halt("s", "needs_human", "code round " + m + ": surviving mutant(s) ruled tests, but no criterion has a test file", "gates");
+        // security review of #165: every augmented mutant carries its site (the later equivalent check needs it)
+        const ns = mutT.filter((f) => typeof f.mutant.site !== "string");
+        if (ns.length) halt("s", "needs_human", "code round " + m + ": the mutation gate relayed surviving mutant(s) " + ns.map((f) => f.mutant.id).join(", ") + " with no site; mutants.py prints one for each", "contract");
         const files = [augName(c0, m)];
+        // 8.10.6 (#185 item 6): the run-state path's check (aug_files), in the run
+        if (frozenFiles.includes(files[0])) halt("s", "needs_human", "code round " + m + ": the augmentation file " + logPath(files[0]) + " of " + c0.id + " is already a frozen test file; rename that test file in the plan", "gates");
         aug = { c: Object.assign({}, c0, { test_files: files }), orig: frozenFiles.slice(), files, mut: mutT.map((f) => f.mutant), t: [] };
         frozenFiles.push(...(state.augFiles = files));
+        // 8.10.6 (#185 item 3): kept for the run: a later equivalent ruling on one of them stops
+        state.augMut = aug.mut.map((v) => ({ path: v.path, line: v.line, op: v.op, site: v.site }));
         gate("code round " + m + ": mutation gate: augmentation round for " + aug.mut.map((v) => v.id).join(", ") + " -> " + files.join(", "));
         const prev = writerOut[c0.id];
         Ph("Tests");
@@ -11046,9 +11105,22 @@ function dbUsersOk(users, dbs) {
   if (canonical(Object.keys(users).sort()) !== canonical(dbs.slice().sort())) return false;
   return dbs.every((d) => typeof users[d] === "string" && /^[0-9a-f]{32}$/.test(users[d]));
 }
+// 8.10.6 (yaadgaar #182, option a): set at each freeze (and a resume's frozen maps) when the test_cmd is pytest and the
+// hasher's rc_none holds: pytest itself would use no config, rootdir and confcutdir the tree root; pinned, a config or
+// conftest.py written outside the worktree after the freeze is never read, and every gate's rootdir is the held-out run's
+const PYTEST_PIN = "-c /dev/null --rootdir=. --confcutdir=.";
+// ONLY_RUN_BEGIN
+function pytestPinOf(h) {
+  const t = state.testCmd ? splitTestCmd(String(state.testCmd.command || "")).tokens : null;
+  const pre = t ? testRunnerPrefix(t) : null;
+  state.pytestPin = !!pre && pre.kind === "pytest" && h.rc_none === true;
+  if (state.pytestPin) gate("pytest pinned for the gates and roles: PYTEST_ADDOPTS gets " + PYTEST_PIN + " (no runner config in the worktree)");
+}
+// ONLY_RUN_END
 function testEnvFor(consumer, key) {
-  if (!state.db && !key) return TEST_ENV;
-  const o = Object.assign({}, TEST_ENV, key ? buildEnv(key) : {});
+  const te = state.pytestPin ? Object.assign({}, TEST_ENV, { PYTEST_ADDOPTS: TEST_ENV.PYTEST_ADDOPTS + " " + PYTEST_PIN }) : TEST_ENV;
+  if (!state.db && !key) return te;
+  const o = Object.assign({}, te, key ? buildEnv(key) : {});
   if (state.db) o[state.db.env] = dbDsn(consumer);
   return o;
 }
@@ -11236,7 +11308,7 @@ const RUN_WORKFLOW = "ccpmcwf:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows ccpmcwf:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "9ce6b72db156bafd0c8236d3cf29d0b930708c6a01554e7f32f384b833b90b72";
+const RUN_SHA256 = "11a6c10ef1e3c571cb88a97afaae215bf22b0ccb9428db058c0e93956b568201";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

@@ -114,7 +114,7 @@ For each mutant, ADD a test that kills it:
 
 Report every test with `red_kind: "kills_mutant"` and the failure excerpt from the mutated copy. Name the mutant id in the test's `covers`, for example `AC1: kills m3 (equal inputs)`. Each mutant id must appear in some `covers`. A test without `kills_mutant`, or a mutant id no `covers` names, stops the run for a human. After the round the workflow freezes the frozen tests plus your new file. In the next code round, its mutation run must kill each mutant.
 
-On a revise in this round, change a test in place and report only the tests you change; the workflow keeps your earlier reports, and a new report of a test (same file and name) replaces all its earlier ones. Never delete a test you reported before.
+On a revise in this round, change a test in place and report only the tests you change; the workflow keeps your earlier reports, and a new report of a test (same file and name) replaces all its earlier ones. Never delete a test you reported before. Never rename a test you reported before; if a finding needs a new name, report the test under it with `renamed_from`: its old name. A `renamed_from` that names no test you reported before in that file stops the run for a human.
 
 ## Untestable criterion
 

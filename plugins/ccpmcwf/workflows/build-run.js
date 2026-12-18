@@ -94,7 +94,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.10.5";
+const FLEET_VERSION="8.10.6";
 const PLUGIN_NAME="ccpmcwf";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -486,7 +486,7 @@ routed_findings:AUDIT_FINDINGS,
 })),
 "fleet-test-writer":roleSchema({
 criterion_id:STR,
-tests:{type:"array",items:{type:["string","object"],properties:{file:STR,name:STR,covers:STR,red_kind:STR_OR_NULL,failure_excerpt:STR_OR_NULL}}},
+tests:{type:"array",items:{type:["string","object"],properties:{file:STR,name:STR,covers:STR,red_kind:STR_OR_NULL,failure_excerpt:STR_OR_NULL,renamed_from:STR_OR_NULL}}},
 files:STRS,
 addressed_findings:{type:"array",items:ANY_ITEM},
 }),
@@ -795,6 +795,8 @@ status:{type:"string",enum:["ok","failed"]},
 reason:STR,
 fingerprint:FINGERPRINT,
 changed:STRS,
+added:STRS,
+rc_none:BOOL,
 program:PROGRAM_PROP,
 file_sha256:STR,
 scripts:{type:["object","null"],required:["count","sha256"],properties:{count:INT,sha256:STR}},
@@ -1483,10 +1485,10 @@ const PROGRAM_SHA256 = {
 "gate_tools": "3f492577b49ecbebe80130029573b66faa9f137f717a0e933f0f26a71ee4cee6",
 "gh_identity": "99b67e019edd377735e3a919b1ec66746d73ace9b420aad3756a235e3384418f",
 "hash_diff": "c2316c9d945dfdde8f085458f814fc3c7731f39db7e9df9d5b88d84b71702859",
-"hasher": "9909dd51f87924958b0eccc9b4d34673a4fd0dbc67f0e5760974a9a30b7fbd00",
+"hasher": "bc16f5004c35ebb9ad6a08e0d293dff8efd0e4f0dfa25b9124d105b5e58f6cd5",
 "held_out": "bf0a828f8463a1029b29430e2e27c1d55b1df0cdb06bf193051a7d018103c8f0",
 "hook_surface": "14e0c99c025fa9c7035c7ea357f36aabb7a9066851c5242d020ccd17913936bc",
-"mutants": "020dcd474dca0fed64ad7aa557ed9757433d714fe1bc4ac27c56b4081153dc09",
+"mutants": "a5facd719c33e00e24379035483bae2d5a09b8f8f2338e537f3a7139ddcd91af",
 "orch_scan": "f258c42373a7061959dab45d630af903d749a2b249dd9d3b46e19a57d707a45a",
 "parked": "60f378be58e54214b9d8688a0ba905feac5ab053f7e52981faeb7cbd2970d6ff",
 "path_check": "6a4b0802e16d87850763935068826f1c9c4671ca458a93165c997721921658d7",
@@ -1534,7 +1536,7 @@ const ROLE_SHA256 = {
 "fleet-intent-judge": "8359606da781c47ef9e21866c4a5cc7e833857ea68d6f15d71220638dcea65ca",
 "fleet-pr-opener": "3d091d4e2093f5b58c511bd4ebcb3806e24a00569e53967a30806d811dcbe054",
 "fleet-test-judge": "98db5cc93ce660810f9a4d59fb54c7abeab8e35cc1b66e82a9a1b6fb624d49a2",
-"fleet-test-writer": "1a2afaa3af472e7db1128683c8dcac5a847d4ca427937f985822b9dde6c35589",
+"fleet-test-writer": "0b5c7b55d736e5886467726c38114e12b1162770575cad9152e29b99eebbb32f",
 "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
 "plan-audit": "0c7f34e296f841ee272369e03925245a49857f9308bd68733905933585139b16",
 "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
@@ -1647,8 +1649,8 @@ const PROGRAM_KEYS={
 "held_out:write":["sha256","count","per_criterion","dropped","args"],
 "held_out:show":["examples","sha256","store_digest","args"],
 "gh_identity":["origin","repos","args"],
-"hasher":["fingerprint","hashes","scripts"],
-"hasher:base":["fingerprint","hashes","changed","scripts"],
+"hasher":["fingerprint","hashes","scripts","rc_none"],
+"hasher:base":["fingerprint","hashes","changed","added","scripts","rc_none"],
 "branch_scan":["head","commits","refs","plan_tip_time"],
 "test_db_decl":["decl","error","args"],
 "runtime_docs":["docs","error","args"],
@@ -1747,7 +1749,7 @@ held_out:{store_digest:STR,sha256:STR_OR_NULL,count:INT,per_criterion:{type:"obj
 cover_diff:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT}}}},args:STRS,digest:STR},
 clippy_check:{status:STR,reason:STR,findings:{type:"array",items:{type:"object",properties:{path:STR,line:INT,lint:STR}}},args:STRS,digest:STR},
 sec_scan:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT},rule:STR,kind:STR}}},args:STRS,digest:STR},
-mutants:{status:STR,reason:STR_OR_NULL,killed:INT,survived:{type:"array",items:{type:"object",properties:{id:STR,path:STR,line:INT,op:STR}}},not_run:INT,budget_hit:BOOL,args:STRS,digest:STR},
+mutants:{status:STR,reason:STR_OR_NULL,killed:INT,survived:{type:"array",items:{type:"object",properties:{id:STR,path:STR,line:INT,op:STR,site:STR}}},not_run:INT,budget_hit:BOOL,args:STRS,digest:STR},
 branch_scan:{
 head:STR,
 commits:{type:"array",items:{type:"object",properties:{sha:STR,subject:STR,files:STRS}}},
@@ -2930,6 +2932,7 @@ census:0,
 buildResets:0,
 buildScratch:null,
 testCmd:null,
+pytestPin:false,
 scriptsDir:null,
 rolesDir:null,
 ledgerTools:[],
@@ -3584,9 +3587,17 @@ const fails=Object.keys(pc).filter((c)=>res.some((x)=>x.criterion===c&&!x.pass))
 set(fails.length?"failed":"ran",res.filter((x)=>x.pass).length+" of "+res.length+" pass",fails);
 return{status:"ran",reason:null,results:res};
 }
+const TEST_NAME_RE=/^test_|_test\.|[.-](test|spec)\.|Test\./;
+const TEST_NOT_CODE_RE=/\.(md|rst|txt|json|yaml|yml|toml|ini|cfg|csv|tsv|snap|html|htm|css|svg|png|jpe?g|gif|webp|ico|bmp|pdf)$/i;
 function augName(c,m){
 const t=c.test_files;
-return(t.find((f)=>/^test_|_test\.|[.-](test|spec)\.|Test\./.test(f.split("/").pop()))||t[0]).replace(/^(.*\/)?([^/.]*?)((?:_test)?(?:\.[^/]*)?)$/,"$1$2_mut"+m+"$3");
+return(t.find((f)=>TEST_NAME_RE.test(f.split("/").pop()))||t[0]).replace(/^(.*\/)?([^/.]*?)((?:_test)?(?:\.[^/]*)?)$/,"$1$2_mut"+m+"$3");
+}
+function augEquivalent(rul,m){
+const x=state.gates.mutation;
+const eq=(Array.isArray(rul)?rul:[]).filter((r)=>r&&r.target==="equivalent");
+const a=state.augMut||[];
+return(x&&x.round===m?x.findings:[]).filter((v)=>a.some((u)=>u.path===v.path&&u.op===v.op&&((typeof v.site==="string"&&u.site===v.site)||u.line===v.line))&&eq.some((r)=>!unruled([v],[r]).length));
 }
 function mutantsLeft(rul,m){
 const x=state.gates.mutation;
@@ -5168,7 +5179,11 @@ if(rs.head_tree!==st.code_tree)mis("tree "+rs.head_tree+" != code_tree "+st.code
 if(rs.clean!==true)mis("worktree not clean");
 const af=st.aug_files;
 if(af!==undefined&&(!Array.isArray(af)||af.length!==1||af.some((f)=>typeof f!=="string"||normPath(f)!==f||f[0]==="/"||f.split("/").indexOf("..")>=0||frozenFiles.indexOf(f)>=0||!augOf(f))))mis("aug_files");
-if(af)frozenFiles.push(...(state.augFiles=af))&&augOf(af[0]).test_files.push(af[0]);
+if(af)frozenFiles.push(...(state.augFiles=af));
+if(af)augOf(af[0]).test_files.push(af[0]);
+const am=st.aug_mut;
+if(af?!Array.isArray(am)||!am.length||am.some((u)=>!u||typeof u!=="object"||typeof u.path!=="string"||!Number.isInteger(u.line)||typeof u.op!=="string"||typeof u.site!=="string"):am!==undefined)mis("aug_mut");
+if(af)state.augMut=am.map((u)=>({path:u.path,line:u.line,op:u.op,site:u.site}));
 const ad=st.auto_decisions;
 if(ad!==undefined&&(!Array.isArray(ad)||ad.some((d)=>!d||typeof d!=="object"||Array.isArray(d)||["gate","decision","reason"].some((k)=>typeof d[k]!=="string"))))mis("auto_decisions");
 if(st.last_gate==="ready"?typeof st.pr_ready!=="boolean":st.pr_ready!==undefined&&typeof st.pr_ready!=="boolean")mis("pr_ready "+JSON.stringify(st.pr_ready===undefined?null:st.pr_ready));
@@ -5211,8 +5226,12 @@ mis("the freeze was re-frozen after fix_tests; a frozen resume would restart its
 if(freezeDigestOf(tiny.ref_sha256,refTree,hz.hashes)!==input.freeze_digest)
 mis("freeze_digest does not match the plan ref, the freeze tree "+refTree+" and the frozen maps"+(hz.fingerprint.tree!==refTree?" (the worktree tree "+hz.fingerprint.tree+" changed since the freeze)":""));
 if(hz.fingerprint.tree!==refTree){
-const lo=(await hasher("hasher:resume-left",mainWt,hashedFiles,"Verify",refTree)).changed.filter(augOf);
+const hl=await hasher("hasher:resume-left",mainWt,hashedFiles,"Verify",refTree);
+const lo=hl.changed.filter(augOf);
 if(lo.length)mis("unfrozen augmentation test file "+lo.map(logPath).join(", ")+" of a stopped augmentation round; delete it");
+if(!Array.isArray(hl.added))mis("the hasher's added list is missing");
+const lt=hl.added.filter((f)=>frozenFiles.indexOf(normPath(f))<0&&TEST_NAME_RE.test(normPath(f).split("/").pop())&&!TEST_NOT_CODE_RE.test(normPath(f)));
+if(lt.length)mis("test file "+lt.map(logPath).join(", ")+" in the dirty tree is new and not frozen (no judge approved it); delete it");
 }
 frozenResume=hz;
 gate("frozen resume: "+(hz.fingerprint.tree===refTree?"worktree is the freeze tree "+refTree:"worktree tree "+hz.fingerprint.tree+" is dirty, every frozen map matches the freeze tree "+refTree+"; the coder continues from it")+" of "+freezeRefName+" and freeze_digest matches");
@@ -5536,7 +5555,7 @@ gates_not_run:state.gatesNotRun,
 ...(state.advisories&&state.advisories.length?{advisories:state.advisories}:{}),
 held_out_seen:!!(state.gates.held_out||{}).seen,
 gates_seen:Object.fromEntries(GATES3.map((g)=>[g,(state.gates[g]||{}).seen|0])),
-...(state.augFiles?{aug_files:state.augFiles}:{}),
+...(state.augFiles?{aug_files:state.augFiles,aug_mut:state.augMut}:{}),
 auto_confirmed:autoConfirmed,
 ...(state.unattended?{unattended:state.unattended}:{}),
 auto_decisions:state.autoDecisions,
@@ -6389,8 +6408,13 @@ if(foreign.length)await writerStop(n,post,"writer touched "+foreign.map(logPath)
 for(const p of uniq)if(!reported[p])await writerStop(n,post,"writer touched "+logPath(p)+" in test round "+n+" but it was not reported in any writer's files","ownership");
 if(aug){
 const r=[].concat(...roundOut.map((o)=>o.tests));
-const k=(x)=>x&&x.file+"\0"+x.name;
-const t=(aug.t=aug.t.filter((x)=>!r.some((y)=>k(y)===k(x))).concat(r));
+const k=(x)=>x&&normPath(x.file)+"\0"+x.name;
+const rn=r.filter((x)=>x&&x.renamed_from!=null);
+const bad=rn.filter((x)=>typeof x.renamed_from!=="string"||!aug.t.some((y)=>k(y)===k({file:x.file,name:x.renamed_from})));
+if(bad.length)
+halt("s","needs_human","augmentation round (test round "+n+"): renamed_from names no test reported before in the same file: "+bad.map((x)=>logPath(normPath(x.file))).join(", "),"role");
+const gone=rn.map((x)=>k({file:x.file,name:x.renamed_from}));
+const t=(aug.t=aug.t.filter((x)=>!r.some((y)=>k(y)===k(x))&&gone.indexOf(k(x))<0).concat(r));
 const miss=aug.mut.filter((v)=>!t.some((x)=>x&&new RegExp("\\b"+v.id+"\\b").test(x.covers)));
 if(!t.length||t.some((x)=>!x||x.red_kind!=="kills_mutant")||miss.length)
 halt("s","needs_human","augmentation round (test round "+n+"): every test must report red_kind kills_mutant and the tests must name each survivor in a covers"+(miss.length?"; not named: "+miss.map((v)=>v.id).join(", "):""),"role");
@@ -6537,6 +6561,7 @@ if(allowedMore)gate("re-freeze: "+allowedMore+" more changed test file(s) of the
 gate("re-freeze after "+(refreeze.files?"augmentation":"fix_tests")+" (code round "+refreeze.round+"): "+(changed.length+allowedMore)+" frozen test file(s) changed");
 }
 frozen=h.hashes;
+pytestPinOf(h);
 freezeRef=h.fingerprint.head;
 freezeTree=h.fingerprint.tree;
 if(!codeBaseRef)codeBaseRef=freezeRef;
@@ -6555,6 +6580,7 @@ state.freezePlanRef=tiny;
 if(shipFix){
 freezes=1;
 frozen=resumeState.hashes;
+pytestPinOf(resumeState);
 freezeTree=frozen.git[FLEETREF+freezeRefName];
 freezeRef=planBase;
 codeBaseRef=planBase;
@@ -6565,6 +6591,7 @@ gate("resuming at the coder from the PR ("+resumedAt+"): freeze tree "+freezeTre
 }else if(frozenResume){
 freezes=1;
 frozen=frozenResume.hashes;
+pytestPinOf(frozenResume);
 freezeRef=frozenResume.fingerprint.head;
 freezeTree=frozenResume.hashes.git[FLEETREF+freezeRefName];
 codeBaseRef=freezeRef;
@@ -6777,6 +6804,13 @@ last=jc.state;
 codeTree=jc.state.fingerprint.tree;
 const routed=cj.routed_findings||[];
 if(tc&&cj.verdict!=="plan_wrong"&&cj.verdict!=="fix_tests")requireOk("fleet-coder",coder);
+const eqA=augEquivalent(cj.mutant_rulings,m);
+if(eqA.length)
+halt(updRound?J_BASE:J_BUILD(state.branch),
+"needs_human",
+"code round "+m+": the code judge ruled mutant "+eqA.map((v)=>v.id+" ("+capPath(v.path)+":"+v.line+" "+v.op+")").join(", ")+" equivalent; an earlier code round ruled it tests and its augmentation round added tests that kill it",
+"gates",
+);
 if(updRound&&(cj.verdict==="plan_wrong"||cj.verdict==="fix_tests"))
 halt(J_BASE,"needs_human","code judge returned "+cj.verdict+" in a code round after update-branch: no test writer, re-freeze or re-plan runs on the forge's merge "+upd.head+"; re-plan on the new base or fix by hand","review");
 if(cj.verdict==="plan_wrong")return planWrong("code-judge",routed.filter((f)=>f.target==="plan"),jc.state.fingerprint.head,codeTree,!!tc);
@@ -6841,9 +6875,13 @@ augAt=m;
 const cn=cj.mutant_rulings.filter((r)=>r&&mutT.some((f)=>f.mutant.id===r.id)).map((r)=>r.criterion);
 const nOf=(c)=>cn.filter((x)=>x===c.id).length;
 const c0=testable.slice().sort((a,b)=>nOf(b)-nOf(a))[0]||halt("s","needs_human","code round "+m+": surviving mutant(s) ruled tests, but no criterion has a test file","gates");
+const ns=mutT.filter((f)=>typeof f.mutant.site!=="string");
+if(ns.length)halt("s","needs_human","code round "+m+": the mutation gate relayed surviving mutant(s) "+ns.map((f)=>f.mutant.id).join(", ")+" with no site; mutants.py prints one for each","contract");
 const files=[augName(c0,m)];
+if(frozenFiles.includes(files[0]))halt("s","needs_human","code round "+m+": the augmentation file "+logPath(files[0])+" of "+c0.id+" is already a frozen test file; rename that test file in the plan","gates");
 aug={c:Object.assign({},c0,{test_files:files}),orig:frozenFiles.slice(),files,mut:mutT.map((f)=>f.mutant),t:[]};
 frozenFiles.push(...(state.augFiles=files));
+state.augMut=aug.mut.map((v)=>({path:v.path,line:v.line,op:v.op,site:v.site}));
 gate("code round "+m+": mutation gate: augmentation round for "+aug.mut.map((v)=>v.id).join(", ")+" -> "+files.join(", "));
 const prev=writerOut[c0.id];
 Ph("Tests");
@@ -7333,9 +7371,17 @@ if(!users||typeof users!=="object"||Array.isArray(users))return false;
 if(canonical(Object.keys(users).sort())!==canonical(dbs.slice().sort()))return false;
 return dbs.every((d)=>typeof users[d]==="string"&&/^[0-9a-f]{32}$/.test(users[d]));
 }
+const PYTEST_PIN="-c /dev/null --rootdir=. --confcutdir=.";
+function pytestPinOf(h){
+const t=state.testCmd?splitTestCmd(String(state.testCmd.command||"")).tokens:null;
+const pre=t?testRunnerPrefix(t):null;
+state.pytestPin=!!pre&&pre.kind==="pytest"&&h.rc_none===true;
+if(state.pytestPin)gate("pytest pinned for the gates and roles: PYTEST_ADDOPTS gets "+PYTEST_PIN+" (no runner config in the worktree)");
+}
 function testEnvFor(consumer,key){
-if(!state.db&&!key)return TEST_ENV;
-const o=Object.assign({},TEST_ENV,key?buildEnv(key):{});
+const te=state.pytestPin?Object.assign({},TEST_ENV,{PYTEST_ADDOPTS:TEST_ENV.PYTEST_ADDOPTS+" "+PYTEST_PIN}):TEST_ENV;
+if(!state.db&&!key)return te;
+const o=Object.assign({},te,key?buildEnv(key):{});
 if(state.db)o[state.db.env]=dbDsn(consumer);
 return o;
 }
@@ -7434,7 +7480,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "9ce6b72db156bafd0c8236d3cf29d0b930708c6a01554e7f32f384b833b90b72";
+const RUN_SHA256 = "11a6c10ef1e3c571cb88a97afaae215bf22b0ccb9428db058c0e93956b568201";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

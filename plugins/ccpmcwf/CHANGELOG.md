@@ -1,5 +1,76 @@
 # Changelog
 
+## [8.10.6] - 2026-12-18
+
+ccpmcwf 8.10.6 (yaadgaar `#185`, `#182`): the augmentation round's loose ends from the reviews of
+PR #156 and PR #157, the pytest rootdir and config pin for the gates, and the review nit of PR #164.
+
+### Added
+
+- `#182` (option a): the hasher prints `rc_none`. It is true when pytest uses no runner config
+  for the repo root, any frozen test's dir or their common ancestor (none in the worktree and
+  none outside it), and finds no `setup.py` or `pyproject.toml` below the repo root on the way
+  up. From each freeze on (and from a resume's frozen maps), a pytest `test_cmd` with `rc_none`
+  gets `-c /dev/null --rootdir=. --confcutdir=.` in `PYTEST_ADDOPTS` of every test env: the
+  coder, the judges, the held-out runner, and the coverage and mutation gates. That is pytest's
+  own choice in that case, so no result changes. A config or `conftest.py` written outside the
+  worktree after the freeze is never read, and every gate has the held-out run's rootdir. With a
+  runner config at the worktree root, pytest's walk stops there and nothing is pinned. With a
+  runner config only in a subdir, nothing is pinned either (a full-suite run and a targeted run
+  use different configs, so no one `-c` fits both); a full-suite run can then still walk outside,
+  and only the hasher's "runner config outside the worktree" check of each run covers it. The hook
+  env still gets no `PYTEST_ADDOPTS` (ruling D1). `--confcutdir` is needed: with `-c /dev/null`
+  alone, pytest 8.3.4 and 9.1.1 load a `conftest.py` above the worktree and take about 27 s to
+  start.
+- `#185` item 2: a test writer that renames a test it reported in an augmentation round
+  reports `renamed_from` (the old name in the same file); the old report is dropped. A
+  `renamed_from` that names no earlier report of that file stops at `role`. The writer role
+  says never to rename one without it. Before, the old name stayed, the judge ruled it missing
+  in every round, and the run ended at the `rounds` cap.
+- `#185` items 3 and 7: the augmented mutants (path, line, op, site) stay in state and in the
+  run-state (`aug_mut`, with `aug_files` only). `mutants.py` prints `site` for each survivor: the
+  sha256 of the mutated line's text, NUL and the token's column. A later code-judge ruling
+  `equivalent` on a survivor with the same path and op and either the same site (a line an edit
+  above it moved) or the same line (the line's text changed in place) stops the run (gate
+  `gates`, judgment class). A site several survivors share matches each of them. An augmentation
+  over a survivor with no site stops at `contract`. The stop comes after the coder contract check
+  and before any verdict is routed. That covers item 7: a
+  change or a deletion of the augmentation file stays the owner's fix_tests (8.9.38), and the
+  next mutation run reports its mutants again; a `tests` ruling then stops (one augmentation per
+  run), `equivalent` stops (this check), `code` goes to the coder. (A re-freeze stop on deletion
+  alone cannot be told from a change: the hasher keeps a deleted frozen file as `MISSING`, which
+  `hash_diff` reports as `changed`.)
+- `#185` item 6: the in-run augmentation stops at `gates` when its file name is already a frozen
+  test file (the run-state path's check).
+- `#185` item 8: a dirty frozen resume over a new test-named file (the `augName` pattern) that is
+  not frozen is refused (gate `resume`): no judge approved it. Only a known non-code extension
+  (docs, data, config, snapshots, assets: md, rst, txt, json, yaml, toml, ini, cfg, csv, snap,
+  html, css, svg, png and the like; any case) is left out; every other extension counts. New means
+  absent from the freeze tree: the hasher's base mode prints `added` (`git diff --diff-filter=A`),
+  so a tracked test the coder modified or deleted passes, and so does a test fixture or a doc
+  (`fixtures/sample.test.json`, `docs/Test.md`). A relay with no `added` list is refused.
+
+### Changed
+
+- `#185` item 1: an augmentation report's key is the `normPath` file and the name, so
+  `./tests/x.py` replaces `tests/x.py`.
+- `#185` item 10: the run-state read pushes the augmentation file in two statements.
+- `#182` (PR #164 review): the freeze's declaration check needs no declaration for an args-typed
+  key (`addopts`, `testpaths`, `python_files`, `norecursedirs`) whose value pytest reads the
+  same (`rc_value`), as `runner_cfg.py` compares it. Every other key is still compared raw.
+  ADR-0645 sweep: over 720 runner config fixtures, the new hasher never refuses what 8.10.5
+  passes; it drops 44 findings, each "key not declared" of an args-typed key whose old and new
+  values are equal after `rc_value`.
+
+### Not changed
+
+- `#182` option (c): a planned `test_cmd` with pytest `-c`, `--rootdir`, `--confcutdir`, `-o` or
+  `-p <plugin>` is already refused by the deny-by-default test_cmd args; a test pins it.
+- `#185` item 9 (hasher:resume-left relays the full `changed` list): a count and a sha need a
+  new hasher mode and relay keys; left as is.
+- `#185` item 5 (a resume during an augmentation) is handled by `augAt = -1`; item 4 is
+  cosmetic.
+
 ## [8.10.5] - 2026-12-18
 
 ccpmcwf 8.10.5 (yaadgaar `#176`, Max's ruling of 2026-12-07): the plan declares its pytest runner
