@@ -160,8 +160,38 @@ test("8.10.6 review of #165: the match is by site, not line: a line shifted by a
   assert.match(out.result.reason, /^code round 2: the code judge ruled mutant m9 \(src\/x\.py:14 flip: == -> !=\) equivalent/);
 });
 
-test("8.10.6 #185 item 3: an equivalent ruling on another mutant (another site, even at the same line), or before the augmentation, passes", async () => {
-  const other = Object.assign({}, M3, { id: "m8", site: "d".repeat(64) });
+// security review of the #165 fix round: (path, op, site) OR (path, line, op); a site that names several survivors
+// matches each (a stop when any is ruled equivalent); an augmented survivor with no site stops the augmentation
+const eqRound = (survived, rul) => aug({
+  "infra:gates:r2": gates({ status: "ran", reason: "0 killed, " + survived.length + " survived of " + survived.length + " mutant(s)", killed: 0, survived, not_run: 0, budget_hit: false }),
+  "role:fleet-code-judge:r2": approve(rul),
+});
+test("8.10.6 security review: the same line with another site text still matches (path, line, op)", async () => {
+  const out = await run(eqRound([Object.assign({}, M3, { id: "m8", site: "d".repeat(64) })], [{ id: "m8", target: "equivalent", reason: "x" }]), ARGS);
+  assert.equal(out.result.stop_gate, "gates", out.result.reason);
+  assert.match(out.result.reason, /^code round 2: the code judge ruled mutant m8 /);
+});
+
+test("8.10.6 security review: an ambiguous site (two survivors with the augmented site) stops on the one ruled equivalent", async () => {
+  const a = Object.assign({}, M3, { id: "m8", line: 14 });
+  const b = Object.assign({}, M3, { id: "m9", line: 20 });
+  const out = await run(eqRound([a, b], [{ id: "m8", target: "code", reason: "x" }, { id: "m9", target: "equivalent", reason: "x" }]), ARGS);
+  assert.equal(out.result.stop_gate, "gates", out.result.reason);
+  assert.match(out.result.reason, /^code round 2: the code judge ruled mutant m9 /);
+});
+
+test("8.10.6 security review: an augmentation over a survivor with no site stops at contract before its writer", async () => {
+  const bare = Object.assign({}, M3);
+  delete bare.site;
+  const out = await run(aug({ "infra:gates:r1": gates(Object.assign({}, SURV, { survived: [M1, bare] })) }), ARGS);
+  assert.equal(out.result.status, "needs_human", out.result.reason);
+  assert.equal(out.result.stop_gate, "contract");
+  assert.match(out.result.reason, /^code round 1: the mutation gate relayed surviving mutant\(s\) m3 with no site/);
+  assert.ok(!out.build.labels.includes("role:fleet-test-writer:AC1:r2"));
+});
+
+test("8.10.6 #185 item 3: an equivalent ruling on another mutant (another line and site), or before the augmentation, passes", async () => {
+  const other = Object.assign({}, M3, { id: "m8", line: 10, site: "d".repeat(64) });
   const s = aug({
     "infra:gates:r2": gates({ status: "ran", reason: "0 killed, 1 survived of 1 mutant(s)", killed: 0, survived: [other], not_run: 0, budget_hit: false }),
     "role:fleet-code-judge:r2": approve([{ id: "m8", target: "equivalent", reason: "x" }]),
@@ -250,7 +280,8 @@ const left = (changed, added) => ({ status: "ok", fingerprint: { head: PB, tree:
 test("8.10.6 #185 item 8: a dirty frozen resume over a new test-named code file that is not frozen is refused before the coder", async () => {
   const { s, out, planRef } = await midAugStop();
   s["hasher:resume-frozen"] = frozenAt(planRef, "K1");
-  for (const f of ["tests/test_extra.py", "tests/extra_test.py", "web/x.spec.ts", "src/FooTest.java"]) {
+  // security review: any extension outside the non-code denylist counts, in any case (fail closed)
+  for (const f of ["tests/test_extra.py", "tests/extra_test.py", "web/x.spec.ts", "src/FooTest.java", "tests/test_x.PY", "web/y.test.MJS", "tests/test_a.py.orig", "src/x_test.zig"]) {
     s["hasher:resume-left"] = left(["src/x.py", f], [f]);
     const r = await runOne(s, resumeArgs(planRef, out.result.freeze_digest));
     assert.equal(r.result.status, "needs_human", f + ": " + r.result.reason);
@@ -269,6 +300,7 @@ test("8.10.6 #185 item 8: a modified or deleted tracked test, a new test fixture
     [["src/x.py", "tests/test_old.py"], []],
     [["src/x.py", "tests/test_gone.py"], []],
     [["src/x.py", "fixtures/sample.test.json", "docs/Test.md"], ["fixtures/sample.test.json", "docs/Test.md"]],
+    [["src/x.py"], ["snap/x.test.SNAP", "img/test_logo.PNG", "cfg/test_a.YAML", "docs/x.test.rst", "data/test_rows.csv"]],
     [["src/x.py", "src/testing.py", "docs/test.md"], ["src/testing.py"]],
   ]) {
     s["hasher:resume-left"] = left(changed, added);

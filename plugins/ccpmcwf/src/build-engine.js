@@ -5163,20 +5163,22 @@ async function heldOutRun(ref, m, inputs) {
 // suffix; 8.9.38 (#181): of the owner, not of the first testable criterion, so the name gives the owner back on a resume
 // 8.10.6 (#185 item 8): a test-named basename (also the frozen resume's unjudged-test check)
 const TEST_NAME_RE = /^test_|_test\.|[.-](test|spec)\.|Test\./;
-// review of #165 (nit 4): the frozen resume's check counts a code file only (never a fixture or a doc)
-const TEST_CODE_RE = /\.(py|js|mjs|cjs|ts|tsx|jsx|go|rs|rb|java|kt|php|cs|swift|scala)$/;
+// review of #165 (nit 4; security review): the frozen resume's check leaves out a known non-code file (docs, data,
+// config, snapshots, assets), in any case; every other extension counts (fail closed)
+const TEST_NOT_CODE_RE = /\.(md|rst|txt|json|yaml|yml|toml|ini|cfg|csv|tsv|snap|html|htm|css|svg|png|jpe?g|gif|webp|ico|bmp|pdf)$/i;
 function augName(c, m) {
   const t = c.test_files;
   return (t.find((f) => TEST_NAME_RE.test(f.split("/").pop())) || t[0]).replace(/^(.*\/)?([^/.]*?)((?:_test)?(?:\.[^/]*)?)$/, "$1$2_mut" + m + "$3");
 }
-// 8.10.6 (#185 items 3, 7): this round's survivors that are augmented mutants (state.augMut: same path, op and site, the
-// sha256 of the line text and column, so a line an edit above it moved still matches) and that a ruling of the code
-// judge names equivalent
+// 8.10.6 (#185 items 3, 7): this round's survivors that are augmented mutants (state.augMut) and that a ruling of the
+// code judge names equivalent. A survivor is one when path and op match and either the site (the sha256 of the line
+// text and column: a line an edit above it moved) or the line (the site text changed in place) does; a site that
+// several survivors share matches each of them
 function augEquivalent(rul, m) {
   const x = state.gates.mutation;
   const eq = (Array.isArray(rul) ? rul : []).filter((r) => r && r.target === "equivalent");
   const a = state.augMut || [];
-  return (x && x.round === m ? x.findings : []).filter((v) => a.some((u) => u.path === v.path && u.op === v.op && typeof v.site === "string" && u.site === v.site) && eq.some((r) => !unruled([v], [r]).length));
+  return (x && x.round === m ? x.findings : []).filter((v) => a.some((u) => u.path === v.path && u.op === v.op && ((typeof v.site === "string" && u.site === v.site) || u.line === v.line)) && eq.some((r) => !unruled([v], [r]).length));
 }
 // 8.0.0 (G5, ADR-1316): this round's survivors the code judge did not rule (a target and a non-blank reason), and
 // the coder's findings for those ruled code, and those ruled tests with their mutant (G6: the augmentation round);
@@ -8527,7 +8529,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       // 8.10.6 (#185 item 8; review of #165): any other new test-named code file (absent from the freeze tree) that is
       // not frozen: a stopped writer's output no judge approved. A modified or deleted tracked test is the coder's
       if (!Array.isArray(hl.added)) mis("the hasher's added list is missing");
-      const lt = hl.added.filter((f) => frozenFiles.indexOf(normPath(f)) < 0 && TEST_NAME_RE.test(normPath(f).split("/").pop()) && TEST_CODE_RE.test(normPath(f)));
+      const lt = hl.added.filter((f) => frozenFiles.indexOf(normPath(f)) < 0 && TEST_NAME_RE.test(normPath(f).split("/").pop()) && !TEST_NOT_CODE_RE.test(normPath(f)));
       if (lt.length) mis("test file " + lt.map(logPath).join(", ") + " in the dirty tree is new and not frozen (no judge approved it); delete it");
     }
     frozenResume = hz;
@@ -10425,6 +10427,9 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         const cn = cj.mutant_rulings.filter((r) => r && mutT.some((f) => f.mutant.id === r.id)).map((r) => r.criterion);
         const nOf = (c) => cn.filter((x) => x === c.id).length;
         const c0 = testable.slice().sort((a, b) => nOf(b) - nOf(a))[0] || halt("s", "needs_human", "code round " + m + ": surviving mutant(s) ruled tests, but no criterion has a test file", "gates");
+        // security review of #165: every augmented mutant carries its site (the later equivalent check needs it)
+        const ns = mutT.filter((f) => typeof f.mutant.site !== "string");
+        if (ns.length) halt("s", "needs_human", "code round " + m + ": the mutation gate relayed surviving mutant(s) " + ns.map((f) => f.mutant.id).join(", ") + " with no site; mutants.py prints one for each", "contract");
         const files = [augName(c0, m)];
         // 8.10.6 (#185 item 6): the run-state path's check (aug_files), in the run
         if (frozenFiles.includes(files[0])) halt("s", "needs_human", "code round " + m + ": the augmentation file " + logPath(files[0]) + " of " + c0.id + " is already a frozen test file; rename that test file in the plan", "gates");
@@ -11303,7 +11308,7 @@ const RUN_WORKFLOW = "ccpmcwf:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows ccpmcwf:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "f4498a871b327efdf3eca1e537ce4d90f69fc531dc7c39b9eb34bc63d3f80166";
+const RUN_SHA256 = "11a6c10ef1e3c571cb88a97afaae215bf22b0ccb9428db058c0e93956b568201";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

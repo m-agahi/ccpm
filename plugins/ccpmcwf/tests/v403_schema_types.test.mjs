@@ -1055,6 +1055,8 @@ const READS = {
     "u.line integer": "parsed: a field of an aug_mut entry of the run-state",
     "u.op string": "parsed: a field of an aug_mut entry of the run-state",
     "u.site string": "parsed: a field of an aug_mut entry of the run-state",
+    // security review of the #165 fix round: an augmented survivor's site
+    "f.mutant.site string": "prog:mutants:survived[].site",
     // review of #165: the frozen resume's added list (hasher:resume-left, base mode)
     "hl.added array": "hasher:added",
     // 8.10.6 (#185 item 2): a renamed test of an augmentation round names its old name

@@ -410,7 +410,7 @@ function gatesStub(over) {
     mutation: Object.assign({ status: "ran", reason: "0 killed, 0 survived of 0 mutant(s)", killed: 0, survived: [], not_run: 0, budget_hit: false, args: argsOf(prompt, "mutants") }, over),
   });
 }
-const SURV = { reason: "1 killed, 2 survived of 3 mutant(s)", killed: 1, survived: [{ id: "m1", path: "src/x.py", line: 3, op: "boundary: < -> <=" }, { id: "m3", path: "src/x.py", line: 9, op: "flip: == -> !=" }] };
+const SURV = { reason: "1 killed, 2 survived of 3 mutant(s)", killed: 1, survived: [{ id: "m1", path: "src/x.py", line: 3, op: "boundary: < -> <=", site: "a".repeat(64) }, { id: "m3", path: "src/x.py", line: 9, op: "flip: == -> !=", site: "c".repeat(64) }] };
 const approve = (rul) => Object.assign({ status: "ok", reason: "good", verdict: "approve", routed_findings: [], hash_check: { match: true, mismatched: [] }, suite_result: { command: "pytest", exit_code: 0 } }, rul === undefined ? {} : { mutant_rulings: rul });
 const R2 = {
   "role:fleet-coder:r2": { status: "ok", changed_paths: ["src/x.py"] },

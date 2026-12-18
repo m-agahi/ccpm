@@ -3588,7 +3588,7 @@ set(fails.length?"failed":"ran",res.filter((x)=>x.pass).length+" of "+res.length
 return{status:"ran",reason:null,results:res};
 }
 const TEST_NAME_RE=/^test_|_test\.|[.-](test|spec)\.|Test\./;
-const TEST_CODE_RE=/\.(py|js|mjs|cjs|ts|tsx|jsx|go|rs|rb|java|kt|php|cs|swift|scala)$/;
+const TEST_NOT_CODE_RE=/\.(md|rst|txt|json|yaml|yml|toml|ini|cfg|csv|tsv|snap|html|htm|css|svg|png|jpe?g|gif|webp|ico|bmp|pdf)$/i;
 function augName(c,m){
 const t=c.test_files;
 return(t.find((f)=>TEST_NAME_RE.test(f.split("/").pop()))||t[0]).replace(/^(.*\/)?([^/.]*?)((?:_test)?(?:\.[^/]*)?)$/,"$1$2_mut"+m+"$3");
@@ -3597,7 +3597,7 @@ function augEquivalent(rul,m){
 const x=state.gates.mutation;
 const eq=(Array.isArray(rul)?rul:[]).filter((r)=>r&&r.target==="equivalent");
 const a=state.augMut||[];
-return(x&&x.round===m?x.findings:[]).filter((v)=>a.some((u)=>u.path===v.path&&u.op===v.op&&typeof v.site==="string"&&u.site===v.site)&&eq.some((r)=>!unruled([v],[r]).length));
+return(x&&x.round===m?x.findings:[]).filter((v)=>a.some((u)=>u.path===v.path&&u.op===v.op&&((typeof v.site==="string"&&u.site===v.site)||u.line===v.line))&&eq.some((r)=>!unruled([v],[r]).length));
 }
 function mutantsLeft(rul,m){
 const x=state.gates.mutation;
@@ -5230,7 +5230,7 @@ const hl=await hasher("hasher:resume-left",mainWt,hashedFiles,"Verify",refTree);
 const lo=hl.changed.filter(augOf);
 if(lo.length)mis("unfrozen augmentation test file "+lo.map(logPath).join(", ")+" of a stopped augmentation round; delete it");
 if(!Array.isArray(hl.added))mis("the hasher's added list is missing");
-const lt=hl.added.filter((f)=>frozenFiles.indexOf(normPath(f))<0&&TEST_NAME_RE.test(normPath(f).split("/").pop())&&TEST_CODE_RE.test(normPath(f)));
+const lt=hl.added.filter((f)=>frozenFiles.indexOf(normPath(f))<0&&TEST_NAME_RE.test(normPath(f).split("/").pop())&&!TEST_NOT_CODE_RE.test(normPath(f)));
 if(lt.length)mis("test file "+lt.map(logPath).join(", ")+" in the dirty tree is new and not frozen (no judge approved it); delete it");
 }
 frozenResume=hz;
@@ -6875,6 +6875,8 @@ augAt=m;
 const cn=cj.mutant_rulings.filter((r)=>r&&mutT.some((f)=>f.mutant.id===r.id)).map((r)=>r.criterion);
 const nOf=(c)=>cn.filter((x)=>x===c.id).length;
 const c0=testable.slice().sort((a,b)=>nOf(b)-nOf(a))[0]||halt("s","needs_human","code round "+m+": surviving mutant(s) ruled tests, but no criterion has a test file","gates");
+const ns=mutT.filter((f)=>typeof f.mutant.site!=="string");
+if(ns.length)halt("s","needs_human","code round "+m+": the mutation gate relayed surviving mutant(s) "+ns.map((f)=>f.mutant.id).join(", ")+" with no site; mutants.py prints one for each","contract");
 const files=[augName(c0,m)];
 if(frozenFiles.includes(files[0]))halt("s","needs_human","code round "+m+": the augmentation file "+logPath(files[0])+" of "+c0.id+" is already a frozen test file; rename that test file in the plan","gates");
 aug={c:Object.assign({},c0,{test_files:files}),orig:frozenFiles.slice(),files,mut:mutT.map((f)=>f.mutant),t:[]};
@@ -7478,7 +7480,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "f4498a871b327efdf3eca1e537ce4d90f69fc531dc7c39b9eb34bc63d3f80166";
+const RUN_SHA256 = "11a6c10ef1e3c571cb88a97afaae215bf22b0ccb9428db058c0e93956b568201";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
