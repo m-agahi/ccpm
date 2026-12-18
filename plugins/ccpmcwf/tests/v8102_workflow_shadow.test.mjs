@@ -8,7 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,8 +17,9 @@ import { happy, run, runOne, ARGS, workflowShadowOut, programOf, programSha, rel
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PROGRAM = resolve(HERE, "..", "scripts", "workflow_shadow.py");
 
-// runs the program in cwd (under root) with root/conf as CLAUDE_CONFIG_DIR and root/home as HOME
-function shadowScan(files, cwdRel = "home/proj/sub") {
+// runs the program in cwd (under root) with root/conf as CLAUDE_CONFIG_DIR and root/home as HOME; modes: {relative
+// path: mode} set after the files are written (and the dirs set back to 0700 before the clean-up)
+function shadowScan(files, cwdRel = "home/proj/sub", modes = {}) {
   const root = mkdtempSync(join(tmpdir(), "v8102-shadow-"));
   try {
     for (const [p, t] of Object.entries(files)) {
@@ -28,12 +29,14 @@ function shadowScan(files, cwdRel = "home/proj/sub") {
     }
     const cwd = join(root, cwdRel);
     mkdirSync(cwd, { recursive: true });
+    for (const [p, m] of Object.entries(modes)) chmodSync(join(root, p), m);
     const r = spawnSync("python3", ["-I", PROGRAM], { cwd, encoding: "utf8", env: { PATH: process.env.PATH, HOME: join(root, "home"), CLAUDE_CONFIG_DIR: join(root, "conf") } });
     assert.equal(r.status, 0, r.stderr);
     const o = JSON.parse(r.stdout);
     const rel = (x) => x.split(root + "/").join("");
     return { shadows: o.shadows.map(rel), undecided: o.undecided.map(rel), dirs: o.dirs.map(rel), args: o.args, program: o.program, digest: o.digest };
   } finally {
+    for (const p of Object.keys(modes)) chmodSync(join(root, p), 0o700);
     rmSync(root, { recursive: true, force: true });
   }
 }
@@ -129,6 +132,65 @@ test("8.10.2 #187 security (review of #161): every file whose meta.name is not p
   ]);
 });
 
+// 8.10.4 (review of #161, B1): os.path.isdir and os.path.isfile read EACCES and EPERM as False, so a workflow dir or a
+// listed *.js that cannot be stat'ed was skipped as absent. Now only ENOENT, ENOTDIR (a dangling link, a missing path)
+// and a path of another type are skipped; every other OSError is undecided (fail closed).
+const NOT_ROOT = { skip: typeof process.getuid === "function" && process.getuid() === 0 && "root reads every mode" };
+
+test("8.10.4 B1: a workflow dir that cannot be stat'ed (its .claude dir has mode 0600) is undecided, not absent", NOT_ROOT, () => {
+  const o = shadowScan(
+    {
+      "home/proj/.claude/workflows/x.js": wf('"ccpmcwf:build-run"'),
+      // absent stays absent: a .claude that is a file (ENOTDIR), a dangling user dir link (ENOENT), a dangling *.js link
+      "home/.claude": "not a dir\n",
+      "conf/workflows": { link: "nowhere" },
+      "home/proj/sub/.claude/workflows/dead.js": { link: "nowhere.js" },
+      "home/proj/sub/.claude/workflows/ok.js": wf('"mine"'),
+    },
+    "home/proj/sub",
+    { "home/proj/.claude": 0o600 },
+  );
+  assert.deepEqual(o.shadows, []);
+  assert.deepEqual(o.undecided, ["home/proj/.claude/workflows"]);
+  assert.deepEqual(o.dirs, ["home/proj/sub/.claude/workflows"]);
+});
+
+test("8.10.4 B1: a listed *.js that cannot be stat'ed (its workflows dir has mode 0600) or read (mode 0) is undecided", NOT_ROOT, () => {
+  const o = shadowScan(
+    {
+      "conf/workflows/x.js": wf('"ccpmcwf:build-run"'),
+      "home/proj/.claude/workflows/locked.js": wf('"ccpmcwf:build-engine"'),
+    },
+    "home/proj/sub",
+    { "conf/workflows": 0o600, "home/proj/.claude/workflows/locked.js": 0 },
+  );
+  assert.deepEqual(o.shadows, []);
+  assert.deepEqual(o.undecided, ["conf/workflows/x.js", "home/proj/.claude/workflows/locked.js"]);
+});
+
+// 8.10.4 (review of #161, N3): a lone surrogate in a decoded name, or a file name that is not UTF-8, made the print fail,
+// so the relay was null. A name is now written with \u escapes when it is not UTF-8 safe, and a path that is not UTF-8
+// is undecided, its bytes written as \x escapes.
+test("8.10.4 N3: a name with a lone surrogate is a shadow, written with \\u escapes; a file name that is not UTF-8 is undecided", () => {
+  const root = mkdtempSync(join(tmpdir(), "v8104-n3-"));
+  try {
+    const dir = join(root, "conf", "workflows");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "s.js"), wf("'ccpmcwf:\\uD800'"));
+    writeFileSync(Buffer.concat([Buffer.from(dir + "/"), Buffer.from([0xff]), Buffer.from(".js")]), wf('"mine"'));
+    const cwd = join(root, "home", "proj");
+    mkdirSync(cwd, { recursive: true });
+    const r = spawnSync("python3", ["-I", PROGRAM], { cwd, encoding: "utf8", env: { PATH: process.env.PATH, HOME: join(root, "home"), CLAUDE_CONFIG_DIR: join(root, "conf") } });
+    assert.equal(r.status, 0, r.stderr);
+    const o = JSON.parse(r.stdout);
+    const rel = (x) => x.split(root + "/").join("");
+    assert.deepEqual(o.shadows.map(rel), ['conf/workflows/s.js: "ccpmcwf:\\ud800"']);
+    assert.deepEqual(o.undecided.map(rel), ["conf/workflows/\\xff.js"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // ---------------------------------------------------------------- the engine's preflight check
 
 function relay(shadows, undecided) {
@@ -152,11 +214,12 @@ test("8.10.2 #187: an undecided file, a null relay or a relay whose digest does 
   assert.match(und.result.reason, /could not read the meta\.name of these user or project workflow files \(fail closed\): "\/p\/\.claude\/workflows\/odd\.js"/);
   const bad = relay([], []);
   bad.dirs = ["/elsewhere"];
-  // a relay copy slip of the read-only preflight is transient; it comes before the run lock, so the engine marker has
-  // no key and the skill does not re-run it (the user runs /build-task again; no work is lost at the first step)
+  // 8.10.4 (review of #161, N1): no digest-checked relay is a relay digest or args mismatch, so it is a safety stop, as
+  // the session_project slip is (ADR-1397); it comes before the run lock and is never re-run automatically (the user
+  // runs /build-task again; no work is lost at the first step)
   for (const w of [null, bad]) {
     const out = await runOne(Object.assign(happy(), { __workflow_shadow: w }), ARGS);
-    assert.deepEqual(stopOf(out), { status: "needs_human", cls: "transient", gate: "contract" }, JSON.stringify(w));
+    assert.deepEqual(stopOf(out), { status: "needs_human", cls: "safety", gate: "contract" }, JSON.stringify(w));
     assert.equal(out.result.recover.action, "none", JSON.stringify(out.result.recover));
     assert.match(out.result.reason, /^preflight: no digest-checked workflow_shadow relay/);
   }

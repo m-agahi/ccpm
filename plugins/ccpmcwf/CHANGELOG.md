@@ -1,9 +1,12 @@
 # Changelog
 
-## [8.10.2] - 2026-12-12
+## [8.10.4] - 2026-12-18
 
-ccpmcwf 8.10.2 (yaadgaar `#113` PR4, `#187`): seam hardening after the engine split, and the
-refusal of a plan ref sealed by another fleet version. 8.10.1 is PR #159.
+ccpmcwf 8.10.4 (yaadgaar `#113` PR4, `#187`, PR #161): seam hardening after the engine split, and
+the refusal of a plan ref sealed by another fleet version. This PR was first built as 8.10.2.
+8.10.2 never shipped: PR #162 shipped 8.10.3 first, so this PR rebased onto 8.10.3 and ships as
+8.10.4. The entry below holds the 8.10.2 content, plus the fixes of the review of #161 (B1, B2,
+N1-N3). Code comments and test names that say "8.10.2" refer to this release. 8.10.1 is PR #159.
 
 ### Added
 
@@ -38,11 +41,36 @@ refusal of a plan ref sealed by another fleet version. 8.10.1 is PR #159.
     the user dir. Every dir it read must be one it listed. So a `session_project` relay that is
     not digest-checked now stops the run at preflight. Before, it only made the session project
     unknown. A relay that resolved no project still checks out.
-  - A relay copy slip (no digest-checked relay) is transient. It comes before the run lock, so
-    no automatic re-run follows; the user runs `/build-task` again.
+  - No digest-checked relay is a safety stop at gate `contract`, as a relay digest or args
+    mismatch is (ADR-1397). It comes before the run lock, so no automatic re-run follows; the
+    user runs `/build-task` again (review of #161, N1: the code said transient with one
+    automatic re-run, the docs said no re-run; the `session_project` slip was already safety).
+  - A workflow dir or a listed `*.js` that cannot be stat'ed is undecided, not absent (review
+    of #161, B1). `os.path.isdir` and `os.path.isfile` read EACCES and EPERM as False, so a
+    `.claude` dir of mode 0600, or a `workflows` dir of mode 0600, passed the check. The program
+    now calls `os.stat`. ENOENT and ENOTDIR (a missing path, a dangling link, a file where a dir
+    would be) and a path of another type are skipped. Every other `OSError` is undecided.
+  - A decoded name with a lone surrogate (`'\uD800'`) is written with `\u` escapes, and a file
+    name that is not UTF-8 is undecided, its bytes written as `\x` escapes (review of #161,
+    N3). Before, the print failed and the relay was null.
 
-  Residuals: a file written after preflight, and a user dir in a remote storage backend. The
-  evidence is in `docs/engine-split.md` section 10.
+  The check protects the child workflow (`ccpmcwf:build-run`) only (review of #161, B2). The
+  parent `ccpmcwf:build-engine` is launched by name before preflight runs, so a file that
+  shadows the parent has already run in its place.
+
+  Residuals:
+
+  - a file written after preflight;
+  - a user dir in a remote storage backend;
+  - Claude Code 2.1.330 walks the project dirs from its context cwd, which follows a `cd` and
+    `projectConfigRoot`, not from the session's start dir. A session that moved its cwd can load
+    a dir that preflight did not read. A scan of the start dir's subtree was not built: on a
+    large repo it is not cheap, and it adds false stops;
+  - a sandbox that masks a path as ENOENT makes it look absent to the program too.
+
+  The evidence is in `docs/engine-split.md` section 10. `docs/stop-classes.md` is regenerated:
+  row 51 is now safety, with the contract reason (N1, N2: its reason was the CI-watch text of
+  the other transient site).
 
 ### Fixed
 

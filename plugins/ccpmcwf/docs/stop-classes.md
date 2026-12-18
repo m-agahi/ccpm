@@ -1,4 +1,4 @@
-# Stop classes of build-engine.js (ccpmcwf 8.10.3)
+# Stop classes of build-engine.js (ccpmcwf 8.10.4)
 
 yaadgaar #108 step 5, ADR-1397. Every stop site of `src/build-engine.js` names its stop class in
 script code, as the first argument of `halt`, `stop` or `planFindingsStop`. No LLM sets or
@@ -32,7 +32,7 @@ Rules:
 - 8.8.0 changes no behaviour except the hook_surface text above: no stop becomes a repair. Step 6
   (8.9.0: `recover` on every stop result and the skill re-run) keys on this class only.
 
-Counts of the call sites (a two-class site counts in both): safety 334, judgment 31, transient 6, mechanical 0, per caller 2; 368 sites. The
+Counts of the call sites (a two-class site counts in both): safety 335, judgment 31, transient 5, mechanical 0, per caller 2; 368 sites. The
 three stops that return without `halt` are listed after the table.
 
 <!-- prettier-ignore -->
@@ -88,7 +88,7 @@ three stops that return without `halt` are listed after the table.
 | 48 | `expandKeys` | errGate | safety | "hasher maps " + tag + ": the " + maps.join(", ") + " map(s) changed and the key list is unavailable: " + why  | the hasher view is unusable (hash rule) |
 | 49 | `infra` | - | safety | label + " returned " + r.status + ": " + (r.reason \|\| "no reason") | a step reported failed or needs_human; cause unknown |
 | 50 | `judged` | fingerprint | safety | "judge mutated worktree: " + role + " (" + label + ") changed " + logPath(what.join(", ")) + "; verdict discar | the worktree changed under a step (fingerprint rule) |
-| 51 | `workflowShadowCheck` | contract | transient | "preflight: no digest-checked workflow_shadow relay, so a user or project workflow that replaces " + PLUGIN_NA | CI checks still pending or unresolved at the watch deadline: the same watch later can resolve it |
+| 51 | `workflowShadowCheck` | contract | safety | "preflight: no digest-checked workflow_shadow relay, so a user or project workflow that replaces " + PLUGIN_NA | a role, program or agent identity or contract mismatch |
 | 52 | `workflowShadowCheck` | contract | safety | "preflight: workflow_shadow ran in " + list([w.cwd]) + ", not in the session's start directory (" + (sjCwd === | a role, program or agent identity or contract mismatch |
 | 53 | `workflowShadowCheck` | contract | safety | "preflight: workflow_shadow did not list every workflow dir Claude Code reads: " + (missing.length ? list(miss | a role, program or agent identity or contract mismatch |
 | 54 | `workflowShadowCheck` | contract | safety | "preflight: workflow_shadow read " + list(extra) + ", which it did not list; run /build-task again" | a role, program or agent identity or contract mismatch |

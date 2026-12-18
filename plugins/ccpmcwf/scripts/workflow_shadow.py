@@ -39,9 +39,15 @@ except Exception:
 # meta.name, which may hold a `:` (meta.name only has to be a non-empty string); a user or project entry of the
 # same name replaces the plugin one when it parses, and workflow() resolves the name at call time. So a file whose
 # meta.name is `ccpmcwf:build-engine` or `ccpmcwf:build-run` would run in place of the fleet's own code.
+# 8.10.4 (review of #161, B2): this check protects the CHILD (ccpmcwf:build-run) only. The parent is launched by
+# name before preflight runs, so a file that shadows ccpmcwf:build-engine has already run in its place.
 # No args. Run from the session's start directory (never after a cd): the project dirs are each
 # <dir>/.claude/workflows from it upward (Claude Code stops at home and the repo root; this program walks to /,
 # a superset), and the user dir is $CLAUDE_CONFIG_DIR/workflows, else ~/.claude/workflows.
+# Residual (B2): Claude Code 2.1.330 walks from its context cwd, which follows a cd and projectConfigRoot, not from
+# the start directory. A session that moved its cwd elsewhere can load a dir this program does not read.
+# A dir or a listed *.js that cannot be stat'ed (EACCES, EPERM, ELOOP: any error but ENOENT and ENOTDIR) is
+# undecided (B1). Residual: a sandbox that masks a path as ENOENT makes it look absent here too.
 # Each *.js file (a link is followed) of at most 524,288 bytes (Claude Code skips a larger one) is safe only when it is
 # POSITIVELY parsed (review of #161): its first statement is `export const meta = {`, read as Claude Code reads its
 # meta (a pure literal object), and every top-level `name` key holds a plain string literal ("..." or '...') whose
@@ -56,7 +62,7 @@ except Exception:
 # [every dir it would read: the user dir first, then each <dir>/.claude/workflows of the walks], cwd (the real
 # path, as session_project.py prints it), args, program, digest}; shadows, undecided and dirs hold at most 50
 # items, sorted; the engine checks that candidates holds every dir of the walk from cwd.
-import hashlib, json, os, sys, unicodedata
+import errno, hashlib, json, os, stat, sys, unicodedata
 LIMIT = 524288
 PREFIX = 'ccpmcwf:'
 cwd = os.path.realpath(os.getcwd())
@@ -274,8 +280,34 @@ def candidates():
             seen.add(d)
             keep.append(d)
     return keep
+def kind(p, want):
+    # 8.10.4 (review of #161, B1): 'yes' when p (a link followed) is of type want, 'no' when it is absent (ENOENT or
+    # ENOTDIR: a missing path, a dangling link, a file where a dir would be) or of another type, else 'undecided'.
+    # os.path.isdir and isfile read EACCES and EPERM as False, so a dir or file that cannot be stat'ed looked absent.
+    try:
+        m = os.stat(p).st_mode
+    except OSError as e:
+        return 'no' if e.errno in (errno.ENOENT, errno.ENOTDIR) else 'undecided'
+    return 'yes' if want(m) else 'no'
+def utf8_safe(s):
+    # 8.10.4 (review of #161, N3): a lone surrogate (a \uD800 escape, or a file name that is not UTF-8) cannot be
+    # printed, so the relay was null
+    try:
+        s.encode('utf-8')
+        return True
+    except UnicodeEncodeError:
+        return False
+def show_path(p):
+    # a path that is not UTF-8, its bytes written as \x escapes
+    return os.fsencode(p).decode('utf-8', 'backslashreplace')
 cand = candidates()
-shadows, undecided, read = [], [], [d for d in cand if os.path.isdir(d)]
+shadows, undecided, read = [], [], []
+for d in cand:
+    k = kind(d, stat.S_ISDIR)
+    if k == 'yes':
+        read.append(d)
+    elif k == 'undecided':
+        undecided.append(show_path(d))
 for d in read:
     try:
         names = sorted(os.listdir(d))
@@ -286,7 +318,14 @@ for d in read:
         if not n.endswith('.js'):
             continue
         p = os.path.join(d, n)
-        if not os.path.isfile(p):
+        if not utf8_safe(p):
+            undecided.append(show_path(p))
+            continue
+        k = kind(p, stat.S_ISREG)
+        if k == 'no':
+            continue
+        if k == 'undecided':
+            undecided.append(p)
             continue
         try:
             with open(p, 'rb') as fh:
@@ -311,7 +350,7 @@ for d in read:
             continue
         for v in vs:
             if v.startswith(PREFIX):
-                shadows.append(p + ': ' + json.dumps(v, ensure_ascii=False))
+                shadows.append(p + ': ' + json.dumps(v, ensure_ascii=not utf8_safe(v)))
 out = {'shadows': sorted(shadows)[:50], 'undecided': sorted(undecided)[:50], 'dirs': read[:50], 'candidates': cand, 'cwd': cwd, 'args': sys.argv[1:]}
 out['program'] = _PROG
 out['digest'] = hashlib.sha256(json.dumps(out, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()

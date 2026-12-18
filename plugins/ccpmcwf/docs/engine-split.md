@@ -221,7 +221,7 @@ PR #157 (+542 B, 515,880 B) fits before PR1. PR1 and PR2 add 0 dist bytes, so th
 ## 7. Unverified, stated plainly
 
 - Child agents were not run in the probe (0 agents). Grouping and permissions come from the binary only.
-- Whether a project `meta.name` may contain `:` (R4). 8.10.2: verified, it may; preflight checks for it (section 10).
+- Whether a project `meta.name` may contain `:` (R4). 8.10.4: verified, it may; preflight checks for it (section 10).
 - JSON-safety of `lay`, `ws`, `opt`, the re-plan `ctx` and every `state` field: read as plain data, not proven. PR3's harness assertion proves it.
 - `STRICT`, `HASH_FILES`, `EMITTED_CMDS` as init-time only.
 - Seam byte counts are estimates. The 321,523 B and 388,579 B figures are exact for the statement sets, without seam code and with the parent's meta block in both.
@@ -312,7 +312,7 @@ Proofs (PR3 evidence; the scripts stay in `/tmp`, as the brief says):
 - Twin parity for both dists: `v8100_split_twin`.
 - A differential run of every scenario: the whole suite ran twice, each run in a copy of the branch whose harness records every `runOne` (labels, every prompt, logs, phases and result). One copy has the new pair. The other has master's source and single dist, with the two moved pins (`FLEET_VERSION`, the `changed_defs` sha), so fault-injected copies of the source run there as they did in 8.9.40. The runs of each test file were paired by their args (LCS), with temp paths normalized. 5,979 runs were paired; 5,945 are identical (57 of them on a fault-injected source); 29 differ only by the new probe row; 5 differ: 2 in the `GENERATED_DISTS` stop text (expected), and 3 in `v506_build_env` hash-diff ids that also differ between two runs of the same copy (noise). 40 runs exist only on the pair: the real-seam tests and `v8100_split_delta`. 0 runs exist only on master's file. The D7 scenario, run separately on master's file, gives equal labels, prompts and results.
 
-## 10. As built in 8.10.2 (PR4: seam hardening, D5, yaadgaar #187)
+## 10. As built in 8.10.4 (PR4: seam hardening, D5, yaadgaar #187)
 
 From the review nits of PR #160:
 
@@ -337,7 +337,8 @@ From the review nits of PR #160:
     - The meta check `L()` needs only a non-empty string `meta.name`, so a `:` is allowed.
     - The user and project loader names an entry by its bare `meta.name`. The plugin loader uses `` `${plugin}:${meta.name}` ``.
     - `M()` lets a user or project entry replace a plugin entry of the same name when the script parses (`y()`, `J3a`).
-    - The project dirs are each `<dir>/.claude/workflows` from the session cwd upward (`pie("workflows")`, to home or the repo root). The user dir is `<config dir>/workflows`.
+    - The project dirs are each `<dir>/.claude/workflows` from Claude Code's context cwd upward (`pie("workflows")`, to home or the repo root). That context cwd follows a `cd` and `projectConfigRoot`; it is not always the session's start dir. The user dir is `<config dir>/workflows`.
+  - The check protects the child (`ccpmcwf:build-run`) only (review of #161, B2). The parent `ccpmcwf:build-engine` is launched by name before preflight runs, so a file that shadows the parent has already run in its place.
   - Preflight runs `scripts/workflow_shadow.py` from the session's start directory. It reads each `*.js` meta block as Claude Code does: a pure literal, with JS string escapes decoded. It reports every top-level `name` that starts `ccpmcwf:`.
   - Tokens split at JS whitespace (Zs, NBSP, ZWNBSP) and at line terminators (CR, LF, U+2028, U+2029). Comments and the hashbang end at a line terminator. Identifiers follow the Unicode ID_Start and ID_Continue rules. A file is safe only when it is positively parsed (review of #161). That means: the meta statement comes first, and every top-level `name` holds a plain string literal. Each escape is decoded as JS decodes it; `\u{...}` takes any number of hex digits. The name does not start `ccpmcwf:`. Every other `*.js` file in a workflow dir is undecided. That covers no meta, no name, a numeric, template or expression name, and a refused escape.
   - The engine stops for a human, at gate `contract`, on any of these:
@@ -346,7 +347,10 @@ From the review nits of PR #160:
     - a relay whose `cwd` is not the digest-checked `session_project` cwd;
     - a relay whose `candidates` lack a `<dir>/.claude/workflows` on the walk from that cwd up to `/`;
     - a relay that read a dir it did not list.
-  - No digest-checked relay is a transient stop (a copy slip). It comes before the run lock, so it is not re-run automatically.
+  - A dir or a listed `*.js` that cannot be stat'ed is undecided (8.10.4, B1). Only ENOENT, ENOTDIR and a path of another type are skipped; `os.path.isdir` and `isfile` had read EACCES and EPERM as absent.
+  - No digest-checked relay is a safety stop, as every relay digest or args mismatch is (8.10.4, N1). It comes before the run lock, so it is not re-run automatically.
   - Residuals:
     - a file written after preflight (the name resolves when the workflow runs);
-    - a user workflow dir that lives in a remote storage backend.
+    - a user workflow dir that lives in a remote storage backend;
+    - a session whose context cwd moved (a `cd`, `projectConfigRoot`): Claude Code walks from there, preflight walks from the start dir. A scan of the start dir's subtree was not built (not cheap on a large repo, and more false stops);
+    - a sandbox that masks a path as ENOENT: the program sees it as absent too.

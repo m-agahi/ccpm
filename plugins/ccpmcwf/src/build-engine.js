@@ -159,7 +159,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.10.3";
+const FLEET_VERSION = "8.10.4";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 // ONLY_ENGINE_BEGIN
@@ -1966,7 +1966,7 @@ const PROGRAM_SHA256 = {
   "test_db_decl": "af76250f86363bf6b614ded8b9ec209fca64c908fe403048ef734d6029da1261",
   "tf_gate": "758589362151c24837a3dbd0c6b9161da2e07c4fb91b93e9b3a5508b2f8e815f",
   "verify_since": "49e9c91f4bfe302b9a7c5c88c20636518521515becfd2e4a709f5f3a8ad4b786",
-  "workflow_shadow": "1e87765d92974728499fed7b5d351be5c89af2b91be825a87cc829c241639ed3"
+  "workflow_shadow": "d25dea2c6b66c4f452225e5fee1ef45b8a45b676335a92a36c0512ff4eec9121"
 };
 // PROGRAM_SHA256_END
 function programTable() {
@@ -4859,16 +4859,20 @@ function layoutKey(key, repo) {
 // 8.10.2 (yaadgaar #187): Claude Code names a user or project workflow by its bare meta.name, which may hold a `:`,
 // and such a file replaces the plugin workflow of the same name (the name resolves when the workflow runs). So a
 // ~/.claude/workflows or <dir>/.claude/workflows file whose meta.name starts ccpmcwf: could run in place of this
-// engine or its child. workflow_shadow.py lists them from the session's start dir; a shadow, a file it cannot
-// decide, or no digest-checked relay is a safety stop (fail closed). The relay is bound to the run (security review of
-// #187): its cwd is the digest-checked session_project's (the session's start dir), its candidates hold every
-// <dir>/.claude/workflows from that dir up to / (a superset of Claude Code's walk) after the user dir, and every dir
-// it read is one it listed. Residual: a file written after preflight, and a user dir in a remote storage backend
+// engine or its child. The check protects the child only (8.10.4, B2): the engine is launched by name before
+// preflight, so a file that shadows it has already run. workflow_shadow.py lists them from the session's start dir; a
+// shadow, a file or dir it cannot decide, or no digest-checked relay is a safety stop (fail closed). The relay is bound
+// to the run (security review of #187): its cwd is the digest-checked session_project's (the session's start dir), its
+// candidates hold every <dir>/.claude/workflows from that dir up to / after the user dir, and every dir it read is one
+// it listed. Residuals: a file written after preflight; a user dir in a remote storage backend; Claude Code 2.1.330
+// walks from its context cwd (it follows a cd and projectConfigRoot), not from the start dir; a sandbox that masks a
+// path as ENOENT
 function workflowShadowCheck(w, sjCwd) {
   const ok = !!w && typeof w === "object" && canonical(w.args) === "[]" && typeof w.cwd === "string" && [w.shadows, w.undecided, w.dirs, w.candidates].every((l) => Array.isArray(l) && l.every((x) => typeof x === "string")) &&
     relayDigestOk(w, progKeys("workflow_shadow"), "workflow_shadow");
-  // a relay copy slip of a read-only step: transient (one automatic re-run, like a null judge result)
-  if (!ok) halt("t", "needs_human", "preflight: no digest-checked workflow_shadow relay, so a user or project workflow that replaces " + PLUGIN_NAME + ":build-engine or " + RUN_WORKFLOW + " is not ruled out; run /build-task again", "contract");
+  // 8.10.4 (N1): a relay digest or args mismatch is safety (ADR-1397), as the session_project slip below is. It comes
+  // before the run lock, so nothing re-runs it automatically; the user runs /build-task again
+  if (!ok) halt("s", "needs_human", "preflight: no digest-checked workflow_shadow relay, so a user or project workflow that replaces " + PLUGIN_NAME + ":build-engine or " + RUN_WORKFLOW + " is not ruled out; run /build-task again", "contract");
   const list = (l) => l.slice(0, 5).map((x) => JSON.stringify(advText(x, 200))).join(", ") + (l.length > 5 ? " (+" + (l.length - 5) + " more)" : "");
   if (sjCwd === null || w.cwd !== sjCwd)
     halt("s", "needs_human", "preflight: workflow_shadow ran in " + list([w.cwd]) + ", not in the session's start directory (" + (sjCwd === null ? "unknown: no digest-checked session_project" : list([sjCwd])) + "); run /build-task again", "contract");
@@ -11205,7 +11209,7 @@ const RUN_WORKFLOW = "ccpmcwf:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows ccpmcwf:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "3ed63eeca2717d3da3292bd852a66f8d663688eaeccbd1469ece06a3253a9204";
+const RUN_SHA256 = "249a7d69b49e5ed6ddeaf1d550fcc06c2f50f752dbe0f2ea27fe93472c85ebb6";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

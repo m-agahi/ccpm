@@ -112,7 +112,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.10.3";
+const FLEET_VERSION="8.10.4";
 const PLUGIN_NAME="ccpmcwf";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -1438,7 +1438,7 @@ const PROGRAM_SHA256 = {
 "test_db_decl": "af76250f86363bf6b614ded8b9ec209fca64c908fe403048ef734d6029da1261",
 "tf_gate": "758589362151c24837a3dbd0c6b9161da2e07c4fb91b93e9b3a5508b2f8e815f",
 "verify_since": "49e9c91f4bfe302b9a7c5c88c20636518521515becfd2e4a709f5f3a8ad4b786",
-"workflow_shadow": "1e87765d92974728499fed7b5d351be5c89af2b91be825a87cc829c241639ed3"
+"workflow_shadow": "d25dea2c6b66c4f452225e5fee1ef45b8a45b676335a92a36c0512ff4eec9121"
 };
 // PROGRAM_SHA256_END
 function programTable(){
@@ -3573,7 +3573,7 @@ return{key,branch:"fleet/"+key,root,mainWt:root+"/main",scratch:root+"/scratch"}
 function workflowShadowCheck(w,sjCwd){
 const ok=!!w&&typeof w==="object"&&canonical(w.args)==="[]"&&typeof w.cwd==="string"&&[w.shadows,w.undecided,w.dirs,w.candidates].every((l)=>Array.isArray(l)&&l.every((x)=>typeof x==="string"))&&
 relayDigestOk(w,progKeys("workflow_shadow"),"workflow_shadow");
-if(!ok)halt("t","needs_human","preflight: no digest-checked workflow_shadow relay, so a user or project workflow that replaces "+PLUGIN_NAME+":build-engine or "+RUN_WORKFLOW+" is not ruled out; run /build-task again","contract");
+if(!ok)halt("s","needs_human","preflight: no digest-checked workflow_shadow relay, so a user or project workflow that replaces "+PLUGIN_NAME+":build-engine or "+RUN_WORKFLOW+" is not ruled out; run /build-task again","contract");
 const list=(l)=>l.slice(0,5).map((x)=>JSON.stringify(advText(x,200))).join(", ")+(l.length>5?" (+"+(l.length-5)+" more)":"");
 if(sjCwd===null||w.cwd!==sjCwd)
 halt("s","needs_human","preflight: workflow_shadow ran in "+list([w.cwd])+", not in the session's start directory ("+(sjCwd===null?"unknown: no digest-checked session_project":list([sjCwd]))+"); run /build-task again","contract");
@@ -6194,7 +6194,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "3ed63eeca2717d3da3292bd852a66f8d663688eaeccbd1469ece06a3253a9204";
+const RUN_SHA256 = "249a7d69b49e5ed6ddeaf1d550fcc06c2f50f752dbe0f2ea27fe93472c85ebb6";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
