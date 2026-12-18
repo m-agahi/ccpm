@@ -823,6 +823,11 @@ def rc_declared(rel, base, new, declared):
     changed = [k for k in sorted(set(base) | set(new)) if k not in base or k not in new or base[k] != new[k]]
     out = []
     for k in changed:
+        # 8.10.6 (yaadgaar #182): a VALUE_KEYS key in both whose value pytest reads the same (rc_value, as
+        # runner_cfg.py compares it) needs no declaration; every other key is compared raw (pytest reads a
+        # markers or xfail_strict string otherwise than a list or a bool)
+        if k not in decl and k in VALUE_KEYS and k in base and k in new and rc_value(base[k]) == rc_value(new[k]):
+            continue
         if k not in decl:
             out.append('runner config key not declared by the plan: ' + k)
         elif (decl[k] is None) != (k not in new) or k in VALUE_KEYS and k in new and rc_value(decl[k]) != rc_value(new[k]):
@@ -940,8 +945,21 @@ def rc_precedence():
     dirs = [d for d in (os.path.dirname(os.path.normpath(f)) for f in explicit if f.endswith('.py'))
             if not os.path.isabs(d) and d != '..' and not d.startswith('../')]
     common = os.path.commonpath(dirs) if dirs else ''
+    # 8.10.6 (yaadgaar #182): rc_none, true when pytest uses no runner config from any start dir (none in the
+    # worktree, none outside) and finds no setup.py or pyproject.toml below the repo root on the way up (pytest
+    # would make that dir the rootdir): then pytest's own choice is exactly -c /dev/null --rootdir=<root>
+    # --confcutdir=<root>, and the workflow pins it, so a config or conftest.py outside the worktree is never read
+    global RC_NONE
+    RC_NONE = True
     for start in sorted(set([''] + dirs + [common])):
         h, n = rc_effective(start, 'head'), rc_effective(start, 'now')
+        d = start
+        while d:
+            if any(os.path.isfile(os.path.join(wt, d, x)) for x in ('setup.py', 'pyproject.toml')):
+                RC_NONE = False
+            d = os.path.dirname(d)
+        if n is not None:
+            RC_NONE = False
         # PR #154 review: a config file outside the worktree that pytest would use is refused
         if n is not None and os.path.isabs(n):
             SUSPICIOUS.append('runner config outside the worktree: ' + n)
@@ -1067,6 +1085,7 @@ out['hashes'] = {'files': map_summary('files', files), 'sections': map_summary('
 if scripts is not None:
     scripts = {'count': len(scripts), 'sha256': sha(canon(scripts))}
 out['scripts'] = scripts
+out['rc_none'] = RC_NONE
 # the script recomputes this over the relayed values: a dropped key fails
 out['program'] = _PROG
 out['digest'] = hashlib.sha256(json.dumps(out, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()

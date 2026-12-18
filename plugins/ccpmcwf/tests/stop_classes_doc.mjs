@@ -175,6 +175,8 @@ const JREASON = [
   [/code rounds exhausted/, "the code rounds are spent without code-judge approval"],
   [/frozen tests are red at the start/, "the augmentation round's new tests fail on the approved tree"],
   [/surviving mutant/, "the code judge ruled surviving mutants target tests after the one round a run may take"],
+  // 8.10.6 (#185 items 3, 7)
+  [/ruled it tests and its augmentation round added tests/, "the code judge rules equivalent a mutant an earlier round ruled tests and the augmentation round added tests for: the two rulings conflict"],
   [/^halt\(J_PR, "needs_human", w2?(, "role")?\)$/, "the pr-opener set a wrong title or left out gates_not_run after one scripted retry: a human edits the PR"],
 ];
 const PF = [
@@ -238,6 +240,8 @@ const TEXT_REASON = [
   [/commit prefix too long/, "the sealed type(scope) prefix leaves no room for a summary under the subject cap (a long Jira key)"],
   [/which a resumed run cannot start/, "a resumed run cannot start a coder round (run-state trust)"],
   [/augmentation round \(test round/, "a test writer broke the augmentation contract (role contract)"],
+  // 8.10.6 (#185 item 6)
+  [/is already a frozen te/, "the augmentation file's generated name is a frozen test file of the plan: the writer would overwrite it"],
   [/^halt\("s", "needs_human", w\)$/, "the test judge broke its routing contract after one scripted retry"],
   [/coderFile/, "the coder's result breaks its role contract"],
   [/pr-opener returned ok with no PR|pr-opener retry named/, "the pr-opener's PR is not the expected one (identity)"],
@@ -309,7 +313,7 @@ export function render(source) {
   for (const r of rows) for (const c of r.names.split(" / ")) count[c] = (count[c] || 0) + 1;
   const counts = ["safety", "judgment", "transient", "mechanical", "per caller"].map((c) => c + " " + (count[c] || 0)).join(", ");
   return [
-    "# Stop classes of build-engine.js (ccpmcwf 8.10.5)",
+    "# Stop classes of build-engine.js (ccpmcwf 8.10.6)",
     "",
     "yaadgaar #108 step 5, ADR-1397. Every stop site of `src/build-engine.js` names its stop class in",
     "script code, as the first argument of `halt`, `stop` or `planFindingsStop`. No LLM sets or",

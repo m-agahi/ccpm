@@ -484,6 +484,10 @@ const READS = {
   },
   // 8.0.0 (G5): the code judge's mutant rulings; a non-list rules nothing
   mutantsLeft: { "rul array": CJ + "mutant_rulings" },
+  // 8.10.6 (#185 items 3, 7): the same rulings, for the augmented mutants
+  augEquivalent: { "rul array": CJ + "mutant_rulings" },
+  // 8.10.6 (#182): the hasher's rc_none (a freeze, or a resume's frozen maps)
+  pytestPinOf: { "h.rc_none boolean": "hasher:rc_none" },
   preflightStep: { "pre.ledger_tools array": "preflight:ledger_tools", "pre.ledger_tools string": "parsed: a census that is not a list (off schema), shown in the gate line only", "x string": ["preflight:ledger_tools[]", 2], "sj object": "preflight:session_project", "sj.project string": "prog:session_project:project" },
   // 5.0.9 (ledger 2032)
   // 7.0.0 review F5: a case-insensitive project key compare (typeof-guarded)
@@ -1044,6 +1048,14 @@ const READS = {
     "resume.held_out_seen boolean": "parsed: JSON.parse of the run-state message (digest-checked read_state)",
     // 8.0.0 (G6)
     "af array": "parsed: JSON.parse of the run-state message (digest-checked read_state), aug_files",
+    // 8.10.6 (#185 item 3): the run-state's aug_mut, a non-empty list of {path, line, op}
+    "am array": "parsed: JSON.parse of the run-state message (digest-checked read_state), aug_mut",
+    "u object": "parsed: an entry of the run-state's aug_mut (checked as an array first)",
+    "u.path string": "parsed: a field of an aug_mut entry of the run-state",
+    "u.line integer": "parsed: a field of an aug_mut entry of the run-state",
+    "u.op string": "parsed: a field of an aug_mut entry of the run-state",
+    // 8.10.6 (#185 item 2): a renamed test of an augmentation round names its old name
+    "x.renamed_from string": "role:fleet-test-writer:tests[].renamed_from",
     "f string": "parsed: an entry of the run-state's aug_files (checked as an array first)",
     // 8.0.0 (G7 step 0): exactly one entry
     "af.length number-literal": "parsed: the run-state's aug_files (checked as an array first)",
@@ -1522,7 +1534,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.5\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.5\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.6\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.6\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);
