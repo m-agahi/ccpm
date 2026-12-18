@@ -126,3 +126,35 @@ test("8.10.0 #113 security: a module-level statement moved into one region is un
   assert.ok(at(o, "TOP", E).length === 1, "engine loses TOP: " + JSON.stringify(o.defs));
   assert.ok(o.unattributed.some((u) => u.startsWith(R + ":")), "run gains a module-level statement: " + JSON.stringify(o.unattributed));
 });
+
+// 8.10.2 (yaadgaar #113 PR4, review of #160): the suppression was by name only. With two same-named definitions
+// (the seam stubs: buildFromRef and replan each have one per region), a swap of the two between the dists plus a
+// trivial change to one of them was hidden: the src scan reported the name, so neither dist reported its move.
+// A dist finding is now suppressed only when the name has exactly one column-0 declaration in the src, at base
+// and at tree: then the definition the src scan reported is the one the dist holds.
+const DUP0 = SRC0.replace(
+  "const TOP = 1;\n",
+  "// ONLY_ENGINE_BEGIN\nfunction dup(a) {\n  return 0;\n}\n// ONLY_ENGINE_END\n// ONLY_RUN_BEGIN\nfunction dup(a) {\n  return shared(a) * 7;\n}\n// ONLY_RUN_END\nconst TOP = 1;\n",
+);
+const DUP_SWAP = SRC0.replace(
+  "const TOP = 1;\n",
+  "// ONLY_RUN_BEGIN\nfunction dup(a) {\n  return 1;\n}\n// ONLY_RUN_END\n// ONLY_ENGINE_BEGIN\nfunction dup(a) {\n  return shared(a) * 7;\n}\n// ONLY_ENGINE_END\nconst TOP = 1;\n",
+);
+
+test("8.10.2 #113 PR4: two same-named definitions swapped between the dists, one with a src change: both dists report the swap", () => {
+  const o = scan(DUP0, DUP_SWAP);
+  assert.deepEqual(o.generated, [E, R], "both dists are fresh at both ends");
+  assert.ok(at(o, "dup", S).length >= 1, "the src scan reports the changed stub: " + JSON.stringify(o.defs));
+  assert.equal(at(o, "dup", E).length, 1, "the engine's dup is now the other definition: " + JSON.stringify(o.defs));
+  assert.equal(at(o, "dup", R).length, 1, "the run's dup is now the other definition: " + JSON.stringify(o.defs));
+});
+
+test("8.10.2 #113 PR4: a src change to one of two same-named definitions is reported at its dist too (fail closed); a unique name is still reported once", () => {
+  const o = scan(DUP0, DUP0.replace("shared(a) * 7", "shared(a) * 8"));
+  assert.ok(at(o, "dup", S).length >= 1, JSON.stringify(o.defs));
+  assert.equal(at(o, "dup", R).length, 1, "the run dist's dup changed: " + JSON.stringify(o.defs));
+  assert.deepEqual(at(o, "dup", E), [], "the engine's dup did not change");
+  const u = scan(DUP0, DUP0.replace("shared(b) * 2", "shared(b) * 3"));
+  assert.deepEqual(u.defs.map((d) => d.name), ["moved"], JSON.stringify(u.defs));
+  assert.ok(u.defs[0].at.startsWith(S + ":"));
+});

@@ -40,6 +40,7 @@ import {
 // A sealed ref message (the shape priorRef in build_task_run.test.mjs makes).
 // 6.0.0 (ledger 2042): the convention a 6.0.0 plan ref seals
 const CONV = { title: { style: "conventional", types: ["feat", "fix", "chore"], key_required: false }, body: { template: null, template_repo: null, required_sections: null, min_chars: null, checker: null } };
+const SEALED_VERSION = /\nconst FLEET_VERSION = "([^"]+)";\n/.exec(SOURCE)[1];
 function sealedRef(over) {
   const o = Object.assign(
     {
@@ -54,7 +55,8 @@ function sealedRef(over) {
       slug: "add-thing",
       tldr: "t",
       plan_facts: { allowed_additions: null, est_diff_lines: 10, test_cmd: { command: "pytest <paths>" }, repo_obligations: [], commands: [], conventions: CONV, component: "thing" },
-      history: { runs: 1, replans: 0, agents: 8 },
+      // 8.10.2 (#113 PR4): a hand-made ref of this fleet version seals its preflight record
+      history: { runs: 1, replans: 0, agents: 8, preflight: { fleet_version: SEALED_VERSION } },
     },
     over || {},
   );
