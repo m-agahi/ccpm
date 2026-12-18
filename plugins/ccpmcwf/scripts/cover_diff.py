@@ -440,7 +440,9 @@ try:
             emit('not_run', 'no coverage tool: ' + shown + ' --version exit %d' % code + ('; ' + pnote if pnote else ''))
         code, tail = run(argv, tmp, env, log)
         if code != 0 and lock_moved():
-            emit('not_run', LOCK_MOVED % ('tree red, exit %d' % code))
+            # security review of b85d3ab: the reason starts with "tree red" (as mutants.py), so the workflow still
+            # stops at gates; a red tree never becomes a non-stopping not_run
+            emit('not_run', 'tree red with ' + LOCK_MOVED % ('exit %d' % code))
         if code != 0:
             # car F (G2 ruling): once more at the plan base; green there is the change's fault (the workflow stops)
             git(tmp, 'read-tree', '-u', '--reset', base)

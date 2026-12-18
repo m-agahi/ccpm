@@ -7,7 +7,8 @@
 // - C3: a missing precondition (no base uv.lock): no sync, nothing wiped; the runs go on as in 8.10.6, the reason
 //   noted in a later not_run.
 // - C4: a judged uv.lock or pyproject.toml that differs from the plan base: a failed sandboxed run is not_run with
-//   that reason (the offline venv holds the base lock only), never "tree red, base green".
+//   that reason (the offline venv holds the base lock only), never "tree red, base green". A red tree run keeps a
+//   reason that starts with "tree red" (as mutants.py), so runGate still stops at gates (security review of b85d3ab).
 // - C5: a test_cmd that is not `uv run` (and not the uv tier): no prefill.
 // - C6 (real uv in the real sandbox; skips with no uv, no bwrap or no PyPI): an empty gate cache and a `uv run
 //   --extra test pytest` test_cmd: 8.10.6 gave not_run "coverage --version exit 2"; now ran.
@@ -79,7 +80,8 @@ function fixture(opts = {}) {
       'while [ "$1" != "--project" ]; do shift; done; echo "proj:" $(' + LS + ' -A "$2") >> \'' + syncenv + "'; " +
       'echo "DEBUG No workspace root found, using project root" >&2; ' +
       "exit " + (opts.syncExit || 0) + "; fi\n" +
-      "exit " + (opts.runExit === undefined ? 2 : opts.runExit) + "\n",
+      // redRun: the coverage --version probe passes, every other sandboxed run is red
+      (opts.redRun ? 'case "$*" in *--version*) exit 0;; esac\nexit 1\n' : "exit " + (opts.runExit === undefined ? 2 : opts.runExit) + "\n"),
   );
   chmodSync(join(bin, "uv"), 0o755);
   const uvEnv = { UV_CACHE_DIR: join(d, "scratch", "uv-cache", "n1", "gate"), UV_PROJECT_ENVIRONMENT: join(d, "scratch", "build", "n1", "gates-r1", "uv-venv") };
@@ -130,6 +132,17 @@ test("8.10.7 #190 C4: a judged uv.lock that differs from the base: a failed sand
   // the same lock, a red baseline: the 8.10.6 tree-red path, never the lock reason
   const y = fixture({ runExit: 0 });
   assert.doesNotMatch(String(y.out && y.out.reason), /differs from the plan base/);
+});
+
+test("8.10.7 #190 C4 (security review of b85d3ab): a red tree with a moved lock keeps a reason that starts with `tree red`, so runGate still stops", { skip: !HAVE_PY }, () => {
+  const x = fixture({ redRun: true, judged: { "uv.lock": LOCK + "\n# changed\n" } });
+  assert.equal(x.out.status, "not_run");
+  assert.match(x.out.reason, /^tree red with a uv\.lock or pyproject\.toml that differs from the plan base \(exit 1\)/);
+  // runGate's stop test (src/build-engine.js): /^tree red/ on the reason halts at gates
+  const rg = /if \(\/\^tree red\/\.test\(x\.reason\)/.test(readFileSync(join(HERE, "..", "src", "build-engine.js"), "utf8"));
+  assert.ok(rg, "runGate still stops on a reason that starts with tree red");
+  // mutants.py words the same case the same way (8.10.3)
+  assert.match(readFileSync(join(SCRIPTS, "mutants.py"), "utf8"), /'tree red with a uv\.lock or pyproject\.toml that differs from the plan base \(exit %d\)/);
 });
 
 test("8.10.7 #190 C5: a test_cmd that is not `uv run` runs no prefill", { skip: !HAVE_PY }, () => {

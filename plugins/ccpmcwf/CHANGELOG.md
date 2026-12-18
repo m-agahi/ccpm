@@ -25,8 +25,10 @@ write-back of a re-plan stop.
   (before: only on the uv tier with a bare pytest or `python -m pytest`), as `mutants.py` does since
   8.10.3. A sync that does not start is noted in the reason and the runs go on; a refused or failed
   sync is not_run and deletes the gate cache and venv. A judged `uv.lock` or `pyproject.toml` that
-  differs from the plan base gives not_run with that reason when a sandboxed run fails, never
-  "tree red, base green". The block is unchanged, so `UV_PREFILL_SHA256` in `mutants.py` holds.
+  differs from the plan base gives not_run with that reason when a sandboxed run fails. A red tree
+  run keeps a reason that starts with "tree red with a uv.lock ..." (as `mutants.py`), so the run
+  still stops at `gates`: a red tree never becomes a non-stopping not_run (security review). The
+  block is unchanged, so `UV_PREFILL_SHA256` in `mutants.py` holds.
 
 ### Documented
 

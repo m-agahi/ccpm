@@ -5020,7 +5020,10 @@ the coder's tree with network on the same gate cache.
 Residual 2: cover_diff.py runs the shared UV_PREFILL block for a `uv run` test_cmd too (as mutants.py
 since 8.10.3). A sync that does not start is noted and the runs go on; a refused or failed sync is
 not_run and wipes the gate cache. A judged uv.lock or pyproject.toml that differs from the base gives
-not_run with that reason on a failed sandboxed run. The block is unchanged, so UV_PREFILL_SHA256 holds.
+not_run with that reason on a failed sandboxed run; on a red tree run the reason starts with "tree red
+with a uv.lock ..." (as mutants.py), so runGate's /^tree red/ still stops at gates (security review of
+b85d3ab: the first push worded it without that prefix, which turned that stop into a skipped gate). The
+block is unchanged, so UV_PREFILL_SHA256 holds.
 Residual 1b (no code change, a known limitation): the host prefill drops every UV_* var, credentials
 included, on purpose. With a private or authenticated index the sync fails, wipes the gate cache and the
 gate gives not_run, never a pass.
