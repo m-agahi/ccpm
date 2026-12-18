@@ -61,7 +61,7 @@ GIT = ['git', '-c', 'core.fsmonitor=false', '-C', wt]
 explicit = json.loads(sys.argv[2]) if len(sys.argv) > 2 else []
 # 8.10.5 (yaadgaar #176, Max): a build passes {tests, runner_config}: the frozen test files and the
 # plan's allowed_additions.runner_config ({<path>: {<pytest key>: <value or null>}}, or null: a plan
-# ref sealed before 8.10.5, which declares nothing). A plain list (no build) declares nothing and
+# ref with no runner_config field, which declares nothing). A plain list (no build) declares nothing and
 # skips the declaration check
 DECL = None
 if isinstance(explicit, dict):

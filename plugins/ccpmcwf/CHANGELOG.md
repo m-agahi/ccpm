@@ -28,8 +28,10 @@ this is the plan side, deferred by ADR-1611 until the 8.9.40 workflow split.
   differs from HEAD, the changed pytest keys must equal the declared keys in both directions, and
   each of the four value keys must hold the declared value. New refusals: "runner config key not
   declared by the plan: <k> (<file>)", "runner config key declared by the plan is not changed: <k>
-  (<file>)", "runner config value differs from the plan: <k> (<file>)". A ref sealed before
-  8.10.5 passes `runner_config: null`: every changed key is undeclared (fail closed). A plain list
+  (<file>)", "runner config value differs from the plan: <k> (<file>)". A plan ref with no
+  `runner_config` field passes `runner_config: null`: every changed key is undeclared (fail
+  closed). (A ref sealed before 8.10.5 never builds here: since 8.10.2 a plan ref never crosses
+  fleet versions.) A plain list
   (no build) keeps the 8.9.35 check.
 
 ### Changed

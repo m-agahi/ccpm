@@ -9,12 +9,14 @@
 //   finding is a re-plan round (the planner gets the finding); a repeat stops with stop_gate hash.
 // - F: in a build the hasher gets {tests, runner_config}. A runner config file that differs from HEAD
 //   must change exactly the declared keys (both directions), with the declared value of addopts,
-//   testpaths, python_files and norecursedirs; a null is a removal. A ref sealed before 8.10.5 declares
+//   testpaths, python_files and norecursedirs; a null is a removal. A ref with no runner_config field declares
 //   nothing (runner_config null): every changed key is refused. A plain list (no build) skips the
 //   declaration check (the 8.9.35 behaviour). A file the same as in HEAD is not checked (after the fleet
 //   commit HEAD holds the config the freeze checked).
 // - S: one copy of the allowlist: runner_cfg.py holds no PYTEST_KEYS; the relay's shared_sha256 must be
 //   the workflow's hasher pin.
+// - P6: runner_cfg.py's own findings, each text pinned; P7: a sealed runner_config that is not an
+//   object stops the build (gate contract).
 //
 // dont_care: the order of the suspicious list; the wording of the closing hint finding.
 
@@ -22,7 +24,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";
-import { ARGS, SOURCE, SCRIPTS_SRC, happy, run, runOne, inputsOf, scratchRepo, sh, runHasher, spawnSync, HAVE_PY, programSha, ROLE_TEXT } from "./harness.mjs";
+import { ARGS, SOURCE, SCRIPTS_SRC, happy, run, runOne, inputsOf, scratchRepo, sh, runHasher, spawnSync, HAVE_PY, programSha, ROLE_TEXT, sha256, canon } from "./harness.mjs";
 
 const RE_PLAN = "role:scope-and-plan:audit-fix";
 const TESTS = ["tests/test_a.py"];
@@ -195,7 +197,7 @@ test("8.10.5 F4: a changed runner config that cannot be parsed is refused, decla
     assert.deepEqual(frozen({}, { "pytest.ini": "[pytest\ntestpaths = tests\n" }, decl(d)), ["runner config cannot be parsed: pytest.ini"], JSON.stringify(d));
 });
 
-test("8.10.5 F5: a ref sealed before 8.10.5 (runner_config null) refuses every changed key; a plain list keeps the 8.9.35 check", { skip: !HAVE_PY && "no tomllib" }, () => {
+test("8.10.5 F5: a ref with no runner_config field (null) refuses every changed key; a plain list keeps the 8.9.35 check", { skip: !HAVE_PY && "no tomllib" }, () => {
   assert.deepEqual(frozen({}, { "pytest.ini": "[pytest]\ntestpaths = tests\n" }, decl(null)), ["runner config key not declared by the plan: testpaths (pytest.ini)"]);
   assert.deepEqual(frozen({}, { "pytest.ini": "[pytest]\ntestpaths = tests\n" }, TESTS), []);
   // a dependency-only pyproject.toml edit changes no pytest key: nothing to declare
@@ -246,4 +248,50 @@ test("8.10.5 S2: the planner role text: declare the keys, keep the greenfield py
   assert.match(sp, /`null` declares a removal; `\{\}` declares a file whose pytest keys do not change/);
   assert.match(sp, /Never put it in `allowed_additions\.files` or a coder step; declare its pytest keys in `allowed_additions\.runner_config`/);
   assert.match(sp, /"runner_config": \{\}/);
+});
+
+// ---------------------------------------------------------------- the program's own findings (P6) and the build's shape check (P7)
+
+const rcRun = (aa, planDiff, tests) => {
+  const r = spawnSync("python3", ["-I", RC_PY, JSON.stringify([aa, planDiff, tests])], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  // the closing hint (dont_care: its wording) follows every non-empty list but the non-object one
+  const f = JSON.parse(r.stdout).findings;
+  if (f.length) assert.match(f.pop(), /^declare in allowed_additions\.runner_config, /);
+  return f;
+};
+
+test("8.10.5 P6: runner_cfg.py's findings, each text pinned", { skip: !HAVE_PY && "no python" }, () => {
+  const T = [["tests/test_a.py"]];
+  const r = spawnSync("python3", ["-I", RC_PY, JSON.stringify([{ runner_config: "x" }, [], T])], { encoding: "utf8" });
+  assert.deepEqual(JSON.parse(r.stdout).findings, ["allowed_additions.runner_config must be an object {<path>: {<pytest key>: <value>}}"]);
+  assert.deepEqual(rcRun({ runner_config: { "src/app.toml": {} } }, [], T), ["allowed_additions.runner_config names src/app.toml, which is not a pytest runner config file (.pytest.ini, .pytest.toml, pyproject.toml, pytest.ini, pytest.toml, setup.cfg, tox.ini)"]);
+  assert.deepEqual(rcRun({ runner_config: { "../pytest.ini": {} } }, [], T), ["allowed_additions.runner_config names ../pytest.ini, which is not a path inside the repo"]);
+  assert.deepEqual(rcRun({ runner_config: { "pytest.ini": ["testpaths"] } }, [], T), ["allowed_additions.runner_config[pytest.ini] must be an object {<pytest key>: <value>} ({} for none)"]);
+  assert.deepEqual(rcRun({ runner_config: { "pytest.ini": { addopts: "-q -p xdist" } } }, [], T), ["runner config key outside the allowlist: addopts -p (pytest.ini)", "runner config key outside the allowlist: addopts xdist (pytest.ini)"]);
+  assert.deepEqual(rcRun({ runner_config: { "pytest.ini": { testpaths: ["other"] } } }, [], T), ["runner config narrows the tests: testpaths leaves out tests/test_a.py (pytest.ini)"]);
+  // a declared removal of python_files is checked at pytest's default
+  assert.deepEqual(rcRun({ runner_config: { "pytest.ini": { python_files: null } } }, [], [["tests/check_a.py"]]), ["runner config narrows the tests: python_files leaves out tests/check_a.py (pytest.ini)"]);
+  // a bare name in prose matches a declared file of that name in a subdir; a path must match exactly
+  assert.deepEqual(rcRun({ runner_config: { "sub/pytest.ini": {} } }, ["edit pytest.ini"], T), []);
+  assert.deepEqual(rcRun({ runner_config: { "sub/pytest.ini": {} } }, ["edit other/pytest.ini"], T), ["the plan names other/pytest.ini but allowed_additions.runner_config does not declare its pytest keys"]);
+  // no runner config named: nothing to declare
+  assert.deepEqual(rcRun({ files: ["src/app.py", "README.md"] }, ["add a flag to src/app.py"], T), []);
+});
+
+test("8.10.5 P7: a sealed runner_config that is not an object stops the build (gate contract)", async () => {
+  const s = happy();
+  const plan = await runOne(s, ARGS);
+  const content = s.__store[plan.result.plan_ref.plan_commit];
+  const o = JSON.parse(content);
+  o.plan_facts.allowed_additions = Object.assign({}, o.plan_facts.allowed_additions, { runner_config: "x" });
+  delete o.seal;
+  o.seal = sha256(canon(o));
+  const next = JSON.stringify(o) + (content.endsWith("\n") ? "\n" : "");
+  s.__store[plan.result.plan_ref.plan_commit] = next;
+  const tiny = Object.assign({}, plan.result.plan_ref, { ref_sha256: sha256(next) });
+  const b = await runOne(s, { mode: "build", plan_ref: tiny, date: ARGS.date, project: "o/r" });
+  assert.equal(b.result.status, "needs_human", b.result.reason);
+  assert.equal(b.result.stop_gate, "contract");
+  assert.equal(b.result.reason, "plan ref: allowed_additions.runner_config is not an object");
 });

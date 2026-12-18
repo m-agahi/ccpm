@@ -1483,7 +1483,7 @@ const PROGRAM_SHA256 = {
 "gate_tools": "3f492577b49ecbebe80130029573b66faa9f137f717a0e933f0f26a71ee4cee6",
 "gh_identity": "99b67e019edd377735e3a919b1ec66746d73ace9b420aad3756a235e3384418f",
 "hash_diff": "c2316c9d945dfdde8f085458f814fc3c7731f39db7e9df9d5b88d84b71702859",
-"hasher": "7c88b055976ebb64b4dfb530731c745cc0631f4816977805e9bb26ae43ae790e",
+"hasher": "c36aa7047f435702a756e198e8dcfd2d5e1320182bc82ab0d67bc2ffa9123123",
 "held_out": "bf0a828f8463a1029b29430e2e27c1d55b1df0cdb06bf193051a7d018103c8f0",
 "hook_surface": "14e0c99c025fa9c7035c7ea357f36aabb7a9066851c5242d020ccd17913936bc",
 "mutants": "020dcd474dca0fed64ad7aa557ed9757433d714fe1bc4ac27c56b4081153dc09",
@@ -7429,7 +7429,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "2a48ba3727f0a1495cb6631da31ee84af17da7257944f6ad53a3321c515fea0c";
+const RUN_SHA256 = "30c231308d9629023577f90d935744c1707c8e9d58569ef01f4edc3c4fc37af6";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

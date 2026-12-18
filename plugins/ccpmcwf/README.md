@@ -2541,8 +2541,8 @@ re-plan round; a repeat stops with gate `hash`. In a build the hasher gets `{tes
 runner_config}`: for a runner config file that differs from HEAD, the keys added, changed or
 removed must be the declared keys, in both directions ("runner config key not declared by the
 plan", "runner config key declared by the plan is not changed"), and each of the four value keys
-must hold its declared value ("runner config value differs from the plan"). A plan ref sealed
-before 8.10.5 declares nothing, so every changed key stops the freeze. A file the same as in HEAD
+must hold its declared value ("runner config value differs from the plan"). A plan ref with no
+`runner_config` field declares nothing, so every changed key stops the freeze. A file the same as in HEAD
 is not checked (after the fleet commit HEAD holds the config the freeze checked). Residual: a
 config file that pytest newly falls back to with its defaults is checked at the freeze only.
 
