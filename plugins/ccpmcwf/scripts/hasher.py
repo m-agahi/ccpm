@@ -59,6 +59,16 @@ wt = sys.argv[1]
 os.environ['GIT_CONFIG_NOSYSTEM'] = '1'
 GIT = ['git', '-c', 'core.fsmonitor=false', '-C', wt]
 explicit = json.loads(sys.argv[2]) if len(sys.argv) > 2 else []
+# 8.10.5 (yaadgaar #176, Max): a build passes {tests, runner_config}: the frozen test files and the
+# plan's allowed_additions.runner_config ({<path>: {<pytest key>: <value or null>}}, or null: a plan
+# ref with no runner_config field, which declares nothing). A plain list (no build) declares nothing and
+# skips the declaration check
+DECL = None
+if isinstance(explicit, dict):
+    explicit, DECL = explicit.get('tests'), explicit.get('runner_config')
+    if not isinstance(explicit, list) or not (DECL is None or isinstance(DECL, dict)):
+        sys.exit('test files argument: a list or {tests: [...], runner_config: {...} or null} expected')
+    DECL = dict((os.path.normpath(k), v) for k, v in (DECL or {}).items())
 # a tree sha: list the paths that differ between it and the tree now
 base_tree = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else None
 # fleet 5.0.5 (ledger 2018): the run's scratch dir, an absolute path outside
@@ -637,6 +647,11 @@ for rel in hook_frozen:
 if hook_launcher:
     sections.update(launcher_tables())
 SUSPICIOUS.extend(hook_bad)
+# 8.10.5 (yaadgaar #176, Max): the one copy of the runner config allowlist. runner_cfg.py (the plan
+# stage) reads this file from its own dir and runs the lines between the two SHARED markers, so a
+# plan the freeze would refuse goes back to the planner. The block uses only the standard library
+# names configparser, fnmatch, os, re, shlex, sys and tomllib
+# RUNNER_CFG_SHARED_BEGIN
 # 7.4.0 review A-M3 (security follow-up: an allowlist): a pytest key added or changed in this run
 # (against HEAD; a test writer may create runner config for its criterion) may be only one of these
 # keys, with only these addopts tokens; anything else (pythonpath, a plugin, a deselect or filter,
@@ -754,11 +769,12 @@ def rc_section(rel, data):
     if raw - set(out):
         raise ValueError('a key configparser does not report')
     return out
-def narrowing(rel, keys):
-    # the refusals for {key: value} (the added or changed keys) of the runner config file rel
+def narrowing(rel, keys, tests):
+    # the refusals for {key: value} (the added or changed keys) of the runner config file rel,
+    # given the frozen test files
     out = []
     d = os.path.dirname(rel)
-    tests = [f for f in explicit if f.endswith('.py') and not os.path.relpath(f, d or '.').startswith('..')]
+    tests = [f for f in tests if f.endswith('.py') and not os.path.relpath(f, d or '.').startswith('..')]
     for k, v in keys.items():
         if k not in PYTEST_KEYS:
             out.append(OUTSIDE + k)
@@ -788,6 +804,30 @@ def narrowing(rel, keys):
                         or k == 'python_files' and not any(fnmatch.fnmatch(os.path.basename(r), x) for x in pats)
                         or k == 'norecursedirs' and any(fnmatch.fnmatch(seg, x) for seg in r.split('/')[:-1] for x in pats)):
                     out.append(NARROWS + k + ' leaves out ' + f)
+    return [x + ' (' + rel + ')' for x in out]
+# 8.10.5: the keys whose declared value the freeze compares (the keys narrowing() reads)
+VALUE_KEYS = ('addopts', 'testpaths', 'python_files', 'norecursedirs')
+def rc_value(v):
+    # a value as the declaration check compares it: a string split as pytest splits it
+    try:
+        return shlex.split(v) if isinstance(v, str) else v
+    except ValueError:
+        return ['(unreadable)', v]
+# RUNNER_CFG_SHARED_END
+def rc_declared(rel, base, new, declared):
+    # 8.10.5 (yaadgaar #176, Max): the pytest keys added, changed or removed against HEAD must be the
+    # keys the plan declares for rel, in both directions; a declared null is a removal; the declared
+    # value of each VALUE_KEYS key must be the file's. Nothing declared (no entry, or not an object):
+    # every changed key is undeclared
+    decl = rc_flat(declared) if isinstance(declared, dict) else {}
+    changed = [k for k in sorted(set(base) | set(new)) if k not in base or k not in new or base[k] != new[k]]
+    out = []
+    for k in changed:
+        if k not in decl:
+            out.append('runner config key not declared by the plan: ' + k)
+        elif (decl[k] is None) != (k not in new) or k in VALUE_KEYS and k in new and rc_value(decl[k]) != rc_value(new[k]):
+            out.append('runner config value differs from the plan: ' + k)
+    out += ['runner config key declared by the plan is not changed: ' + k for k in sorted(decl) if k not in changed]
     return [x + ' (' + rel + ')' for x in out]
 def rc_bytes(rel, side):
     # the bytes of rel in the worktree ('now', any file pytest can read, git-ignored too) or in
@@ -864,7 +904,10 @@ def rc_check(rel):
     # 8.9.35 (yaadgaar #176): a runner config file whose bytes differ from HEAD: the keys added or
     # changed in its pytest section go through narrowing(); a removed python_files or
     # norecursedirs is checked at pytest's default; a changed file that cannot be parsed is
-    # refused; removing a file pytest uses, or its pytest section, is refused
+    # refused; removing a file pytest uses, or its pytest section, is refused. 8.10.5: in a build,
+    # the changed keys must be the plan's declared keys (rc_declared). A file the same as in HEAD is
+    # not checked: before the fleet commit HEAD is the plan commit; after it, HEAD holds the
+    # config the freeze checked
     now, new = rc_sec(rel, 'now')
     old, base = rc_sec(rel, 'head')
     if now == old:
@@ -880,7 +923,9 @@ def rc_check(rel):
     new, base = new or {}, base if isinstance(base, dict) else {}
     keys = dict((k, v) for k, v in new.items() if k not in base or base[k] != v)
     keys.update((k, RC_DEFAULTS[k]) for k in base if k not in new and k in RC_DEFAULTS)
-    SUSPICIOUS.extend(narrowing(rel, keys))
+    SUSPICIOUS.extend(narrowing(rel, keys, explicit))
+    if DECL is not None:
+        SUSPICIOUS.extend(rc_declared(rel, base, new, DECL.get(rel)))
 def rc_precedence():
     # 8.9.35 security review: when the config file pytest uses for a frozen test's dir (or the
     # repo root) differs from HEAD's, every key of the newly used section is checked
@@ -904,13 +949,13 @@ def rc_precedence():
         if h == n:
             continue
         if n is None:
-            SUSPICIOUS.extend(x[:-3] + ' (no runner config)' for x in narrowing('', rc_keys({})))
+            SUSPICIOUS.extend(x[:-3] + ' (no runner config)' for x in narrowing('', rc_keys({}), explicit))
             continue
         sec = rc_sec(n, 'now')[1]
         if sec == 'BAD':
             SUSPICIOUS.append('runner config cannot be parsed: ' + n)
         else:
-            SUSPICIOUS.extend(narrowing(n, rc_keys(sec)))
+            SUSPICIOUS.extend(narrowing(n, rc_keys(sec), explicit))
 
 listed = git('ls-files', '-z', '--cached', '--others', '--exclude-standard').split(b'\x00')
 # 8.9.35: the runner config files in HEAD too (a git rm leaves none in the index)

@@ -221,7 +221,7 @@ PR #157 (+542 B, 515,880 B) fits before PR1. PR1 and PR2 add 0 dist bytes, so th
 ## 7. Unverified, stated plainly
 
 - Child agents were not run in the probe (0 agents). Grouping and permissions come from the binary only.
-- Whether a project `meta.name` may contain `:` (R4). 8.10.4: verified, it may; preflight checks for it (section 10).
+- Whether a project `meta.name` may contain `:` (R4). 8.10.4: verified, it may; preflight checks for it (section 10). The check covers the child (`ccpmcwf:build-run`) only.
 - JSON-safety of `lay`, `ws`, `opt`, the re-plan `ctx` and every `state` field: read as plain data, not proven. PR3's harness assertion proves it.
 - `STRICT`, `HASH_FILES`, `EMITTED_CMDS` as init-time only.
 - Seam byte counts are estimates. The 321,523 B and 388,579 B figures are exact for the statement sets, without seam code and with the parent's meta block in both.

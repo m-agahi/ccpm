@@ -1806,13 +1806,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.4 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.5 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.4/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.4/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.5/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.5/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
@@ -2526,6 +2526,26 @@ included. Removing a runner config file pytest uses, or its pytest section, stop
 config removed: <file>". The walk follows pytest 9's order and goes on past the worktree to the
 filesystem root: a config file outside the worktree that pytest would use stops on "runner config
 outside the worktree: <path>".
+
+Declared runner config keys (8.10.5, yaadgaar `#176`): a plan that adds, changes or names a
+runner config file (in `plan_diff`, `allowed_additions.files` or a criterion's `test_files`)
+declares its pytest keys in `allowed_additions.runner_config`, `{"<path>": {"<key>": <value>}}`.
+The value of `addopts`, `testpaths`, `python_files` and `norecursedirs` is required; `null`
+declares a removal; `{}` declares a file whose pytest keys do not change. At plan time,
+`scripts/runner_cfg.py` runs in the `infra:surfaces:plan` step, before plan-audit. It checks the
+declaration with the freeze's own allowlist code: the `RUNNER_CFG_SHARED` block of `hasher.py`,
+the one copy, read from beside it (the workflow checks the sha256 of the bytes it read against the
+`hasher` pin). A finding ("runner config key outside the allowlist", "the plan names <file> but
+allowed_additions.runner_config does not declare its pytest keys", "runner config key declared by
+the plan has HEAD's value") goes back to the planner as a re-plan round; a repeat stops with gate `hash`. Each test writer gets the declaration of the runner config files in its own `test_files`
+(`runner_config`) and writes exactly those keys; the test judge checks it. In a build the hasher
+gets `{tests, runner_config}`: for a runner config file that differs from HEAD, the keys added, changed or
+removed must be the declared keys, in both directions ("runner config key not declared by the
+plan", "runner config key declared by the plan is not changed"), and each of the four value keys
+must hold its declared value ("runner config value differs from the plan"). A plan ref with no
+`runner_config` field declares nothing, so every changed key stops the freeze. A file the same as in HEAD
+is not checked (after the fleet commit HEAD holds the config the freeze checked). Residual: a
+config file that pytest newly falls back to with its defaults is checked at the freeze only.
 
 The comparison runs in the script, never in an agent. A key that appears (for example a new
 `conftest.py`), disappears or changes rejects the coder round, whatever the code judge says. Roles

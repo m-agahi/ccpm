@@ -235,7 +235,7 @@ test("8.10.2 #187 security: a relay from another dir, one that leaves out a work
   };
   for (const [w, re] of [
     [redo((r) => (r.cwd = "/elsewhere")), /^preflight: workflow_shadow ran in "\/elsewhere", not in the session's start directory \("\/home\/u\/git\/docs"\)/],
-    [redo((r) => (r.candidates = r.candidates.filter((d) => d !== "/home/u/git/.claude/workflows"))), /^preflight: workflow_shadow did not list every workflow dir Claude Code reads: "\/home\/u\/git\/\.claude\/workflows" is missing/],
+    [redo((r) => (r.candidates = r.candidates.filter((d) => d !== "/home/u/git/.claude/workflows"))), /^preflight: workflow_shadow did not list every workflow dir of the start-dir walk: "\/home\/u\/git\/\.claude\/workflows" is missing/],
     [redo((r) => (r.dirs = ["/tmp/.claude/workflows"])), /^preflight: workflow_shadow read "\/tmp\/\.claude\/workflows", which it did not list/],
   ]) {
     const out = await runOne(Object.assign(happy(), { __workflow_shadow: w }), ARGS);
@@ -251,7 +251,7 @@ test("8.10.2 #187 security: a relay from another dir, one that leaves out a work
 test("8.10.2 #187: a clean relay passes with a gate line; the preflight prompt runs the program from the start dir", async () => {
   const out = await run(happy(), ARGS);
   assert.equal(out.result.status, "ok", out.result.reason);
-  assert.ok(out.result.gate_log.includes("workflow shadow check: no user or project workflow names ccpmcwf:* (1 workflow dir(s) read from /home/u/git/docs)"), out.result.gate_log.join("\n"));
+  assert.ok(out.result.gate_log.includes("workflow shadow check: no user or project workflow in the start-dir walk names ccpmcwf:* (1 workflow dir(s) read from /home/u/git/docs)"), out.result.gate_log.join("\n"));
   const p = out.plan.calls[0].prompt;
   assert.ok(p.includes("from the directory your shell starts in: sha256sum -- <scripts_dir>/workflow_shadow.py && python3 -I <scripts_dir>/workflow_shadow.py"), p);
   assert.ok(p.includes("Return {ledger_tools, scripts_probe, scripts_dir, path_check, session_project, workflow_shadow, reason}."));

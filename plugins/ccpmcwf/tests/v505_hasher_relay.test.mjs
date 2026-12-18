@@ -390,7 +390,7 @@ test("5.0.5 2018: a Rust repo whose target/ does not change between hasher point
     assert.ok(!out.labels.some((l) => l.startsWith("infra:hash-diff:")), "no comparison when the digests match");
     // every hasher prompt names the run's scratch dir as its last argument
     const hp = call(out, "hasher:pre-writers:r1").prompt;
-    assert.match(hp, /hasher\.py' '[^']+' '\["tests\/test_a\.py","tests\/test_b\.py"\]' '' '[^']+\/scratch'/);
+    assert.match(hp, /hasher\.py' '[^']+' '\{"tests":\["tests\/test_a\.py","tests\/test_b\.py"\],"runner_config":null\}' '' '[^']+\/scratch'/);
     // the coder's do-not-touch list and the judge's recheck hold the map files, not 3000 keys
     const cin = inputsOf(call(out, "role:fleet-coder:r1").prompt);
     assert.match(cin.frozen_config_sections.ignored, /\/hashes\/ignored-[0-9a-f]{64}\.json$/);

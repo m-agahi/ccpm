@@ -159,7 +159,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.10.4";
+const FLEET_VERSION = "8.10.5";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 // ONLY_ENGINE_BEGIN
@@ -645,6 +645,8 @@ const SCHEMAS = {
         symbols: { type: "array", items: ANY_ITEM },
         deps: { type: "array", items: ANY_ITEM },
         settings: { type: "array", items: ANY_ITEM },
+        // 8.10.5 (#176): {<runner config path>: {<pytest key>: <value or null>}}; runner_cfg.py and the hasher check it
+        runner_config: { type: "object" },
       },
     },
     repo_obligations: {
@@ -1931,7 +1933,7 @@ const PROGRAM_SHA256 = {
   "gate_tools": "3f492577b49ecbebe80130029573b66faa9f137f717a0e933f0f26a71ee4cee6",
   "gh_identity": "99b67e019edd377735e3a919b1ec66746d73ace9b420aad3756a235e3384418f",
   "hash_diff": "c2316c9d945dfdde8f085458f814fc3c7731f39db7e9df9d5b88d84b71702859",
-  "hasher": "83560bc6215bdd1e1ed5f0986d577bc0c3829e109973180cd633878b836dc449",
+  "hasher": "9909dd51f87924958b0eccc9b4d34673a4fd0dbc67f0e5760974a9a30b7fbd00",
   "held_out": "bf0a828f8463a1029b29430e2e27c1d55b1df0cdb06bf193051a7d018103c8f0",
   "hook_surface": "14e0c99c025fa9c7035c7ea357f36aabb7a9066851c5242d020ccd17913936bc",
   "mutants": "020dcd474dca0fed64ad7aa557ed9757433d714fe1bc4ac27c56b4081153dc09",
@@ -1956,6 +1958,7 @@ const PROGRAM_SHA256 = {
   "remote_url": "d517d6bd1a652378825e115db0ecd01bfe562ca5355a460285327fd7d3b47dfb",
   "review_paths": "5ceb77f6ea2e07085bc282d83542a6b3af812e9e89695fa245e6f72c426667bf",
   "ruleset_surface": "37fb467c0f9208ddd1b798cbba209cbf9732923bcd0bc25a407fbd2f3c46475b",
+  "runner_cfg": "d1c0e12f1ab3c679dc4d9a2556b4d98c68f99496d78efcf813ea75ee869b88f5",
   "runtime_docs": "a302940e60db2a040bd185b57ebef0912d2416605e7c228a9c87a433e241bd32",
   "sandbox": "6ef231433b0333775fc85b0762caff74edd2ae862a3a1bd4b5a73264cfb3fd43",
   "scratch_copy": "f5e0a7bc1b20ac3188cad8bd100436958fd825813667b894fa8af52742793046",
@@ -1966,7 +1969,7 @@ const PROGRAM_SHA256 = {
   "test_db_decl": "af76250f86363bf6b614ded8b9ec209fca64c908fe403048ef734d6029da1261",
   "tf_gate": "758589362151c24837a3dbd0c6b9161da2e07c4fb91b93e9b3a5508b2f8e815f",
   "verify_since": "49e9c91f4bfe302b9a7c5c88c20636518521515becfd2e4a709f5f3a8ad4b786",
-  "workflow_shadow": "d25dea2c6b66c4f452225e5fee1ef45b8a45b676335a92a36c0512ff4eec9121"
+  "workflow_shadow": "29881a99e9ea7110683369ecbc119ebf370ddb0c5bbf18bf545950944f50a138"
 };
 // PROGRAM_SHA256_END
 function programTable() {
@@ -1982,12 +1985,12 @@ const ROLE_SHA256 = {
   "fleet-held-out-runner": "ad20c17b87e8fc9842c4f4e0ae355c1e84cd4c475409288a18000a1317f0da69",
   "fleet-intent-judge": "8359606da781c47ef9e21866c4a5cc7e833857ea68d6f15d71220638dcea65ca",
   "fleet-pr-opener": "3d091d4e2093f5b58c511bd4ebcb3806e24a00569e53967a30806d811dcbe054",
-  "fleet-test-judge": "cc77964965161d9924d2abfd9499d85b4fe73dea4ea9a0299707538ed6f0bc2c",
-  "fleet-test-writer": "841da83e43b32a8ea22ce911d79b7ad95f657d07a16e3c71d8e0febc470a9030",
+  "fleet-test-judge": "98db5cc93ce660810f9a4d59fb54c7abeab8e35cc1b66e82a9a1b6fb624d49a2",
+  "fleet-test-writer": "1a2afaa3af472e7db1128683c8dcac5a847d4ca427937f985822b9dde6c35589",
   "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
   "plan-audit": "0c7f34e296f841ee272369e03925245a49857f9308bd68733905933585139b16",
   "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
-  "scope-and-plan": "ca58edb11fe7dd993bbdbf75eaeeebddac1cef95a241033abeca1c829ab25959"
+  "scope-and-plan": "0cd7fd454b68fa0691f74bb4d155dbb48f94a4acb85bba70d6e0fbd27369a76e"
 };
 // ROLE_SHA256_END
 // ONLY_ENGINE_BEGIN
@@ -2098,7 +2101,7 @@ const PROGRAM_SLOTS = [
   // 6.0.0
   [/^infra:ruleset-surface:/, [[null, "ruleset_surface"]]],
   // 8.0.0 (#62 B2): each read-only surface program in its own slot
-  [/^infra:surfaces:/, [["hook_surface", "hook_surface"], ["ruleset_surface", "ruleset_surface"], ["pr_convention", "pr_convention"], ["changed_defs", "changed_defs"], ["plan_dsn", "plan_dsn"]]],
+  [/^infra:surfaces:/, [["hook_surface", "hook_surface"], ["ruleset_surface", "ruleset_surface"], ["pr_convention", "pr_convention"], ["changed_defs", "changed_defs"], ["plan_dsn", "plan_dsn"], ["runner_cfg", "runner_cfg"]]],
   // 8.0.0 (G2): one slot per gate, named after the gate
   [/^infra:gates:/, [["coverage", "cover_diff"], ["mutation", "mutants"], ["security_scan", "sec_scan"]]],
   // 8.0.0 (G3): a write step (no digest retry)
@@ -2166,6 +2169,8 @@ const PROGRAM_KEYS = {
   "plan_ref_write": ["plan_commit", "plan_base", "tag_sha", "reused", "plan_file", "dirty"],
   "plan_files": ["head", "commit", "parent", "files", "args", "dsn_paths"],
   "plan_dsn": ["holds", "lines", "plan_sha256", "args"],
+  // 8.10.5 (#176)
+  "runner_cfg": ["findings", "shared_sha256", "args"],
   "plan_ref": ["refs"],
   // 6.3.4 (2176): part mode replaced chunks mode
   "plan_ref:part": ["refs", "part", "chunks"],
@@ -2307,6 +2312,7 @@ const PROGRAM_OUT = {
   plan_ref_write: { plan_commit: STR, plan_base: STR, tag_sha: STR, reused: BOOL, plan_file: STR, dirty: STRS, digest: STR },
   plan_files: { head: STR, commit: STR, parent: STR, files: STRS, args: STRS, dsn_paths: STRS, digest: STR },
   plan_dsn: { holds: BOOL, lines: { type: "array", items: INT }, plan_sha256: STR_OR_NULL, args: STRS, digest: STR },
+  runner_cfg: { findings: STRS, shared_sha256: STR, args: STRS, digest: STR },
   plan_ref: {
     refs: { type: "array", items: { type: "object", properties: { name: STR, tag_sha: STR, type: STR, target: STR, target_type: STR, sha256: STR_OR_NULL } } },
     chunks: STRS,
@@ -2940,7 +2946,9 @@ function hasherPrompt(inputs) {
   const hid = inputs.base_tree ? "hasher:base" : "hasher";
   // 8.3.2 (#103): a build-mode hasher also beats the run lock it holds (each judge has one before and after)
   const beat = state.mode === "build" && state.lock ? state.lock.a.slice(1, 3) : [];
-  const cmd = progCmd("hasher", [inputs.worktree, JSON.stringify(inputs.test_files), inputs.base_tree || "", inputs.scratch_dir].concat(beat));
+  // 8.10.5 (#176): a build passes the plan's runner_config (null in a ref with no runner_config field: nothing declared)
+  const tf = state.mode === "build" ? { tests: inputs.test_files, runner_config: state.rc || null } : inputs.test_files;
+  const cmd = progCmd("hasher", [inputs.worktree, JSON.stringify(tf), inputs.base_tree || "", inputs.scratch_dir].concat(beat));
   const rules =
     "runner-config files hashed whole: " +
     RUNNER_CONFIG_FILES.join(", ") +
@@ -4883,14 +4891,14 @@ function workflowShadowCheck(w, sjCwd) {
   }
   const missing = want.filter((d) => w.candidates.indexOf(d) < 0);
   if (missing.length || !/^\/.+\/workflows$/.test(w.candidates[0] || ""))
-    halt("s", "needs_human", "preflight: workflow_shadow did not list every workflow dir Claude Code reads: " + (missing.length ? list(missing) + " is missing" : "no user workflow dir first") + "; run /build-task again", "contract");
+    halt("s", "needs_human", "preflight: workflow_shadow did not list every workflow dir of the start-dir walk: " + (missing.length ? list(missing) + " is missing" : "no user workflow dir first") + "; run /build-task again", "contract");
   const extra = w.dirs.filter((d) => w.candidates.indexOf(d) < 0);
   if (extra.length) halt("s", "needs_human", "preflight: workflow_shadow read " + list(extra) + ", which it did not list; run /build-task again", "contract");
   if (w.shadows.length)
     halt("s", "needs_human", "preflight: a user or project workflow file has a meta.name that starts " + PLUGIN_NAME + ": and would run in place of the fleet's own workflow: " + list(w.shadows) + "; rename its meta.name or move the file, then run /build-task again", "contract");
   if (w.undecided.length)
     halt("s", "needs_human", "preflight: workflow_shadow could not read the meta.name of these user or project workflow files (fail closed): " + list(w.undecided) + "; check that none names " + PLUGIN_NAME + ":*, fix or move them, then run /build-task again", "contract");
-  gate("workflow shadow check: no user or project workflow names " + PLUGIN_NAME + ":* (" + w.dirs.length + " workflow dir(s) read from " + logPath(w.cwd) + ")");
+  gate("workflow shadow check: no user or project workflow in the start-dir walk names " + PLUGIN_NAME + ":* (" + w.dirs.length + " workflow dir(s) read from " + logPath(w.cwd) + ")");
 }
 async function preflightStep(repo) {
   Ph("Preflight");
@@ -6634,10 +6642,13 @@ async function planAndAudit(ctx0) {
   const surfL = "infra:surfaces:plan" + sfx;
   const planT = [pnt, pst, pxt].filter((x, i, a) => x && a.indexOf(x) === i);
   const ghA = ghArgs(ctx.common.worktree, ctx.remoteSlug, ctx.common.default_branch);
+  // 8.10.5 (#176, Max): the declared runner config keys, checked by the freeze's own allowlist code (runner_cfg.py)
+  // review of #164 S1: and the worktree, whose HEAD (the plan base) the declared values must differ from
+  const rcA = [JSON.stringify([plan.allowed_additions === undefined ? null : plan.allowed_additions, plan.plan_diff, criteria.map((c) => c.test_files)]), ctx.common.worktree];
   const planGot = await surfaces(
     surfL,
     { worktree: ctx.common.worktree, rev: "HEAD", targets: planT, args: ghA },
-    [{ name: "plan_dsn", args: [ctx.common.worktree, planPath], retry: true }, { name: "hook_surface", args: [ctx.common.worktree, "HEAD", JSON.stringify(planT)], retry: true }, { name: "ruleset_surface", args: ghA, retry: true }, { name: "pr_convention", args: ghA, retry: true }],
+    [{ name: "plan_dsn", args: [ctx.common.worktree, planPath], retry: true }, { name: "runner_cfg", args: rcA, retry: true }, { name: "hook_surface", args: [ctx.common.worktree, "HEAD", JSON.stringify(planT)], retry: true }, { name: "ruleset_surface", args: ghA, retry: true }, { name: "pr_convention", args: ghA, retry: true }],
     "Plan",
   );
   const planHs = await hookSurface(surfL + " hook_surface", ctx.common.worktree, "HEAD", planT, "Plan", planGot);
@@ -6653,6 +6664,12 @@ async function planAndAudit(ctx0) {
     planGot.settle();
     return planFindingsStop("s", ctx, planPath, "plan doc holds a test DSN URL", [{ criterion: null, finding: dsnFinding(planPath, ed.lines) }], plan.changed_symbols, plan, "db");
   }
+  // 8.10.5 (#176): a runner config the freeze would refuse goes back to the planner (a re-plan round)
+  const rf = planGot("runner_cfg");
+  requireProgram(rf, "runner_cfg", surfL);
+  if (!strsOf(rf.findings) || rf.shared_sha256 !== programSha("hasher") || !relayDigestOk(rf, progKeys("runner_cfg"), "runner_cfg") || canonical(rf.args) !== canonical(rcA))
+    halt("s", "failed", surfL + ": the relayed runner_cfg" + NOT_DIGEST + ", hasher sha256 or arguments", "contract");
+  if (rf.findings.length) return planGot.settle(), planFindingsStop("s", ctx, planPath, "runner config refused", rf.findings.map((f) => ({ criterion: null, finding: f })), plan.changed_symbols, plan, "hash");
   // 7.4.0 (#39): with no package.json script at the worktree root npm walks up to the main checkout's
   // (npm_config_prefix and npm_config_local_prefix do not stop it; only --prefix does)
   // 8.0.0 (#62 B2): a walk-up stop skips the convention slot; a not-ok status no slot explains halts first
@@ -8352,6 +8369,10 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   // the per-role build dirs live under this scratch dir
   state.buildScratch = lay.scratch;
   state.testCmd = ref.plan_facts.test_cmd;
+  // 8.10.5 (#176): the declared runner config the hasher checks (none in a ref with no runner_config field)
+  const rc = (ref.plan_facts.allowed_additions || {}).runner_config;
+  if (rc != null && (typeof rc !== "object" || Array.isArray(rc))) halt("s", "needs_human", "plan ref: allowed_additions.runner_config is not an object", "contract");
+  state.rc = rc || null;
   const planCtx = { plan_path: ref.plan_path, plan_blob: planBlob };
   const planFacts = {
     allowed_additions: ref.plan_facts.allowed_additions,
@@ -9665,6 +9686,12 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   }
 
   // the short path's one writer for every pending criterion
+  // 8.10.5 (review of #164 B1): the declared runner config of the files a writer owns ({} entries too); none: no key
+  function writerRc(files) {
+    const o = {};
+    for (const k of Object.keys(state.rc || {})) if (files.indexOf(normPath(k)) >= 0) o[normPath(k)] = state.rc[k];
+    return Object.keys(o).length ? { runner_config: o } : {};
+  }
   async function shortWriter(n, pending, codeFindings) {
     state.agents += 1;
     const ids = pending.map((p) => p.criterion.id);
@@ -9681,7 +9708,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         ...roleEnv("w_short", writerKey(null, n)),
         routed_findings: pending.flatMap((p) => p.findings),
       },
-      codeFindings ? { code_judge_findings: codeFindings.filter((f) => ids.indexOf(f.criterion) >= 0) } : {}, augIn()),
+      codeFindings ? { code_judge_findings: codeFindings.filter((f) => ids.indexOf(f.criterion) >= 0) } : {}, writerRc(files), augIn()),
     );
     const opts = { schema: SCHEMAS["fleet-test-writer"], phase: "Tests" };
     let r = await roleAgent("fleet-test-writer", label, prompt, opts);
@@ -9737,7 +9764,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
               ...roleEnv("w_" + c.id, writerKey(c, n)),
               routed_findings: p.findings,
             },
-            codeFindings ? { code_judge_findings: codeFindings.filter((f) => f.criterion === c.id) } : {}, augIn()),
+            codeFindings ? { code_judge_findings: codeFindings.filter((f) => f.criterion === c.id) } : {}, writerRc(c.test_files), augIn()),
           ),
           { schema: SCHEMAS["fleet-test-writer"], phase: "Tests" },
         ];
@@ -9969,7 +9996,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     if (h.hashes.suspicious.length)
       halt("s",
         "needs_human",
-        "suspicious paths in the worktree at freeze (':' or '#' in a name, or runner config in a skipped cache dir): " +
+        "suspicious paths or runner config findings at freeze (':' or '#' in a name, runner config in a skipped cache dir, or runner config the allowlist refuses or the plan does not declare): " +
           logPath(h.hashes.suspicious.join(", ")),
         "hash",
       );
@@ -11209,7 +11236,7 @@ const RUN_WORKFLOW = "ccpmcwf:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows ccpmcwf:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "249a7d69b49e5ed6ddeaf1d550fcc06c2f50f752dbe0f2ea27fe93472c85ebb6";
+const RUN_SHA256 = "9ce6b72db156bafd0c8236d3cf29d0b930708c6a01554e7f32f384b833b90b72";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));
