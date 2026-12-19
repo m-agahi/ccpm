@@ -686,7 +686,10 @@ the base up to the hunk and the new file up to the header in code with no open b
 block's own brackets closed exactly at its last line; the
 base lines around it are top-level item ends and starts; else the re-add rule applies;
 a header split by a `where` clause, or with `->` in its generics, is no definition (known limit,
-fail closed). A `#[...]` attribute on a new method, and a new `type` item, name the impl. Known
+fail closed). A `#[...]` attribute on a new method, and a new `type` item, name the impl. A
+Rust `mod x;` or `mod x {` line is a named item (8.10.19, ADR-1757), as `struct X;` is: a new top-level
+one is an addition, a changed or deleted one names the module; a line in a `mod` body keeps the 8.10.16
+reading (Max, 2026-12-19); `macro_rules!` is not read (a new top-level macro still stops). Known
 limit (ADR-0645 exception, Max 2026-11-26): a Rust raw string (`r#"…"#`) or normal string that
 already holds fn-shaped lines on both sides of an insertion. A rename onto an excluded path (a
 criterion test, the plan doc) is checked as a deletion of the old file. JS
@@ -1881,13 +1884,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.18 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.19 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.18/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.18/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.19/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.19/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
