@@ -93,9 +93,11 @@ test("8.9.19 (#141, ADR-0645): a sweep accepts only source files with credential
             const o = isSecret(OLD, p);
             const w = isSecret(NEW, p);
             // 8.9.24 (#144, v8924_secret_path) also refuses a "secret" name with a backslash in it or a path
-            // that does not end in a source extension as given; nothing else is newly refused
+            // that does not end in a source extension as given; nothing else is newly refused. 8.10.16 (#156 N2):
+            // "secret" in the name after the last "/" (of the path the fence reads), not anywhere in the path
             const l = p.toLowerCase();
-            assert.ok(!(w && !o) || (l.indexOf("secret") >= 0 && (l.indexOf("\\") >= 0 || !SRC_EXT.test(l))), "the new rule refuses only what the old one did: " + JSON.stringify(p));
+            const nm = l.trim().replace(/\/+$/, "").split("/").pop();
+            assert.ok(!(w && !o) || (nm.indexOf("secret") >= 0 && (l.indexOf("\\") >= 0 || !SRC_EXT.test(l))), "the new rule refuses only what the old one did: " + JSON.stringify(p));
             if (o && !w) newlyPassed.push(p);
           }
   for (const p of newlyPassed) {
