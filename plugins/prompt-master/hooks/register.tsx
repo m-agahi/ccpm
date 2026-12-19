@@ -65,27 +65,23 @@ type Message = { role: string; content: readonly Block[] }
 const WRAPPERS =
   /<(system-reminder|command-name|command-message|command-args|local-command-stdout|local-command-stderr)>[\s\S]*?<\/\1>/g
 
-// Characters that show as nothing. A tag split by one of them is still a tag to the model.
-// Each quantifier below repeats one single character class and is followed by a character outside that
-// class, so a long run of hidden characters cannot backtrack (no alternation inside a quantifier, and no
-// two quantifiers next to each other over the same class).
-const HIDDEN = '[\\u200b-\\u200f\\u00ad\\ufeff]*'
-const SPACE = '[\\s\\u200b-\\u200f\\u00ad\\ufeff]*'
-const TAG_NAME = ['conversation_context', 'rough_prompt', 'answers'].map(n => [...n].join(HIDDEN)).join('|')
-const TAG_REST = `${SPACE}(?:\\/${SPACE})?(?:${TAG_NAME})(?![A-Za-z0-9_])`
-const TAG = new RegExp(`<(${TAG_REST})`, 'gi')
-const ESCAPED_TAG = new RegExp(`&lt;(${TAG_REST})`, 'gi')
+// Characters that show as nothing (zero-width, soft hyphen, bidi controls, variation selectors, the
+// tag characters U+E0000-U+E007F and the rest of Default_Ignorable_Code_Point). They are stripped from
+// untrusted text, so nothing can hide inside a tag, and the model reads what a person would see.
+// Limit: this also removes the zero-width joiner and variation selectors from emoji sequences.
+const IGNORABLE = /[\p{Default_Ignorable_Code_Point}\u{E0000}-\u{E007F}]/gu
 
-// Wrapper tags inside untrusted text (open or close) become &lt;tag, so the text cannot leave its wrapper.
-// A tag split by a zero-width character or a soft hyphen counts too. The text is kept as it is, not
-// stripped: the draft is the author's. The fullwidth less-than sign stays as it is: it is no tag to the wrapper.
+// Untrusted text goes between wrapper tags, so every `<` becomes `&lt;` (no tag names are matched, so
+// nothing can slip past a list). Linear: one single-character replace, no quantifier.
+// The fullwidth less-than sign is no tag to the wrapper and is left alone.
 export function escapeTags(text: string): string {
-  return text.replace(TAG, '&lt;$1')
+  return text.replace(IGNORABLE, '').replace(/</g, '&lt;')
 }
 
-// The reverse, for the model's reply: a draft that names a wrapper tag comes back as it was written.
+// The reverse, for the model's reply: `&lt;` becomes `<` everywhere.
+// Limit: a draft that holds a literal `&lt;` itself comes back as `<`.
 export function unescapeTags(text: string): string {
-  return text.replace(ESCAPED_TAG, '<$1')
+  return text.replace(/&lt;/g, '<')
 }
 
 function messageText(m: Message): string {
@@ -148,10 +144,12 @@ export function buildContext(messages: readonly Message[]): string {
 
 // The dialog shows model text that read untrusted context: one line, no control characters, no links.
 const LINK = /https?:\/\/|www\./i
-// C0, DEL and C1 controls become a space. Zero-width, direction-mark, bidi and BOM characters are removed.
+// C0, DEL and C1 controls become a space. Invisible characters (IGNORABLE, plus the bidi controls and the
+// BOM, which it already holds) are removed.
 function clean(text: string): string {
   return text
     .replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')
+    .replace(IGNORABLE, '')
     .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]+/g, '')
     .replace(/\s{2,}/g, ' ')
     .trim()
