@@ -1857,13 +1857,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.9 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.10 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.9/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.9/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.10/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.10/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
@@ -1960,6 +1960,15 @@ Two seal checks back the lock:
 The first narrator line of a run names its mode and task input (`plan #76`, `build
 refs/fleet/y41/plan`), so two live runs differ in the progress view. `meta.name` must be a pure
 literal, so it cannot carry the task.
+
+Since 8.10.10 (yaadgaar `#192`) the run tag `<repo> #<task> <mode>` is a narrator line too: at
+run start (`<repo> <mode>` in plan mode, before intake knows the task), again when intake resolves
+the task (`store #717 plan`), and once at the start of the child `ccpmcwf:build-run`. The phase
+titles are the plain `meta.phases` titles (15, `Cleanup` last), because the harness matches them
+literally and an unlisted title becomes its own group. So a run's identity shows in three places:
+the `/build-task` launch line `Run <id>: <repo> #<task> <mode>`, the `/workflows` narrator line,
+and the row label `build-engine`, which cannot change (no API sets a title per run, and `meta`
+must be a pure literal).
 
 Threat model: the lock stops a second session by accident, not a hostile role. Any role with a
 shell can delete or rewrite the lock file.

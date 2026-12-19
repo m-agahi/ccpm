@@ -95,7 +95,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.10.9";
+const FLEET_VERSION="8.10.10";
 const PLUGIN_NAME="ccpmcwf";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -3037,14 +3037,13 @@ const TOK={};
 let tokAt=null;
 const tokOn=()=>typeof budget==="object"&&!!budget&&typeof budget.spent==="function";
 const tagPart=(s,n)=>String(s||"").replace(/[^A-Za-z0-9._/#-]/g,"").slice(0,n);
-function Ph(t){
-state.tag=(tagPart(String(state.tagRepo).split("/").pop(),20)+(state.tagTask?" #"+tagPart(String(state.tagTask).replace(/^y(?=\d+$)/,""),99).slice(-12):"")+" "+state.mode).slice(0,40);
-phase(state.tag+": "+t);
+function runTag(){
+return(tagPart(String(state.tagRepo).split("/").pop(),20)+(state.tagTask?" #"+tagPart(String(state.tagTask).replace(/^y(?=\d+$)/,""),99).slice(-12):"")+" "+state.mode).slice(0,40);
 }
 async function agentT(prompt,opts){
 if(!opts||AGENT_TYPES.indexOf(opts.agentType)<0)halt("s","failed","agent "+(opts&&opts.label)+" has no ccpmcwf agent type ("+JSON.stringify(opts&&opts.agentType)+")","contract");
 if(tokOn()&&tokAt===null)tokAt=budget.spent();
-const r=await agent(prompt,opts.phase&&state.tag?Object.assign({},opts,{phase:state.tag+": "+opts.phase}):opts);
+const r=await agent(prompt,opts);
 if(tokOn()){
 const s=budget.spent();
 const m=(opts&&opts.model)||"default";
@@ -4994,7 +4993,7 @@ state.buildRef=tiny;
 state.pendingReplanRef=null;
 state.sealedRelaxed=null;
 const repo=cleanRepo(tiny.repo);
-Ph("Verify");
+phase("Verify");
 const refTask=PLAN_REF_NAME_RE.exec(tiny.plan_ref)[1];
 const changed=(why)=>halt("s","needs_human","plan ref missing or changed; re-run plan ("+tiny.plan_ref+" "+why+")");
 const mem=opt.full&&sha256Hex(refMessage(opt.full))===tiny.ref_sha256?opt.full:null;
@@ -5270,7 +5269,7 @@ gate("frozen resume: "+(hz.fingerprint.tree===refTree?"worktree is the freeze tr
 }
 let intent=resume?resume.intent||null:opt.intent;
 if(opt.rerunGates&&!resume){
-Ph("Auto-confirm");
+phase("Auto-confirm");
 if(!Array.isArray(ref.plan_diff))halt("s","needs_human",LEGACY_REF);
 if(planFacts.change_kind===null||planFacts.new_behaviour===null)
 return autoFailResult(
@@ -5656,7 +5655,7 @@ if(from!=="stats")await statsStep("resume");
 for(let i=steps.indexOf(from);i<steps.length;i++){
 const step=steps[i];
 if(step==="push"){
-Ph("PR");
+phase("PR");
 pushes++;
 const scanDiff=await fleetScan("infra:fleet-scan:push"+(pushes>1?":p"+pushes:""));
 if(await tfGate("infra:tf-gate:push"+(pushes>1?":p"+pushes:""),scanDiff)){
@@ -5797,7 +5796,7 @@ await saveState("reviewed","infra:state:reviewed:v"+reviews);
 if(rv.nits.length&&!upd)await statsStep("notes:v"+reviews);
 }else if(step==="writeback"){
 if(skipWb)continue;
-Ph("Write-back");
+phase("Write-back");
 wb=await writeBack({ref,brief,project:input.project||null,remoteSlug,branch,prUrl:pr?pr.pr_url:null});
 await saveState("written_back","infra:state:written_back"+(pushes>1?":p"+pushes:""));
 }else if(step==="stats")await statsStep();
@@ -5845,7 +5844,7 @@ const qc=(s)=>JSON.stringify(String(s));
 let watches=0;
 async function ciStep(){
 if(!pr||pr.pr_number==null)return gate("CI watch skipped: no PR");
-Ph("CI");
+phase("CI");
 const g=ghCmd("CI watch","ci");
 const n=String(pr.pr_number);
 const ci=(state.ci={verdict:"not_run",checks:[],fix_rounds:state.rounds.ci||0,merged:false,merge_sha:null,auto_merge_enabled:false});
@@ -6632,17 +6631,17 @@ setFreezeDigest();
 gate("resuming at the coder (frozen): no writer and no test judge runs; freeze tree "+freezeTree);
 last=await uvWarm(mainWt,frozenFiles,last,hashedFiles);
 }else{
-Ph("Tests");
+phase("Tests");
 const tl=await testLoop(
 testable.map((c)=>({criterion:c,findings:[]})),
 null,
 );
 if(tl)return testJudgeReplan(tl);
-Ph("Freeze");
+phase("Freeze");
 await freeze();
 budgetStop("the coder");
 }
-Ph("Code");
+phase("Code");
 const frozenNote=
 "frozen_tests lists the criterion test files. frozen_config_sections names, per hasher map, the JSON file that holds that frozen map ({key: value}): files (the test files, whole-file runner config and the .gitignore files git reads, not those inside ignored dirs, keyed by path: sha256), sections (<path>#<section>: sha256 of a canonicalised test-runner config section), git (info/exclude, core.excludesFile, hooks/<rel>, config:*: sha256 of files and settings outside the worktree), symlinks (<rel>: link target, not a hash), ignored (ignored files: sha256). Special values: ABSENT (the section did not exist at freeze), MISSING (the file did not exist), UNPARSEABLE (the file could not be parsed at freeze). Every key is read-only; read the files, never write them. The workflow recomputes every map itself after the coder; a path name containing ':' or '#' is rejected. Nothing is committed until the code judge approves: the tests and the code stay uncommitted in the worktree. freeze_tree is the worktree tree at freeze; diff production changes with `git diff <freeze_tree>` (code_base_ref is HEAD at the first freeze).";
 let buildRs=null;
@@ -6786,19 +6785,19 @@ clippyAt=m;
 lastRoundGate="clippy";
 coderFindings=[];
 judgePrior=[];
-Ph("Tests");
+phase("Tests");
 clipRound={findings:[].concat(...ids.map((id)=>by[id])),rule:"narrow lint fix on the cited lines; a weakened or removed assertion means revise"};
 const tl=await testLoop(ids.map((id)=>({criterion:testable.find((t)=>t.id===id),findings:[{target:"tests",criterion:id,finding:"cargo clippy (-D warnings), run by the workflow after the coder, reports lint(s) in your frozen test file(s): "+by[id].join(", ")+". Fix these lines and keep what each test checks. Change only the cited lines (and at most 2 lines around each); the workflow refuses any other edit."}]})),null);
 clipRound=null;
 if(tl)return testJudgeReplan(tl);
-Ph("Freeze");
+phase("Freeze");
 const la=["lines",mainWt,freezeTree,JSON.stringify(cited)];
 const ll="infra:clippy-lines:r"+m;
 const lr=(await infra(ll,clippyLinesPrompt(la),"Freeze",JUDGE_AGENT)).lines;
 if(!lr||programProblem(lr,"clippy_check")||!relayDigestOk(lr,progKeys("clippy_check"),"clippy_check")||canonical(lr.args)!==canonical(la))halt("s","failed",ll+": no digest-checked lines relay","contract");
 if(lr.status!=="ran")halt("s","needs_human",ll+": the clippy round changed frozen test lines no finding cited: "+logPath(lr.reason),"hash");
 await freeze({round:m,criteria:ids,only:Object.keys(cited)});
-Ph("Code");
+phase("Code");
 continue;
 }
 }
@@ -6856,15 +6855,15 @@ continue;
 if(cj.verdict==="fix_tests"){
 const tf=routed.filter((f)=>f.target==="tests");
 gate("code-judge r"+m+": fix_tests -> test-judge ("+tf.length+" findings)");
-Ph("Tests");
+phase("Tests");
 const tl=await testLoop([],tf);
 if(tl)return testJudgeReplan(tl);
-Ph("Freeze");
+phase("Freeze");
 await freeze({
 round:m,
 criteria:tf.map((f)=>f.criterion).filter((x,i,a)=>x&&a.indexOf(x)===i),
 });
-Ph("Code");
+phase("Code");
 coderFindings=routed.filter((f)=>f.target==="code");
 judgePrior=coderFindings.slice();
 continue;
@@ -6917,12 +6916,12 @@ frozenFiles.push(...(state.augFiles=files));
 state.augMut=aug.mut.map((v)=>({path:v.path,line:v.line,op:v.op,site:v.site}));
 gate("code round "+m+": mutation gate: augmentation round for "+aug.mut.map((v)=>v.id).join(", ")+" -> "+files.join(", "));
 const prev=writerOut[c0.id];
-Ph("Tests");
+phase("Tests");
 const tl=await testLoop([{criterion:aug.c,findings:mutT.map((f)=>({target:"tests",criterion:c0.id,finding:f.finding}))}],null);
 if(tl)return testJudgeReplan(tl);
-Ph("Freeze");
+phase("Freeze");
 await freeze({round:m,criteria:[],files});
-Ph("Code");
+phase("Code");
 c0.test_files.push(...files);
 writerOut[c0.id]=prev;
 aug=null;
@@ -7044,7 +7043,7 @@ freezeTree=codeTree=upd.tree;
 coderFindings=fix.findings;
 judgePrior=coderFindings.slice();
 lastRoundGate=fix.gate;
-Ph("Code");
+phase("Code");
 }
 }catch(e){
 if(e instanceof Stop&&state.prUpdated)await ciWriteBack(ciStopCode(e.gate,e.reason));
@@ -7066,7 +7065,7 @@ async function reviewStep(k,ctx){
 const g=ghFor(ctx.remoteSlug);
 if(!g||!g.gh_cmd)halt("s","needs_human","review v"+k+": no GitHub command can read "+ctx.remoteSlug+" ("+ghTried(ctx.remoteSlug)+")","review");
 reserve(REVIEW_AGENTS,"review "+k);
-Ph("Review");
+phase("Review");
 try{
 const rp=await infra(
 "infra:review-paths:v"+k,
@@ -7513,7 +7512,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "ff90d8a9442957e305cfa7dc986d37b416faec5e95e327dea6b9451c6bc8e84d";
+const RUN_SHA256 = "20f22a90e60bbb046d7de6823d70df54e1257a0cb132ae47bbccdb8b074f77b6";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
@@ -7602,6 +7601,7 @@ if(!seamGOk(env.g)||!env.a||typeof env.a!=="object"||!seamLinksOk(env.links)||!s
 return refuse("the args carry no module state (g), no build arguments (a) or no usable links");
 const a=env.a;
 seamAdopt(env.g);
+log((state.tag=runTag()));
 let res;
 try{
 const out=await buildFromRef(a.input,a.date,a.tiny,a.lay,a.ws,a.opt);

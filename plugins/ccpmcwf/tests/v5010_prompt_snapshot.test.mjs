@@ -162,11 +162,12 @@ const SCENARIOS = {
 // 8.10.5 (yaadgaar #176): infra:surfaces:plan runs runner_cfg.py as a 2nd slot (its prompt command and the slot's schema), the scope-and-plan schema's allowed_additions gains runner_config, and every build hasher command passes {tests, runner_config} (null here); the scope-and-plan role sha and the version move (masked); same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with only the slot, its check, the schema property and the hasher argument reverted, every scenario gives the 8.10.4 pins.
 // 8.10.5 review of #164: runner_cfg.py also gets the plan worktree (a 2nd argument in the plan surfaces command); the test-writer, test-judge and scope-and-plan role shas move (masked); a writer gets runner_config only when a declared file is in its test_files (none here); same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with only the worktree argument dropped, every scenario gives the first 8.10.5 pins (f44d3b8b, 021b1f7a, 1bcc44cd).
 // 8.10.6 (yaadgaar #182, #185): the hasher relays the digested key rc_none (every hasher prompt names it, the hasher schema types it) and the test-writer schema's tests items gain the optional renamed_from; the test-writer role sha and the version move (masked); same call counts: the three plan/build pins move, probe unchanged. Review of #165: the hasher base mode also relays the digested key added (hasher:base prompts name it, the hasher schema types it) and the mutants program's survived items gain site; same call counts. Checked in a scratch copy: with only rc_none and added (PROGRAM_KEYS, the hasher schema, the harness relay digest), the renamed_from property and the site property reverted, every scenario gives the 8.10.5 pins.
+// 8.10.10 (yaadgaar #192): each agent's opts.phase drops the 8.9.25 run tag (it is the plain meta.phases title again; prompts and labels unchanged); same call counts: all four pins move. Checked: on master 860cec0 (8.10.9), with only that tag stripped from opts.phase in a scratch copy of this test, every pin is the new one
 const PINS = {
-  "plan then build (confirm ask)": { calls: 93, sha256: "b7274b642604ea73d7bf20a3ddf412a50025c1809a6229f8dc308a39a7e7e4ce" },
-  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "7117b1458c87f56cca21937db39628fd08c0f018cb902b8e490a788b08bb9819" },
-  "short path (one test writer)": { calls: 92, sha256: "b645b2d38137bebfa5076953b299d17d6947e7ff7fbb6cd29cac235e2e7e1420" },
-  "probe": { calls: 3, sha256: "9051b786622d162453f7811dc0c8d6398578e763d012f86d5dc8a748259eaeef" },
+  "plan then build (confirm ask)": { calls: 93, sha256: "9ef35a8dd7b78cc405f3a4e153d153c325e2082aa3078d1b184ca4a58e73115d" },
+  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "6d70cff9e3a0da0917e51c18590540e2fe20ec3799e30474bf87d2522f0a09ac" },
+  "short path (one test writer)": { calls: 92, sha256: "62675023bc143090b42490f94946085f449c785d1c8d156ad0cc98456660c3a5" },
+  "probe": { calls: 3, sha256: "9a97d10c12fc9a610e35184f087d2c2363ac288cb464468f147b8984f289bdc6" },
 };
 
 for (const [name, fn] of Object.entries(SCENARIOS)) {

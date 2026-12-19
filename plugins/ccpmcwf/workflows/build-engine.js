@@ -19,6 +19,7 @@ export const meta = {
     { title: "Review", detail: "pr-review and, for gate changes, the non-weakening sweep; fix round" },
     { title: "Write-back", detail: "ledger section and one marked comment per external source" },
     { title: "CI", detail: "stats block, ready, CI watch, CI-fix rounds, merge where the policy and the script rules allow" },
+    { title: "Cleanup", detail: "release the run lock, remove the build dirs, drop the test database" },
   ],
 };
 const ROLES=[
@@ -113,7 +114,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.10.9";
+const FLEET_VERSION="8.10.10";
 const PLUGIN_NAME="ccpmcwf";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -3094,14 +3095,17 @@ const TOK={};
 let tokAt=null;
 const tokOn=()=>typeof budget==="object"&&!!budget&&typeof budget.spent==="function";
 const tagPart=(s,n)=>String(s||"").replace(/[^A-Za-z0-9._/#-]/g,"").slice(0,n);
-function Ph(t){
-state.tag=(tagPart(String(state.tagRepo).split("/").pop(),20)+(state.tagTask?" #"+tagPart(String(state.tagTask).replace(/^y(?=\d+$)/,""),99).slice(-12):"")+" "+state.mode).slice(0,40);
-phase(state.tag+": "+t);
+function runTag(){
+return(tagPart(String(state.tagRepo).split("/").pop(),20)+(state.tagTask?" #"+tagPart(String(state.tagTask).replace(/^y(?=\d+$)/,""),99).slice(-12):"")+" "+state.mode).slice(0,40);
+}
+function tagLog(){
+const t=runTag();
+if(t!==state.tag)log((state.tag=t));
 }
 async function agentT(prompt,opts){
 if(!opts||AGENT_TYPES.indexOf(opts.agentType)<0)halt("s","failed","agent "+(opts&&opts.label)+" has no ccpmcwf agent type ("+JSON.stringify(opts&&opts.agentType)+")","contract");
 if(tokOn()&&tokAt===null)tokAt=budget.spent();
-const r=await agent(prompt,opts.phase&&state.tag?Object.assign({},opts,{phase:state.tag+": "+opts.phase}):opts);
+const r=await agent(prompt,opts);
 if(tokOn()){
 const s=budget.spent();
 const m=(opts&&opts.model)||"default";
@@ -3603,7 +3607,7 @@ halt("s","needs_human","preflight: workflow_shadow could not read the meta.name 
 gate("workflow shadow check: no user or project workflow in the start-dir walk names "+PLUGIN_NAME+":* ("+w.dirs.length+" workflow dir(s) read from "+logPath(w.cwd)+")");
 }
 async function preflightStep(repo){
-Ph("Preflight");
+phase("Preflight");
 const preOpts={schema:PREFLIGHT_SCHEMA,agentType:JUDGE_AGENT,phase:"Preflight"};
 let pre=await dispatch("preflight",preflightPrompt({repo}),preOpts);
 let sp=scriptsProbeOf(pre.scripts_probe,pre.scripts_dir);
@@ -3733,7 +3737,7 @@ if(r.access!=="ok")return unknown("dry run "+r.result+" (exit "+r.exit_code+")")
 gate("push access ok: dry run "+r.result+" (exit "+r.exit_code+")");
 }
 async function workspaceStep(repo,lay,wopt){
-Ph("Workspace");
+phase("Workspace");
 const ws=await infra(
 "workspace",
 workspacePrompt(Object.assign({
@@ -5572,7 +5576,7 @@ stop("s","needs_human","task id "+JSON.stringify(raw)+" is a legacy yadgar ledge
 if(input.confirm==="auto"&&input.unattended!==true&&!input.project&&TASK_ID_INPUT_RE.test(raw))
 stop("s","needs_human","task id "+JSON.stringify(raw)+" with no args.project under confirm \"auto\": pass project, or run with confirm \"ask\" so Max sees which ledger and project it resolved to");
 await preflightStep(repo);
-Ph("Intake");
+phase("Intake");
 const it=await dispatch("intake",intakePrompt(Object.assign({input:raw,repo,project:input.project||null,ledger:LEDGER,ledger_tools:state.ledgerTools},await intakeGh(raw,"intake","Intake"))),{
 schema:INTAKE_SCHEMA,
 agentType:JUDGE_AGENT,
@@ -5600,6 +5604,7 @@ const names=namesFor(brief,raw);
 if(!names.taskId)halt("s","needs_human","task id derives to an empty slug from "+JSON.stringify(brief.sources[0].ref));
 state.tagRepo=brief.repo;
 state.tagTask=names.taskId;
+tagLog();
 await lockClaim(brief.repo,names.taskId,"Intake");
 if(!names.text)names.slug=await branchSlug(brief.repo,names);
 const lay=layout(names,brief.repo);
@@ -5660,7 +5665,7 @@ const carry=ck||(parked&&parked.src===src&&!parked.ckpt?parked:null);
 if(carry&&(carry.round||carry.fp))gate("parked round "+carry.round+" and findings fingerprint "+carry.fp+" carried");
 const runtimeDocs=runtimeDocsStep(scan.runtime_docs,"infra:branch-scan",lay.mainWt,ws.defaultBranch);
 await testDbStep(scan.test_db,"infra:branch-scan",lay.mainWt,ws.defaultBranch,"Workspace",["plan","audit"],names.taskId);
-Ph("Plan");
+phase("Plan");
 let draft=null;
 const parkOnStop=async(e)=>{
 if(!draft)throw e;
@@ -5789,7 +5794,7 @@ gate("confirm default: asking Max ("+extra.confirm_reason+")");
 return awaiting("plan ready: confirm, then run mode build with plan_ref"+ledgerSourceText(ls),p,pc.tiny,pc.full,extra);
 }
 if(confirm==="default")gate("confirm default: eligible (bug_fix, new_behaviour false, no IaC path, no relaxed re-plan, no unreadable parked prior); running the auto gates");
-Ph("Auto-confirm");
+phase("Auto-confirm");
 if(ua&&p.relaxed.length)state.relaxed=p.relaxed;
 const g=await autoGates({
 sfx:"",
@@ -5858,6 +5863,7 @@ const repo=cleanRepo(tiny.repo);
 const lay=layoutKey(tiny.branch.slice("fleet/".length),repo);
 state.tagRepo=repo;
 state.tagTask=PLAN_REF_NAME_RE.exec(tiny.plan_ref)[1];
+tagLog();
 state.branch=lay.branch;
 await preflightStep(repo);
 await lockClaim(repo,PLAN_REF_NAME_RE.exec(tiny.plan_ref)[1],"Preflight");
@@ -5913,7 +5919,7 @@ const superseded=lay.branch+"--superseded-"+n;
 const supersededTree="refs/fleet/"+lay.key+"/superseded-"+n+"-tree";
 const replanWt=lay.root+"/replan-"+n;
 reserve(5,"re-plan "+n);
-Ph("Re-plan");
+phase("Re-plan");
 const rw=await infra(
 "infra:replan-worktree",
 replanWorktreePrompt({
@@ -6211,7 +6217,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "ff90d8a9442957e305cfa7dc986d37b416faec5e95e327dea6b9451c6bc8e84d";
+const RUN_SHA256 = "20f22a90e60bbb046d7de6823d70df54e1257a0cb132ae47bbccdb8b074f77b6";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
@@ -6360,6 +6366,7 @@ state.mode=mode;
 state.launch=mode;
 state.tagRepo=cleanRepo(input.repo);
 log(mode+" "+String(input.input||(input.plan_ref||{}).plan_ref||input.repo).slice(0,60));
+if(mode!=="build")tagLog();
 if(input.confirm!==undefined&&CONFIRMS.indexOf(input.confirm)<0)
 stop("s","needs_human","args.confirm must be \"ask\", \"auto\" or \"default\", got "+JSON.stringify(input.confirm));
 if(input.unattended!==undefined&&input.unattended!==true)stop("s","needs_human","args.unattended must be true or absent, got "+JSON.stringify(input.unattended));
