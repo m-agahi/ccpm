@@ -34,6 +34,75 @@ try:
         _PROG = {'name': _o.path.basename(_fh.name)[:-3], 'sha256': _hl.sha256(_fh.read(1 << 22)).hexdigest()}
 except Exception:
     _PROG = {'name': None, 'sha256': None}
+# FLEET_GITDIR_BEGIN
+# 8.10.27 (yaadgaar #201): the worktree's .git must name the worktree's own git dir. Every program that runs git
+# in a worktree calls fleet_gitdir(<worktree>) before its first git call; this block is the same in each of them
+# (tests/v81027_gitdir.test.mjs). A role agent can write <worktree>/.git, and a gitdir: line that names another
+# repo turns every later git read to that repo. The git env vars that override the .git file are dropped first.
+# <worktree>/.git is lstat'ed: a symlink, or anything but a real dir or a regular file, is refused.
+# - A fleet worktree <repo>/.claude/worktrees/fleet-<key>/<leaf>, <leaf> main or replan-<n> (the re-plan worktree):
+#   .git is a regular file whose gitdir: line names the dir git reads (--absolute-git-dir), <common>/worktrees/
+#   <leaf>[N] (git adds N when the name is taken), whose
+#   gitdir file names <worktree>/.git back and whose commondir is <common>, the repo's common git dir (<repo>/.git
+#   when that is a real dir, else what git reads in <repo>, which is outside the worktree).
+# - Any other path (a main checkout): .git must be a real dir, and git must read it. A .git file outside the fleet
+#   layout is refused (no trusted repo root names its common dir).
+# A mismatch exits 3 with "fleet gitdir check:" on stderr, before any other git call (fail closed). The checked
+# dir is bound: every later git call in <worktree> goes through fleet_git_c(<worktree>), which passes
+# --git-dir=<checked dir> --work-tree=<worktree> -C <worktree>, so git never reads <worktree>/.git again.
+def fleet_gitdir(wt):
+    import os as o, re as e, stat as st, subprocess as sp, sys as y
+    for k in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE'):
+        o.environ.pop(k, None)
+    def fail(why):
+        y.stderr.write('fleet gitdir check: ' + why + '\n')
+        y.exit(3)
+    def git(at, *a):
+        r = sp.run(['git', '-c', 'core.fsmonitor=false', '-C', at, 'rev-parse'] + list(a), capture_output=True, stdin=sp.DEVNULL, timeout=60)
+        if r.returncode != 0 or not r.stdout.strip():
+            fail('git rev-parse ' + ' '.join(a) + ' failed in ' + at)
+        return o.path.realpath(r.stdout.decode('utf-8', 'surrogateescape').strip())
+    def read(path):
+        try:
+            with open(path, 'rb') as fh:
+                return fh.read(1 << 16).decode('utf-8', 'surrogateescape').strip()
+        except OSError:
+            return ''
+    def back(gd, name):
+        t = read(o.path.join(gd, name))
+        return o.path.realpath(o.path.join(gd, t)) if t else None
+    p = o.path.normpath(o.path.abspath(wt))
+    real = o.path.realpath(p)
+    dot = o.path.join(real, '.git')
+    try:
+        mode = o.lstat(dot).st_mode
+    except OSError:
+        fail(p + ' has no .git')
+    if not (st.S_ISDIR(mode) or st.S_ISREG(mode)):
+        fail(p + '/.git is not a real dir or a regular file')
+    gd = git(p, '--absolute-git-dir')
+    m = e.fullmatch(r'(/.*)/\.claude/worktrees/fleet-[^/]+/(main|replan-[0-9]+)', p)
+    if m:
+        rg = o.path.join(m.group(1), '.git')
+        common = o.path.realpath(rg) if o.path.isdir(rg) and not o.path.islink(rg) else git(m.group(1), '--path-format=absolute', '--git-common-dir')
+        t = read(dot) if st.S_ISREG(mode) else ''
+        named = o.path.realpath(o.path.join(real, t[7:].strip())) if t.startswith('gitdir:') and '\n' not in t else None
+        ok = (named == gd and o.path.dirname(gd) == o.path.join(common, 'worktrees') and e.fullmatch(e.escape(m.group(2)) + r'[0-9]*', o.path.basename(gd))
+              and back(gd, 'commondir') == common and back(gd, 'gitdir') == dot)
+    else:
+        ok = st.S_ISDIR(mode) and gd == dot
+    if not ok:
+        fail(p + "'s .git names " + gd + ', not its own git dir')
+    fleet_gitdir.bound = (p, gd)
+    return gd
+def fleet_git_c(cwd):
+    # the -C part of a git call: in the checked worktree, its checked git dir and work tree too
+    import os as o
+    b = getattr(fleet_gitdir, 'bound', None)
+    if b and o.path.normpath(o.path.abspath(cwd)) == b[0]:
+        return ['--git-dir=' + b[1], '--work-tree=' + b[0], '-C', cwd]
+    return ['-C', cwd]
+# FLEET_GITDIR_END
 # fleet 8.9.22 (yaadgaar #150, ADR-1490): the clippy check after the coder, the 2nd command of the
 # infra:format-code:r<m> step (after format_files.py). Args: <worktree> <freeze tree> <frozen json>
 # <work dir>. Runs only when .pre-commit-config.yaml at HEAD has a hook id that contains "clippy".
@@ -86,9 +155,10 @@ if a[:1] == ['lines']:
         sys.exit('usage: clippy_check.py lines <worktree> <freeze tree> <cited json>')
     if len(a) != 4 or not os.path.isabs(wt) or not re.match(r'^[0-9a-f]{40}([0-9a-f]{24})?$', ftree) or not isinstance(cited, dict) or not all(isinstance(k, str) and isinstance(v, list) and v and all(isinstance(x, int) and x > 0 for x in v) for k, v in cited.items()):
         sys.exit('bad worktree, freeze tree or cited map')
+    fleet_gitdir(wt)
     bad = []
     for path in sorted(cited):
-        b = subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', wt, 'cat-file', 'blob', ftree + ':' + path], capture_output=True, stdin=subprocess.DEVNULL)
+        b = subprocess.run(['git', '-c', 'core.fsmonitor=false', *fleet_git_c(wt), 'cat-file', 'blob', ftree + ':' + path], capture_output=True, stdin=subprocess.DEVNULL)
         f = os.path.join(wt, path)
         if b.returncode != 0 or os.path.islink(f) or not os.path.isfile(f):
             bad.append((path, 0, path + ': not a frozen regular file'))
@@ -124,11 +194,12 @@ if not isinstance(frozen, list) or not all(isinstance(x, str) for x in frozen):
     sys.exit('frozen is not a JSON list of strings')
 if not os.path.isabs(wt) or not os.path.isdir(wt) or not re.match(r'^[0-9a-f]{40}([0-9a-f]{24})?$', ftree) or not os.path.isabs(work):
     sys.exit('bad worktree, freeze tree or work dir')
+fleet_gitdir(wt)
 rw, rk = os.path.realpath(wt), os.path.realpath(work)
 if rk == rw or rk.startswith(rw.rstrip('/') + '/'):
     sys.exit('the work dir is inside the worktree')
 def git(*c, env=None):
-    return subprocess.run(G + ['-C', wt] + list(c), capture_output=True, stdin=subprocess.DEVNULL, env=env)
+    return subprocess.run(G + [*fleet_git_c(wt)] + list(c), capture_output=True, stdin=subprocess.DEVNULL, env=env)
 cfg = git('show', 'HEAD:.pre-commit-config.yaml')
 ids = re.findall(r'''^[\s-]*\{?\s*id\s*:\s*["']?([^\s"',}#]+)''', cfg.stdout.decode('utf-8', 'replace'), re.M) if cfg.returncode == 0 else []
 hooks = [i for i in ids if 'clippy' in i]
@@ -155,7 +226,7 @@ finally:
 tree = wtree.stdout.decode().strip()
 if wtree.returncode != 0 or not re.match(r'^[0-9a-f]{40,64}$', tree):
     sys.exit('git write-tree failed')
-ar = subprocess.Popen(G + ['-C', wt, 'archive', '--format=tar', tree], stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+ar = subprocess.Popen(G + [*fleet_git_c(wt), 'archive', '--format=tar', tree], stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 tx = subprocess.run(['tar', '-x', '--no-same-owner', '-C', src], stdin=ar.stdout, capture_output=True)
 ar.stdout.close()
 if ar.wait() != 0 or tx.returncode != 0:

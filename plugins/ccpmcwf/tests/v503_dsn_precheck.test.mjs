@@ -203,7 +203,8 @@ test("5.0.3 the post-commit gate still refuses mysql:// (backstop unchanged)", a
   // the program is 5.0.2's but for 6.0.0 (ledger 2042): it lists a given commit against its parent
   const sha = (/"plan_files": "([0-9a-f]{64})"/.exec(SOURCE) || [])[1];
   // 7.4.0 review A-m2: plan_files' diff-tree passes --ignore-submodules=none (the DSN check unchanged)
-  assert.equal(sha, "9c5b4bece57b1f49f3106d015a39c68f640a932c39f9de19ea4660733eafac26");
+  // 8.10.27 (#201): + the FLEET_GITDIR block before the first git call (the DSN check unchanged)
+  assert.equal(sha, "0a2a09d284dbecea8b92b08c6118eb332008b234cc6299dd1740fba063659d58");
   assert.match(readFileSync(PLAN_FILES, "utf8"), /b'mysql:\/\/' in d\.stdout\.lower\(\)/);
   // a clean precheck does not let a held DSN past verify-plan-commit
   const s = happy();

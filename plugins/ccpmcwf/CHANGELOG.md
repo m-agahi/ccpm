@@ -1,5 +1,70 @@
 # Changelog
 
+## [8.10.27] - 2026-12-19
+
+ccpmcwf 8.10.27 (yaadgaar #201): every program that runs git in a fleet worktree checks first that
+the worktree's `.git` file names the worktree's own git dir.
+
+### Security
+
+- Nothing checked the `.git` gitfile of a fleet worktree. The coder and the test writers keep
+  Write, Edit and Bash (`agents/builder.md`), the census hook never denies, and `sandbox.py` wraps
+  only the gate test runs. So a role agent can write `<worktree>/.git`, and a `gitdir:` line that
+  names another repo turned every later git read of a program to that repo: HEAD, the config, the
+  tracked files, the diffs and the scratch `worktree add`.
+- 32 programs (every one that runs git in the worktree) now carry a `FLEET_GITDIR` block, the same
+  bytes in each, and call `fleet_gitdir(wt)` before their first git call. The block drops the git
+  env vars that override the `.git` file (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`,
+  `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_NAMESPACE`).
+- `<worktree>/.git` is lstat'ed first: a symlink, or anything but a real dir or a regular file, is
+  refused.
+- A fleet worktree `<repo>/.claude/worktrees/fleet-<key>/main`, or the re-plan worktree
+  `fleet-<key>/replan-<n>` that `replan()` makes, passes only when its `.git` is a
+  regular file whose `gitdir:` line (parsed by the program) names the dir that
+  `git rev-parse --absolute-git-dir` reads, that dir is `<common>/worktrees/<leaf>[N]` (`main` or
+  `replan-<n>`; git adds N when another fleet run holds the name), its `gitdir` file names `<worktree>/.git` and its
+  `commondir` is the repo's common git dir (`<repo>/.git`, or what git reads in `<repo>` when the
+  repo is itself a linked worktree).
+- Any other path (a main checkout) passes only with a real `.git` dir that git reads. A `.git`
+  file outside the fleet layout is refused: no trusted repo root names its common dir, so a built
+  `<x>/worktrees/<y>` dir could pass a name check.
+- The checked dir is bound. `fleet_git_c(<worktree>)` gives every later git call in the worktree
+  `--git-dir=<checked dir> --work-tree=<worktree> -C <worktree>`, so git never reads
+  `<worktree>/.git` again (no check-then-use window). Git calls in the programs' own scratch
+  copies keep a plain `-C` (residual: `sandbox.py` reads the worktree git dir itself).
+- A mismatch exits 3 with `fleet gitdir check:` on stderr.
+- `parked.py beat <worktree>` (the hasher's heartbeat) checks and binds the worktree too. `claim`,
+  `release` and `rerun` get the session's checkout, which may be a linked worktree, and stay
+  unchecked.
+- The engine: a failed program relay whose reason carries that mark stops as safety at the new
+  gate `integrity` (`STOP_GATES`, one stop-classes row). Every other failed relay of these steps
+  still stops as safety; the mark only picks the gate.
+
+### Tests
+
+- No program keeps a plain `-C <worktree>` git call; every git spawn in hasher.py, including the
+  8.10.26 hook config read and tag chain (`for-each-ref`, `cat-file -t`, `cat-file tag`), goes through
+  `GIT`, which carries `fleet_git_c(wt)`.
+- PR #185 review B1: real programs run on a real `git worktree add --detach .../replan-1` worktree
+  (and a second run's `replan-11`); `parked.py beat` refuses a forged gitfile.
+- New `v81027_gitdir`: the block is the same in each program and each calls it; real fleet
+  worktrees (`main`, `main1`, relative links, a fleet run started from a linked worktree) and a
+  main checkout pass; forged targets (another repo, another repo's worktree, a sibling fleet run,
+  `<repo>/.git`, no `.git`, a symlinked `.git`, a gitfile outside the fleet layout, a built
+  `worktrees/<x>` dir) and the git env overrides are refused or dropped; a stub git that rewrites
+  `.git` right after the check finds every later call in the worktree bound; each of the 32
+  programs exits 3 on a forged gitfile with no stdout; four programs still run on a real fleet
+  worktree; the engine stops at `integrity` only for a failed program relay.
+- The oracle tests that exec `changed_defs.py`'s body skip the `fleet_gitdir(wt)` line;
+  `v840_agent_types` stubs `gitdirStop`; READS maps the two reads of `gitdirStop`; the README
+  stop_gate list names `integrity`; the `plan_files` sha pin moves (8.10.27 block with the re-plan leaf).
+- Fixtures that ran programs in a linked worktree outside the fleet layout now make it at
+  `<repo>/.claude/worktrees/fleet-<key>/main`, with the scratch and plan dirs next to it
+  (`v801_run_lock`, `v832_relaxed_beat`, `v8106_rootdir`,
+  `v81015_dotgit_worktree`); a symlinked `.git` in `v81015` now stops at the gitdir check. The
+  source-shape tests read `*fleet_git_c(wt)`; mutants.py's `UV_PREFILL_SHA256` pin follows
+  cover_diff.py's block.
+
 ## [8.10.26] - 2026-12-19
 
 ccpmcwf 8.10.26 (yaadgaar `#213`, ADR-1763): an unchanged inline `sh -c` local hook resolves under a

@@ -189,7 +189,7 @@ test("8.10.18 (#172.2): the Python string lines the walk steps over are strings 
     "import io, json, os, subprocess, sys, tokenize",
     "src = open(sys.argv[1]).read().split('\\n')",
     "end = next(i for i, l in enumerate(src) if l.startswith('def gitlink'))",
-    "body = '\\n'.join(('wt = base = tree = None; excl = set()' if l.startswith('wt, base, tree, excl') else l) for l in src[:end])",
+    "body = '\\n'.join(('wt = base = tree = None; excl = set()' if l.startswith('wt, base, tree, excl') else 'pass' if l == 'fleet_gitdir(wt)' else l) for l in src[:end])",
     "ns = {'__file__': sys.argv[1], '__name__': 'oracle'}",
     "exec(compile(body, sys.argv[1], 'exec'), ns)",
     "root = subprocess.run(['git', '-C', os.path.dirname(sys.argv[1]), 'rev-parse', '--show-toplevel'], capture_output=True, text=True).stdout.strip()",

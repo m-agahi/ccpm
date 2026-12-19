@@ -357,7 +357,7 @@ test("8.9.33 (#174): php_counts agrees with PHP's tokenizer on every line it cou
       "import json, sys",
       "src = open(sys.argv[1]).read().split('\\n')",
       "end = next(i for i, l in enumerate(src) if l.startswith('def ml_states'))",
-      "body = '\\n'.join(('wt = base = tree = None; excl = set()' if l.startswith('wt, base, tree, excl') else l) for l in src[:end])",
+      "body = '\\n'.join(('wt = base = tree = None; excl = set()' if l.startswith('wt, base, tree, excl') else 'pass' if l == 'fleet_gitdir(wt)' else l) for l in src[:end])",
       "ns = {'__file__': sys.argv[1], '__name__': 'oracle'}",
       "exec(compile(body, sys.argv[1], 'exec'), ns)",
       "print(json.dumps({p: ns['php_counts'](open(p).read().split('\\n'))[0] for p in json.load(open(sys.argv[2]))}))",

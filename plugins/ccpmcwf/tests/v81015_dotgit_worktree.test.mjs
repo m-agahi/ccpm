@@ -46,7 +46,8 @@ function repo(cfg, { linked = true } = {}) {
   sh(main, "git", "commit", "-qm", "base");
   let wt = main;
   if (linked) {
-    wt = join(home, "wt", "main2");
+    // 8.10.27 (#201): a linked worktree is a fleet worktree (a .git file elsewhere is refused)
+    wt = join(main, ".claude", "worktrees", "fleet-t", "main");
     sh(main, "git", "worktree", "add", "-q", "-b", "fleet/t", wt);
   }
   writeFileSync(join(bin, "pre-commit"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
@@ -54,9 +55,10 @@ function repo(cfg, { linked = true } = {}) {
     mkdirSync(dirname(join(wt, rel)), { recursive: true });
     writeFileSync(join(wt, rel), text);
   };
-  const runF = (sel) => {
+  const runF = (sel, raw) => {
     const env = Object.assign({}, process.env, { PATH: bin + ":" + process.env.PATH });
     const r = spawnSync("python3", ["-I", FORMAT, wt, JSON.stringify(sel), "[]", join(home, "scratch"), "60"], { encoding: "utf8", env });
+    if (raw) return r;
     assert.equal(r.status, 0, r.stderr);
     const o = JSON.parse(r.stdout);
     // the hook surface was read (PyYAML found), so no case below passes vacuously
@@ -103,9 +105,10 @@ test("8.10.15: a .git symlink in place of the gitfile still stops", () => {
     unlinkSync(join(r.wt, ".git"));
     symlinkSync(elsewhere, join(r.wt, ".git"));
     r.put(PLAN, "# plan\n");
-    const o = r.runF(planSel);
-    assert.ok(o.refused.includes(".git"), JSON.stringify(o));
-    assert.equal(o.ran, false);
+    // 8.10.27 (#201): the gitdir check refuses a symlinked .git before any git call (exit 3)
+    const x = r.runF(planSel, true);
+    assert.equal(x.status, 3, x.stdout + x.stderr);
+    assert.match(x.stderr, /^fleet gitdir check: .*\.git is not a real dir or a regular file$/m);
   } finally {
     r.done();
   }

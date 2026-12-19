@@ -134,7 +134,8 @@ test("8.3.2 #103: parked.py beat moves the heartbeat of this nonce's lock forwar
 test("8.3.2 #103: a hasher run with the lock's task and nonce beats; its output is the same as without them; a run with a fresh heartbeat is not judged stale", () => {
   const t = repo();
   try {
-    const wt = join(t.root, "wt");
+    // 8.10.27 (#201): the fleet layout (a .git file elsewhere is refused)
+    const wt = join(t.repo, ".claude/worktrees/fleet-y96-x/main");
     t.git("worktree", "add", "-q", "-b", "fleet/y96-x", wt);
     const scratch = join(t.root, "scratch");
     mkdirSync(scratch);

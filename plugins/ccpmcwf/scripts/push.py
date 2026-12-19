@@ -34,6 +34,75 @@ try:
         _PROG = {'name': _o.path.basename(_fh.name)[:-3], 'sha256': _hl.sha256(_fh.read(1 << 22)).hexdigest()}
 except Exception:
     _PROG = {'name': None, 'sha256': None}
+# FLEET_GITDIR_BEGIN
+# 8.10.27 (yaadgaar #201): the worktree's .git must name the worktree's own git dir. Every program that runs git
+# in a worktree calls fleet_gitdir(<worktree>) before its first git call; this block is the same in each of them
+# (tests/v81027_gitdir.test.mjs). A role agent can write <worktree>/.git, and a gitdir: line that names another
+# repo turns every later git read to that repo. The git env vars that override the .git file are dropped first.
+# <worktree>/.git is lstat'ed: a symlink, or anything but a real dir or a regular file, is refused.
+# - A fleet worktree <repo>/.claude/worktrees/fleet-<key>/<leaf>, <leaf> main or replan-<n> (the re-plan worktree):
+#   .git is a regular file whose gitdir: line names the dir git reads (--absolute-git-dir), <common>/worktrees/
+#   <leaf>[N] (git adds N when the name is taken), whose
+#   gitdir file names <worktree>/.git back and whose commondir is <common>, the repo's common git dir (<repo>/.git
+#   when that is a real dir, else what git reads in <repo>, which is outside the worktree).
+# - Any other path (a main checkout): .git must be a real dir, and git must read it. A .git file outside the fleet
+#   layout is refused (no trusted repo root names its common dir).
+# A mismatch exits 3 with "fleet gitdir check:" on stderr, before any other git call (fail closed). The checked
+# dir is bound: every later git call in <worktree> goes through fleet_git_c(<worktree>), which passes
+# --git-dir=<checked dir> --work-tree=<worktree> -C <worktree>, so git never reads <worktree>/.git again.
+def fleet_gitdir(wt):
+    import os as o, re as e, stat as st, subprocess as sp, sys as y
+    for k in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE'):
+        o.environ.pop(k, None)
+    def fail(why):
+        y.stderr.write('fleet gitdir check: ' + why + '\n')
+        y.exit(3)
+    def git(at, *a):
+        r = sp.run(['git', '-c', 'core.fsmonitor=false', '-C', at, 'rev-parse'] + list(a), capture_output=True, stdin=sp.DEVNULL, timeout=60)
+        if r.returncode != 0 or not r.stdout.strip():
+            fail('git rev-parse ' + ' '.join(a) + ' failed in ' + at)
+        return o.path.realpath(r.stdout.decode('utf-8', 'surrogateescape').strip())
+    def read(path):
+        try:
+            with open(path, 'rb') as fh:
+                return fh.read(1 << 16).decode('utf-8', 'surrogateescape').strip()
+        except OSError:
+            return ''
+    def back(gd, name):
+        t = read(o.path.join(gd, name))
+        return o.path.realpath(o.path.join(gd, t)) if t else None
+    p = o.path.normpath(o.path.abspath(wt))
+    real = o.path.realpath(p)
+    dot = o.path.join(real, '.git')
+    try:
+        mode = o.lstat(dot).st_mode
+    except OSError:
+        fail(p + ' has no .git')
+    if not (st.S_ISDIR(mode) or st.S_ISREG(mode)):
+        fail(p + '/.git is not a real dir or a regular file')
+    gd = git(p, '--absolute-git-dir')
+    m = e.fullmatch(r'(/.*)/\.claude/worktrees/fleet-[^/]+/(main|replan-[0-9]+)', p)
+    if m:
+        rg = o.path.join(m.group(1), '.git')
+        common = o.path.realpath(rg) if o.path.isdir(rg) and not o.path.islink(rg) else git(m.group(1), '--path-format=absolute', '--git-common-dir')
+        t = read(dot) if st.S_ISREG(mode) else ''
+        named = o.path.realpath(o.path.join(real, t[7:].strip())) if t.startswith('gitdir:') and '\n' not in t else None
+        ok = (named == gd and o.path.dirname(gd) == o.path.join(common, 'worktrees') and e.fullmatch(e.escape(m.group(2)) + r'[0-9]*', o.path.basename(gd))
+              and back(gd, 'commondir') == common and back(gd, 'gitdir') == dot)
+    else:
+        ok = st.S_ISDIR(mode) and gd == dot
+    if not ok:
+        fail(p + "'s .git names " + gd + ', not its own git dir')
+    fleet_gitdir.bound = (p, gd)
+    return gd
+def fleet_git_c(cwd):
+    # the -C part of a git call: in the checked worktree, its checked git dir and work tree too
+    import os as o
+    b = getattr(fleet_gitdir, 'bound', None)
+    if b and o.path.normpath(o.path.abspath(cwd)) == b[0]:
+        return ['--git-dir=' + b[1], '--work-tree=' + b[0], '-C', cwd]
+    return ['-C', cwd]
+# FLEET_GITDIR_END
 # fleet 7.4.0 (#9, L2008): the push and the push-access probe, in one program
 #   push <main_worktree> <branch> <approved_sha> <default_branch> <hook_env_json> <gh|gh-personal|-> <owner/repo|-> <deadline_s> <sealed_url> <parent|-> <tree|->
 #     Checks the branch, HEAD and a clean worktree (any mismatch: non-zero exit,
@@ -89,6 +158,7 @@ else:
 if not ok:
     sys.exit('usage: push.py push <main_worktree> <branch> <approved_sha> <default_branch> <hook_env_json> <gh|gh-personal|-> <owner/repo|-> <deadline_s> <sealed_url> <parent|-> <tree|-> | probe <main_worktree> <base_ref> <branch>')
 wt = args[1]
+fleet_gitdir(wt)
 os.chdir('/')
 os.environ['GIT_TERMINAL_PROMPT'] = '0'
 for k, v in (('GH_PROMPT_DISABLED', '1'), ('NO_COLOR', '1'), ('GH_NO_UPDATE_NOTIFIER', '1')):
@@ -97,7 +167,7 @@ for k, v in (('GH_PROMPT_DISABLED', '1'), ('NO_COLOR', '1'), ('GH_NO_UPDATE_NOTI
 
 def local(*a):
     # local reads: capped, no repo hook
-    r = subprocess.run(['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-C', wt] + list(a), capture_output=True, timeout=120)
+    r = subprocess.run(['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', *fleet_git_c(wt)] + list(a), capture_output=True, timeout=120)
     if r.returncode != 0:
         sys.exit('git ' + ' '.join(a[:2]) + ': ' + r.stderr.decode('utf-8', 'replace').strip()[-500:])
     return r.stdout.decode('utf-8', 'replace').strip()
@@ -167,7 +237,7 @@ def probe_classify(code, lines):
 
 if mode == 'probe':
     try:
-        p = subprocess.run(['git', '-C', wt, 'push', '--dry-run', '--porcelain', 'origin', args[2] + ':refs/heads/' + args[3]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=120, preexec_fn=lift)
+        p = subprocess.run(['git', *fleet_git_c(wt), 'push', '--dry-run', '--porcelain', 'origin', args[2] + ':refs/heads/' + args[3]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=120, preexec_fn=lift)
         code, out_b = p.returncode, p.stdout
     except subprocess.TimeoutExpired as e:
         code, out_b = 124, e.stdout or b''
@@ -189,7 +259,7 @@ else:
     if local('status', '--porcelain'):
         sys.exit('the worktree has uncommitted changes')
     url, parent, tree = args[9], args[10], args[11]
-    cfg = subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', wt, 'config', '--show-scope', '--includes', '--name-only', '--list'], capture_output=True, timeout=120)
+    cfg = subprocess.run(['git', '-c', 'core.fsmonitor=false', *fleet_git_c(wt), 'config', '--show-scope', '--includes', '--name-only', '--list'], capture_output=True, timeout=120)
     if cfg.returncode != 0:
         sys.exit('git config --list: ' + cfg.stderr.decode('utf-8', 'replace').strip()[-500:])
     bad = []
@@ -234,7 +304,7 @@ else:
         try:
             # the pre-push hooks run on purpose (no core.hooksPath, no --no-verify)
             # A-M1: the sealed URL and an explicit refspec with no +; B-M2: the head read keeps its reserve
-            p = subprocess.run(HARD + ['-C', wt, 'push', '--receive-pack=git-receive-pack', url, 'refs/heads/' + branch + ':refs/heads/' + branch], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env, timeout=max(1, left() - READ_RESERVE), preexec_fn=lift)
+            p = subprocess.run(HARD + [*fleet_git_c(wt), 'push', '--receive-pack=git-receive-pack', url, 'refs/heads/' + branch + ':refs/heads/' + branch], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env, timeout=max(1, left() - READ_RESERVE), preexec_fn=lift)
             code, lines = p.returncode, lines_of(p.stdout)
         except subprocess.TimeoutExpired as e:
             code, lines = 124, lines_of(e.stdout or b'') + ['fatal: push timed out at the deadline']
@@ -244,7 +314,7 @@ else:
     if res == 'ok':
         # the upstream, set apart from the push (local only, best effort)
         for a in (('config', 'branch.' + branch + '.remote', 'origin'), ('config', 'branch.' + branch + '.merge', 'refs/heads/' + branch), ('update-ref', 'refs/remotes/origin/' + branch, approved)):
-            subprocess.run(['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-C', wt] + list(a), capture_output=True, timeout=120)
+            subprocess.run(['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', *fleet_git_c(wt)] + list(a), capture_output=True, timeout=120)
         gh, slug = args[6], args[7]
         for wait in (0, 5, 15, 45):
             if wait:
