@@ -227,7 +227,21 @@ def dir_offenders(p):
     out = names(git(wt, 'diff-tree', '--ignore-submodules=none', '-r', '-z', '--name-only', '--no-renames', 'HEAD^{tree}', snap(), '--', p).stdout) + others(p)
     return sorted(set(q for q in out if not exempt(q)))
 OFFENDERS = []
+def git_link(p):
+    # 8.10.15: `.git` itself (a hook arg such as `--against .git#tag=v1.0.0`) is the worktree's own
+    # git link, which git never tracks. A directory (main checkout) goes through the directory
+    # check below; a regular gitfile (linked worktree, "gitdir: ...") never differs from HEAD.
+    # Never a symlink, never a path under `.git`.
+    if p != '.git':
+        return False
+    fp = os.path.join(wt, p)
+    if os.path.islink(fp) or not os.path.isfile(fp):
+        return False
+    with open(fp, 'rb') as fh:
+        return fh.read(8) == b'gitdir: '
 def differs(p):
+    if git_link(p):
+        return False
     if p not in tracked:
         if is_dir_path(p):
             hit = dir_offenders(p)

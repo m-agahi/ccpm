@@ -1,5 +1,24 @@
 # Changelog
 
+## [8.10.15] - 2026-12-19
+
+ccpmcwf 8.10.15: a hook arg that names `.git` no longer stops format steps in a fleet worktree.
+
+### Fixed
+
+- `format_files.py` adds every path-like token of a hook entry or arg to the hook surface. The
+  tokenizer stops at `#`, so `--against .git#tag=v1.0.0` (yadgarhq/proto's `buf breaking` hooks)
+  adds `.git`. In a main checkout `.git` is a directory, the directory check finds nothing under it
+  and the run passes. In a linked worktree (every fleet worktree) `.git` is a regular gitfile
+  (`gitdir: ...`), not tracked, so `differs()` returned "exists" and every format step refused it:
+  run wf_d69e230e-da8 (proto `#741` plan, 8.10.8) stopped at `infra:format-plan` with stop_gate
+  hooks, class safety. The plan text did not cause it: plan mode selects only the plan doc.
+- `.git` itself is the worktree's own git link, which git never tracks. A regular file at `.git`
+  that starts with `gitdir: ` now never differs from HEAD. It stays in the hook surface, so it is
+  never formatted. A `.git` symlink, any path under `.git` (a hook entry that names
+  `.git/hooks/helper.sh`), a changed `.pre-commit-config.yaml` and a selected path through a
+  symlink still stop as before (ADR-0645). No new halt, reroute, typed read or program key.
+
 ## [8.10.10] - 2026-12-19
 
 ccpmcwf 8.10.10 (yaadgaar `#192`): the `/workflows` phase list fills in again; the run's identity
