@@ -1,5 +1,54 @@
 # Changelog
 
+## [8.10.26] - 2026-12-19
+
+ccpmcwf 8.10.26 (yaadgaar `#213`, ADR-1763): an unchanged inline `sh -c` local hook resolves under a
+fixed shell grammar, and the fleet freezes what it reaches (buf config, tags). An unresolvable local
+hook now stops the run before the test writers.
+
+### Fixed
+
+- yadgarhq/proto `#741` (8.10.17) stopped at the freeze on its project-authored hook
+  `buf-breaking-previous`, an `sh -c` payload that runs `git describe` and then
+  `exec buf breaking --against ".git#tag=$previous"`. `hasher.py` has refused every `-c` payload
+  since 2.1.0, so every proto build would stop there.
+- `hasher.py` resolves a local hook whose tokens are exactly `sh|bash`, `-c`, `<payload>` (no
+  `args`) when all of these hold:
+  - the hook's entry and args are the same in the worktree and at HEAD
+    (`git cat-file blob HEAD:.pre-commit-config.yaml`, read with PyYAML). In a build, HEAD is the plan base, or fleet
+    commits on it, which cannot change the frozen `.pre-commit-config.yaml`; the hasher gets no new
+    argument;
+  - the payload parses under a fixed grammar (`sh_parse`, the `SH_GRAMMAR` block, never run):
+    `;`, newline, `&&`, `||`, `if`/`then`/`elif`/`else`/`fi`, simple commands with `>/dev/null`
+    or `2>/dev/null`, single and double quotes, `$name`/`${name}` of a variable assigned earlier
+    at the top level, and `name=word` or `name=$(...)` alone at the top level (lower-case names);
+  - each simple command, those in `$(...)` too, passes the existing token rules: the command
+    word is a PATH binary or the existing allowed forms, and each argument a repo file, dir,
+    option, number, PATH name or table subcommand.
+- Refused, each with a finding that names it: `.`/`source`, `eval`, every other builtin (`cd`,
+  `set`, `export`, `trap`, `read`, ...), a variable or `$(...)` in command position, `$(...)`
+  anywhere but an assignment's whole value, every other redirection and the here-doc, pipes (even
+  when both sides resolve), `&`, backticks, backslashes, subshells, functions, loops, `case`,
+  brace groups, `!`, `[[`, comments, globs, brace and tilde expansion, `$((`, `${x:-y}`, special
+  parameters (`$1`, `$@`, `$?`), unassigned variables (the environment), and an assignment prefix
+  (`X=1 cmd`).
+- Stricter than the ruling's wording (fail closed): a variable is data only in `echo` and
+  `[`/`test` arguments (and only when the literal before it is no repo path), and as the tag in
+  `.git#tag=$name`. In any other program argument it is refused: `x=$(...); python "$x"` would run
+  a file the hasher never saw.
+- Table: `git describe`; `buf breaking|lint`. A buf pass freezes `buf.yaml`, `buf.work.yaml`,
+  `buf.lock` and `buf.gen.yaml` (MISSING when absent; one below the root by its path only), and
+  refuses a `buf.yaml` or `buf.work.yaml` that does not parse or names `plugins` or `policies`
+  (programs buf runs). `.git#tag=<name>` and `.git#tag=$name` name the repo's own git dir; other
+  `.git#` refs (`branch=`, `ref=`, `subdir=`) stay refused, as refs/heads is not frozen.
+- A hook that runs `git describe` or reads `.git#tag=` hashes every tag into the git map
+  (`tagref:refs/tags/<name>`): a new, moved or deleted tag is a hash violation. A
+  `git fetch --tags` in the main checkout during a build therefore stops the run.
+- An `unresolvable local hook` finding halts at `hasher:pre-writers` (class `safety`, gate `hash`),
+  before any test writer runs; it depends only on HEAD's hook config. The freeze check stays as the
+  backstop. Plan time has no hasher in every mode (`hasher:pre-intent` runs for auto-confirm only),
+  so the halt is at pre-writers.
+
 ## [8.10.25] - 2026-12-19
 
 ccpmcwf 8.10.25 (yaadgaar #198): the scope fence refuses a path with a backtick or a control

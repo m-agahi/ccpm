@@ -106,7 +106,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.10.25";
+const FLEET_VERSION="8.10.26";
 const PLUGIN_NAME="ccpmcwf";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -1498,7 +1498,7 @@ const PROGRAM_SHA256 = {
 "gate_tools": "3f492577b49ecbebe80130029573b66faa9f137f717a0e933f0f26a71ee4cee6",
 "gh_identity": "99b67e019edd377735e3a919b1ec66746d73ace9b420aad3756a235e3384418f",
 "hash_diff": "c2316c9d945dfdde8f085458f814fc3c7731f39db7e9df9d5b88d84b71702859",
-"hasher": "9676431d3cdacf0989ed272648a2a455778ce6525a0e6f24c057efe261979ebe",
+"hasher": "2bc0d1478b5e956ffe85057fba25984e717ae644a0b9bb80239395a9ca4e9b14",
 "held_out": "bf0a828f8463a1029b29430e2e27c1d55b1df0cdb06bf193051a7d018103c8f0",
 "hook_surface": "14e0c99c025fa9c7035c7ea357f36aabb7a9066851c5242d020ccd17913936bc",
 "mutants": "a5facd719c33e00e24379035483bae2d5a09b8f8f2338e537f3a7139ddcd91af",
@@ -6366,6 +6366,9 @@ return"w-"+(c?safeName(c.id):"short")+"-r"+n;
 }
 async function writerRound(n,pending,codeFindings){
 const pre=last||(await hasher("hasher:pre-writers:r"+n,mainWt,hashedFiles,"Tests"));
+const hookBad=pre.hashes.suspicious.filter((x)=>x.indexOf("unresolvable local hook ")===0);
+if(hookBad.length)
+halt("s","needs_human","hasher:pre-writers:r"+n+": local hook findings before any test writer runs (the freeze would refuse them): "+logPath(hookBad.join(", ")),"hash");
 await resetBuild("writers:r"+n,shortPath?[writerKey(null,n)]:pending.map((p)=>writerKey(p.criterion,n)),"Tests");
 if(shortPath)await shortWriter(n,pending,codeFindings);
 else await fullWriters(n,pending,codeFindings);
@@ -7643,7 +7646,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "0d2bcbf0c86f5329688281c3df5770a364dee6ae3ffbce06916dfe1ba0da44d5";
+const RUN_SHA256 = "3737a14bf67628371ca4c7e74fcced9f88fc21459cb127a9671f076c1a522f4a";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
