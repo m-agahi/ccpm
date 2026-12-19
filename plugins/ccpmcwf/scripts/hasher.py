@@ -1045,20 +1045,23 @@ def buf_flags(hid, toks, cmd_at, data, bad):
 # program's own arguments. Spec: (name regex, no-value letters, value letters, exact tokens, long-flag regex,
 # subcommands, letter whose value is the program)
 INTERP = [
-    (r'(python|pypy)([0-9]+(\.[0-9]+)*)?', 'bBEIOPqRsSuv', 'WX', (), None, (), None),
+    (r'(python|pypy)', 'bBEIOPqRsSuv', 'WX', (), None, (), None),
     (r'(node|nodejs|tsx|ts-node)', '', '', (), r'--(no-warnings|enable-source-maps|trace-warnings|trace-deprecation|throw-deprecation|no-deprecation|trace-uncaught|(max-old-space-size|stack-size)=[0-9]+)', (), None),
     (r'deno', 'Aq', '', (), r'--(quiet|no-prompt|no-check|allow-[a-z-]+(=[^=\s]*)?)', ('run', 'test'), None),
     (r'bun', '', '', (), r'--bun', ('run', 'test'), None),
-    (r'perl([0-9]+(\.[0-9]+)*)?', 'wWXTt', '', (), None, (), None),
-    (r'ruby([0-9]+(\.[0-9]+)*)?', 'w', '', ('-W', '-W0', '-W1', '-W2'), None, (), None),
-    (r'php([0-9]+(\.[0-9]+)*)?', 'nq', 'f', (), None, (), 'f'),
-    (r'(lua([0-9]+(\.[0-9]+)*)?|luajit)', 'WE', '', (), None, (), None),
-    (r'Rscript', '', '', (), r'--(vanilla|no-save|no-restore|quiet|slave|no-environ|no-site-file|no-init-file|verbose)', (), None),
+    (r'perl', 'wWXTt', '', (), None, (), None),
+    (r'ruby', 'w', '', ('-W', '-W0', '-W1', '-W2'), None, (), None),
+    (r'php', 'nq', 'f', (), None, (), 'f'),
+    (r'(lua|luajit)', 'WE', '', (), None, (), None),
+    (r'rscript', '', '', (), r'--(vanilla|no-save|no-restore|quiet|slave|no-environ|no-site-file|no-init-file|verbose)', (), None),
     (r'osascript', '', '', (), None, (), None),
     (r'(awk|gawk|mawk|nawk)', '', 'fFv', (), None, (), 'f'),
     (r'(sh|bash|zsh|dash|ksh|mksh|ash|fish)', 'euxv', 'o', (), r'--(noprofile|norc|posix)', (), None),
 ]
-INTERP = [(re.compile(x[0] + r'\Z'),) + x[1:] for x in INTERP]
+# review of #188: a stem matches with a version-like suffix (python3.13t, pypy3.10, node20, python3-dbg), and the name is
+# casefolded (Python3, NODE); a suffix must start with a digit or . _ -, so shellcheck, phpcs or perltidy is no shell, php
+# or perl
+INTERP = [(re.compile(x[0] + r'([0-9._-][a-z0-9._-]*)?\Z'),) + x[1:] for x in INTERP]
 # programs that run their arguments as a command
 WRAPPERS = {'env', 'timeout', 'nice', 'nohup', 'stdbuf', 'xargs', 'command', 'exec', 'sudo', 'doas', 'time', 'setsid', 'chrt',
             'ionice', 'taskset', 'unbuffer', 'flock', 'watch', 'strace', 'ltrace', 'valgrind', 'firejail', 'bwrap', 'chroot',
@@ -1075,6 +1078,9 @@ WRAPPER_SPEC = {
     'nice': ('0123456789', 'n', (), ('--adjustment',), 0),
 }
 # wrappers whose options may follow their operands (GNU getopt permutes): every later flag is theirs until `--`
+# third review of #188: wrappers that run their command through a shell (watch, script, su, parallel, firejail) or in
+# another root or cwd (chroot, systemd-run) stop the run in every form
+WRAPPER_REFUSED = {'watch', 'script', 'su', 'parallel', 'firejail', 'chroot', 'systemd-run'}
 WRAPPER_PERMUTE = {'script', 'flock', 'su', 'find', 'parallel', 'run-parts'}
 # review of #188: python -X only with options that load no code from outside the freeze (not pycache_prefix)
 PY_X_OK = re.compile(r'(dev|utf8(=[01])?|importtime|tracemalloc(=[0-9]+)?|faulthandler|warn_default_encoding|'
@@ -1084,17 +1090,17 @@ SH_OPTIONS = {'errexit', 'nounset', 'pipefail', 'xtrace', 'verbose', 'noglob'}
 def interp_spec(t):
     b = os.path.basename(t)
     for spec in INTERP:
-        if spec[0].match(b):
+        if spec[0].match(b.casefold()):
             return b, spec
     return None, None
 
 def interp_value_ok(name, letter, v):
     # a flag value that cannot name code: python -W's category has no dot (a dotted one is imported), a shell -o names
     # a known option; the rest are data
-    if letter == 'W' and name.startswith(('python', 'pypy')):
+    if letter == 'W' and name.casefold().startswith(('python', 'pypy')):
         parts = v.split(':')
         return len(parts) < 3 or '.' not in parts[2]
-    if letter == 'X' and name.startswith(('python', 'pypy')):
+    if letter == 'X' and name.casefold().startswith(('python', 'pypy')):
         return bool(PY_X_OK.match(v))
     if letter == 'o':
         return v in SH_OPTIONS
@@ -1104,6 +1110,9 @@ def wrapper_flags(hid, toks, k, data, lenient, bad):
     # second review of #188: the flags of the wrapper word at toks[k], up to its command word (every later flag for a
     # permuting wrapper); True when one is refused. A value option takes the next word, so `env -u NAME -S ...` is seen
     name = os.path.basename(toks[k])
+    if name in WRAPPER_REFUSED:
+        bad.append('unresolvable local hook ' + hid + ': wrapper ' + name + ': runs its command through a shell, or in another root or cwd')
+        return True
     noarg, valued, long_noarg, long_valued, operands = WRAPPER_SPEC.get(name, ('', '', (), (), 0))
     permute = name in WRAPPER_PERMUTE
     j = k + 1
@@ -1119,8 +1128,9 @@ def wrapper_flags(hid, toks, k, data, lenient, bad):
                 j += 1
                 continue
             if operands == 'NAME=VALUE' and re.match(r'[^=]+=', f):
-                j += 1
-                continue
+                # third review of #188: a variable can load code (PYTHONPATH, NODE_OPTIONS, LD_PRELOAD, BASH_ENV, ...)
+                bad.append('unresolvable local hook ' + hid + ': wrapper env: variable assignment: ' + f)
+                return True
             if isinstance(operands, int) and operands > 0:
                 operands -= 1
                 j += 1
@@ -1163,10 +1173,27 @@ def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
     # An argument that names a repo dir (`pytest sh`) is a path, which the token rules freeze, unless a wrapper word
     # comes before it (`timeout 5 node` runs PATH node even when the repo has a node/ dir)
     pfx = 'unresolvable local hook ' + hid + ': interpreter '
+    # third review of #188: a launcher's own flags (uv run --with=<pkg> installs and runs a package, -C moves the
+    # project) stop the run: between the launcher and its tool word only its subcommand words may stand
+    if toks and toks[0] in LAUNCHERS and 0 not in data:
+        for j in range(1, len(toks)):
+            if j in data or toks[j] in LAUNCHER_WORDS:
+                continue
+            if toks[j].startswith('-'):
+                bad.append('unresolvable local hook ' + hid + ': launcher ' + toks[0] + ': flag outside the allowlist: ' + toks[j])
+                return True
+            break
+    tool_at = -1
+    if toks and toks[0] in LAUNCHERS:
+        tool_at = 1
+        while tool_at < len(toks) and toks[tool_at] in LAUNCHER_WORDS:
+            tool_at += 1
     for k, t in enumerate(toks):
         if k in data or t.startswith('-'):
             continue
-        if k != cmd_at and repo_dir(t) and not any(os.path.basename(x) in WRAPPERS for x in toks[:k]):
+        # third review of #188: the word a launcher (npx, uvx, pnpm exec, ...) starts is a command position too; the words
+        # after it (`npm run lint -- sh`) stay its arguments
+        if k != cmd_at and k != tool_at and repo_dir(t) and not any(os.path.basename(x) in WRAPPERS for x in toks[:k]):
             continue
         if os.path.basename(t) in WRAPPERS and wrapper_flags(hid, toks, k, data, lenient, bad):
             return True
@@ -1192,7 +1219,7 @@ def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
             if f in exact or (long_re and f.startswith('--') and re.fullmatch(long_re, f)):
                 j += 1
                 continue
-            if name.startswith(('python', 'pypy')) and f.startswith('-m') and f != '-m':
+            if name.casefold().startswith(('python', 'pypy')) and f.startswith('-m') and f != '-m':
                 # attached -mX: the module goes through the -m rule
                 mod = f[2:].replace('.', '/')
                 m = repo_file(mod + '.py') or repo_file(mod + '/__init__.py')
@@ -1201,7 +1228,7 @@ def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
                     return False
                 bad.append('unresolvable local hook ' + hid + ': module ' + f[2:])
                 return True
-            if f == '-m' and name.startswith(('python', 'pypy')):
+            if f == '-m' and name.casefold().startswith(('python', 'pypy')):
                 # the -m rule of resolve_toks resolves the module
                 return False
             if f.startswith('--'):

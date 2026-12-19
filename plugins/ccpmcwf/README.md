@@ -2681,7 +2681,8 @@ The hasher freezes every criterion test file, plus:
   not change them. 8.10.30 (yaadgaar #218): an interpreter word anywhere in a command (`python*`,
   `pypy*`, `node`, `nodejs`, `tsx`, `ts-node`, `deno`, `bun`, `perl`, `ruby`, `php`, `lua*`,
   `luajit`, `Rscript`, `osascript`, `awk`, `gawk`, `mawk`, `nawk` and the shells `sh`, `bash`,
-  `zsh`, `dash`, `ksh`, `mksh`, `ash`, `fish`; behind a wrapper such as `env` too; an argument
+  `zsh`, `dash`, `ksh`, `mksh`, `ash`, `fish`, in any case and with a version-like suffix such as
+  `python3.13t` or `node20`; behind a wrapper such as `env` too; an argument
   that names a repo dir counts only after a wrapper word) runs only a repo file it names. Its flags up to that program are an allowlist per interpreter (python
   `-bBEIOPqRsSuv`, `-W<category without a dot>`, `-X`, `-m`; node `--no-warnings`,
   `--enable-source-maps` and a few trace and size flags; perl `-wWXTt`; ruby `-w`, `-W[012]`; php
@@ -2696,7 +2697,9 @@ The hasher freezes every criterion test file, plus:
   options that load no code from outside the freeze. A wrapper flag that carries a command string
   or moves the cwd stops the run: a wrapper's flags are an allowlist too (deny by default; only
   env `-i`/`-0`/`-u`, timeout `-v`/`-s`/`-k`/`--preserve-status`/`--foreground` and nice `-n`
-  pass, long names exactly). The words after the
+  pass, long names exactly). env's `NAME=VALUE` operands, the wrappers that run a shell or move the
+  root or cwd (watch, script, su, parallel, firejail, chroot, systemd-run) and a launcher's own
+  flags (`uv run --with=...`) stop the run too. The words after the
   program are its own arguments;
 - git config exec vectors: `git config --local --list` (sorted, with values; `branch.*` is left
   out because the workflow's own push sets it, and the transport settings `remote.*`, `url.*`,

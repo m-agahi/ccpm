@@ -24,7 +24,8 @@ const HAVE_YAML = spawnSync(PY, ["-I", "-c", "import yaml"]).status === 0;
 const BIN = mkdtempSync(join(tmpdir(), "fleet-81030-bin-"));
 symlinkSync(GIT, join(BIN, "git"));
 const STUBS = ["python", "python3", "python3.12", "pypy3", "node", "nodejs", "deno", "bun", "tsx", "ts-node", "perl", "ruby", "php", "lua", "luajit", "Rscript", "osascript",
-  "awk", "gawk", "sh", "bash", "zsh", "dash", "ksh", "env", "timeout", "make", "mytool", "npx", "script", "flock", "su", "buf", "sudo", "nsenter", "unshare", "systemd-run", "bwrap", "entr", "nice"];
+  "awk", "gawk", "sh", "bash", "zsh", "dash", "ksh", "env", "timeout", "make", "mytool", "npx", "script", "flock", "su", "buf", "sudo", "nsenter", "unshare", "systemd-run", "bwrap", "entr", "nice", "watch", "parallel", "chroot", "firejail", "uv", "poetry",
+  "python3.13t", "python3.12d", "python3.12m", "pypy3.10", "nodejs20", "node20", "Python3", "NODE", "shellcheck", "phpcs", "perltidy", "luacheck"];
 for (const t of STUBS) writeFileSync(join(BIN, t), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 const ENV = { PATH: BIN, HOME: BIN, GIT_CONFIG_NOSYSTEM: "1" };
 
@@ -45,6 +46,9 @@ function repo() {
   writeFileSync(join(wt, "tools", "x.py"), "x = 1\n");
   for (const ext of ["js", "ts", "pl", "rb", "php", "lua", "R", "awk", "sh", "scpt"]) writeFileSync(join(wt, "scripts", "x." + ext), "x\n");
   mkdirSync(join(wt, "node"));
+  // a repo dir named like an interpreter: after a launcher the word is still the tool
+  mkdirSync(join(wt, "tsx"));
+  writeFileSync(join(wt, "tsx", "a.txt"), "a\n");
   writeFileSync(join(wt, "node", "a.txt"), "a\n");
   writeFileSync(join(wt, "package.json"), JSON.stringify({ devDependencies: { tsx: "4.0.0", "ts-node": "10.0.0" } }));
   sh(wt, "git", "add", "-A");
@@ -69,6 +73,8 @@ const NOPROG = (name) => "interpreter " + name + ": no program file";
 const NOTFILE = (name, tok) => "interpreter " + name + ": program is not a repo file: " + tok;
 const TEXT = (name, tok) => "interpreter " + name + ": program text, not -f <file>: " + tok;
 const WRAP = (name, tok) => "wrapper " + name + ": flag outside the allowlist: " + tok;
+const ENVSET = (tok) => "wrapper env: variable assignment: " + tok;
+const SHELLWRAP = (name) => "wrapper " + name + ": runs its command through a shell, or in another root or cwd";
 
 // [entry, the finding it must give]
 const REFUSED = [
@@ -182,9 +188,9 @@ const REFUSED = [
   ["env -iS x", WRAP("env", "-iS")],
   ["env -C tools python3 x.py", WRAP("env", "-C")],
   ["env --chdir=tools python3 x.py", WRAP("env", "--chdir=tools")],
-  ['script "-qcpython3 -cX"', WRAP("script", "-qcpython3 -cX")],
+  ['script "-qcpython3 -cX"', SHELLWRAP("script")],
   ['flock tools/x.py "--command=python3 -cX"', WRAP("flock", "--command=python3 -cX")],
-  ['su "-cpython3 -c 1"', WRAP("su", "-cpython3 -c 1")],
+  ['su "-cpython3 -c 1"', SHELLWRAP("su")],
   // second review of #188: getopt_long takes any unambiguous prefix, so a wrapper's long options are an allowlist
   ["env --split python3", WRAP("env", "--split")],
   ['env "--spl=python3 -c 1"', WRAP("env", "--spl=python3 -c 1")],
@@ -201,12 +207,39 @@ const REFUSED = [
   ["nsenter --wd=tools python3 x.py", WRAP("nsenter", "--wd=tools")],
   ["nsenter -w python3 tools/x.py", WRAP("nsenter", "-w")],
   ["unshare --wd tools python3 x.py", WRAP("unshare", "--wd")],
-  ["systemd-run --same-dir python3 tools/x.py", WRAP("systemd-run", "--same-dir")],
-  ["systemd-run --working-directory=tools python3 x.py", WRAP("systemd-run", "--working-directory=tools")],
+  ["systemd-run --same-dir python3 tools/x.py", SHELLWRAP("systemd-run")],
+  ["systemd-run --working-directory=tools python3 x.py", SHELLWRAP("systemd-run")],
   ["bwrap --chdir tools python3 x.py", WRAP("bwrap", "--chdir")],
   ["entr -s make", WRAP("entr", "-s")],
   ["timeout --kill=1 5 python3 tools/x.py", WRAP("timeout", "--kill=1")],
   ["nice --adj=1 python3 tools/x.py", WRAP("nice", "--adj=1")],
+  // third review of #188: env's NAME=VALUE operands can load code (PYTHONPATH, NODE_OPTIONS, LD_PRELOAD, ...)
+  ["env PYTHONPATH=tools python3 tools/x.py", ENVSET("PYTHONPATH=tools")],
+  ["env FOO=1 python3 tools/x.py", ENVSET("FOO=1")],
+  ["env -i NODE_OPTIONS=--require=x node scripts/x.js", ENVSET("NODE_OPTIONS=--require=x")],
+  ["env -u X LD_PRELOAD=x python3 tools/x.py", ENVSET("LD_PRELOAD=x")],
+  // third review of #188: wrappers that run their command through a shell, or in another root or cwd
+  ["watch python3 tools/x.py", SHELLWRAP("watch")],
+  ["watch -x python3 tools/x.py", SHELLWRAP("watch")],
+  ["script out.txt", SHELLWRAP("script")],
+  ["su nobody", SHELLWRAP("su")],
+  ["parallel python3 ::: tools/x.py", SHELLWRAP("parallel")],
+  ["firejail python3 tools/x.py", SHELLWRAP("firejail")],
+  ["chroot / python3 tools/x.py", SHELLWRAP("chroot")],
+  ["systemd-run python3 tools/x.py", SHELLWRAP("systemd-run")],
+  // third review of #188: a launcher's own flags (uv run --with=pkg installs and runs a package) stop the run
+  ["uv run --with=evil python3 tools/x.py", "launcher uv: flag outside the allowlist: --with=evil"],
+  ["uv run --isolated python3 tools/x.py", "launcher uv: flag outside the allowlist: --isolated"],
+  ["poetry run -C tools python3 x.py", "launcher poetry: flag outside the allowlist: -C"],
+  // review of #188: a name variant of a known interpreter, in any case, is that interpreter
+  ["python3.13t -cX", FLAG("python3.13t", "-cX")],
+  ["python3.12d -cX", FLAG("python3.12d", "-cX")],
+  ["python3.12m -cX", FLAG("python3.12m", "-cX")],
+  ["pypy3.10 -cX", FLAG("pypy3.10", "-cX")],
+  ["nodejs20 -eX", FLAG("nodejs20", "-eX")],
+  ["node20 -e1", FLAG("node20", "-e1")],
+  ["Python3 -cX", FLAG("Python3", "-cX")],
+  ["NODE -e 1", FLAG("NODE", "-e")],
   ["gawk -e 1", FLAG("gawk", "-e")],
   ["gawk --source=1", FLAG("gawk", "--source=1")],
   ["awk -f mytool", NOTFILE("awk", "mytool")],
@@ -259,6 +292,13 @@ const PASSED = [
   ["awk -f scripts/x.awk", ["scripts/x.awk"]],
   ["awk -F, -f scripts/x.awk scripts/x.sh", ["scripts/x.awk"]],
   ["env -i python3 tools/x.py", ["tools/x.py"]],
+  ["uv run python3 tools/x.py", ["tools/x.py"]],
+  ["python3.13t -u tools/x.py", ["tools/x.py"]],
+  // a tool whose name only starts like an interpreter is no interpreter
+  ["shellcheck -x scripts/x.sh", ["scripts/x.sh"]],
+  ["phpcs -q scripts/x.php", ["scripts/x.php"]],
+  ["perltidy -b scripts/x.pl", ["scripts/x.pl"]],
+  ["luacheck -q scripts/x.lua", ["scripts/x.lua"]],
   ["timeout 5 python3 tools/x.py", ["tools/x.py"]],
   ["timeout --preserve-status 5 python3 tools/x.py", ["tools/x.py"]],
   ["nice -n 5 python3 tools/x.py", ["tools/x.py"]],
@@ -327,6 +367,9 @@ test("8.10.30 #218: the same forms stop the freeze inside an sh -c payload; a re
       ['env "-Spython3 -c 1"', WRAP("env", "-Spython3 -c 1")],
       ['env -u FOO "--spl=python3 -c 1"', WRAP("env", "--spl=python3 -c 1")],
       ["sudo -D tools python3 x.py", WRAP("sudo", "-D")],
+      ["env PYTHONPATH=tools python3 tools/x.py", ENVSET("PYTHONPATH=tools")],
+      ["watch python3 tools/x.py", SHELLWRAP("watch")],
+      ["npx tsx -e 1", FLAG("tsx", "-e")],
       ["python3 -Xpycache_prefix=tools tools/x.py", FLAG("python3", "-Xpycache_prefix=tools")],
       ["php -f scripts/x.php -dx=1", FLAG("php", "-dx=1")],
       ["python3", NOPROG("python3")],
