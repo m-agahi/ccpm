@@ -331,6 +331,157 @@ def lead_split(t, ext, lead=False):
     if not lead or not r or r.startswith('//') or (ext in ('.php', '.pl', '.pm', '.rb') and r.startswith('#') and not r.startswith('#[')) or (ext == '.lua' and r.startswith('--')):
         return None
     return (t[:len(t) - len(t.lstrip())], first, r, cmt)
+# 8.10.30 (yaadgaar #217): the annotation forms that can lead a header, per extension: `@Name`,
+# `@a.b.Name`, each with an optional balanced `(...)`; `#[...]` and `#![...]`; a C# `[...]`. Not Ruby
+# (`@ivar`), Perl (`@arr`) or PHP `@` (error suppression); a JS `[` is a destructuring target
+ANN_AT = ('.java', '.kt', '.kts', '.scala', '.swift', '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.mts', '.cts')
+ANN_HASH = ('.rs', '.php')
+# review of PR #187 (F3): compiled and matched at an offset, so a long run of annotations is read in linear time
+ANN_NAME = re.compile(r'@(?!interface\b)[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*')
+# review of PR #187 (F1): a top-level if/for/switch makes a later `;` part of its header (a Go init
+# statement `} else if err := f(); err != nil {`), not a statement boundary
+CTL_INIT = re.compile(r'(?:if|for|switch)\b')
+# review of PR #187 (F1, F2): a segment that starts with a control keyword holds no hidden header; a
+# segment that starts with a definition keyword (after modifiers) is a header shape
+SEG_CTL = re.compile(r'(?:if|for|while|switch|else|try|do|catch|finally|loop|match|select)\b')
+SEG_HDR = re.compile(r'(?:(?:export|default|pub(?:\([^)]*\))?|public|private|protected|internal|static|async|unsafe|extern|override|abstract|final|open|inline|suspend|local|sealed|data|virtual|const)\s+)*'
+                     r'(?:def|fn|func|fun|function|sub|proc|class|struct|enum|trait|interface|impl|module|object|record|union)\b')
+def skip_str(s, i, ext):
+    # 8.10.30 (yaadgaar #217): s[i] opens a quoted literal ('...', "...", `...`; a Rust ' only as a char
+    # literal): the index after it, i + 1 when s[i] opens none here, or -1 when it does not close on the line
+    q = s[i]
+    if q == "'" and ext == '.rs':
+        m = re.match(r"'(?:\\u\{[0-9A-Fa-f]{1,6}\}|\\.|[^'\\])'", s[i:])
+        return i + m.end() if m else i + 1
+    j = i + 1
+    while j < len(s):
+        if s[j] == '\\':
+            j += 2
+            continue
+        if s[j] == q:
+            return j + 1
+        j += 1
+    return -1
+def balanced(s, i, ext):
+    # 8.10.30 (yaadgaar #217): s[i] is `(` or `[`: the index after its quote-aware match, else -1
+    depth, j = 0, i
+    while j < len(s):
+        c = s[j]
+        if c in '"\'`':
+            j = skip_str(s, j, ext)
+            if j < 0:
+                return -1
+            continue
+        if c in '([{':
+            depth += 1
+        elif c in ')]}':
+            depth -= 1
+            if depth == 0:
+                return j + 1
+        j += 1
+    return -1
+def strip_ann(r, ext):
+    # 8.10.30 (yaadgaar #217): r with its leading annotations or attributes (ANN_AT, ANN_HASH, C# [...])
+    # stripped, or None when none leads (or one does not close on the line, or nothing follows)
+    i, n = 0, len(r)
+    while True:
+        while i < n and r[i] in ' \t':
+            i += 1
+        m = ANN_NAME.match(r, i) if ext in ANN_AT else None
+        if m:
+            i = m.end()
+            k = i
+            while k < n and r[k] in ' \t':
+                k += 1
+            if k < n and r[k] == '(':
+                i = balanced(r, k, ext)
+                if i < 0:
+                    return None
+            continue
+        if ext in ANN_HASH and (r.startswith('#[', i) or r.startswith('#![', i)):
+            i = balanced(r, r.index('[', i), ext)
+            if i < 0:
+                return None
+            continue
+        if ext == '.cs' and r.startswith('[', i):
+            i = balanced(r, i, ext)
+            if i < 0:
+                return None
+            continue
+        break
+    s = r[i:].strip()
+    return s if i and s else None
+def lead_tail(r, ext):
+    # 8.10.30 (yaadgaar #217): the code r after leading closers, read past its first header place: (the
+    # text after each `{` and after each top-level `;`, whether the line leaves two `{` open at its end or
+    # holds code after a top-level `;`). A `;` is top-level on no open bracket and after no `)` or `]`
+    # that closes a bracket of a line above (a Go `}, d); err != nil {`: the `;` of an if header). A `{`
+    # that closes on the line (a TS type literal `}: { a: T }) => {`) leaves none open. Quote-aware; a
+    # `//` comment (and `#` in Ruby, Perl and PHP, `--` in Lua) ends the code, a block comment that
+    # closes on the line is stepped over. A line whose code does not end on it (an unclosed literal or
+    # comment) has no tail: ([], False). Each text runs to the next `{` or top-level `;` (that one
+    # included), and is cut only when the line triggers, so a long minified line costs linear time
+    cuts, under, semi, stack, i, n, ctl = [], False, None, [], 0, len(r), False
+    line_cmt = ('//',) + (('#',) if ext in ('.rb', '.pl', '.pm') or ext == '.php' else ()) + (('--',) if ext == '.lua' else ())
+    while i < n:
+        c = r[i]
+        if c in '"\'`' and not (c == '`' and ext in ('.rs', '.go', '.lua', '.pl', '.pm', '.rb')):
+            i = skip_str(r, i, ext)
+            if i < 0:
+                return ([], False)
+            continue
+        if any(r.startswith(x, i) for x in line_cmt) and not (ext == '.php' and r.startswith('#[', i)):
+            break
+        if r.startswith('/*', i) and ext not in ('.rb', '.pl', '.pm', '.lua'):
+            j = block_end(r, i + 2, 1, ext == '.rs')
+            if j < 0:
+                return ([], False)
+            i = j
+            continue
+        if c in '([':
+            stack.append(c)
+        elif c in ')]}':
+            if stack:
+                stack.pop()
+            elif c != '}':
+                under = True
+        elif c == '{':
+            stack.append(c)
+            cuts.append(i)
+            ctl = False
+        elif not stack and (c.isalpha() or c == '_') and (i == 0 or not (r[i - 1].isalnum() or r[i - 1] in '_$')):
+            m = CTL_INIT.match(r, i)
+            if m:
+                ctl = True
+                i = m.end()
+                continue
+        elif c == ';' and not stack and not ctl:
+            cuts.append(i)
+            if not under and semi is None:
+                semi = i
+        i += 1
+    if not (stack.count('{') >= 2 or (semi is not None and code_left(r[semi + 1:], ext))):
+        return ([], False)
+    return ([r[a + 1:b + 1] for a, b in zip(cuts, cuts[1:] + [n])], True)
+def code_left(s, ext):
+    # 8.10.30 (yaadgaar #217): s holds code, not only closers, commas, `;` and comments
+    s = re.sub(r'/\*.*?\*/', ' ', s) if ext not in ('.rb', '.pl', '.pm', '.lua') else s
+    for x in ('//',) + (('#',) if ext in ('.rb', '.pl', '.pm', '.php') else ()) + (('--',) if ext == '.lua' else ()):
+        if x in s:
+            s = s[:s.index(x)]
+    return bool(re.sub(r'[\s})\],;]', '', s))
+def seg_names(lang, line):
+    # review of PR #187 (F2): the names of a keyword-led header in a lead_tail segment: a Rust impl, a
+    # definition keyword (KEYWORD_DEF), a JS `const f = () =>`, a C-family typed method (C_FUNC, not after
+    # a keyword). No JS_METHOD or other call shape (`k(function () {` is a call)
+    ns = rs_impl(line) if lang == 'kw' else None
+    if ns and ns[0] not in KW:
+        return [x for x in ns if x not in KW]
+    for rx in [KEYWORD_DEF] + ([JS_ARROW] if lang == 'js' else [C_FUNC] if lang == 'c' else []):
+        m = rx.match(line)
+        if m and m.group(1) not in KW and (rx is not C_FUNC or line.split()[0] not in KW or line.split()[0] == 'void'):
+            return [m.group(1)]
+    return []
 def defname(lang, line):
     first = line.split()[0] if line.strip() else ''
     ns = rs_impl(line) if lang == 'kw' else None
@@ -2974,8 +3125,36 @@ for status, path, newpath in entries:
     def lead_names(m):
         # 8.10.22 (yaadgaar #205): (the definition names of the code after the lead, whether the line is
         # unproven: no name, and the first closer is `;` or a comment follows a closer)
+        # 8.10.30 (yaadgaar #217): also the header after leading annotations or attributes (strip_ann),
+        # and, on a line with a second `{` or code after a top-level `;` (lead_tail), the header after
+        # each `{` and each such `;`. The names add to the 8.10.24 reading (none is dropped). When the
+        # first closer is `}` or `;`, or a comment follows a closer, such a line whose code there is no
+        # readable header is unproven too
+        e = os.path.splitext(path)[1].lower()
         ns = def_names(lang, m[0] + m[2])
-        return (ns, not ns and (m[1] == ';' or m[3]))
+        up = not ns and (m[1] == ';' or m[3])
+        add = lambda xs: ns.extend(x for x in xs if x not in ns)
+        s = strip_ann(m[2], e)
+        if s:
+            add(def_names(lang, m[0] + s))
+        segs, more = lead_tail(m[2], e)
+        if more:
+            for g in segs:
+                # review of PR #187 (F1, F2): a segment names a keyword-led header only (seg_names, not
+                # JS_METHOD or another call shape). A control-keyword segment, or a call or expression
+                # statement, keeps the 8.10.24 reading; a header shape that is not read is unproven
+                g = g.strip()
+                if not code_left(g, e):
+                    continue
+                s = strip_ann(g, e)
+                h = s or g
+                if SEG_CTL.match(h):
+                    continue
+                xs = seg_names(lang, m[0] + h)
+                add(xs)
+                if not xs and (s or SEG_HDR.match(h)) and (m[1] in ('}', ';') or m[3]):
+                    up = True
+        return (ns, bool(up))
     def lead_read(k):
         # 8.10.22 (yaadgaar #205): base line k of a brace language (Ruby, Perl and Lua too) whose code
         # starts with closers (`;`, `}`, `)`, `]`) or comments that close on the line, and goes on
