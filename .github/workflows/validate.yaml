@@ -36,6 +36,39 @@ jobs:
         with:
           node-version: "24"
 
+      # The real-sandbox tests (8.9.15 body checker, sandbox, coverage and
+      # mutation gates) skip when bwrap is not on PATH. Ubuntu 24.04 and
+      # later block unprivileged user namespaces through AppArmor
+      # (kernel.apparmor_restrict_unprivileged_userns=1), so bwrap fails on a
+      # stock runner. Turn that one sysctl off only when the probe fails.
+      # The runner is a single-use VM, so the setting does not persist.
+      - name: Install bubblewrap
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          # Same argv as the self-check in v810_sandbox.test.mjs (the
+          # v820_hardening self-check is the same minus --new-session and the
+          # overlay), so a failure here is a failure that would skip the tests.
+          probe() {
+            local d
+            d="$(mktemp -d)"
+            bwrap --unshare-all --die-with-parent --new-session \
+              --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp \
+              --overlay-src "$d" --tmp-overlay "$d" \
+              -- python3 -I -S -c ""
+            local rc=$?
+            rm -rf "$d"
+            return $rc
+          }
+          if ! probe; then
+            sysctl kernel.apparmor_restrict_unprivileged_userns || true
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            probe
+          fi
+          echo "bwrap self-check probe passed: $(command -v bwrap)"
+
       # The shell expands the file list. `node --test <dir>` treats a
       # directory as one file on Node 22 and later and fails.
       - name: Run plugin node tests
