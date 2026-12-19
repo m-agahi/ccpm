@@ -36,6 +36,25 @@ jobs:
         with:
           node-version: "24"
 
+      # The real-sandbox tests (8.9.15 body checker, sandbox, coverage and
+      # mutation gates) skip when bwrap is not on PATH. Ubuntu 24.04 and
+      # later block unprivileged user namespaces through AppArmor
+      # (kernel.apparmor_restrict_unprivileged_userns=1), so bwrap fails on a
+      # stock runner. Turn that one sysctl off only when the probe fails.
+      # The runner is a single-use VM, so the setting does not persist.
+      - name: Install bubblewrap
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          if ! bwrap --ro-bind / / true; then
+            sysctl kernel.apparmor_restrict_unprivileged_userns || true
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            bwrap --ro-bind / / true
+          fi
+          echo "bwrap works: $(command -v bwrap)"
+
       # The shell expands the file list. `node --test <dir>` treats a
       # directory as one file on Node 22 and later and fails.
       - name: Run plugin node tests
