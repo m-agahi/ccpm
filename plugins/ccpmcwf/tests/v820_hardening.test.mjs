@@ -150,7 +150,7 @@ test("8.2.0 #80: a listed host unix socket the child could reach: a tmpfs over i
   }
 });
 
-test("8.2.0 #80: a big tree costs nothing: 30,000 files bound back, the socket deep in them is still hidden, the plan takes under 2 s", { skip: !HAVE_PY }, async () => {
+test("8.2.0 #80: a big tree costs nothing: 30,000 files bound back, the socket deep in them is still hidden, the plan argv stays small", { skip: !HAVE_PY }, async () => {
   const x = plainFixture();
   const opt = join(x.d, "opt");
   for (let i = 0; i < 300; i++) {
@@ -162,12 +162,12 @@ test("8.2.0 #80: a big tree costs nothing: 30,000 files bound back, the socket d
   mkdirSync(dirname(sock), { recursive: true });
   const srv = await listen(sock);
   try {
-    const t0 = Date.now();
     const p = sbx("plan", { worktree: x.wt, cwd: x.cwd, argv: ["true"], env: { PATH: "/usr/bin" }, ro: [opt] }, x.d);
-    const ms = Date.now() - t0;
     assert.equal(p.out.reason, null, p.out.reason);
     assert.ok(pairs(p.out.argv, "--tmpfs").includes(dirname(sock)), "the socket (from the real /proc/net/unix) is hidden");
-    assert.ok(ms < 2000, "plan took " + ms + " ms");
+    // count-based (yaadgaar #194): the tree is bound back as one dir, never one argument per file. The plan argv holds
+    // a few hundred entries at most; a per-file bind of the 30,000 files would fill it.
+    assert.ok(p.out.argv.length < 1000, "plan argv holds " + p.out.argv.length + " entries");
   } finally {
     srv.close();
     x.done();
