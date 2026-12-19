@@ -352,18 +352,19 @@ test("8.10.28 #219: a cargo message whose file name holds U+2028 stays one findi
   }
 });
 
-test("8.10.28 #219: a non-empty line that is not JSON fails closed (not_run), blank lines are fine", () => {
-  for (const out of [LINTS + "\nthis is not json\n", LINTS + "\n\n   \n", "{\"reason\": \"compiler-mess"]) {
+test("8.10.28 #219: a non-JSON line is counted in the reason, never a stop; the parsed findings still route; blank lines add nothing", () => {
+  const want = [{ path: "tests/frozen.rs", line: 2, lint: "clippy::needless_update" }];
+  for (const [out, note] of [
+    [LINTS + "\nthis is not json\n", "; 1 non-JSON line(s) in cargo output"],
+    ["junk one\n" + LINTS + '\n{"reason": "compiler-mess\nmore', "; 3 non-JSON line(s) in cargo output"],
+    [LINTS + "\n\n   \n", ""],
+  ]) {
     const r = repo(HOOK("cargo-clippy"), { out });
     try {
       const o = r.ok();
-      if (out === LINTS + "\n\n   \n") {
-        assert.equal(o.status, "ran", o.reason);
-      } else {
-        assert.equal(o.status, "not_run");
-        assert.match(o.reason, /^1 line\(s\) of cargo output are not JSON/);
-        assert.deepEqual(o.findings, []);
-      }
+      assert.equal(o.status, "ran", o.reason);
+      assert.deepEqual(o.findings, want);
+      assert.equal(o.reason, "3 lint(s), 1 in frozen test files" + note);
     } finally {
       r.done();
     }
