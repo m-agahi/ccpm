@@ -211,6 +211,56 @@ def def_names(lang, line):
 # 8.9.13: a Rust line comment (//, ///, //!). Comment deferral and the signature closer apply to
 # .rs files only; every other language keeps the attribution of 8.9.12
 RS_COMMENT = re.compile(r'^\s*//')
+# 8.10.22 (yaadgaar #205): the closers that can lead a line before a definition header
+# (`; public void Evil()`, `} void f() {`, `); void f() {`, `]; void f() {`)
+LEAD_CLOSERS = ';})]'
+def block_end(t, i, depth, nest):
+    # 8.10.22 (yaadgaar #205): the index after the `*/` that closes a block comment open at depth `depth`
+    # when t[i:] starts (nest: Rust, where `/*` nests), or -1 when it does not close on the line
+    while depth:
+        j = t.find('*/', i)
+        k = t.find('/*', i) if nest else -1
+        if j < 0:
+            return -1
+        if 0 <= k < j:
+            depth, i = depth + 1, k + 2
+        else:
+            depth, i = depth - 1, j + 2
+    return i
+def lead_split(t, ext, lead=False):
+    # 8.10.22 (yaadgaar #205): line t whose code starts with leading closers and comments that close on
+    # the line (`/* c */`, Rust nested; Lua `--[[ c ]]`), in any order: (its indent, the first closer or
+    # '' when only comments lead, the code after them, whether a comment follows a closer), else None
+    # (no closer or comment leads; or nothing, a line comment or an unclosed block comment follows).
+    # lead: t is the text after a `*/` that closes a comment the line starts in
+    i = len(t) - len(t.lstrip())
+    first, cmt = '', False
+    block = ext not in ('.rb', '.pl', '.pm', '.lua')
+    while True:
+        while i < len(t) and t[i] in ' \t':
+            i += 1
+        if block and t.startswith('/*', i):
+            j = block_end(t, i + 2, 1, ext == '.rs')
+            if j < 0:
+                return None
+            i, lead, cmt = j, True, cmt or bool(first)
+            continue
+        m = re.match(r'--\[(=*)\[', t[i:]) if ext == '.lua' else None
+        if m:
+            j = t.find(']' + m.group(1) + ']', i + m.end())
+            if j < 0:
+                return None
+            i, lead, cmt = j + len(m.group(1)) + 2, True, cmt or bool(first)
+            continue
+        if i < len(t) and t[i] in LEAD_CLOSERS:
+            first = first or t[i]
+            i, lead = i + 1, True
+            continue
+        break
+    r = t[i:].rstrip()
+    if not lead or not r or r.startswith('//') or (ext in ('.php', '.pl', '.pm', '.rb') and r.startswith('#') and not r.startswith('#[')) or (ext == '.lua' and r.startswith('--')):
+        return None
+    return (t[:len(t) - len(t.lstrip())], first, r, cmt)
 def defname(lang, line):
     first = line.split()[0] if line.strip() else ''
     ns = rs_impl(line) if lang == 'kw' else None
@@ -2851,6 +2901,55 @@ for status, path, newpath in entries:
             if q >= 0 and cut(lines[q]).endswith(')') and dn(lines[q]):
                 return False
         return True
+    def lead_names(m):
+        # 8.10.22 (yaadgaar #205): (the definition names of the code after the lead, whether the line is
+        # unproven: no name, and the first closer is `;` or a comment follows a closer)
+        ns = def_names(lang, m[0] + m[2])
+        return (ns, not ns and (m[1] == ';' or m[3]))
+    def lead_read(k):
+        # 8.10.22 (yaadgaar #205): base line k of a brace language (Ruby, Perl and Lua too) whose code
+        # starts with closers (`;`, `}`, `)`, `]`) or comments that close on the line, and goes on
+        # (lead_split): (the definition names of that code, whether the line is unproven), else None.
+        # The `;` ends the statement above (a field initializer with no `;`, ASI-style code), the `}`
+        # closes the block above, so the header after them was never read. A line that starts inside a
+        # literal a scanner proves is text: None
+        e = os.path.splitext(path)[1].lower()
+        if not braces:
+            return None
+        t = lines[k]
+        if not ks and in_block_cmt(k):
+            # a line that starts inside a block comment closed on it (`*/ void f() {`): the text after
+            # the first `*/` (Rust: with no nested `/*` before it)
+            j = block_end(t, 0, 1, e == '.rs')
+            if j < 0:
+                return None
+            m = lead_split(t[:len(t) - len(t.lstrip())] + t[j:], e, True)
+            return m and lead_names(m)
+        m = lead_split(t, e)
+        if not m:
+            return None
+        if ks:
+            if ks_at('b', k) not in ('c', None):
+                return None
+        elif e == '.rs':
+            if rs_state('b', k)[1] not in (None, 'err'):
+                return None
+        elif ml_kind_b is not None:
+            x = ml_side('b')
+            q = x[min(k, len(x) - 1)]
+            if q is not None and q != ML_TOP:
+                return None
+        return lead_names(m)
+    def in_block_cmt(k):
+        # 8.10.22 (yaadgaar #205): base line k starts inside a block comment at nesting depth 1, by a
+        # scan that proves it (Rust: rs_lex; C#, PHP: their lexers; the ml_states kinds)
+        if os.path.splitext(path)[1].lower() == '.rs':
+            return rs_state('b', k)[1] == ('c', 1)
+        if ml_kind_b is None:
+            return False
+        x = ml_side('b')
+        q = x[min(k, len(x) - 1)]
+        return q == ML_TOP + (('m', 1),) or bool(q and q != ML_TOP and q[0] in ('cs', 'php') and q[1] == 'm')
     def enclosing(L, ind, mid=False, kss=False, sh40=False, s188=False, lit=False):
         # (name, index) of the innermost definition above lines[L] with a smaller indent, or None.
         # mid (8.9.33): a Python line that starts inside a bracket or string, or after a \, is stepped over.
@@ -2884,6 +2983,15 @@ for status, path, newpath in entries:
                 # 8.10.8 (yaadgaar #184): a member kind defname does not read is named too; the walk goes
                 # on to the owner 8.10.7 found
                 record(x, k)
+            h = lead_read(k) if not s188 else None
+            if h:
+                # 8.10.22 (yaadgaar #205): a header after leading closers is named too; the walk goes on to
+                # the owner 8.10.19 found (no name is dropped). After a first `;`, or a comment after a
+                # closer, code that is no readable header is unproven (the plain walk only)
+                for x in h[0]:
+                    record(x, k)
+                if h[1] and not (kss or lit or sh40):
+                    unprove(k + 1)
             if SIG_CLOSE.match(t) and parens(t) < 0:
                 q = opener_of(lines, k)
                 if q is not None and lang == 'py' and lines[q].lstrip().startswith('@'):
@@ -3570,6 +3678,15 @@ for status, path, newpath in entries:
                 # 8.10.8 (yaadgaar #184): a changed member line of a kind defname does not read names that
                 # member; the line is attributed below as before (its class)
                 record(x, L)
+            h = lead_read(L) if not d else None
+            if h:
+                # 8.10.22 (yaadgaar #205): a changed header after leading closers names that definition;
+                # after a first `;`, or a comment after a closer, code that is no readable header is
+                # unproven. The line is attributed below as before
+                for x in h[0]:
+                    record(x, L)
+                if h[1]:
+                    unprove(L + 1)
             if py_mid('b', L) and (d or deco(t) or lines[py_start('b', L)].lstrip().startswith('@')):
                 # 8.9.32 (yaadgaar #170.1): a def-shaped or decorator line inside a Python string or
                 # bracket is a line of its statement; so is any line of a multi-line decorator (review
