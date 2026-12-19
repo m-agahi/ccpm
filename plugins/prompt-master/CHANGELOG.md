@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.1] - 2026-12-19
+
+### Fixed
+
+- Closing tags in the conversation, the draft or an answer can no longer break out of the `<conversation_context>`, `<rough_prompt>` or `<answers>` wrapper (the tag is escaped), and both system prompts tell the model that the tagged text is untrusted data. A draft that names one of those tags is rewritten with the text unchanged.
+- A cancel now names the reason the engine gave (a dismissed dialog, or a `claude -p` run with no one to ask) instead of a bare `Prompt Master cancelled.`. The engine does not separate a dismissal from an error in `ask`, so a real error in `ask` shows in that text too.
+- The question and option text that the dialog shows is one line, at most 200 characters for a question and 40 for an option, with no links, because the model wrote it after it read untrusted context.
+- The oldest message uses all the room the newer messages leave (not only 4,000 characters), and the tags and joins count against the 20,000-character cap.
+- A multi-select option with a comma in its label is dropped, because the answers are comma-joined.
+- The dialog text (header too) has control characters (C0, DEL, C1), bidi overrides and isolates, zero-width and direction marks and the BOM removed. A header with nothing left becomes `Question`. Two options that look the same after truncation show once.
+- Untrusted text (conversation, draft, answers) has every `<` escaped to `&lt;` (no tag names are matched, so nothing slips past a list, and no hidden character can form a tag). The text is otherwise kept as written, so emoji keep their zero-width joiners and variation selectors. The reply turns `&lt;` back into `<`. Limit: a draft that holds a literal `&lt;` comes back as `<`. The fullwidth `＜` is left alone: it is no tag to the wrapper. The escape is one linear replace.
+- Two runs started in the same tick can no longer both start.
+- A throw from the rewrite call returns `Prompt Master failed: ...` and frees the band, instead of an unhandled rejection.
+
 ## [0.2.0] - 2026-12-04
 
 ### Added
