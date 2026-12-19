@@ -48,6 +48,8 @@ hook now stops the run before the test writers.
   header on the chain (a tag of a tag too) must equal the ref name, or the run stops. Sixth review:
   git reads the first of a repeated header, so the header block must be exactly `object`, `type`,
   `tag`, `tagger`, once each and in that order, and git's own `%(tag)` must equal the ref name.
+  A header block of another shape (no `tagger`, a `gpgsig*` header) stops with its own message:
+  `annotated tag <ref>: header block is not object/type/tag/tagger (<keys seen>)`.
 - Table: `git describe`; `buf breaking|lint`. A buf pass freezes `buf.yaml`, `buf.work.yaml`,
   `buf.lock` and `buf.gen.yaml` (MISSING when absent; one below the root by its path only), and
   refuses a `buf.yaml` or `buf.work.yaml` that does not parse or names `plugins` or `policies`

@@ -1278,8 +1278,16 @@ if TAGS_READ[0]:
                     git_tag = git('for-each-ref', '--format=%(tag)', name).decode('utf-8', 'replace').rstrip('\n')
                 else:
                     git_tag = head.get('tag')
-                if [x[0] for x in pairs] != ['object', 'type', 'tag', 'tagger'] or any(len(x) != 2 for x in pairs) or head.get('tag') != tn or git_tag != tn or depth > 8:
-                    SUSPICIOUS.append('unresolvable local hook *: annotated tag ' + tn + ' names itself ' + repr(head.get('tag')) + (' (nested)' if depth > 1 else ''))
+                keys = [x[0] for x in pairs]
+                why = None
+                if keys != ['object', 'type', 'tag', 'tagger'] or any(len(x) != 2 for x in pairs):
+                    why = ': header block is not object/type/tag/tagger (' + ', '.join(keys) + ')'
+                elif head.get('tag') != tn or git_tag != tn:
+                    why = ' names itself ' + repr(head.get('tag') if head.get('tag') != tn else git_tag)
+                elif depth > 8:
+                    why = ': tag chain deeper than 8'
+                if why:
+                    SUSPICIOUS.append('unresolvable local hook *: annotated tag ' + tn + why + (' (nested)' if depth > 1 else ''))
                     break
                 o = head['object']
 if hook_launcher:

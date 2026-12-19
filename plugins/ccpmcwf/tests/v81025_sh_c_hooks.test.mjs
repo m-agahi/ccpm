@@ -606,12 +606,17 @@ test("8.10.25 #213 review 8: an annotated tag whose internal name differs from i
       ["v6.0.0", "object " + head + "\ntype commit\ntag v1,subdir=nope\ntag v6.0.0\ntagger t <t@example.com> 0 +0000\n\nm\n"],
       ["v6.0.1", "object " + head + "\ntype commit\ntag v6.0.1\ntag v6.0.1\ntagger t <t@example.com> 0 +0000\n\nm\n"],
       ["v6.0.2", "object " + head + "\ntype commit\ntag v6.0.2\ntagger t <t@example.com> 0 +0000\nx y\n\nm\n"],
+      ["v6.0.3", "object " + head + "\ntype commit\ntag v6.0.3\n\nm\n"],
     ]) {
       const o = raw(text);
       assert.match(o, /^[0-9a-f]{40}/, text);
       sh(f.wt, "git", "update-ref", "refs/tags/" + ref, o);
       bad = f.hashNow().bad;
       assert.ok(bad.some((x) => x.includes("annotated tag " + ref)), ref + " " + JSON.stringify(bad));
+      if (ref === "v6.0.2")
+        assert.ok(bad.includes("unresolvable local hook *: annotated tag v6.0.2: header block is not object/type/tag/tagger (object, type, tag, tagger, x)"), JSON.stringify(bad));
+      if (ref === "v6.0.3")
+        assert.ok(bad.includes("unresolvable local hook *: annotated tag v6.0.3: header block is not object/type/tag/tagger (object, type, tag)"), JSON.stringify(bad));
       sh(f.wt, "git", "update-ref", "-d", "refs/tags/" + ref);
     }
     assert.deepEqual(f.hashNow().bad, []);
