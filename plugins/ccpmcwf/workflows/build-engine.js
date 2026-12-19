@@ -10,15 +10,8 @@ export const meta = {
     { title: "Workspace", detail: "create or reuse the fleet branch and worktree" },
     { title: "Plan", detail: "scope-and-plan, risk tier, plan-audit, local plan commit (plan mode)" },
     { title: "Auto-confirm", detail: "confirm auto: intent judge, command and scope gates" },
-    { title: "Verify", detail: "re-hash the approved plan, check the branch (build mode)" },
-    { title: "Tests", detail: "one test writer per criterion in the fleet worktree, ownership check, test judge, revise rounds" },
-    { title: "Freeze", detail: "hash frozen tests and test-runner config" },
-    { title: "Code", detail: "coder, hash check, code judge, commit step, fix rounds" },
+    { title: "Build", detail: "the child workflow ccpmcwf:build-run: verify, tests, freeze, code, PR, review, write-back, CI (its agents show under it)" },
     { title: "Re-plan", detail: "on plan_wrong: re-plan, save the superseded head, return for confirmation" },
-    { title: "PR", detail: "push, PR from the approved sha" },
-    { title: "Review", detail: "pr-review and, for gate changes, the non-weakening sweep; fix round" },
-    { title: "Write-back", detail: "ledger section and one marked comment per external source" },
-    { title: "CI", detail: "stats block, ready, CI watch, CI-fix rounds, merge where the policy and the script rules allow" },
     { title: "Cleanup", detail: "release the run lock, remove the build dirs, drop the test database" },
   ],
 };
@@ -114,7 +107,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.10.19";
+const FLEET_VERSION="8.10.20";
 const PLUGIN_NAME="ccpmcwf";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -3098,6 +3091,7 @@ const tagPart=(s,n)=>String(s||"").replace(/[^A-Za-z0-9._/#-]/g,"").slice(0,n);
 function runTag(){
 return(tagPart(String(state.tagRepo).split("/").pop(),20)+(state.tagTask?" #"+tagPart(String(state.tagTask).replace(/^y(?=\d+$)/,""),99).slice(-12):"")+" "+state.mode).slice(0,40);
 }
+const logPart=(s,n)=>String(s||"").replace(/\s+/g," ").replace(/[^A-Za-z0-9._/#\- ]/g,"").replace(/ {2,}/g," ").trim().slice(0,n).trimEnd();
 function tagLog(){
 const t=runTag();
 if(t!==state.tag)log((state.tag=t));
@@ -6219,7 +6213,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "30ef0553a9a95280d36e2d573bd129729c0b4bc49494af7f56bb39ee038eb605";
+const RUN_SHA256 = "25743f2ab86feb12dcf8efd3722fefbc90a177c912a41e07e60dd2f0b77a7d55";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
@@ -6326,6 +6320,7 @@ return null;
 async function buildFromRef(input,date,tiny,lay,ws,opt){
 let r;
 try{
+phase("Build");
 r=await workflow(RUN_WORKFLOW,seamPack({v:FLEET_VERSION,pins:PINS_DIGEST,g:seamG(),a:{input,date,tiny,lay,ws,opt}}));
 }catch(e){
 seamSalvage(null,lay);
@@ -6367,7 +6362,7 @@ stop("s","needs_human","args.mode must be \"plan\", \"build\" or \"probe\", got 
 state.mode=mode;
 state.launch=mode;
 state.tagRepo=cleanRepo(input.repo);
-log(mode+" "+String(input.input||(input.plan_ref||{}).plan_ref||input.repo).slice(0,60));
+log(mode+" "+logPart(input.input||(input.plan_ref||{}).plan_ref||input.repo,60));
 if(mode!=="build")tagLog();
 if(input.confirm!==undefined&&CONFIRMS.indexOf(input.confirm)<0)
 stop("s","needs_human","args.confirm must be \"ask\", \"auto\" or \"default\", got "+JSON.stringify(input.confirm));

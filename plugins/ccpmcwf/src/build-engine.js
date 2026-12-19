@@ -10,15 +10,8 @@ export const meta = {
     { title: "Workspace", detail: "create or reuse the fleet branch and worktree" },
     { title: "Plan", detail: "scope-and-plan, risk tier, plan-audit, local plan commit (plan mode)" },
     { title: "Auto-confirm", detail: "confirm auto: intent judge, command and scope gates" },
-    { title: "Verify", detail: "re-hash the approved plan, check the branch (build mode)" },
-    { title: "Tests", detail: "one test writer per criterion in the fleet worktree, ownership check, test judge, revise rounds" },
-    { title: "Freeze", detail: "hash frozen tests and test-runner config" },
-    { title: "Code", detail: "coder, hash check, code judge, commit step, fix rounds" },
+    { title: "Build", detail: "the child workflow ccpmcwf:build-run: verify, tests, freeze, code, PR, review, write-back, CI (its agents show under it)" },
     { title: "Re-plan", detail: "on plan_wrong: re-plan, save the superseded head, return for confirmation" },
-    { title: "PR", detail: "push, PR from the approved sha" },
-    { title: "Review", detail: "pr-review and, for gate changes, the non-weakening sweep; fix round" },
-    { title: "Write-back", detail: "ledger section and one marked comment per external source" },
-    { title: "CI", detail: "stats block, ready, CI watch, CI-fix rounds, merge where the policy and the script rules allow" },
     { title: "Cleanup", detail: "release the run lock, remove the build dirs, drop the test database" },
   ],
 };
@@ -31,6 +24,17 @@ export const meta = {
 //     "Internal child of ccpmcwf:build-engine. Never invoke directly.\nThe build half of a /ccpmcwf:build-task run: ccpmcwf:build-engine calls it with workflow() for the test writers, test judge, freeze, coder, code judge, gates, commit, push, PR, review, write-back and CI steps. A direct call returns needs_human.",
 //   whenToUse:
 //     "Never. ccpmcwf:build-engine calls it in the same run; tell the user to run /ccpmcwf:build-task <task>.",
+//   phases: [
+//     { title: "Verify", detail: "re-hash the approved plan, check the branch (build mode)" },
+//     { title: "Auto-confirm", detail: "confirm auto on a re-run: intent judge, command and scope gates" },
+//     { title: "Tests", detail: "one test writer per criterion in the fleet worktree, ownership check, test judge, revise rounds" },
+//     { title: "Freeze", detail: "hash frozen tests and test-runner config" },
+//     { title: "Code", detail: "coder, hash check, code judge, commit step, fix rounds" },
+//     { title: "PR", detail: "push, PR from the approved sha" },
+//     { title: "Review", detail: "pr-review and, for gate changes, the non-weakening sweep; fix round" },
+//     { title: "Write-back", detail: "ledger section and one marked comment per external source" },
+//     { title: "CI", detail: "stats block, ready, CI watch, CI-fix rounds, merge where the policy and the script rules allow" },
+//   ],
 // };
 // META_RUN_END
 
@@ -162,7 +166,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.10.19";
+const FLEET_VERSION = "8.10.20";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 // ONLY_ENGINE_BEGIN
@@ -4303,6 +4307,9 @@ function runTag() {
   return (tagPart(String(state.tagRepo).split("/").pop(), 20) + (state.tagTask ? " #" + tagPart(String(state.tagTask).replace(/^y(?=\d+$)/, ""), 99).slice(-12) : "") + " " + state.mode).slice(0, 40);
 }
 // ONLY_ENGINE_BEGIN
+// 8.10.20 (#193 review nit): log text only (never a ref name or the tag): each whitespace run is one space, a control
+// character or any other character outside the tag charset is cut, then at most n characters
+const logPart = (s, n) => String(s || "").replace(/\s+/g, " ").replace(/[^A-Za-z0-9._/#\- ]/g, "").replace(/ {2,}/g, " ").trim().slice(0, n).trimEnd();
 function tagLog() {
   const t = runTag();
   if (t !== state.tag) log((state.tag = t));
@@ -11392,7 +11399,7 @@ const RUN_WORKFLOW = "ccpmcwf:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows ccpmcwf:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "30ef0553a9a95280d36e2d573bd129729c0b4bc49494af7f56bb39ee038eb605";
+const RUN_SHA256 = "25743f2ab86feb12dcf8efd3722fefbc90a177c912a41e07e60dd2f0b77a7d55";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));
@@ -11522,6 +11529,9 @@ function seamAnswerProblem(r) {
 async function buildFromRef(input, date, tiny, lay, ws, opt) {
   let r;
   try {
+    // 8.10.20 (#193): the runtime drops the child's phase() calls and shows its agents under the child, so the
+    // parent's one Build phase is the child's row in /workflows
+    phase("Build");
     r = await workflow(RUN_WORKFLOW, seamPack({ v: FLEET_VERSION, pins: PINS_DIGEST, g: seamG(), a: { input, date, tiny, lay, ws, opt } }));
   } catch (e) {
     seamSalvage(null, lay);
@@ -11629,7 +11639,8 @@ async function main(input) {
   state.launch = mode;
   state.tagRepo = cleanRepo(input.repo);
   // 8.0.1: meta.name is a literal; the first narrator line tells two live runs apart
-  log(mode + " " + String(input.input || (input.plan_ref || {}).plan_ref || input.repo).slice(0, 60));
+  // 8.10.20 (#193 review nit): input.input is untrusted: logPart keeps the tag charset and single spaces
+  log(mode + " " + logPart(input.input || (input.plan_ref || {}).plan_ref || input.repo, 60));
   // 8.10.10 (#192): build mode logs its tag once the plan ref names the task
   if (mode !== "build") tagLog();
   if (input.confirm !== undefined && CONFIRMS.indexOf(input.confirm) < 0)

@@ -4,6 +4,17 @@ export const meta = {
     "Internal child of ccpmcwf:build-engine. Never invoke directly.\nThe build half of a /ccpmcwf:build-task run: ccpmcwf:build-engine calls it with workflow() for the test writers, test judge, freeze, coder, code judge, gates, commit, push, PR, review, write-back and CI steps. A direct call returns needs_human.",
   whenToUse:
     "Never. ccpmcwf:build-engine calls it in the same run; tell the user to run /ccpmcwf:build-task <task>.",
+  phases: [
+    { title: "Verify", detail: "re-hash the approved plan, check the branch (build mode)" },
+    { title: "Auto-confirm", detail: "confirm auto on a re-run: intent judge, command and scope gates" },
+    { title: "Tests", detail: "one test writer per criterion in the fleet worktree, ownership check, test judge, revise rounds" },
+    { title: "Freeze", detail: "hash frozen tests and test-runner config" },
+    { title: "Code", detail: "coder, hash check, code judge, commit step, fix rounds" },
+    { title: "PR", detail: "push, PR from the approved sha" },
+    { title: "Review", detail: "pr-review and, for gate changes, the non-weakening sweep; fix round" },
+    { title: "Write-back", detail: "ledger section and one marked comment per external source" },
+    { title: "CI", detail: "stats block, ready, CI watch, CI-fix rounds, merge where the policy and the script rules allow" },
+  ],
 };
 const ROLES=[
 "scope-and-plan",
@@ -95,7 +106,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.10.19";
+const FLEET_VERSION="8.10.20";
 const PLUGIN_NAME="ccpmcwf";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -7527,7 +7538,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "30ef0553a9a95280d36e2d573bd129729c0b4bc49494af7f56bb39ee038eb605";
+const RUN_SHA256 = "25743f2ab86feb12dcf8efd3722fefbc90a177c912a41e07e60dd2f0b77a7d55";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

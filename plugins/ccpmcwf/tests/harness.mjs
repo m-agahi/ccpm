@@ -400,8 +400,8 @@ function metaName(text, dist) {
   if (!m) throw new Error("dist " + dist + " has no meta name");
   return m[1];
 }
-// 8.10.11 (#192): the titles of a dist's meta.phases (null: its meta has no phases; the child build-run.js uses
-// the parent's list, as the runtime drops a child's phase() calls). A row that is not { title, detail } literals throws
+// 8.10.11 (#192): the titles of a dist's meta.phases (null: its meta has no phases). 8.10.20 (#193): each dist has
+// its own list (the parent's names one Build phase for the child). A row that is not { title, detail } literals throws
 export function metaPhases(text) {
   if (!/^export const meta = \{\n/.test(text)) return null;
   const ph = /\n {2}phases: \[\n([\s\S]*?)\n {2}\],\n/.exec(BUILD.splitMeta(text).meta);
@@ -468,6 +468,11 @@ export async function runOne(script, args0) {
   const rawLogs = [];
   // 8.9.25 (#143): the phase() titles, in call order
   const phases = [];
+  // 8.10.20 (#193): the same titles split by file: the parent's, and each child's as { name, t }; inChild.name is the
+  // child workflow that is running (the parent awaits it, so no parent agent runs beside it), else null
+  const parentPhases = [];
+  const childPhases = [];
+  const inChild = { name: null };
   const counters = {};
   // before the freeze, the worktree holds what the first freeze will hash
   const f1 = script["hasher:freeze:f1"];
@@ -537,7 +542,7 @@ export async function runOne(script, args0) {
   };
   const agentInner = async (prompt, opts = {}) => {
     const label = opts.label;
-    if (!opts.__sub) calls.push({ label: opts.realLabel || label, prompt, opts });
+    if (!opts.__sub) calls.push({ label: opts.realLabel || label, prompt, opts, child: inChild.name });
     {
       const rb = /^(.*?)(:audit-fix(?:-[0-9]+)?)$/.exec(label);
       if (/^infra:surfaces:/.test(label) && !(label in script) && !(rb && !script.__noRoundFallback && rb[1] in script)) return surfacesOf(prompt, opts);
@@ -961,16 +966,30 @@ export async function runOne(script, args0) {
   // (8.10.0: ROLE_DISPATCH is the engine's only, so a child gets it only when its text has the table)
   const swapChild = (t) => (!roleSwap || !ROLE_TABLE_RE.test(t) ? t : DISPATCH_RE.test(t) ? GEN.withDispatchTable(GEN.withRoleTable(t, roleTable), dispOf()) : GEN.withRoleTable(t, roleTable));
   const children = Object.fromEntries(Object.entries(script.__children || srcChildren || childDists()).map(([k, t]) => [k, swapChild(t)]));
-  const runChild = (name, text, a) => compile(text)(agent, parallel, pipeline, (t) => phases.push(t), (m) => (logs.push(m), rawLogs.push("[" + name + "] " + m)), a, budget, nested, ThrowingDate, SafeMath);
-  const result = await fn(agent, parallel, pipeline, (t) => phases.push(t), (m) => (logs.push(m), rawLogs.push(m)), args, budget, makeWorkflow({ children, runChild, faults }), ThrowingDate, SafeMath).catch(crashed);
+  // 8.10.20 (#193): a child's phase() titles and agent calls are checked against the child's own meta.phases
+  const runChild = async (name, text, a) => {
+    const was = inChild.name;
+    inChild.name = name;
+    try {
+      return await compile(text)(agent, parallel, pipeline, (t) => (phases.push(t), childPhases.push({ name, t })), (m) => (logs.push(m), rawLogs.push("[" + name + "] " + m)), a, budget, nested, ThrowingDate, SafeMath);
+    } finally {
+      inChild.name = was;
+    }
+  };
+  const result = await fn(agent, parallel, pipeline, (t) => (phases.push(t), parentPhases.push(t)), (m) => (logs.push(m), rawLogs.push(m)), args, budget, makeWorkflow({ children, runChild, faults }), ThrowingDate, SafeMath).catch(crashed);
   // 8.10.11 (#192): the harness matches titles to meta.phases literally; an unlisted title is its own group, so
-  // every phase() title (parent and child) and every agent's opts.phase must be a title of the parent's meta.phases
+  // every phase() title and every agent's opts.phase must be a title of meta.phases. 8.10.20 (#193): of its own
+  // file's list: the parent's titles and agents against the parent's, a child's against that child's
   const listed = metaPhases(src);
-  if (listed)
-    for (const t of phases.concat(calls.map((c) => c.opts.phase)))
-      if (!listed.includes(t)) faults.push("8.10.11 #192: phase title " + JSON.stringify(t) + " is not in meta.phases");
+  const own = (name) => metaPhases(children[name]) || [];
+  if (listed) {
+    for (const t of parentPhases.concat(calls.filter((c) => !c.child).map((c) => c.opts.phase)))
+      if (!listed.includes(t)) faults.push("8.10.20 #193: phase title " + JSON.stringify(t) + " is not in the parent's meta.phases");
+    for (const { name, t } of childPhases.concat(calls.filter((c) => c.child).map((c) => ({ name: c.child, t: c.opts.phase }))))
+      if (!own(name).includes(t)) faults.push("8.10.20 #193: phase title " + JSON.stringify(t) + " is not in the meta.phases of " + name);
+  }
   if (faults.length) throw new Error(faults.join("\n"));
-  return { result, calls, unscripted, logs, rawLogs, phases, labels: calls.map((c) => c.label) };
+  return { result, calls, unscripted, logs, rawLogs, phases, parentPhases, childPhases, labels: calls.map((c) => c.label) };
 }
 
 // Plan mode, then (when it returns awaiting_confirmation) build mode with the
@@ -1448,7 +1467,7 @@ export function verifyStub(store) {
 // script's own check (its PROGRAM_SHA256 table entry, 4.0.1) meets the file's. A stub that
 // names a program, or a __raw stub, is left alone.
 export const SCRIPTS_SRC = join(HERE, "..", "scripts");
-export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.10.19/scripts";
+export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.10.20/scripts";
 const GEN = await import(join(SCRIPTS_SRC, "gen.mjs"));
 // [[program name, sha256 the workflow's PROGRAM_SHA256 table holds]] (4.0.1)
 export const PROGRAMS = Object.entries(GEN.programs(SOURCE));

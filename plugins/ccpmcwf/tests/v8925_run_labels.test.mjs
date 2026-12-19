@@ -16,14 +16,17 @@ import { join } from "node:path";
 import { ARGS, DISTS, happy, metaPhases, run, runOne, SCRIPTS_SRC, SOURCE } from "./harness.mjs";
 
 const LIST = metaPhases(DISTS["engine"]);
+// 8.10.20 (#193): the child build-run.js has its own list
+const RUN_LIST = metaPhases(DISTS["run"]);
 const TAG_RE = /^[A-Za-z0-9._\/#-]+(?: #[A-Za-z0-9._\/#-]+)? (?:plan|build|probe)$/;
 const tags = (logs) => logs.filter((l) => TAG_RE.test(l));
 const count = (a, x) => a.filter((y) => y === x).length;
 
 // every phase() title and every agent's opts.phase is a listed title (no tag)
 function listedOnly(one) {
-  for (const t of one.phases) assert.ok(LIST.includes(t), "phase " + JSON.stringify(t) + " is not in meta.phases");
-  for (const c of one.calls) assert.ok(LIST.includes(c.opts.phase), c.label + " is in group " + JSON.stringify(c.opts.phase) + ", not a meta.phases title");
+  for (const t of one.parentPhases) assert.ok(LIST.includes(t), "phase " + JSON.stringify(t) + " is not in meta.phases");
+  for (const { t } of one.childPhases) assert.ok(RUN_LIST.includes(t), "child phase " + JSON.stringify(t) + " is not in its meta.phases");
+  for (const c of one.calls) assert.ok((c.child ? RUN_LIST : LIST).includes(c.opts.phase), c.label + " is in group " + JSON.stringify(c.opts.phase) + ", not a meta.phases title");
 }
 
 test("8.10.10 #192: plan then build: the phase titles are the listed ones; the tag is logged at start and after intake", async () => {
