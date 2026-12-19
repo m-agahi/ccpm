@@ -1511,6 +1511,9 @@ ML_KIND = {'.go': 'go', '.kt': 'kt', '.kts': 'kt', '.swift': 'swift', '.scala': 
 # JS scan plus JSX tag and text state (kinds 'tsx', 'jsx'). 8.10.9 (yaadgaar #166.1): C# and PHP are
 # read by their per-line counters (cs_counts, php_counts: kinds 'cs', 'php'), on that precedent
 ML_LEX = {'.cs': 'cs', '.php': 'php'}
+# review of PR #175: the text after a literal's closer that the owner walk may step over (closer_tail_ok)
+CLOSER_TAIL = re.compile(r'^\s*(?:[+.,)]\s*(?:[A-Za-z_][\w.]*\s*(?:\(\s*\))?|"[^"]*")?\s*)*;?\s*(?://.*|/\*.*?\*/\s*)?$')
+CLOSER_TAIL_PHP = re.compile(r'^\s*(?:[+.,)]\s*(?:[A-Za-z_][\w.]*\s*(?:\(\s*\))?|"[^"]*"|\'[^\']*\')?\s*)*;?\s*(?://.*|/\*.*?\*/\s*|#(?!\[).*)?$')
 JSK = ('js', 'jsx', 'tsx')
 # delta review of PR #146: the word classes are allowlists. JS_EXPR_KW: reserved words (never a
 # name) that an expression always follows: a / after one is a regex, a < JSX (void is a TS type, so
@@ -2834,17 +2837,19 @@ for status, path, newpath in entries:
             if q >= 0 and cut(lines[q]).endswith(')') and dn(lines[q]):
                 return False
         return True
-    def enclosing(L, ind, mid=False, kss=False, sh40=False, s188=False):
+    def enclosing(L, ind, mid=False, kss=False, sh40=False, s188=False, lit=False):
         # (name, index) of the innermost definition above lines[L] with a smaller indent, or None.
         # mid (8.9.33): a Python line that starts inside a bracket or string, or after a \, is stepped over.
         # kss (8.10.1): a line that starts inside a literal (a heredoc, POD, a long bracket or a string of
         # Perl, shell, Ruby or Lua; a multi-line string, template or comment of a scanned brace
         # language), or where that scan is undecidable, is stepped over. s188 (8.10.8): the 8.10.7 Allman
-        # step (any line above a lone {), which only asks whether 8.10.7 found an owner here
+        # step (any line above a lone {), which only asks whether 8.10.7 found an owner here. lit
+        # (8.10.18, ADR-1755): a line that starts inside a string literal a scanner proves (str_mid) is
+        # stepped over
         k = L
         while k >= 0:
             t = lines[k]
-            if not t.strip() or indent(t) >= ind or (mid and py_mid('b', k) and not SIG_CLOSE.match(t)) or (kss and lit_mid(k)):
+            if not t.strip() or indent(t) >= ind or (mid and py_mid('b', k) and not SIG_CLOSE.match(t)) or (kss and lit_mid(k)) or (lit and str_mid(k)):
                 k -= 1
                 continue
             d = dn(t)
@@ -2893,6 +2898,69 @@ for status, path, newpath in entries:
             ind = indent(t)
             k -= 1
         return None
+    def str_mid(k):
+        # 8.10.18 (ADR-1755): base line k starts inside a string literal that a scanner with a tokenizer
+        # oracle proves: a Python string (py_str), a C# verbatim or raw string, a PHP '...', "...",
+        # `...`, heredoc or nowdoc. Not a comment, PHP HTML text, or an undecidable scan
+        if lang == 'py':
+            return py_str('b', k)
+        if ml_kind_b not in ('cs', 'php'):
+            return False
+        x = ml_side('b')
+        s = x[min(k, len(x) - 1)]
+        if s is None or s == ML_TOP or s[1] not in ('v', 'r', "'", '"', '`', 'h', 'n'):
+            return False
+        # review of PR #175: a line on which the literal closes is stepped over only when the text after
+        # the closer is an expression tail (closer_tail_ok): `""" + Q(); public void Evil()` stays a
+        # line of its own
+        t = lines[k]
+        if s[1] in ('h', 'n'):
+            m = re.match(r'[ \t]*' + re.escape(s[2]) + r'(?![A-Za-z0-9_\x80-\U0010ffff])', t)
+            j = m.end() if m else len(t) + 1
+        elif s[1] == 'v':
+            j = cs_vtext(t, 0, s[3])
+        elif s[1] == 'r':
+            j = cs_rtext(t, 0, len(s[2]), s[3], True)
+        else:
+            j = php_str(t, 0, s[1])
+        if j is None:
+            return False
+        if j > len(t):
+            return True
+        return closer_tail_ok(t[j:], s[0] == 'php')
+    def closer_tail_ok(r, php):
+        # review of PR #175 (and its security reviews): the text after a literal's closer must be an
+        # expression tail on an allowlist (CLOSER_TAIL: operators + . , ) each with at most a plain name,
+        # a call with no arguments or a "..." string, then at most one ;, then at most a // comment or a
+        # /* */ that closes on the line; PHP: also a '...' string, or a # comment that is no #[
+        # attribute). Anything else, and any ], =>, {, }, #[, backslash (no proof where a string ends),
+        # PHP ?> (a // or # comment ends there) or two names in a row, fails closed: the line is not
+        # stepped over
+        if any(x in r for x in (']', '=>', '{', '}', '#[', '\\')) or (php and '?>' in r) or re.search(r'[A-Za-z_][A-Za-z0-9_]*\s+[A-Za-z_]', re.sub(r'"[^"]*"' + (r"|'[^']*'" if php else '') + r'|//.*|/\*.*?\*/|#.*', '', r)):
+            return False
+        return bool((CLOSER_TAIL_PHP if php else CLOSER_TAIL).match(r))
+    def owner_walk(L, ind):
+        # 8.10.18 (ADR-1755, yaadgaar #166, #172.2): the owner walk (enclosing) and the one that steps
+        # over string-literal lines (str_mid). C#, PHP: when the plain walk finds no owner (it stopped at
+        # a column-0 line of a verbatim, raw or heredoc string), the stepping walk's owner is the
+        # answer. Python, and C# and PHP when both find one: the plain answer stays (no 8.10.9 name is
+        # dropped) and the stepping walk's owner is named too (a string line at a smaller indent made
+        # the plain walk name an outer definition)
+        e = enclosing(L, ind)
+        if lang != 'py' and ml_kind_b not in ('cs', 'php'):
+            return e
+        e2 = enclosing(L, ind, lit=True)
+        if e2 and e2 != e:
+            if e is None and lang != 'py':
+                return e2
+            record(*e2)
+        return e
+    def py_lit(sb):
+        # 8.10.18 (ADR-1755, yaadgaar #172.2): a Python statement that starts at base line sb has no owner by
+        # indent (a column-0 line of an earlier string ended the plain walk): the owner the walk finds
+        # when it steps over string-interior lines, or None. Asked only where no owner means module-level
+        # (every 8.10.9 fallback has run), so no 8.10.9 name is lost
+        return enclosing(sb - 1, indent(lines[sb]), lit=True) if lang == 'py' and sb else None
     def unprove(at_line):
         unproven.add(esc(path) + ':' + str(at_line))
     def lit_start(side, j):
@@ -2940,7 +3008,7 @@ for status, path, newpath in entries:
         if side == 'n':
             sb = py_n2b(s)
             if sb is None:
-                return enclosing(L, indent(new_file_lines()[s]))
+                return owner_walk(L, indent(new_file_lines()[s]))
             s = sb
         t = lines[s]
         if lang == 'py' and t.lstrip().startswith('@'):
@@ -2959,7 +3027,7 @@ for status, path, newpath in entries:
             e2 = enclosing(s - 1, indent(t), kss=True)
             if e2:
                 record(*e2)
-        return (d, s) if d else enclosing(s - 1, indent(t))
+        return (d, s) if d else owner_walk(s - 1, indent(t))
     def attribute(L, ind, at_line, j=None, side='b', o40=True):
         # j: the changed line itself (0-based, on that side) when known. 8.9.33 (yaadgaar #174): a line
         # that starts inside a string, comment or bracket is a line of the statement that opened it (its
@@ -2998,12 +3066,12 @@ for status, path, newpath in entries:
                 record(*e2)
         s = j if j is None else lit_start(side, j)
         if j is not None and s is None:
-            e = enclosing(L, ind)
+            e = owner_walk(L, ind)
             if e:
                 record(*e)
             unprove(at_line)
             return
-        e = enclosing(L, ind)
+        e = owner_walk(L, ind)
         if s != j:
             # the definition the line's indent names (the 8.9.32 reading) is still recorded
             if e:
@@ -3018,6 +3086,11 @@ for status, path, newpath in entries:
                 unprove(at_line)
                 return
             e = enclosing(L2, i2, True)
+            if e is None:
+                # 8.10.18 (ADR-1755, yaadgaar #172.2): still none (every 8.9.33 fallback has run, so no 8.10.9
+                # name is lost): the owner the walk from the same start finds when it steps over string-
+                # interior lines only; it differs from that start's plain walk (none) only after a string line
+                e = enclosing(L2, i2, lit=True)
         x = (lines if side == 'b' else new_file_lines())[s] if j is not None and lang == 'py' else ''
         lead = x[:len(x) - len(x.lstrip(' \t\x0c'))]
         if e is None and j is not None and (braces or ks):
@@ -3290,16 +3363,16 @@ for status, path, newpath in entries:
             return (d, s)
         if t.lstrip().startswith('@'):
             return py_deco_def(s)
-        return enclosing(s - 1, indent(t))
+        return owner_walk(s - 1, indent(t))
     def py_blank(L):
         # 8.10.9 (yaadgaar #172.5): base line L is in the statement of a Python string that gains or loses a
         # blank line: the owner of that statement (py_owner) is named; none: a module-level statement
-        e = py_owner(L)
+        e = py_owner(L) or py_lit(py_start('b', L))
         if e:
             record(*e)
         else:
             unattributed.add(esc(path) + ':' + str(py_start('b', L) + 1))
-    def py_shadow(t, at_line, new_line):
+    def py_shadow(t, at_line):
         # 8.9.32 (yaadgaar #170.2): a new column-0 Python def or class rebinds its name for every
         # caller in the module: each base binding of that name at module scope is recorded (so the
         # callers gate needs the name mapped). A new column-0 assignment: only an import of that name
@@ -3322,13 +3395,18 @@ for status, path, newpath in entries:
         for x in def_names(lang, t):
             for n in sorted(b.get(x if kwd else 'import:' + x, ())):
                 record(x, n)
-            if kwd and x in PY_BUILTINS and x not in b and re.search(r'(?<![A-Za-z0-9_])' + re.escape(x) + r'(?![A-Za-z0-9_])', '\n'.join(lines)):
+            w = re.compile(r'(?<![A-Za-z0-9_])' + re.escape(x) + r'(?![A-Za-z0-9_])')
+            use = next((n for n, u in enumerate(lines) if w.search(u)), None) if kwd and x in PY_BUILTINS and x not in b else None
+            if use is not None:
                 # 8.10.9 (yaadgaar #172.1): a def or class that shadows a builtin the module names: every
-                # use of it in the module now reaches the new definition. The name is recorded at the new
-                # line; over the callers gate's read budget (git grep -w hits in the tree, as member names)
-                # the plan check could not be met, and the callers are in this file: module-level
+                # use of it in the module now reaches the new definition. 8.10.18 (#172 review nit): the
+                # name is recorded at the first base line that names the builtin, a git grep -w hit the
+                # plan maps (the callers gate maps base lines; 8.10.9 used the NEW def line, which no
+                # base hit can match). Over the callers gate's read budget (git grep -w hits in the
+                # tree, as member names) the plan check could not be met, and the callers are in this
+                # file: module-level
                 if member_hits(x) <= MEMBER_HIT_BUDGET:
-                    defs[(x, esc(path) + ':' + str(new_line))] = new_line
+                    record(x, use)
                 else:
                     unattributed.add(esc(path) + ':' + str(at_line))
     def py_n2b(s):
@@ -3477,6 +3555,8 @@ for status, path, newpath in entries:
                 # 8.9.33 (yaadgaar #174): a decorator statement that belongs to no definition: unproven;
                 # a statement no definition encloses (the scan decided): module-level
                 e = stmt_owner('b', py_start('b', L), None)
+                if e is None:
+                    e = py_lit(py_start('b', L))
                 if e:
                     record(*e)
                 elif e is False:
@@ -3599,7 +3679,7 @@ for status, path, newpath in entries:
                 for L in reg:
                     tl = lines[L]
                     dl = dn(tl)
-                    e = (dl, L) if dl else enclosing(L - 1, indent(tl)) if indent(tl) else None
+                    e = (dl, L) if dl else owner_walk(L - 1, indent(tl)) if indent(tl) else None
                     if e:
                         record(*e)
                     else:
@@ -3980,7 +4060,7 @@ for status, path, newpath in entries:
                 continue
             if d:
                 if ind == 0 and lang == 'py' and py_state('n', c - 1 + i) == PY_TOP:
-                    py_shadow(t, max(a, 1), c + i)
+                    py_shadow(t, max(a, 1))
                 if not (lang == 'kw' and new_impl_block(added, i, *ctx, lambda _c=c, _i=i: new_file_lines()[:_c - 1 + _i])):
                     for x in def_names(lang, t):
                         for n in by_name.get(x, []):
