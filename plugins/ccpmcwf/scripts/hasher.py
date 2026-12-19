@@ -479,26 +479,32 @@ SH_BUILTINS = {'.', 'source', 'eval', ':', 'alias', 'unalias', 'bg', 'bind', 'br
 SH_NAME_OK = re.compile(r'[a-z][a-z0-9_]*\Z')
 SH_NAME_REFUSED = {'http_proxy', 'https_proxy', 'ftp_proxy', 'all_proxy', 'no_proxy'}
 SH_MAX_LEN = 4096
+# fourth security review: the only command substitution is `name=$(git describe <these flags>)` (tags only: --all,
+# --contains, --dirty, --broken, a commit-ish and every other word are refused), assigned once; a variable is
+# allowed only quoted, as a [/test operand next to these operators, or as buf's `--against ".git#tag=$name"`
+GIT_DESCRIBE_FLAG = re.compile(r'(--tags|--abbrev=[0-9]{1,2}|--match=[^\s]+|--exclude=[^\s]+|--exact-match)\Z')
+SH_TEST_OPS = {'-z', '-n', '=', '!=', '!', '-eq', '-ne', '-lt', '-le', '-gt', '-ge'}
 SH_MAX_DEPTH = 4
 
-def sh_dollar(s, i, depth):
-    # a `$` at s[i]: a command substitution, ${name} or $name
+def sh_dollar(s, i, depth, quoted):
+    # a `$` at s[i]: a command substitution, ${name} or $name; quoted: inside double quotes (fourth security
+    # review: an unquoted expansion is split into fields at run time, so the part keeps its quote state)
     n = len(s)
     c = s[i + 1] if i + 1 < n else ''
     if c == '(':
         if s.startswith('$((', i):
             raise ShRefuse('arithmetic $((')
         toks, j = sh_lex(s, i + 2, depth + 1)
-        return ('sub', tuple(toks)), j
+        return ('sub', tuple(toks), quoted), j
     if c == '{':
         m = re.match(r'\{([A-Za-z_][A-Za-z0-9_]*)\}', s[i + 1:])
         if not m:
             raise ShRefuse('parameter expansion ${...}')
-        return ('var', m.group(1)), i + 1 + m.end()
+        return ('var', m.group(1), quoted), i + 1 + m.end()
     m = re.match(r'[A-Za-z_][A-Za-z0-9_]*', s[i + 1:])
     if not m:
         raise ShRefuse('special parameter $' + c)
-    return ('var', m.group(0)), i + 1 + m.end()
+    return ('var', m.group(0), quoted), i + 1 + m.end()
 
 def sh_word(s, i, depth):
     # one word from s[i]: its parts, and where it ends. An unquoted literal keeps the flag u (glob checks)
@@ -529,14 +535,14 @@ def sh_word(s, i, depth):
                     if buf:
                         parts.append(('lit', buf))
                         buf = ''
-                    p, i = sh_dollar(s, i, depth)
+                    p, i = sh_dollar(s, i, depth, True)
                     parts.append(p)
                     continue
                 buf += c
                 i += 1
             parts.append(('lit', buf))
         elif c == '$':
-            p, i = sh_dollar(s, i, depth)
+            p, i = sh_dollar(s, i, depth, False)
             parts.append(p)
         elif c == '`':
             raise ShRefuse('backtick')
@@ -692,20 +698,21 @@ def sh_command(toks, i, st, top):
         if not SH_NAME_OK.match(name) or name in SH_NAME_REFUSED:
             raise ShRefuse('variable name ' + name)
         value = [p for p in ((('u', w0[0][1][m.end():]),) + tuple(w0[1:])) if p[1] != '']
-        subs = [p for p in value if p[0] == 'sub']
-        if subs and len(value) != 1:
-            raise ShRefuse('assignment value: $(...) must be the whole value')
-        if any(p[0] == 'var' for p in value):
-            raise ShRefuse('assignment value: a variable')
-        for p in value:
-            if p[0] == 'u':
-                sh_unquoted(p[1], False)
-        if subs:
-            sub = list(subs[0][1])
-            if not sub:
-                raise ShRefuse('empty $()')
-            if sh_list(sub, 0, st, False, ()) != len(sub):
-                raise ShRefuse('syntax in $(...)')
+        if len(value) != 1 or value[0][0] != 'sub':
+            raise ShRefuse('assignment value: only $(git describe ...)')
+        if name in st['assigned']:
+            raise ShRefuse('variable assigned twice: ' + name)
+        sub = list(value[0][1])
+        st2 = {'cmds': [], 'assigned': st['assigned'], 'ifs': st['ifs']}
+        if not sub or sh_list(sub, 0, st2, False, ()) != len(sub) or len(st2['cmds']) != 1:
+            raise ShRefuse('command substitution other than git describe')
+        ws = [sh_text(w) for w in st2['cmds'][0]]
+        if None in ws or ws[:2] != ['git', 'describe']:
+            raise ShRefuse('command substitution other than git describe')
+        for t in ws[2:]:
+            if not GIT_DESCRIBE_FLAG.match(t):
+                raise ShRefuse('git describe flag outside the allowlist: ' + t)
+        st['cmds'].extend(st2['cmds'])
         st['assigned'].add(name)
         return i
     name = sh_text(w0)
@@ -718,7 +725,7 @@ def sh_command(toks, i, st, top):
         lone = len(w) == 1 and w[0][0] == 'u'
         for p in w:
             if p[0] == 'u':
-                sh_unquoted(p[1], lone and p[1] in ('[', ']', '!'))
+                sh_unquoted(p[1], lone and p[1] in ('[', ']', '!', '!='))
     if name == 'exec':
         words = words[1:]
         if not words:
@@ -741,6 +748,23 @@ def sh_command(toks, i, st, top):
         for p in w:
             if p[0] == 'var' and p[1] not in st['assigned']:
                 raise ShRefuse('unassigned variable ' + p[1])
+    for k, w in enumerate(words):
+        if not any(p[0] == 'var' for p in w):
+            continue
+        for p in w:
+            if p[0] == 'var' and not p[2]:
+                raise ShRefuse('unquoted variable ' + p[1])
+        ps = [p for p in w if p[1] != '']
+        lone = len(ps) == 1
+        tag = (len(ps) == 2 and ps[0][0] in ('lit', 'u') and ps[0][1] == '.git#tag=' and ps[1][0] == 'var')
+        if not ((name in ('[', 'test') and k > 0 and lone) or (name == 'buf' and k > 1 and tag and sh_text(words[k - 1]) == '--against')):
+            raise ShRefuse('variable outside a [ string test or buf --against ".git#tag=$name": ' + ''.join(p[1] if p[0] != 'var' else '$' + p[1] for p in w))
+    if name in ('[', 'test'):
+        # fourth security review: string and number tests only; a file test reads a path no map freezes
+        for w in words[1:]:
+            t = sh_text(w)
+            if t is not None and t.startswith('-') and t not in SH_TEST_OPS:
+                raise ShRefuse('file test or other test operator ' + t)
     st['cmds'].append(tuple(words))
     return i
 
@@ -883,6 +907,10 @@ def resolve_toks(hid, toks, refs, dirs, bad, data=()):
             # freezes every buf config in the repo and refuses one that names plugins or policies
             if toks[cmd_at] == 'git' and t == 'describe':
                 TAGS_READ[0] = True
+                # fourth security review: tags only (--all, --contains and a commit-ish read refs no map freezes)
+                for k in range(i + 1, len(toks)):
+                    if k not in data and not GIT_DESCRIBE_FLAG.match(toks[k]):
+                        bad.append('unresolvable local hook ' + hid + ': git describe flag outside the allowlist: ' + toks[k])
             if toks[cmd_at] == 'buf':
                 p = buf_config(refs)
                 if p:
@@ -1226,6 +1254,11 @@ if TAGS_READ[0]:
         name, _, obj = line.partition(' ')
         if name:
             gitmap['tagref:' + name] = obj
+            # fourth security review: a describe output becomes a buf selector at run time; a tag name outside this
+            # charset (`v1,subdir=x`) could add selector options, so it stops the run (tags are frozen from here on)
+            tn = name[len('refs/tags/'):]
+            if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._/-]*', tn) or '..' in tn:
+                SUSPICIOUS.append('unresolvable local hook *: tag name outside [A-Za-z0-9._/-]: ' + tn)
 if hook_launcher:
     sections.update(launcher_tables())
 SUSPICIOUS.extend(hook_bad)

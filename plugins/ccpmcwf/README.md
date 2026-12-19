@@ -2642,11 +2642,13 @@ The hasher freezes every criterion test file, plus:
   runs, and again at freeze. 8.10.26 (ADR-1763): an `sh -c '<payload>'` or `bash -c '<payload>'`
   hook (no other token, no `args`) resolves only when its entry and args are the same at HEAD,
   the payload parses under a fixed grammar (`;`, `&&`, `||`, `if`/`then`/`elif`/`else`/`fi`,
-  `[`/`test`, `echo`, `exit N`, `exec`, `name=word` and `name=$(...)` at the top level,
+  `[`/`test` string and number tests, `echo`, `exit N`, `exec`, `name=$(git describe ...)` once at
+  the top level,
   `>/dev/null` and `2>/dev/null`), and each command in it, `$(...)` included, passes the rules
-  above. A variable is allowed only in `echo` and `[`/`test` arguments and as the tag of
-  `.git#tag=$name`; source, eval, other builtins, pipes, other redirections, loops, functions,
-  subshells, globs and backticks stop the run. `git describe` and `buf breaking|lint` are table
+  above. A variable is allowed only quoted, as a `[`/`test` string-test operand and as buf's
+  `--against ".git#tag=$name"`; source, eval, other builtins, file tests, other command
+  substitutions, pipes, other redirections, loops, functions, subshells, globs and backticks stop
+  the run. `git describe` and `buf breaking|lint` are table
   subcommands: a buf pass freezes `buf.yaml`, `buf.work.yaml`, `buf.lock` and `buf.gen.yaml`
   (MISSING when absent) and refuses a buf config with `plugins` or `policies`; a hook that runs
   `git describe` or reads `.git#tag=` freezes every tag (`git:tagref:refs/tags/<name>`). The

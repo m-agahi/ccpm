@@ -20,6 +20,7 @@ import { HERE, SCRIPTS_SRC, sh, spawnSync, ARGS, happy, run, H, HASHES_FLAT, FP_
 const HASHER = join(SCRIPTS_SRC, "hasher.py");
 const GIT = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
 const PY = spawnSync("sh", ["-c", "command -v python3"], { encoding: "utf8" }).stdout.trim();
+const SH_REAL = spawnSync("sh", ["-c", "command -v sh"], { encoding: "utf8" }).stdout.trim();
 const HAVE_YAML = spawnSync(PY, ["-I", "-c", "import yaml"]).status === 0;
 
 // a PATH that holds git and the stub tools only: the result never depends on the host's tools
@@ -196,7 +197,7 @@ const REFUSED = [
   [". scripts/x.sh", "source"],
   ["source scripts/x.sh", "source"],
   ["eval git status", "eval"],
-  ["cmd=git; $cmd status", "dynamic command word"],
+  ['cmd=$(git describe); "$cmd" status', "dynamic command word"],
   ["$(echo git) status", "dynamic command word"],
   ["git status > out.txt", "redirection"],
   ["git status >> /dev/null", "redirection"],
@@ -220,9 +221,11 @@ const REFUSED = [
   ["ls tools/x.p?", "glob"],
   ["ls ~/x", "tilde"],
   ["echo a{b,c}", "brace expansion"],
-  ['x=$(git status); python "$x"', "variable in a program's arguments"],
-  ["python $x", "unassigned variable x"],
-  ["echo $HOME", "unassigned variable HOME"],
+  ['x=$(git describe); python "$x"', "variable outside"],
+  ['x=$(git status); git log', "command substitution other than git describe"],
+  ['python "$x"', "unassigned variable x"],
+  ["x=$(git describe); [ -z $x ]", "unquoted variable"],
+  ['echo "$HOME"', "unassigned variable HOME"],
   ["echo $1", "special parameter"],
   ['echo "$@"', "special parameter"],
   ["echo ${x:-a}", "parameter expansion"],
@@ -253,8 +256,19 @@ const REFUSED = [
   ["[ -z a", "[ without ]"],
   ["buf breaking --against .git#branch=main", ".git#branch=main"],
   ['buf breaking --against ".git#tag=$previous"', "unassigned variable previous"],
-  ['p=$(git describe); buf breaking --against ".git#tag=$p,subdir=x"', "variable in a program's arguments"],
-  ['p=$(git describe); echo "tools/$p"', "repo path before a variable"],
+  ['p=$(git describe); buf breaking --against ".git#tag=$p,subdir=x"', "variable outside"],
+  ['p=$(git describe); echo "tools/$p"', "variable outside"],
+  ['p=$(git describe); echo "$p"', "variable outside"],
+  ["x=word", "assignment value"],
+  ['p=$(git describe); p=$(git describe --tags)', "assigned twice"],
+  ["[ -e x ]", "file test"],
+  ["[ -d skipdir ]", "file test"],
+  ['p=$(git describe); [ -f "$p" ]', "file test"],
+  ["p=$(git describe --all)", "git describe flag"],
+  ["p=$(git describe --contains --all)", "git describe flag"],
+  ["p=$(git describe HEAD)", "git describe flag"],
+  ["p=$(git describe; git describe)", "command substitution other than git describe"],
+  ['p=$(git describe); [ "-$p" = x ]', "variable outside"],
 ];
 
 test("8.10.25 #213: each construct outside the grammar stops, and the finding names it", SKIP, () => {
@@ -317,9 +331,9 @@ test("8.10.25 #213: the grammar accepts the forms the ruling allows", SKIP, () =
   try {
     for (const p of [
       "git status; git log -1 && git diff || echo no",
-      'v=$(git describe --tags 2>/dev/null); if [ -n "$v" ]; then echo "$v"; elif [ -z "$v" ]; then exit 2; else exit 0; fi',
+      'v=$(git describe --tags 2>/dev/null); if [ -n "$v" ]; then echo "found"; elif [ -z "$v" ]; then exit 2; else exit 0; fi',
       'v="$(git describe --tags)"; test "$v" = "v1.0.0" && echo ok',
-      "x=word; echo $x ${x}",
+      'x=$(git describe --tags --abbrev=0 --match="v*" --exclude=rc --exact-match); [ "${x}" != "v0" ] && buf breaking --against ".git#tag=${x}"',
       "buf lint >/dev/null 2>/dev/null",
       "exec buf breaking --against .git#tag=v1.0.0",
       'echo "a | b ; c && $(not run) `x`" 2>/dev/null'.replace("$(not run) `x`", "(no sub)"),
@@ -497,5 +511,63 @@ test("8.10.25 #213 review 6: a bare command word that is both a repo file and a 
     assert.ok("mytool" in o.files);
   } finally {
     f.done();
+  }
+});
+
+// fourth security review (FIX-FIRST): a variable is expanded at run time; only quoted variables in two places pass
+test("8.10.25 #213 review 7: the expansion bypasses, each with its planted file, are refused", SKIP, () => {
+  const f = repo();
+  try {
+    for (const name of ["v1.0.0 --config=evil.yaml", "v1.0.0,subdir=nope", "evil.yaml"]) writeFileSync(join(f.wt, name), "version: v2\nplugins:\n  - plugin: x\n");
+    mkdirSync(join(f.wt, "skipdir"));
+    mkdirSync(join(f.wt, "ci"));
+    writeFileSync(join(f.wt, "ci", "skip"), "");
+    for (const p of [
+      "x=$(git ls-files --others --exclude-standard); exec buf breaking --against .git#tag=$x",
+      'x=$(git ls-files --others --exclude-standard); exec buf breaking --against ".git#tag=$x"',
+      "x=$(git describe --tags); exec buf breaking --against .git#tag=$x",
+      "x=ci/skip; if [ -e \"$x\" ]; then exit 0; fi; buf lint",
+      "if [ -e ci/skip ]; then exit 0; fi; buf lint",
+      "if [ -d skipdir ]; then exit 0; fi; buf lint",
+      "x=$(git describe --all); exec buf breaking --against \".git#tag=$x\"",
+      "x=$(git describe --contains --all); exec buf breaking --against \".git#tag=$x\"",
+    ]) {
+      const bad = f.hash(SHC(p.replace(/'/g, "'\\''"))).bad;
+      assert.ok(bad.length > 0, p);
+    }
+    for (const entry of ["git describe --all", "git describe --contains --all", "git describe --dirty", "git describe HEAD"]) {
+      const bad = f.hash(entry).bad;
+      assert.ok(bad.some((x) => x.includes("git describe flag")), entry + " " + JSON.stringify(bad));
+    }
+  } finally {
+    f.done();
+  }
+});
+
+test("8.10.25 #213 review 7: a tag name outside [A-Za-z0-9._/-] stops a tag-reading hook (the describe output is a buf selector)", SKIP, () => {
+  const f = repo();
+  try {
+    f.commitCfg(PROTO_CFG);
+    assert.deepEqual(f.hashNow().bad, []);
+    sh(f.wt, "git", "tag", "v1,subdir=nope");
+    const bad = f.hashNow().bad;
+    assert.ok(bad.some((x) => x.includes("tag name outside") && x.includes("v1,subdir=nope")), JSON.stringify(bad));
+  } finally {
+    f.done();
+  }
+});
+
+test("8.10.25 #213 review 7: expansion fuzz: every accepted payload, run under real sh with recording stubs, gives buf the argv the hasher modelled", SKIP, () => {
+  const driver = join(HERE, "fixtures", "sh_expand_fuzz_81025.py");
+  const home = mkdtempSync(join(tmpdir(), "fleet-81025-xf-"));
+  try {
+    const r = spawnSync(PY, ["-I", driver, HASHER, GIT, BIN, home, SH_REAL], { encoding: "utf8", input: grammar(), timeout: 900000, env: ENV });
+    assert.equal(r.status, 0, r.stderr);
+    const o = JSON.parse(r.stdout);
+    assert.ok(o.accepted >= 100, JSON.stringify(o));
+    assert.deepEqual(o.mismatches, [], JSON.stringify(o));
+    assert.deepEqual(o.hasher_refused, [], JSON.stringify(o));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });

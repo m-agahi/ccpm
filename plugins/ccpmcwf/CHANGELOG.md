@@ -20,8 +20,10 @@ hook now stops the run before the test writers.
     argument;
   - the payload parses under a fixed grammar (`sh_parse`, the `SH_GRAMMAR` block, never run):
     `;`, newline, `&&`, `||`, `if`/`then`/`elif`/`else`/`fi`, simple commands with `>/dev/null`
-    or `2>/dev/null`, single and double quotes, `$name`/`${name}` of a variable assigned earlier
-    at the top level, and `name=word` or `name=$(...)` alone at the top level (lower-case names);
+    or `2>/dev/null`, single and double quotes, a quoted `"$name"`/`"${name}"` of a variable
+    assigned earlier, and `name=$(git describe <flags>)` alone at the top level, once per name
+    (lower-case names; flags `--tags`, `--abbrev=N`, `--match=<lit>`, `--exclude=<lit>`,
+    `--exact-match` only);
   - each simple command, those in `$(...)` too, passes the existing token rules: the command
     word is a PATH binary or the existing allowed forms, and each argument a repo file, dir,
     option, number, PATH name or table subcommand.
@@ -32,10 +34,16 @@ hook now stops the run before the test writers.
   brace groups, `!`, `[[`, comments, globs, brace and tilde expansion, `$((`, `${x:-y}`, special
   parameters (`$1`, `$@`, `$?`), unassigned variables (the environment), and an assignment prefix
   (`X=1 cmd`).
-- Stricter than the ruling's wording (fail closed): a variable is data only in `echo` and
-  `[`/`test` arguments (and only when the literal before it is no repo path), and as the tag in
-  `.git#tag=$name`. In any other program argument it is refused: `x=$(...); python "$x"` would run
-  a file the hasher never saw.
+- Stricter than the ruling's wording (fail closed, after the fourth security review): the shell
+  expands a variable at run time, so a variable is allowed only quoted and only in two places: as
+  an operand of a `[`/`test` string or number test (`-z`, `-n`, `=`, `!=`, `-eq`, ...), and as
+  buf's `--against ".git#tag=$name"`. An unquoted variable (field splitting turns a planted file
+  name `v1.0.0 --config=evil.yaml` into a buf flag), a variable in `echo` or any other argument,
+  a literal assignment, any command substitution other than the `git describe` one, and every
+  file test (`-e`, `-f`, `-d`, ...; an empty directory is not even listed by git) are refused.
+  `git describe` (in a payload or a plain hook) takes only the flags above: `--all`, `--contains`,
+  `--dirty` and a commit-ish read refs no map freezes. A tag-reading hook stops on a tag name
+  outside `[A-Za-z0-9._/-]` (`v1,subdir=x` would add a buf selector option).
 - Table: `git describe`; `buf breaking|lint`. A buf pass freezes `buf.yaml`, `buf.work.yaml`,
   `buf.lock` and `buf.gen.yaml` (MISSING when absent; one below the root by its path only), and
   refuses a `buf.yaml` or `buf.work.yaml` that does not parse or names `plugins` or `policies`
