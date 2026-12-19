@@ -10,7 +10,7 @@
 - The oldest message uses all the room the newer messages leave (not only 4,000 characters), and the tags and joins count against the 20,000-character cap.
 - A multi-select option with a comma in its label is dropped, because the answers are comma-joined.
 - The dialog text (header too) has control characters (C0, DEL, C1), bidi overrides and isolates, zero-width and direction marks and the BOM removed. A header with nothing left becomes `Question`. Two options that look the same after truncation show once.
-- A wrapper tag split by a zero-width character, a direction mark, a soft hyphen or a BOM is escaped too. The text is kept as written (it is matched, not stripped). The fullwidth `＜` is left alone: it is no tag to the wrapper.
+- A wrapper tag split by a zero-width character, a direction mark, a soft hyphen or a BOM is escaped too. The text is kept as written (it is matched, not stripped). The fullwidth `＜` is left alone: it is no tag to the wrapper. The match runs in linear time (a long run of hidden characters cannot make it backtrack).
 - Two runs started in the same tick can no longer both start.
 - A throw from the rewrite call returns `Prompt Master failed: ...` and frees the band, instead of an unhandled rejection.
 

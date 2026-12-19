@@ -66,10 +66,13 @@ const WRAPPERS =
   /<(system-reminder|command-name|command-message|command-args|local-command-stdout|local-command-stderr)>[\s\S]*?<\/\1>/g
 
 // Characters that show as nothing. A tag split by one of them is still a tag to the model.
+// Each quantifier below repeats one single character class and is followed by a character outside that
+// class, so a long run of hidden characters cannot backtrack (no alternation inside a quantifier, and no
+// two quantifiers next to each other over the same class).
 const HIDDEN = '[\\u200b-\\u200f\\u00ad\\ufeff]*'
-const SPACE = `(?:\\s|${HIDDEN.slice(0, -1)})*`
+const SPACE = '[\\s\\u200b-\\u200f\\u00ad\\ufeff]*'
 const TAG_NAME = ['conversation_context', 'rough_prompt', 'answers'].map(n => [...n].join(HIDDEN)).join('|')
-const TAG_REST = `${SPACE}\\/?${SPACE}(?:${TAG_NAME})(?![A-Za-z0-9_])`
+const TAG_REST = `${SPACE}(?:\\/${SPACE})?(?:${TAG_NAME})(?![A-Za-z0-9_])`
 const TAG = new RegExp(`<(${TAG_REST})`, 'gi')
 const ESCAPED_TAG = new RegExp(`&lt;(${TAG_REST})`, 'gi')
 

@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { buildContext, escapeTags, parseQuestions } from './register'
+import { buildContext, escapeTags, parseQuestions, unescapeTags } from './register'
 
 const BAND = { plugin: 'prompt-master', surface: 'terminal', component: 'AbovePrompt', props: {} } as const
 const USAGE = { input_tokens: 1, output_tokens: 1 }
@@ -567,4 +567,21 @@ test('parseQuestions drops an option that is the same as another after truncatio
   )
   expect(qs[0]!.options.length).toBe(2)
   expect(new Set(qs[0]!.options).size).toBe(qs[0]!.options.length)
+})
+
+test('escapeTags and unescapeTags run in linear time on a long run of hidden characters', () => {
+  for (const ch of ['﻿', ' ', '​', '­']) {
+    const evil = `${ch.repeat(50000)}<${ch.repeat(50000)}x`
+    for (const f of [escapeTags, unescapeTags]) {
+      f(evil.slice(0, -1))
+      const t0 = Date.now()
+      f(evil)
+      f(evil.replace('<', '&lt;'))
+      expect(Date.now() - t0).toBeLessThan(100)
+    }
+  }
+  const t0 = Date.now()
+  escapeTags('<'.repeat(100000))
+  escapeTags('< '.repeat(50000))
+  expect(Date.now() - t0).toBeLessThan(100)
 })
