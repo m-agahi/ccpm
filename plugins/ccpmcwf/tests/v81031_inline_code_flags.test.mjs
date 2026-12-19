@@ -1,4 +1,4 @@
-// ccpmcwf 8.10.30 (yaadgaar #218): an interpreter in a local hook runs only a repo file it names.
+// ccpmcwf 8.10.31 (yaadgaar #218): an interpreter in a local hook runs only a repo file it names.
 // - hasher.py gives each interpreter (python, node, deno, bun, perl, ruby, php, lua, Rscript, osascript, awk and the
 //   shells) a flag allowlist. A flag outside it stops the freeze in every form: exact (-e), attached (-cX, -eX),
 //   with = (--eval=X) and in a cluster (-Bc). Module and include flags (perl -M, ruby -r, node --require) are refused.
@@ -21,7 +21,7 @@ const PY = spawnSync("sh", ["-c", "command -v python3"], { encoding: "utf8" }).s
 const HAVE_YAML = spawnSync(PY, ["-I", "-c", "import yaml"]).status === 0;
 
 // a PATH that holds git and stub tools only: the result never depends on the host's tools
-const BIN = mkdtempSync(join(tmpdir(), "fleet-81030-bin-"));
+const BIN = mkdtempSync(join(tmpdir(), "fleet-81031-bin-"));
 symlinkSync(GIT, join(BIN, "git"));
 const STUBS = ["python", "python3", "python3.12", "pypy3", "node", "nodejs", "deno", "bun", "tsx", "ts-node", "perl", "ruby", "php", "lua", "luajit", "Rscript", "osascript",
   "awk", "gawk", "sh", "bash", "zsh", "dash", "ksh", "env", "timeout", "make", "mytool", "npx", "script", "flock", "su", "buf", "sudo", "nsenter", "unshare", "systemd-run", "bwrap", "entr", "nice", "watch", "parallel", "chroot", "firejail", "uv", "poetry",
@@ -35,7 +35,7 @@ const CFG = (entry) =>
 const SHC = (payload) => "sh -c '" + payload.replace(/'/g, "'\\''") + "'";
 
 function repo() {
-  const home = mkdtempSync(join(tmpdir(), "fleet-81030-"));
+  const home = mkdtempSync(join(tmpdir(), "fleet-81031-"));
   const wt = join(home, "repo");
   const scratch = join(home, "scratch");
   mkdirSync(join(wt, "tools"), { recursive: true });
@@ -218,6 +218,10 @@ const REFUSED = [
   ["env FOO=1 python3 tools/x.py", ENVSET("FOO=1")],
   ["env -i NODE_OPTIONS=--require=x node scripts/x.js", ENVSET("NODE_OPTIONS=--require=x")],
   ["env -u X LD_PRELOAD=x python3 tools/x.py", ENVSET("LD_PRELOAD=x")],
+  // fourth review of #188: an assignment after `--` or `-` is still env's
+  ["env -- PYTHONPATH=x python3 tools/x.py", ENVSET("PYTHONPATH=x")],
+  ["env - LD_PRELOAD=x python3 tools/x.py", ENVSET("LD_PRELOAD=x")],
+  ["env -i -- -- FOO=1 python3 tools/x.py", ENVSET("FOO=1")],
   // third review of #188: wrappers that run their command through a shell, or in another root or cwd
   ["watch python3 tools/x.py", SHELLWRAP("watch")],
   ["watch -x python3 tools/x.py", SHELLWRAP("watch")],
@@ -292,6 +296,7 @@ const PASSED = [
   ["awk -f scripts/x.awk", ["scripts/x.awk"]],
   ["awk -F, -f scripts/x.awk scripts/x.sh", ["scripts/x.awk"]],
   ["env -i python3 tools/x.py", ["tools/x.py"]],
+  ["env -- python3 tools/x.py", ["tools/x.py"]],
   ["uv run python3 tools/x.py", ["tools/x.py"]],
   ["python3.13t -u tools/x.py", ["tools/x.py"]],
   // a tool whose name only starts like an interpreter is no interpreter
@@ -309,7 +314,7 @@ const PASSED = [
   ["bash --noprofile --norc scripts/x.sh", ["scripts/x.sh"]],
 ];
 
-test("8.10.30 #218: every inline-code form of an interpreter stops the freeze, and the finding names it", () => {
+test("8.10.31 #218: every inline-code form of an interpreter stops the freeze, and the finding names it", () => {
   const f = repo();
   try {
     for (const [entry, finding] of REFUSED) {
@@ -322,7 +327,7 @@ test("8.10.30 #218: every inline-code form of an interpreter stops the freeze, a
   }
 });
 
-test("8.10.30 #218: an interpreter that runs a repo file with allowed flags resolves, and the file is frozen", () => {
+test("8.10.31 #218: an interpreter that runs a repo file with allowed flags resolves, and the file is frozen", () => {
   const f = repo();
   try {
     for (const [entry, frozen] of PASSED) {
@@ -335,7 +340,7 @@ test("8.10.30 #218: an interpreter that runs a repo file with allowed flags reso
   }
 });
 
-test("8.10.30 #218: python -m <module>, exact -c and a separate flag value keep their findings", () => {
+test("8.10.31 #218: python -m <module>, exact -c and a separate flag value keep their findings", () => {
   const f = repo();
   try {
     // a flag value in its own token is checked by the token rules, as before
@@ -351,7 +356,7 @@ test("8.10.30 #218: python -m <module>, exact -c and a separate flag value keep 
   }
 });
 
-test("8.10.30 #218: the same forms stop the freeze inside an sh -c payload; a repo script still resolves there", SKIP, () => {
+test("8.10.31 #218: the same forms stop the freeze inside an sh -c payload; a repo script still resolves there", SKIP, () => {
   const f = repo();
   try {
     for (const [cmd, finding] of [
@@ -368,6 +373,7 @@ test("8.10.30 #218: the same forms stop the freeze inside an sh -c payload; a re
       ['env -u FOO "--spl=python3 -c 1"', WRAP("env", "--spl=python3 -c 1")],
       ["sudo -D tools python3 x.py", WRAP("sudo", "-D")],
       ["env PYTHONPATH=tools python3 tools/x.py", ENVSET("PYTHONPATH=tools")],
+      ["env -- PYTHONPATH=tools python3 tools/x.py", ENVSET("PYTHONPATH=tools")],
       ["watch python3 tools/x.py", SHELLWRAP("watch")],
       ["npx tsx -e 1", FLAG("tsx", "-e")],
       ["python3 -Xpycache_prefix=tools tools/x.py", FLAG("python3", "-Xpycache_prefix=tools")],
@@ -397,7 +403,7 @@ test("8.10.30 #218: the same forms stop the freeze inside an sh -c payload; a re
 
 // yaadgaar #224: buf reads its config from the filesystem, so the hasher finds buf.yaml, buf.work.yaml, buf.lock and
 // buf.gen.yaml by walking the worktree (only .git is skipped), git-ignored and untracked files included
-test("8.10.30 #224: a git-ignored buf config is frozen and checked; one with plugins or one that does not parse stops the run", SKIP, () => {
+test("8.10.31 #224: a git-ignored buf config is frozen and checked; one with plugins or one that does not parse stops the run", SKIP, () => {
   const f = repo();
   try {
     mkdirSync(join(f.wt, "sub"), { recursive: true });

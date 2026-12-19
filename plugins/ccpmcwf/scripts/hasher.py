@@ -915,7 +915,7 @@ def resolve_toks(hid, toks, refs, dirs, bad, data=()):
         # 8.10.25 security review: buf's flags are an allowlist (--config, inline or a file, names a config the
         # hasher never froze); a value token of an allowed flag is data
         data |= buf_flags(hid, toks, cmd_at, data, bad)
-    # 8.10.30 (#218): an interpreter's flags are an allowlist, and its program is a repo file
+    # 8.10.31 (#218): an interpreter's flags are an allowlist, and its program is a repo file
     if interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
         return launcher is not None
     while i < len(toks):
@@ -1037,7 +1037,7 @@ def buf_flags(hid, toks, cmd_at, data, bad):
         k += 1
     return skip
 
-# 8.10.30 (#218): an interpreter runs only a repo file it names. Each interpreter has a flag allowlist, since one
+# 8.10.31 (#218): an interpreter runs only a repo file it names. Each interpreter has a flag allowlist, since one
 # letter means different things (python -E ignores the environment, perl -E runs code; bash -e is errexit, ruby -e
 # runs code; python -I isolates, perl -I adds an include dir). A flag outside the list stops the freeze in every form:
 # exact, attached (-cX), with = (--eval=X) and in a cluster (-Bc). Its program (the first argument after the flags,
@@ -1116,11 +1116,20 @@ def wrapper_flags(hid, toks, k, data, lenient, bad):
     noarg, valued, long_noarg, long_valued, operands = WRAPPER_SPEC.get(name, ('', '', (), (), 0))
     permute = name in WRAPPER_PERMUTE
     j = k + 1
+    opts_done = False
     while j < len(toks):
         f = toks[j]
         if j in data:
             j += 1
             continue
+        if name == 'env' and f in ('-', '--'):
+            # fourth review of #188: env's `-` (an empty environment) and `--` end no assignment: a NAME=VALUE after
+            # either one is still env's and stops the run
+            opts_done = opts_done or f == '--'
+            j += 1
+            continue
+        if opts_done and not re.match(r'[^=]+=', f):
+            return False
         if f == '--':
             return False
         if f == '-' or not f.startswith('-'):
@@ -1167,7 +1176,7 @@ def wrapper_flags(hid, toks, k, data, lenient, bad):
     return False
 
 def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
-    # 8.10.30 (#218): every interpreter word in toks (a wrapper such as env or timeout puts one in argument position)
+    # 8.10.31 (#218): every interpreter word in toks (a wrapper such as env or timeout puts one in argument position)
     # is checked against its allowlist up to its program. The first problem is added to bad; True when one was found.
     # An exact -c is left to resolve_toks' own rule (`inline payload after -c`), but a lenient hook skips that rule.
     # An argument that names a repo dir (`pytest sh`) is a path, which the token rules freeze, unless a wrapper word
@@ -1287,7 +1296,7 @@ def buf_config(refs):
     # MISSING when absent; one below the root by its path only, not its dir tree). A buf.yaml or buf.work.yaml
     # that does not parse, or names plugins or policies (programs buf runs, which the hasher does not freeze),
     # is a problem
-    # 8.10.30 (#224): buf reads its config from the filesystem, so the files are found by a walk of the worktree
+    # 8.10.31 (#224): buf reads its config from the filesystem, so the files are found by a walk of the worktree
     # (only .git is skipped; git-ignored and untracked files count), not by git ls-files, which skips ignored ones
     found = set(n for n in BUF_NAMES if os.path.isfile(os.path.join(wt, n)))
     for d, subdirs, names in os.walk(wt):

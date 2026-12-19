@@ -1,8 +1,8 @@
 # Changelog
 
-## [8.10.30] - 2026-12-19
+## [8.10.31] - 2026-12-20
 
-ccpmcwf 8.10.30 (yaadgaar `#218`, `#224`): an interpreter in a local hook runs only a repo file it
+ccpmcwf 8.10.31 (yaadgaar `#218`, `#224`): an interpreter in a local hook runs only a repo file it
 names; inline code attached to a flag stops the run. A git-ignored buf config is frozen and checked.
 
 ### Fixed
@@ -51,18 +51,20 @@ names; inline code attached to a flag stops the run. A git-ignored buf config is
   run in every form. The word a launcher (npx, uv, pnpm, ...) starts is a command position, so
   `npx tsx -e ...` stops even when the repo has a `tsx/` dir. A launcher's own flags
   (`uv run --with=<pkg>`, `poetry run -C`) stop the run.
+- Fourth review of #188: env's `-` and `--` end no assignment, so a `NAME=VALUE` after either one
+  (`env -- PYTHONPATH=x ...`, `env - LD_PRELOAD=x ...`) stops the run with the env finding.
 - Review of #188: an interpreter name is casefolded and matches its stem with a version-like
   suffix (`python3.13t`, `python3.12d`, `pypy3.10`, `nodejs20`, `node20`, `Python3`, `NODE`). The
   suffix must start with a digit or `.`, `_`, `-`, so `shellcheck`, `phpcs`, `perltidy` or
   `luacheck` is no interpreter.
-- Tighten only. ADR-0645 sweep of 8.10.28 against 8.10.30 (8.10.26 and 8.10.27 give the same
-  result) over 198,668 generated hook entries (37 command words, about 240 flag forms, 8 program
-  forms, 16 wrapper and launcher forms) and 2,507 of them inside `sh -c`: 0 refuse to pass. Pass
-  to refuse: 128,932 plain and 1,570 in `sh -c`: an interpreter flag outside the allowlist
-  (98,006 / 1,249), a wrapper that runs a shell or moves the root or cwd (13,020 / 163), a
-  launcher flag (6,510 / 0), a wrapper flag outside the allowlist (6,405 / 82), a program that is
-  a PATH name or a repo dir (2,758 / 44), no program file (1,607 / 20), awk program text (382 / 3)
-  and an attached `-mX` with no repo module (244 / 9). No `shellcheck` or `phpcs` entry changed.
+- Tighten only. ADR-0645 sweep of 8.10.28 against 8.10.31 (8.10.26 and 8.10.27 give the same
+  result) over 211,828 generated hook entries (37 command words, about 240 flag forms, 8 program
+  forms, 18 wrapper and launcher forms) and 2,507 of them inside `sh -c`: 0 refuse to pass. Pass
+  to refuse: 134,377 plain and 1,523 in `sh -c`: an interpreter flag outside the allowlist
+  (103,161 / 1,207), a wrapper that runs a shell or moves the root or cwd (13,020 / 156), a
+  launcher flag (6,510 / 0), a wrapper flag outside the allowlist (6,405 / 81), a program that is
+  a PATH name or a repo dir (2,919 / 45), no program file (1,697 / 19), awk program text (411 / 6)
+  and an attached `-mX` with no repo module (254 / 9). No `shellcheck` or `phpcs` entry changed.
   A false-stop replay over the local hooks of 102 real pre-commit configs (264 local hooks)
   changed no verdict.
 - `python -m <module>` keeps its rule (a module outside the repo, such as `pytest`, stays
