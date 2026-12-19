@@ -60,11 +60,11 @@ test("8.10.9 (#166.1): PHP heredoc, nowdoc and multi-line string lines are read:
   // is still recorded (the JS template reading, 8.10.1)
   assert.deepEqual(defsOf("a.php", PH, rep(PH, "  more (", "  less (")), only("A@a.php:2", "f@a.php:3"), "heredoc text");
   assert.deepEqual(defsOf("a.php", PH, rep(PH, " {$x )", " {$y )")), only("A@a.php:2", "f@a.php:3"), "nowdoc text");
-  // known limit (as JS templates): the plain indent walk from the statement stops at the column-0
-  // closer of the nowdoc above (NOW;); the owner the walk over literal lines finds is named, and the
-  // line is unproven (no module-level proof)
+  // 8.10.9 known limit (as JS templates): the plain indent walk from the statement stopped at the
+  // column-0 closer of the nowdoc above (NOW;), so the line was unproven. 8.10.18 (ADR-1755): the walk
+  // steps over string-literal lines and names the owner, no stop (v81017_changed_defs.test.mjs)
   const st = defsOf("a.php", PH, rep(PH, " two\";", " three\";"));
-  assert.ok(st.defs.includes("f@a.php:3") && st.unproven.length > 0, "string text " + JSON.stringify(st));
+  assert.ok(st.defs.includes("f@a.php:3") && st.unproven.length === 0, "string text " + JSON.stringify(st));
   assert.deepEqual(defsOf("a.php", PH, rep(PH, "  EOT;", "  EOT . 'x';")), only("A@a.php:2", "f@a.php:3"), "heredoc closing line");
   assert.deepEqual(defsOf("a.php", PH, rep(PH, "return 1;", "return 2;")), only("g@a.php:16"), "a later method");
   // a heredoc added inside a method (8.9.33: uncountable, so unproven)
@@ -111,8 +111,8 @@ test("8.10.9 (#166.1): C# verbatim and raw string lines are read: an edit names 
   assert.ok(v.defs.includes("A@a.cs:1"), "verbatim text " + JSON.stringify(v));
   const RW = 'class A {\n    string S = $$"""\n        { {{x}} }\n        """;\n    void F() {\n        x();\n    }\n}\n';
   assert.deepEqual(defsOf("a.cs", RW, rep(RW, "{{x}}", "{{y}}")), only("A@a.cs:1"), "raw text");
-  // known limit (as JS templates): the plain indent walk stops at a column-0 line of an earlier
-  // literal; the statement's owner is named, and the line is unproven (no module-level proof)
+  // 8.10.9 known limit (as JS templates): the plain indent walk stopped at a column-0 line of an
+  // earlier literal, so the line was unproven; 8.10.18 (ADR-1755) steps over it: the owner is named
   const r = defsOf("a.cs", CS, rep(CS, "        { {{x}} }", "        { {{y}} }"));
   assert.ok(r.defs.includes("A@a.cs:1"), "raw text after a column-0 literal line " + JSON.stringify(r));
 });
@@ -147,7 +147,8 @@ test("8.10.9 (#166.3): a .js file whose plain scan is undecidable is read as JSX
 
 test("8.10.9 (#172.1): a new column-0 def that shadows a builtin the module uses names it at the def line", { skip: !HAVE_PY }, () => {
   const M = "import os\n\n\ndef f(p):\n    return open(p)\n";
-  assert.deepEqual(defsOf("m.py", M, M + "\n\ndef open(p):\n    return 1\n"), only("open@m.py:8"), "used builtin");
+  // 8.10.18 (#172 review nit): at the first base line that names it (8.10.9: the NEW line, m.py:8)
+  assert.deepEqual(defsOf("m.py", M, M + "\n\ndef open(p):\n    return 1\n"), only("open@m.py:5"), "used builtin");
   // a builtin the module does not use: nothing changes for its callers
   assert.deepEqual(defsOf("m.py", M, M + "\n\ndef input(p):\n    return 1\n"), NONE, "unused builtin");
   // over the callers gate's read budget: module-level (the callers are in this file)

@@ -439,8 +439,18 @@ with text after it or a closer with text before it, a run of quotes longer than 
 `$` before `@`, a C# preprocessor line inside a literal or comment (a disabled region may hold
 its opener), `__halt_compiler`, a short open tag. A changed close-only line in C# or PHP that
 closes a block the hunk did not open is a changed line of its owner, as in 8.10.8 (the scan alone
-would skip it, and the sweep showed the owner dropped). Known limit (as JS templates): the indent
-walk stops at a column-0 literal line, so a later line in that body may be unproven. After every hunk in these languages the NEW-file state at the line
+would skip it, and the sweep showed the owner dropped). The owner walk steps over a line that
+starts inside a C# verbatim or raw string or a PHP string, heredoc or nowdoc (8.10.18, ADR-1755,
+yaadgaar `#166`; 8.10.9 stopped at such a column-0 line, so a later line in that body was
+unproven): when the plain indent walk finds no owner, the stepping walk's owner is named; when
+both find one and they differ, both are named. A line on which the literal closes is stepped over
+only when the text after the closer is on a strict allowlist (`CLOSER_TAIL`: operators `+ . , )`
+each with at most a plain name, a call with no arguments or a `"..."` string, at most one `;`, at
+most a `//` comment or a closed `/* */`; PHP: also a `'...'` string, or a `#` comment that is no
+`#[` attribute); any `]`, `=>`, `{`, `}`, `#[`, backslash, PHP `?>` or two names in a row fails
+closed. Comment lines, PHP HTML text and lines after an undecidable state are not
+stepped over. JS templates are not stepped over (no tokenizer oracle
+for the JS scan; nested templates stay undecidable, ADR-1442). After every hunk in these languages the NEW-file state at the line
 after the hunk must equal the base state at the matching base line (the hunk-end check, like the
 Rust lexer check); a mismatch or an undecidable state on either side makes the hunk
 unproven, and so does a rename between C# or PHP and another kind. This catches a hunk that opens or closes a template, string or comment
@@ -512,14 +522,22 @@ that does not parse and holds the name as a word (or a star import): the hunk is
 closed).
 A new column-0 `def` or `class` that shadows a builtin the module names as a word (8.10.9,
 yaadgaar `#172`: `def open(...)` in a module that calls `open`; the builtin names of Python 3.14
-are fixed in the program) records that name at the new line; when the name has more `git grep -w`
+are fixed in the program) records that name at the first base line that names it (8.10.18: a
+`git grep -w` hit the plan maps; 8.10.9 used the new line, which no base hit can match); when the name has more `git grep -w`
 hits in the tree than the callers gate can read for one symbol (200), the line is module-level
 (`unattributed`) instead: the callers that change are in that file. An added or removed blank
 line inside a Python string names the string's owner (module-level: `unattributed`).
 Known limits: a builtin shadowed for the modules that star-import this one is not seen, and a
 name bound only by `globals()[...]`, `exec` or a `del` is not seen. The star-import stop above is
 a false-stop source (18 of 300 stdlib files stop on a new column-0 def, 14 of them for a star
-import); narrowing it would accept what 8.10.8 refuses, so it waits for Max's ruling.
+import); Max ruled that it stays (ADR-1755). Python string lines (8.10.18, ADR-1755, yaadgaar
+`#172`): a string-interior line at a smaller indent lowered the owner walk's target indent, so
+an outer definition was named and the real owner was not; the owner the walk finds when it steps
+over string-interior lines is named too (the 8.10.9 name stays). Where 8.10.9 found no owner at
+all after every fallback (a column-0 line of an earlier string ended the walk) and called the line
+module-level (`unattributed`), the stepping walk's owner is named instead (`py_lit`; a blank line
+added to or removed from a string, a def-shaped line inside one, any changed line). Not ruled:
+`#172.4` (a rebinding by `global` or a second assignment is not recorded) stays as is.
 Decorator stack (8.9.34, yaadgaar `#175`): a decorator belongs to the next statement, so a member
 added between a base decorator and its definition takes the decorator, and a member deleted there
 gives its decorator to the next definition. After each hunk the first base definition (decorator
@@ -1863,13 +1881,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.17 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.18 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.17/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.17/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.18/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.18/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can

@@ -1,5 +1,86 @@
 # Changelog
 
+## [8.10.18] - 2026-12-19
+
+ccpmcwf 8.10.18 (yaadgaar `#166`, `#172`; ADR-1755): `changed_defs.py`'s owner walk steps over
+string-literal lines that a scanner proves (C#, PHP, Python strings), and a shadowed builtin is
+named at a base line.
+
+### Fixed
+
+- `#166`: in C# and PHP the plain indent walk stopped at a column-0 line of a verbatim, raw or
+  heredoc string, so a later line in that body was unproven (a new method stopped). A second walk
+  (`owner_walk`) steps over each line that starts inside a C# verbatim or raw string or a PHP
+  `'...'`, `"..."`, `` `...` ``, heredoc or nowdoc string (`str_mid`). When the plain walk finds no
+  owner, the stepping walk's owner is the answer; when both find one and they differ, both are
+  named. A line on which the literal closes is stepped over only when the text after the closer is
+  on a strict allowlist (`CLOSER_TAIL`): operators `+ . , )` each with at most a plain name, a call
+  with no arguments or a `"..."` string, then at most one `;`, then at most a `//` comment or a
+  `/* */` that closes on the line (PHP: also a `'...'` string, or a `#` comment that is no `#[`
+  attribute). Any `]`, `=>`, `{`, `}`, `#[`, backslash, PHP `?>` or two names in a row fails closed (review of PR #175 and its security reviews:
+  `""" + Q(); public void Evil()`, `"""; /* c */ public void Evil()`, `")] int Evil() =>`,
+  `EOT; #[Attr] public function evil()` would have hidden a definition header). Comment
+  lines, PHP HTML text and lines after an undecidable state are not stepped over.
+  JS templates are left out: the JS scan has no tokenizer oracle, and nested templates stay
+  undecidable (ADR-1442).
+- `#172.2`: a Python string-interior line at a smaller indent lowered the walk's target indent, so
+  an outer definition was named and the real owner was not (a fail-open). The owner the stepping
+  walk finds is named too; the 8.10.9 name stays. Where 8.10.9 found no owner after every fallback
+  (a column-0 line of an earlier string ended the walk) and called the line module-level
+  (`unattributed`), the stepping walk's owner from the same start is named instead (`py_lit`).
+- `#172` review nit: a new column-0 `def` that shadows a used builtin recorded its name at the NEW
+  line. The callers gate maps base lines (`git grep -w` hits at the worktree HEAD), so no plan
+  could map it. It is now recorded at the first base line that names the builtin.
+- Not changed: `#172.3` (the star-import stop) stays, as ADR-1755 rules; `#172.4` (a rebinding by
+  `global` or a second assignment is not recorded) was not ruled and stays as is; `#172.6` (the
+  dead tail after a removed header) is not built (low).
+
+### Sweep (ADR-0645, 8.10.9 against 8.10.18)
+
+Edits per file and round: `sp` a space appended (a no-op, so every stop is false), `del` a line
+deleted, `dup` a line duplicated, `blank` a blank line inserted, `bdel` a blank line deleted;
+`newmem` a new method before the last `}`, `newfn` a new column-0 function or class; `bdef` a
+column-0 def of a builtin the module uses. Corpora: C# 352 files (the 8.10.9 corpus), PHP 300 real
+and 200 synthetic files (heredoc, nowdoc and string text at column 0 in methods), Python 300
+stdlib and 200 synthetic files (string text and bracket lines at smaller indents).
+
+- Dropped names: none, in any language or mode (the `bdef` re-anchor below aside).
+- Stops (edits that stop, before to after; no new stop anywhere):
+  - C#: `sp` 446 to 204 of 2,112, `newmem` 205 to 81 of 352, `newfn` 7 to 7, `del` 930 to 824,
+    `dup` 991 to 848.
+  - PHP real: `sp` 84 to 63 of 1,800, `newmem` 5 to 0 of 291, `newfn` 4 to 4, `del` 290 to 270,
+    `dup` 232 to 212. PHP synthetic: `sp` 598 to 390 of 1,200, `newmem` 154 to 86 of 200,
+    `newfn` 0 to 0, `del` 825 to 732, `dup` 903 to 798.
+  - Python: no stop changed. Stdlib: no output changed in any mode but `bdef`. Synthetic: 294
+    edits lose an `unattributed` line (now named), 829 edits name the real owner beside the outer
+    one.
+- Every removed stop, `unattributed` line and unproven line comes from the branches that use the
+  stepping walk's owner where the plain walk found none: the program with those branches cut gives
+  the 8.10.9 stops and lists exactly, and only adds names. Those branches fire only when the two
+  walks differ, so only after a stepped-over string line. The remaining C# `newmem` stops are
+  column-0 block-comment text, which is no string and is not stepped over.
+- The closer allowlist (review of PR #175) changes nothing on the C# and real PHP sweeps. On the
+  PHP synthetic corpus it keeps 62 more edits stopped (closers such as `EOT . $s;`, not on the
+  allowlist), and no other output changes; refusing a backslash or a PHP `?>` in the tail loses
+  no step on any corpus. The review repros stop again, as 8.10.9.
+- `bdef` (801 edits): 164 names move from the new line to a base line that names the builtin (all
+  are `git grep -w` hits); nothing else changed.
+- C, Java, JS (`sp`): no output changed.
+- Earlier candidates, run on the same edits: the stepping walk's owner always replacing the plain
+  one dropped names in 475 edits (C# 10, PHP synthetic 114, Python synthetic 351); a Python
+  `py_owner` that returned the stepping walk's owner when the plain walk found none dropped names
+  in 30 Python synthetic edits (a later bracket fallback found another owner). So the corpus
+  exercises both rules.
+- Oracles (string lines the walk steps over, against the language's own tokenizer):
+  - Roslyn (652 C# files): 9,039 lines, none read as code. 630 of them start with the `{` of a
+    hole in an interpolated verbatim string: Roslyn reads that token as code, inside the
+    interpolated string expression (the lexer fails closed when a hole does not close on its
+    line, so the line is a continuation of the string's statement).
+  - PHP `token_get_all`: 5,315 lines in 7,021 real files and 4,098 lines in the 200 synthetic
+    files, none read as code.
+  - Python `tokenize` (5,815 files): no line outside a string token. A test-time version runs on
+    the repo's Python files (`tests/v81018_changed_defs.test.mjs`).
+
 ## [8.10.17] - 2026-12-19
 
 ccpmcwf 8.10.17 (yaadgaar `#191`): residuals after 8.10.6. Items 3, 6, 7 and 8 are fixed; item 2
