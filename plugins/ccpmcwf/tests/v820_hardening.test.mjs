@@ -41,7 +41,7 @@ function put(p, body, mode) {
 }
 function sbx(mode, spec, d, env) {
   const f = join(d, "spec-" + Math.random().toString(36).slice(2) + ".json");
-  writeFileSync(f, JSON.stringify(Object.assign({ result: join(d, "res.json") }, spec)));
+  writeFileSync(f, JSON.stringify(Object.assign({ result: join(d, "res.json"), common: null }, spec)));
   if (existsSync(join(d, "res.json"))) rmSync(join(d, "res.json"));
   const r = spawnSync(PY, ["-I", SBX, mode, f], { encoding: "utf8", env: Object.assign({ PATH: process.env.PATH, HOME: process.env.HOME }, env || {}) });
   const res = existsSync(join(d, "res.json")) ? JSON.parse(readFileSync(join(d, "res.json"), "utf8")) : null;
@@ -93,7 +93,7 @@ test("8.2.0 #80: git true: refs/fleet and every other worktree's admin dir are t
     g(repo, "worktree", "add", "-q", "--detach", other);
     const gc = join(repo, ".git");
     const own = realpathSync(readFileSync(join(copy, ".git"), "utf8").replace(/^gitdir: /, "").trim());
-    const { r, out } = sbx("plan", { worktree: wt, cwd: copy, copy, argv: ["true"], env: { PATH: "/usr/bin" }, git: true }, d);
+    const { r, out } = sbx("plan", { worktree: wt, cwd: copy, copy, argv: ["true"], env: { PATH: "/usr/bin" }, git: true, common: realpathSync(gc) }, d);
     assert.equal(r.status, 0, r.stderr);
     assert.equal(out.reason, null, out.reason);
     const a = out.argv;
@@ -401,7 +401,7 @@ test("8.9.1 #115: a busy host never refuses the socket walk: the time cap counts
     for (let k = 0; k < 99; k++) writeFileSync(join(dd, "f" + k), "");
   }
   const f = join(x.d, "spec.json");
-  writeFileSync(f, JSON.stringify({ result: join(x.d, "res.json"), worktree: x.wt, cwd: x.cwd, argv: ["true"], env: { PATH: "/usr/bin" }, walk: [R], socklist: socklist(x.d, []) }));
+  writeFileSync(f, JSON.stringify({ result: join(x.d, "res.json"), common: null, worktree: x.wt, cwd: x.cwd, argv: ["true"], env: { PATH: "/usr/bin" }, walk: [R], socklist: socklist(x.d, []) }));
   try {
     // the loaded CI runner, made exact: time.monotonic advances 2 ms per call (one call per walked entry), so the
     // walk spans more than 3 s of wall clock and costs the same CPU time as on an idle host. 50,000 entries
@@ -434,7 +434,7 @@ test("8.9.2 #116 (f2): a hung file system hits the wall-clock backstop: the walk
     for (let k = 0; k < 99; k++) writeFileSync(join(dd, "f" + k), "");
   }
   const f = join(x.d, "spec.json");
-  writeFileSync(f, JSON.stringify({ result: join(x.d, "res.json"), worktree: x.wt, cwd: x.cwd, argv: ["true"], env: { PATH: "/usr/bin" }, walk: [R], socklist: socklist(x.d, []) }));
+  writeFileSync(f, JSON.stringify({ result: join(x.d, "res.json"), common: null, worktree: x.wt, cwd: x.cwd, argv: ["true"], env: { PATH: "/usr/bin" }, walk: [R], socklist: socklist(x.d, []) }));
   try {
     // a hung file system, made exact: time.monotonic advances 50 ms per call (one call per walked entry), so the
     // walk passes the 120 s backstop near entry 2,400 while its CPU time stays far under the CPU cap

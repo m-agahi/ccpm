@@ -266,7 +266,7 @@ def checks(req=True):
     raise Fail('gh pr checks: ' + err[-300:])
 
 
-SANDBOX_SHA256 = '6ef231433b0333775fc85b0762caff74edd2ae862a3a1bd4b5a73264cfb3fd43'
+SANDBOX_SHA256 = '87550251a5307ed34ec023ea97c7825c306b14ff3bf450fe1069277f32061b34'
 SBX = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'sandbox.py')
 
 
@@ -299,7 +299,13 @@ def body_checker(ck, body):
                 fh.write(data)
         os.mkdir(os.path.join(tmp, 'home'))
         env = {'PATH': _o.environ.get('PATH', ''), 'HOME': os.path.join(tmp, 'home'), 'LANG': 'C.UTF-8', 'PR_BODY_FILE': os.path.join(tmp, 'body.md'), 'GITHUB_EVENT_PATH': os.path.join(tmp, 'event.json'), 'GITHUB_EVENT_NAME': 'pull_request'}
-        spec = {'worktree': wt, 'cwd': tmp, 'copy': tmp, 'argv': [os.path.realpath(sys.executable), '-I', os.path.join(tmp, 'checker.py'), os.path.join(tmp, 'body.md')], 'env': env, 'git': False, 'check': True, 'result': os.path.join(sd, 'res.json')}
+        gc = subprocess.run(['git', '-c', 'core.fsmonitor=false', *fleet_git_c(wt), 'rev-parse', '--path-format=absolute', '--git-common-dir'], capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+        # 8.10.31 (#221): the common git dir through the bound git, for the spec's "common" field (sandbox.py runs no git)
+        common = gc.stdout.decode('utf-8', 'surrogateescape').strip()
+        if gc.returncode != 0 or not os.path.isabs(common) or not os.path.isdir(common):
+            res['reason'] = 'sandbox unavailable: no git common dir for the worktree'
+            return res
+        spec = {'worktree': wt, 'common': os.path.realpath(common), 'cwd': tmp, 'copy': tmp, 'argv': [os.path.realpath(sys.executable), '-I', os.path.join(tmp, 'checker.py'), os.path.join(tmp, 'body.md')], 'env': env, 'git': False, 'check': True, 'result': os.path.join(sd, 'res.json')}
         with open(os.path.join(sd, 'spec.json'), 'w') as fh:
             json.dump(spec, fh)
         with tempfile.TemporaryFile() as err:

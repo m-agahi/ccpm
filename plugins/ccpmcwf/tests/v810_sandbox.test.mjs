@@ -387,7 +387,7 @@ test("8.1.0 #75: the bwrap argv hides the store, the caches, ~/.ssh, the runtime
     // a profile link under HOME to a dir outside every hidden dir (as ~/.nix-profile -> /nix/store/...)
     symlinkSync("/usr", join(home, ".nix-profile"));
     const env = { PATH: [join(home, ".local", "bin"), join(home, ".cache", "tool", "bin"), home, join(cfg, "fleet"), join(home, ".nix-profile", "bin"), "/usr/bin"].join(":"), HOME: priv, X_TEST_DSN: "mysql://u:p@127.0.0.1:3307/fleet_gates" };
-    writeFileSync(spec, JSON.stringify({ worktree: wt, cwd: copy, copy, argv: ["true"], env, git: true, result: join(d, "res") }));
+    writeFileSync(spec, JSON.stringify({ worktree: wt, cwd: copy, copy, argv: ["true"], env, git: true, common: join(repo, ".git"), result: join(d, "res") }));
     const r = spawnSync(PY, ["-I", SBX, "plan", spec], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: cfg, XDG_RUNTIME_DIR: rund } });
     assert.equal(r.status, 0, r.stderr);
     const { argv: a, dropped } = JSON.parse(r.stdout);

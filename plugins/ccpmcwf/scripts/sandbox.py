@@ -66,6 +66,8 @@ except Exception:
 # stay readable). WHOLE roots (/var, /srv, /opt, /mnt, /media, /root, /home) are a tmpfs; only an approved
 # PATH or toolchain dir comes back. Every socket left visible (a bounded walk of /etc and /nix/var, joined with
 # /proc/net/unix) is masked by its real path; a walk error, a cap hit or an unreadable list refuses the run.
+# 8.10.31 (#221): spec.common is the common git dir the caller checked and bound (a path, or null for none); it is
+# required, and this program runs no git for the worktree.
 # 8.9.1 (#115): the walk caps are 50,000 entries and 3 s of this process's CPU time (no longer wall clock).
 # The relay dir is 0700.
 import json, os, re, shutil, socket, stat, subprocess, sys, tempfile, threading
@@ -242,10 +244,18 @@ def dsns(env):
         if m:
             out.append((m.group(1), m.group(2), int(m.group(3)), m.group(4)))
     return out
-def git_common(wt):
-    r = subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', wt, 'rev-parse', '--path-format=absolute', '--git-common-dir'], capture_output=True, stdin=subprocess.DEVNULL)
-    p = r.stdout.decode('utf-8', 'replace').strip()
-    return real(p) if r.returncode == 0 and os.path.isabs(p) and os.path.isdir(p) else None
+def git_common(spec):
+    # 8.10.31 (#221): the common git dir is what the caller checked and bound (fleet_gitdir), passed as spec.common;
+    # this program runs no git for the worktree, so it never reads <worktree>/.git a second time. (None, None): the
+    # caller has no git dir (null); (None, why): the field is missing or not an absolute dir
+    if 'common' not in spec:
+        return None, 'the spec has no common git dir (the caller must pass the one it checked, or null)'
+    c = spec['common']
+    if c is None:
+        return None, None
+    if not isinstance(c, str) or not os.path.isabs(c) or not os.path.isdir(c):
+        return None, 'the spec common git dir is not an absolute dir'
+    return real(c), None
 def plan(spec, sockdir=None):
     # (bwrap argv up to the command, the reason it cannot run or None)
     wt = real(spec['worktree'])
@@ -258,7 +268,9 @@ def plan(spec, sockdir=None):
     cache = x('XDG_CACHE_HOME') if os.path.isabs(x('XDG_CACHE_HOME') or '') else os.path.join(home, '.cache')
     data = x('XDG_DATA_HOME') if os.path.isabs(x('XDG_DATA_HOME') or '') else os.path.join(home, '.local', 'share')
     run_dir = x('XDG_RUNTIME_DIR') if os.path.isabs(x('XDG_RUNTIME_DIR') or '') else '/run/user/%d' % os.getuid()
-    gc = git_common(wt)
+    gc, why = git_common(spec)
+    if why:
+        return None, why
     # never visible again: the held-out store, the caches (fleet's among them), data, runtime and ssh dirs, the worktree, the git dir
     secret = [cfg, os.path.join(cfg, 'fleet', 'held-out'), cache, os.path.join(cache, 'fleet'), data, run_dir, os.path.join(home, '.ssh'), os.path.join(home, '.gnupg'), wt] + ([gc] if gc else [])
     hide = ['/run', home, root, run_dir] + secret + ([os.path.dirname(gc)] if gc else [])

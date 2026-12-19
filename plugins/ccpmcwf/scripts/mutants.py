@@ -138,7 +138,7 @@ def fleet_git_c(cwd):
 # sandbox.py off its pin): not_run "sandbox unavailable: ...", no test run.
 import hashlib, io, json, os, re, shlex, shutil, signal, stat, subprocess, sys, tempfile, time, tokenize
 CAP = 200
-SANDBOX_SHA256 = '6ef231433b0333775fc85b0762caff74edd2ae862a3a1bd4b5a73264cfb3fd43'
+SANDBOX_SHA256 = '87550251a5307ed34ec023ea97c7825c306b14ff3bf450fe1069277f32061b34'
 SBX = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'sandbox.py')
 # 8.10.3 (yaadgaar #186, option A): a `uv run` test_cmd first fills the gate uv cache and venv from the plan base's
 # pyproject.toml and uv.lock, outside the sandbox, with cover_diff.py's host prefill (one copy of that code: the
@@ -192,6 +192,14 @@ def lift():
         _r.setrlimit(k, (_r.getrlimit(k)[1],) * 2)
 class Late(Exception):
     pass
+def common_dir(wt):
+    # 8.10.31 (#221): the common git dir, read through the bound git (fleet_git_c: --git-dir=<checked dir>), for the
+    # spec's "common" field: sandbox.py runs no git of its own, so it never reads <worktree>/.git a second time
+    r = subprocess.run(['git', '-c', 'core.fsmonitor=false', *fleet_git_c(wt), 'rev-parse', '--path-format=absolute', '--git-common-dir'], capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+    p = r.stdout.decode('utf-8', 'surrogateescape').strip()
+    if r.returncode != 0 or not os.path.isabs(p) or not os.path.isdir(p):
+        emit('not_run', 'sandbox unavailable: no git common dir for the worktree')
+    return os.path.realpath(p)
 def helper(mode, spec):
     # sandbox.py <mode> <spec> (the result file it writes); the bytes must match the pin
     try:
@@ -201,7 +209,7 @@ def helper(mode, spec):
         ok = False
     if not ok:
         emit('not_run', 'sandbox unavailable: sandbox.py does not hash to its pinned sha256')
-    spec = dict(spec, worktree=wt, result=os.path.join(work, 'res.json'))
+    spec = dict(spec, worktree=wt, common=common_dir(wt), result=os.path.join(work, 'res.json'))
     if os.path.lexists(spec['result']):
         os.unlink(spec['result'])
     with open(os.path.join(work, 'spec.json'), 'w') as fh:
