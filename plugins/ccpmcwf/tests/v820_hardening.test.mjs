@@ -150,10 +150,11 @@ test("8.2.0 #80: a listed host unix socket the child could reach: a tmpfs over i
   }
 });
 
-test("8.2.0 #80: a big tree costs nothing: 30,000 files bound back, the socket deep in them is still hidden, the plan argv stays small", { skip: !HAVE_PY }, async () => {
+test("8.2.0 #80: a big tree costs nothing: 52,000 files bound back, the socket deep in them is still hidden, bound back once, never walked", { skip: !HAVE_PY }, async () => {
   const x = plainFixture();
   const opt = join(x.d, "opt");
-  for (let i = 0; i < 300; i++) {
+  // 520 dirs x 100 files + the dirs: over the 50,000 entry cap of the socket walk (a walk of /opt here refuses)
+  for (let i = 0; i < 520; i++) {
     const dd = join(opt, "d" + i);
     mkdirSync(dd, { recursive: true });
     for (let k = 0; k < 100; k++) writeFileSync(join(dd, "f" + k), "");
@@ -165,9 +166,11 @@ test("8.2.0 #80: a big tree costs nothing: 30,000 files bound back, the socket d
     const p = sbx("plan", { worktree: x.wt, cwd: x.cwd, argv: ["true"], env: { PATH: "/usr/bin" }, ro: [opt] }, x.d);
     assert.equal(p.out.reason, null, p.out.reason);
     assert.ok(pairs(p.out.argv, "--tmpfs").includes(dirname(sock)), "the socket (from the real /proc/net/unix) is hidden");
-    // count-based (yaadgaar #194): the tree is bound back as one dir, never one argument per file. The plan argv holds
-    // a few hundred entries at most; a per-file bind of the 30,000 files would fill it.
-    assert.ok(p.out.argv.length < 1000, "plan argv holds " + p.out.argv.length + " entries");
+    // count-based (yaadgaar #194), two guards. (1) No walk: the tree is over the walk's 50,000 entry cap, so reason null
+    // proves the walk never counted it (a walk of /opt would refuse). (2) One bind: the only --ro-bind source under /opt
+    // is /opt itself, never a dir or file in it.
+    const binds = pairs(p.out.argv, "--ro-bind").filter((v) => v === opt || v.startsWith(opt + "/"));
+    assert.deepEqual(binds, [opt], "the big tree is bound back as one dir");
   } finally {
     srv.close();
     x.done();

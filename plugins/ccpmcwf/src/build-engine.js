@@ -166,7 +166,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.10.21";
+const FLEET_VERSION = "8.10.22";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 // ONLY_ENGINE_BEGIN
@@ -11489,7 +11489,7 @@ const RUN_WORKFLOW = "ccpmcwf:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows ccpmcwf:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "70aa6f9030e984293cd991c29056963f65458998764777551198d59e51f999df";
+const RUN_SHA256 = "98fbcaa65f2db31951b11e50c380f92d3e74d01b9280a12d7e77141bdd0f2f4c";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));
