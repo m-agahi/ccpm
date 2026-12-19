@@ -74,8 +74,9 @@ test("8.10.7 #190 W1: a frozen resume with a uv test_cmd warms the gate uv cache
   assert.ok(frozen.length > 0);
   const want =
     "cd " + "'" + i.main_worktree + "'" + " && env TZ='UTC' " + i.test_env_prefix +
-    "env UV_PROJECT_ENVIRONMENT='" + dir + "/uv-venv' UV_CACHE_DIR='" + BUILD_SCRATCH + "/uv-cache/" + NONCE + "/gate' uv run --extra test pytest -q " +
+    "env UV_PROJECT_ENVIRONMENT='" + dir + "/uv-venv' UV_CACHE_DIR='" + BUILD_SCRATCH + "/uv-cache/" + NONCE + "/gate' uv run --locked --extra test pytest -q " +
     frozen.map((f) => "'" + f + "'").join(" ");
+  // 8.10.17 (#191.7): the warm respects the lock (--locked), after a `uv lock --check`
   assert.equal(i.command, want);
   assert.ok(c.prompt.includes("\n" + want + "\n"), c.prompt);
   // the reset empties that build dir (the reset's own PATH check too)

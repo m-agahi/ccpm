@@ -101,7 +101,10 @@ def plan_check(aa, plan_diff, tests, git):
             for k, v in sorted(flat.items()):
                 if v is None and k not in base:
                     out.append('runner config key declared removed is not in HEAD: ' + k + ' (' + rel + ')')
-                elif v is not None and k in base and RC['rc_value'](v) == RC['rc_value'](base[k]):
+                elif v is not None and k in base and RC['rc_same'](k, v, base[k]):
+                    # 8.10.17 (yaadgaar #191.3): compared as the freeze compares HEAD's value with the file's
+                    # (rc_same: a key outside VALUE_KEYS raw), so a change the freeze requires declared is
+                    # never refused here
                     out.append('runner config key declared by the plan has HEAD\'s value: ' + k + ' (' + rel + "); declare only the keys whose value differs from HEAD")
     seen = set()
     for s in named:

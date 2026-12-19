@@ -36,7 +36,7 @@ function loadSchemas() {
     constBlock("GATE_TOOLS_SCHEMA", ";\n");
   return new Function(
     body +
-      "\nreturn { SCHEMAS, INFRA_SCHEMA, INTAKE_SCHEMA, HASHER_SCHEMA, PREFLIGHT_SCHEMA, PUSH_PROBE_SCHEMA, PATH_RECHECK_SCHEMA, GATE_TOOLS_SCHEMA, PROGRAM_OUT, ROLES };",
+      "\nreturn { SCHEMAS, INFRA_SCHEMA, INTAKE_SCHEMA, HASHER_SCHEMA, PREFLIGHT_SCHEMA, PUSH_PROBE_SCHEMA, PATH_RECHECK_SCHEMA, GATE_TOOLS_SCHEMA, UV_WARM_SCHEMA, PROGRAM_OUT, ROLES };",
   )();
 }
 const S = loadSchemas();
@@ -55,6 +55,8 @@ function schemaOf(id) {
     push_probe: S.PUSH_PROBE_SCHEMA,
     path_recheck: S.PATH_RECHECK_SCHEMA,
     census: S.GATE_TOOLS_SCHEMA,
+    // 8.10.17 (#191.7): the uv cache warm step
+    uv_warm: S.UV_WARM_SCHEMA,
   }[id];
 }
 
@@ -178,6 +180,8 @@ const PARSED_TOKEN = "parsed: a token the script split from a typed string";
 // fn -> {"<expr> <kind>": spec}. A read with no entry fails; so does an
 // entry the source no longer has, and an agent path not typed for the read.
 const READS = {
+  // 8.10.17 (#191.7): the exit code of the warm step's `uv lock --check` (1: a stale or missing lock stops)
+  uvWarm: { "r.lock_check_exit number-literal": "uv_warm:lock_check_exit" },
   // 8.9.15 review of d9ae4c6 (B1): a run-state's body-route keys, checked here
   bodyKeyBad: {
     "v integer": "parsed: JSON.parse of the run-state message (digest-checked read_state), body_fixes or body_reviews",
@@ -1539,7 +1543,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.16\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.16\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.17\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.17\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);

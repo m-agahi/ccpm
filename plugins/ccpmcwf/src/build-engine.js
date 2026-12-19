@@ -162,7 +162,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.10.16";
+const FLEET_VERSION = "8.10.17";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 // ONLY_ENGINE_BEGIN
@@ -875,6 +875,10 @@ const PUSH_PROBE_SCHEMA = {
   },
 };
 // ONLY_ENGINE_END
+// ONLY_RUN_BEGIN
+// 8.10.17 (#191.7): the uv cache warm: lock_check_exit, the exit code of `uv lock --check` (1 stops)
+const UV_WARM_SCHEMA = { type: "object", additionalProperties: true, required: ["status", "reason"], properties: { status: STATUS_PROP, reason: STR, lock_check_exit: INT } };
+// ONLY_RUN_END
 const INFRA_SCHEMA = {
   type: "object",
   additionalProperties: true,
@@ -1926,7 +1930,7 @@ const PROGRAM_SHA256 = {
   "branch_scan": "b74d9dd5692933e455dbe90923b9687e27ac63a8c73234a8d57f97587cbf8feb",
   "build_dir": "ed37b63a41c2cebb3821cabf723330464da4ccf6711bbc83e833c509309a4f6a",
   "callers": "8aee44358efd7a7b1de4965c0043d83b37bb7a27712d9e0de89ef1b0ee9ee039",
-  "changed_defs": "0175bb42daac82805b0c3ccd72152db9f7f29e3aae8b94e1cc2cc9b67ab57d5f",
+  "changed_defs": "fd62be2e9c368dedf39b8fe69aba4b114403f9ca0a684f95c8b1fa7be13725d9",
   "ci_watch": "23838fa468ec93a14c1ef094f9ab82388780ca903cab26c826faf4cd5663ac1b",
   "clippy_check": "e872e891539e474433fdd66fd468b4f227aadd49c37cac3bfa08d9db27c65649",
   "cover_diff": "0b79c6e142255216def06140472033837a215cce7ca4577c69647dd42f8e4fad",
@@ -1940,7 +1944,7 @@ const PROGRAM_SHA256 = {
   "gate_tools": "3f492577b49ecbebe80130029573b66faa9f137f717a0e933f0f26a71ee4cee6",
   "gh_identity": "99b67e019edd377735e3a919b1ec66746d73ace9b420aad3756a235e3384418f",
   "hash_diff": "c2316c9d945dfdde8f085458f814fc3c7731f39db7e9df9d5b88d84b71702859",
-  "hasher": "bc16f5004c35ebb9ad6a08e0d293dff8efd0e4f0dfa25b9124d105b5e58f6cd5",
+  "hasher": "9676431d3cdacf0989ed272648a2a455778ce6525a0e6f24c057efe261979ebe",
   "held_out": "bf0a828f8463a1029b29430e2e27c1d55b1df0cdb06bf193051a7d018103c8f0",
   "hook_surface": "14e0c99c025fa9c7035c7ea357f36aabb7a9066851c5242d020ccd17913936bc",
   "mutants": "a5facd719c33e00e24379035483bae2d5a09b8f8f2338e537f3a7139ddcd91af",
@@ -1965,7 +1969,7 @@ const PROGRAM_SHA256 = {
   "remote_url": "d517d6bd1a652378825e115db0ecd01bfe562ca5355a460285327fd7d3b47dfb",
   "review_paths": "5ceb77f6ea2e07085bc282d83542a6b3af812e9e89695fa245e6f72c426667bf",
   "ruleset_surface": "37fb467c0f9208ddd1b798cbba209cbf9732923bcd0bc25a407fbd2f3c46475b",
-  "runner_cfg": "d1c0e12f1ab3c679dc4d9a2556b4d98c68f99496d78efcf813ea75ee869b88f5",
+  "runner_cfg": "001040f76eee4f2a9a4eb1b371d6d9baf0aea03f4f8a4d9914eb9c620d51c692",
   "runtime_docs": "a302940e60db2a040bd185b57ebef0912d2416605e7c228a9c87a433e241bd32",
   "sandbox": "6ef231433b0333775fc85b0762caff74edd2ae862a3a1bd4b5a73264cfb3fd43",
   "scratch_copy": "f5e0a7bc1b20ac3188cad8bd100436958fd825813667b894fa8af52742793046",
@@ -5126,35 +5130,55 @@ function gateLeft(g, ex, m) {
 // with the test judge's env (roleEnv: the gate cache, its own venv). No verdict: the exit code is only logged, a
 // failed warm stops nothing (the gates keep their own not_run) and no gate reads it (ADR-0645). The hasher after it
 // must see the state before it (pre), as a judge's fp-post hasher; it returns that state.
+// 8.10.17 (yaadgaar #191.7): the test_cmd as written (`uv run`, no --frozen or --locked) rewrote a stale uv.lock (a
+// pyproject.toml the coder changed and did not re-lock), which stopped at fingerprint. Now the step runs
+// `uv lock --check` first (uv 0.13: 0 current, also offline on a cold cache; 1 stale or missing; 2 any other error)
+// and the warm with --locked (it refuses a stale lock and writes nothing) unless it exits 1. The relayed integer
+// lock_check_exit 1 stops (gate gates); any other value is no verdict. A test_cmd with --frozen or --no-sync cannot
+// rewrite the lock: no check, the command as planned. #191.6: pre null (the shipFix resume) hashes the state first
 async function uvWarm(mainWt, frozenFiles, pre, files) {
   const tc = state.testCmd;
   if (!tc || !/^uv\s/.test(String(tc.command).trim())) return pre;
   const k = "uvwarm";
   const label = "infra:uv-warm";
-  reserve(3, "the uv cache warm");
+  reserve(pre ? 3 : 4, "the uv cache warm");
+  if (!pre) pre = await hasher("hasher:uv-warm-pre", mainWt, files, "Code");
   await resetBuild("uv-warm", [k], "Code");
   const e = roleEnv("tjudge", k);
   const ph = tc.paths_placeholder;
   const c = e.test_cmd.command;
   const { test_env, test_env_prefix } = e;
+  // the planned command is the tail of roleEnv's (after its env prefix)
+  const tcs = String(tc.command).trim();
+  const t = splitTestCmd(tcs).tokens || [];
+  const locked = c.endsWith(tcs) && t[0] === "uv" && t[1] === "run" && t.indexOf("--frozen") < 0 && t.indexOf("--no-sync") < 0;
+  const head = "cd " + shQuote(mainWt) + " && " + (tc.env && Object.keys(tc.env).length ? "env " + hookEnvPrefix(tc.env) : "") + e.test_env_prefix + (locked ? c.slice(0, c.length - tcs.length) : "");
+  // review of #174: --locked goes in as its own token after the run token (the test_cmd may hold "uv  run")
+  const run = locked ? tcs.replace(/^(uv\s+run)(?=\s|$)/, "$1 --locked") : c;
   const inputs = {
     main_worktree: mainWt,
     test_env,
     test_env_prefix,
-    command: "cd " + shQuote(mainWt) + " && " + (tc.env && Object.keys(tc.env).length ? "env " + hookEnvPrefix(tc.env) : "") + e.test_env_prefix + (ph ? c.split(ph).join(frozenFiles.map(shQuote).join(" ")) : c),
+    ...(locked ? { lock_check: head + "uv lock --check" } : {}),
+    command: head + (ph ? run.split(ph).join(frozenFiles.map(shQuote).join(" ")) : run),
   };
   state.agents++;
   const r = await agentT(
     nonced(
-      INFRA_STEP + "warm this run's gate uv cache (a frozen resume runs no test judge, which warms it on a full run). Change no file: no edit, commit, checkout, stash, reset or clean.\n" +
-        inputsLine(inputs) + RUN_600S + inputs.command +
-        "\nIts exit code is no verdict (red tests are expected here). Return {status: \"ok\", reason: \"exit <its exit code>\"}; status failed only when the command did not start.",
+      INFRA_STEP + "warm this run's gate uv cache (no test judge ran in this run, which warms it on a full run). Change no file: no edit, commit, checkout, stash, reset or clean.\n" +
+        inputsLine(inputs) +
+        (locked
+          ? "1. " + RUN_180S + inputs.lock_check + "\nIts exit code is lock_check_exit. 2. Unless that exit code is 1: " + RUN_600S + inputs.command +
+            "\nIts exit code is no verdict (red tests are expected here). Return {status: \"ok\", lock_check_exit: <the exit code of command 1>, reason: \"exit <the exit code of command 2, or not run>\"}; status failed only when command 1 did not start."
+          : RUN_600S + inputs.command + "\nIts exit code is no verdict (red tests are expected here). Return {status: \"ok\", reason: \"exit <its exit code>\"}; status failed only when the command did not start."),
     ),
-    { schema: INFRA_SCHEMA, agentType: JUDGE_AGENT, phase: "Code", label, model: infraModel(label) },
+    { schema: UV_WARM_SCHEMA, agentType: JUDGE_AGENT, phase: "Code", label, model: infraModel(label) },
   );
-  gate("uv cache warm: " + (r ? r.status + " (" + String(r.reason || "").slice(0, 200) + ")" : "no result") + "; no verdict, the gates decide");
+  gate("uv cache warm: " + (r ? r.status + (locked ? ", lock check exit " + JSON.stringify(r.lock_check_exit === undefined ? null : r.lock_check_exit) : "") + " (" + String(r.reason || "").slice(0, 200) + ")" : "no result") + "; no verdict, the gates decide");
   const post = await hasher("hasher:uv-warm", mainWt, files, "Code");
   if (!sameState(pre, post, mainWt)) halt("s", "needs_human", "the uv cache warm changed the worktree (" + label + "); the build stops before the coder", "fingerprint");
+  if (locked && r && r.lock_check_exit === 1)
+    halt("s", "needs_human", "uv.lock is stale or missing for the worktree's pyproject.toml (uv lock --check exit 1, " + label + "); the warm did not run and nothing was re-locked. Re-lock it (uv lock) and commit it, then build again", "gates");
   return post;
 }
 
@@ -10152,6 +10176,9 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     codeTree = rs.head_tree;
     setFreezeDigest();
     gate("resuming at the coder from the PR (" + resumedAt + "): freeze tree " + freezeTree + " of " + freezeRefName + ", HEAD " + approvedSha);
+    // 8.10.17 (#191.6): a uv test_cmd's gate cache, warmed before the coder and the gates (no test judge in this run);
+    // the warm's own pre-state hasher, so the resume's frozen state (last) is kept
+    await uvWarm(mainWt, frozenFiles, null, hashedFiles);
   } else if (frozenResume) {
     // the tests were approved and frozen in an earlier run
     freezes = 1;
@@ -11365,7 +11392,7 @@ const RUN_WORKFLOW = "ccpmcwf:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows ccpmcwf:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "c1eddbf0b32390e8a8b74f2e02664fef4403416ef808082909913c5fa96332ab";
+const RUN_SHA256 = "1ce7990e43e1ec5c7d65c8fb111d082b78e82449e708f63ec95f7928499a4911";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

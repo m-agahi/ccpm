@@ -118,6 +118,14 @@ SW_VAR = re.compile(r'^\s*(?:@[A-Za-z_][\w.]*(?:\([^)]*\))?\s+)*((?:(?:public|pr
 KT_PROP = re.compile(r'^\s*(?:@[A-Za-z_][\w.]*(?:\([^)]*\))?\s+)*(?:(?:public|private|protected|internal|override|open|final|abstract|lateinit|inline|external|actual|expect)\s+)*'
                      r'(?:val|var)\s+(?:<[^>]*>\s*)?(?:[A-Za-z_][\w<>?, ]*\.)?([A-Za-z_][A-Za-z0-9_]*)\b(.*)$')
 KT_ACCESSOR = re.compile(r'\s*(?:(?:public|private|protected|internal|override|inline)\s+)*(?:get|set)\s*\(')
+# 8.10.17 (yaadgaar #191.8): a Kotlin class-like declaration with its modifiers (`enum class E`, `data class
+# E(`, `sealed interface E`, `fun interface E`, `companion object E`). KEYWORD_DEF reads `enum` or `fun` as
+# the kind, so `enum class E` named `class` and `fun interface E` named `interface` (over every grep budget:
+# a false stop); there defname now names E. A head KEYWORD_DEF does not read at all (a modifier it does
+# not list) is a member kind: member_of names it IN ADDITION, the owner walk is unchanged (ADR-0645)
+KT_DEF = re.compile(r'^\s*(?:@[A-Za-z_][\w.]*(?:\([^)]*\))?\s+)*(?:(?:public|private|protected|internal|abstract|open|final|sealed|data|enum|inner|value|annotation|companion|expect|actual|external)\s+)*'
+                    r'(?:fun\s+interface|class|interface|object)\s+([A-Za-z_][A-Za-z0-9_]*)')
+KT_NOW = [False]
 # the header of a class-like body, per kind: C# and C/C++/Java, JS/TS, Swift, Kotlin
 HOST = {
     'cs': re.compile(r'^\s*(?:\[.*\]\s*)?(?:(?:public|private|protected|internal|static|abstract|sealed|partial|readonly|ref|unsafe|new|file)\s+)*(?:class|struct|interface|record)\b'),
@@ -203,6 +211,11 @@ def defname(lang, line):
         m = rx.match(line)
         # 8.9.36 (yaadgaar #179): a C-family header may start with void (`void m() {`: Java package-private)
         if m and m.group(1) not in KW and (rx is not C_FUNC or first not in KW or first == 'void') and (rx not in (CS_PROP, CS_ACC) or (first not in KW and m.group(1) not in CS_NOT and not re.search(r'\boperator\b', line))):
+            if KT_NOW[0] and lang == 'kw' and m.group(1) in ('class', 'interface'):
+                # 8.10.17 (yaadgaar #191.8): `enum class E`, `fun interface E`: the name is E
+                k = KT_DEF.match(line)
+                if k and k.group(1) not in KW:
+                    return k.group(1)
             return m.group(1)
     m = TOP_ASSIGN[lang].match(line)
     n = m and next((g for g in m.groups() if g), None)
@@ -2681,6 +2694,7 @@ for status, path, newpath in entries:
         unclassified.add(esc(path))
         continue
     CS_NOW[0] = os.path.splitext(path)[1].lower() == '.cs'
+    KT_NOW[0] = os.path.splitext(path)[1].lower() in ('.kt', '.kts')
     dn = mk_defname if lang == 'mk' else (lambda x, _l=lang: defname(_l, x))
     braces = lang in ('js', 'kw', 'c')
     lines = blob.decode('utf-8', 'replace').split('\n')
@@ -2770,6 +2784,10 @@ for status, path, newpath in entries:
             if m and (m.group(1).strip() or host_of(k)):
                 return m.group(2)
             return None
+        m = KT_DEF.match(t)
+        if m:
+            # 8.10.17 (yaadgaar #191.8): a class-like head with a modifier KEYWORD_DEF does not list
+            return m.group(1) if m.group(1) not in KW else None
         m = KT_PROP.match(t)
         if not m:
             return None

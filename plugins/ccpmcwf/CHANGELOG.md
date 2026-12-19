@@ -1,5 +1,71 @@
 # Changelog
 
+## [8.10.17] - 2026-12-19
+
+ccpmcwf 8.10.17 (yaadgaar `#191`): residuals after 8.10.6. Items 3, 6, 7 and 8 are fixed; item 2
+(a pytest pin for a runner config in a subdir only) needs a ruling and is not changed; items 1, 4
+and 5 are out of scope.
+
+### Fixed
+
+- `#191` item 8: `changed_defs.py` read a Kotlin `enum class E` as the name `class` and
+  `fun interface E` as `interface` (`KEYWORD_DEF` took `enum` or `fun` as the kind). Both names
+  are over every callers read budget, so an edit there was a false stop. In `.kt` and `.kts` files
+  those lines now name `E` (`KT_DEF`). A class-like head with a Kotlin modifier `KEYWORD_DEF` does
+  not list (`data`, `sealed`, `inner`, `value`, `annotation`, `companion`, `expect`, `actual`,
+  `external`, an annotation before them, `sealed interface`, `data object`) had no name; it is a
+  member kind now (named in addition, the owner walk unchanged, as 8.10.8's kinds). Differential
+  sweep (ADR-0645) over 330 commits of a private Kotlin Android app (3207 `.kt` files): 259
+  commits give the same output; the others only add names (145), and the only names removed are
+  the 6 `class@` records, each replaced by its type's name at the same line; `unproven` and
+  `unattributed` are the same in every commit (4 root commits fail in both versions alike).
+- `#191` item 3: `runner_cfg.py`'s "declared by the plan has HEAD's value" check compared every
+  key after `rc_value` (a string shlex-split), while the freeze compares every key outside
+  `VALUE_KEYS` raw. A format-only change of `markers` (`markers = slow` to a multi-line value,
+  TOML `"a b"` to `["a", "b"]`) is a change the freeze requires declared, and the plan stage
+  refused that declaration: the plan could not be built. Both now use one rule in the shared
+  block, `rc_same` (the four value keys after `rc_value`, every other key raw). The freeze is
+  unchanged. The plan check refuses a subset of what it refused before: raw equality implies
+  equality after `rc_value`.
+- `#191` item 7: the gate uv cache warm ran the test_cmd as written, so a `pyproject.toml` the
+  coder changed and did not re-lock made uv rewrite `uv.lock`, and the run stopped at
+  `fingerprint` ("the uv cache warm changed the worktree"). The warm step now runs
+  `uv lock --check` first, with the same env, and the warm with `uv run --locked` unless it exits 1 (`--locked` alone keeps the lock as it is). Probe, uv 0.13.13: the check exits 0 on a current lock (also offline on a cold cache), 1 on a
+  stale or missing lock, 2 on any other error; `uv run --locked` on a stale lock exits 1 (as a red
+  test run does, so its exit code cannot tell them apart) and writes nothing. The step relays the
+  check's exit code as the integer `lock_check_exit` (`UV_WARM_SCHEMA`, a v403 row); 1 stops with
+  gate `gates`, safety class (a new stop-classes row), after the fingerprint check. Any other
+  value, or no result, is no verdict, as before. A test_cmd with `--frozen` or `--no-sync` cannot
+  rewrite the lock: no check, the warm as planned. The full-run code judge still runs the
+  test_cmd as written (not in this change).
+- `#191` item 7: uv exits 1 on a missing `uv.lock` too, so a repo whose `uv.lock` is untracked or
+  ignored (absent from the fleet worktree) now stops at `gates` on the warm, where 8.10.16 let `uv run`
+  write a new lock. The warm's `--locked` goes in as its own
+  token after `run` (review of #174: a test_cmd with `uv  run` gave `--lockedn`).
+- `#191` item 6: the shipFix resume (a run-state resume whose review or CI sends the coder back;
+  the only run-state resume that re-enters the gates) met a cold gate uv cache, so the gates gave
+  `not_run`. It now warms before the coder, with the same step and rules. Its own hasher runs
+  just before the warm (`hasher:uv-warm-pre`), and the hasher after the warm must see that state,
+  else the run stops at `fingerprint`; the resume's frozen state is not replaced.
+
+### Not changed
+
+- `#191` item 2 needs a ruling (probe below). No single `PYTEST_ADDOPTS` pin is pytest's own
+  choice for both a full-suite run and a targeted run when the only runner config is in a subdir
+  (pytest 8.4.2 and 9.2.0, a worktree with `tests/pytest.ini`, a root `conftest.py`, and a
+  `setup.py`, `conftest.py` and `pytest.ini` above the worktree). Unpinned, a full-suite run takes
+  the rootdir above the worktree and loads the `conftest.py` there; a targeted run uses
+  `tests/pytest.ini`, rootdir `tests`, and does not load the root `conftest.py`.
+  `--rootdir=. --confcutdir=.` makes a targeted run load the root `conftest.py` (a result change,
+  possibly a loosening), and a full-suite run still takes the `pytest.ini` above the worktree as
+  its configfile (the config search ignores `--rootdir`). `-c tests/pytest.ini` makes a full-suite
+  run use a config pytest does not use there (`--strict-markers`, `testpaths`); `-c /dev/null`
+  drops it from a targeted run. The hasher's per-run "runner config outside the worktree" check
+  stays the cover, as in 8.10.6.
+- `#191` item 1 (the resume-left relay size) is the 9.0.0 car's; item 4 (a stop on a deleted
+  augmentation file) needs a `hash_diff` kind change and an audit of its callers, so it is not
+  cheap; item 5 (the augEquivalent over-stop) is a judgment stop that fails closed.
+
 ## [8.10.16] - 2026-12-19
 
 ccpmcwf 8.10.16 (yaadgaar `#156`, `#155` item 3): the scope fence refuses a path with a `.` or `..`

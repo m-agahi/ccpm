@@ -255,6 +255,8 @@ const TEXT_REASON = [
   [/" globs; at most " \+ room/, "the repo's .fleet-runtime-docs.json lists more globs than callers.py takes with the default: a human trims the file"],
   [/^halt\("s", "needs_human", at \+ " refused: " \+ p,/, "a glob in the repo's .fleet-runtime-docs.json breaks the glob rules: a human fixes the file"],
   [/the sealed runtime-doc list is refused/, "plan-ref trust: the runtime-doc list sealed in the plan ref is not a valid list"],
+  // 8.10.17 (#191.7)
+  [/uv\.lock is stale or missing/, "the worktree's uv.lock is stale or missing (uv lock --check exit 1): a warm would rewrite it, and the gates would run on a lock nobody made; a human re-locks"],
   [/no longer lists the sealed runtime-doc/, "the default branch dropped a runtime-doc glob the plan sealed: the build would treat those files as docs (a human restores the glob or re-plans)"],
 ];
 function safetyReason(gate, text, callee, fn) {
@@ -313,7 +315,7 @@ export function render(source) {
   for (const r of rows) for (const c of r.names.split(" / ")) count[c] = (count[c] || 0) + 1;
   const counts = ["safety", "judgment", "transient", "mechanical", "per caller"].map((c) => c + " " + (count[c] || 0)).join(", ");
   return [
-    "# Stop classes of build-engine.js (ccpmcwf 8.10.16)",
+    "# Stop classes of build-engine.js (ccpmcwf 8.10.17)",
     "",
     "yaadgaar #108 step 5, ADR-1397. Every stop site of `src/build-engine.js` names its stop class in",
     "script code, as the first argument of `halt`, `stop` or `planFindingsStop`. No LLM sets or",

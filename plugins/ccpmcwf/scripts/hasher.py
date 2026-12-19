@@ -815,6 +815,12 @@ def rc_value(v):
         return shlex.split(v) if isinstance(v, str) else v
     except ValueError:
         return ['(unreadable)', v]
+def rc_same(k, a, b):
+    # 8.10.17 (yaadgaar #191.3): one rule for "the same value of key k", at the plan stage (runner_cfg.py, a
+    # declared value against HEAD's) and at the freeze (HEAD's against the file's): a VALUE_KEYS key as
+    # pytest splits it (rc_value), every other key raw (pytest reads a markers or xfail_strict string
+    # otherwise than a list or a bool)
+    return rc_value(a) == rc_value(b) if k in VALUE_KEYS else a == b
 # RUNNER_CFG_SHARED_END
 def rc_declared(rel, base, new, declared):
     # 8.10.5 (yaadgaar #176, Max): the pytest keys added, changed or removed against HEAD must be the
@@ -825,10 +831,10 @@ def rc_declared(rel, base, new, declared):
     changed = [k for k in sorted(set(base) | set(new)) if k not in base or k not in new or base[k] != new[k]]
     out = []
     for k in changed:
-        # 8.10.6 (yaadgaar #182): a VALUE_KEYS key in both whose value pytest reads the same (rc_value, as
+        # 8.10.6 (yaadgaar #182): a VALUE_KEYS key in both whose value pytest reads the same (rc_same, as
         # runner_cfg.py compares it) needs no declaration; every other key is compared raw (pytest reads a
         # markers or xfail_strict string otherwise than a list or a bool)
-        if k not in decl and k in VALUE_KEYS and k in base and k in new and rc_value(base[k]) == rc_value(new[k]):
+        if k not in decl and k in VALUE_KEYS and k in base and k in new and rc_same(k, base[k], new[k]):
             continue
         if k not in decl:
             out.append('runner config key not declared by the plan: ' + k)
