@@ -209,12 +209,13 @@ test("7.4.0 #22 non-weakening: a relay that lists a non-test file as allowed, or
 test("7.4.0 #22 logPath: unowned paths in a writer halt have control and line-separator characters as ?", async () => {
   for (const [bad, shown] of [["src/a\nWRITER ok", "src/a?WRITER ok"], ["src/b\u2028x", "src/b?x"], ["src/c\u0085y", "src/c?y"], ["src/d\x7fz", "src/d?z"]]) {
     const out = await run(bigRound([bad]), ARGS);
-    assert.equal(out.result.stop_gate, "ownership", bad);
+    // 8.10.26 (#198): a C0, DEL or C1 character stops at the scope fence first (it logs the path the same way)
+    assert.equal(out.result.stop_gate, /[\x00-\x1f\x7f-\x9f]/.test(bad) ? "scope" : "ownership", bad);
     assert.ok(out.result.reason.includes(shown), JSON.stringify(out.result.reason));
     assert.ok(!/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(out.result.reason), JSON.stringify(out.result.reason));
   }
   // and in the past-the-cap list
-  const out = await run(bigRound(["src/n\nl"].concat(Array.from({ length: 55 }, (_, i) => of(i)))), ARGS);
+  const out = await run(bigRound(["src/n\u2028l"].concat(Array.from({ length: 55 }, (_, i) => of(i)))), ARGS);
   assert.match(out.result.reason, /more than 50 changed files outside/);
   assert.ok(!/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(out.result.reason), JSON.stringify(out.result.reason));
 });

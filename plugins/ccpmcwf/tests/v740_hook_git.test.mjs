@@ -217,8 +217,10 @@ test("7.4.0 #13 G2: every git argv of hook_surface carries -c core.fsmonitor=fal
 
 // ---------------------------------------------------------------- G3: the hook gate's log line
 
-test("7.4.0 #13 G3: a hook-gate path with a newline is logged on one line as a?GATE fake", async () => {
-  const bad = "a\nGATE fake";
+// 8.10.26 (#198): the scope fence refuses a C0 newline in test_files before the hook gate, so the gate's log line
+// is checked with a U+2028 line separator (the fence lets it pass; logPath shows it as ?)
+test("7.4.0 #13 G3: a hook-gate path with a line separator is logged on one line as a?GATE fake", async () => {
+  const bad = "a\u2028GATE fake";
   const crit = criteria(2);
   crit[0].test_files = ["tests/test_a.py", bad];
   const s = happy({ criteria: crit });
@@ -229,7 +231,7 @@ test("7.4.0 #13 G3: a hook-gate path with a newline is logged on one line as a?G
   const hits = out.logs.filter((l) => String(l).includes("GATE fake"));
   assert.ok(hits.length > 0, out.logs.join("\n"));
   for (const l of hits) {
-    assert.ok(!String(l).includes("\n"), "a log entry spans two lines: " + JSON.stringify(l));
+    assert.ok(!/[\n\u2028]/.test(String(l)), "a log entry spans two lines: " + JSON.stringify(l));
     assert.ok(String(l).includes("a?GATE fake"), l);
   }
   assert.ok(!out.result.reason.includes("\n"), JSON.stringify(out.result.reason));
