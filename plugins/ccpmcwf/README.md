@@ -554,7 +554,12 @@ void M() {`), expression-bodied members with no access modifier (`int M() => 1;`
 or with `=>` at the end of the line, and type declarations with modifiers such as `partial` or
 `sealed` (`public partial class Foo : Bar`); JS/TS class-property functions (`handle = () => {`,
 `private load = async (x) => {`); Swift computed properties (`var x: Int {`); Kotlin properties
-with a getter or setter (`val x: Int` + `get() = 1`). A shape that can also be a statement in a
+with a getter or setter (`val x: Int` + `get() = 1`); since 8.10.17 (yaadgaar `#191`) Kotlin
+class-like declarations with a modifier the keyword reading does not list (`data class E(`,
+`sealed class E`, `value class E(`, `annotation class E`, `sealed interface E`, `data object E`,
+`companion object E`, `expect`/`actual class E`, an annotation before them). In Kotlin
+`enum class E` and `fun interface E` name `E` (before 8.10.17 the keyword reading named `class`
+and `interface`, over every read budget: a false stop). A shape that can also be a statement in a
 body (no access modifier, or JS/TS and Swift with no modifier) is a member only in a class-like
 body (the nearest code line above at a smaller indent, through an Allman `{`, is a class, struct,
 interface, record, object, enum, extension, protocol or actor header): `x = () => {` in a method
@@ -1858,13 +1863,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.16 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.17 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.16/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.16/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.17/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.17/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
@@ -2605,7 +2610,10 @@ declaration with the freeze's own allowlist code: the `RUNNER_CFG_SHARED` block 
 the one copy, read from beside it (the workflow checks the sha256 of the bytes it read against the
 `hasher` pin). A finding ("runner config key outside the allowlist", "the plan names <file> but
 allowed_additions.runner_config does not declare its pytest keys", "runner config key declared by
-the plan has HEAD's value") goes back to the planner as a re-plan round; a repeat stops with gate `hash`. Each test writer gets the declaration of the runner config files in its own `test_files`
+the plan has HEAD's value"; since 8.10.17, yaadgaar `#191`, that check compares as the freeze
+does, through the shared `rc_same`: the four value keys after `rc_value`, every other key raw, so
+a format-only change of `markers` the freeze requires declared is declarable) goes back to the
+planner as a re-plan round; a repeat stops with gate `hash`. Each test writer gets the declaration of the runner config files in its own `test_files`
 (`runner_config`) and writes exactly those keys; the test judge checks it. In a build the hasher
 gets `{tests, runner_config}`: for a runner config file that differs from HEAD, the keys added, changed or
 removed must be the declared keys, in both directions ("runner config key not declared by the
@@ -2883,7 +2891,15 @@ The script pins the role contract, not the prose:
   does on a full run: one judge-type step (`infra:uv-warm`) runs the test_cmd once in the
   worktree, with network, with the test judge's env (the gate `UV_CACHE_DIR`, its own venv).
   Its exit code is no verdict, a failed warm stops nothing, and no gate reads it. A hasher after
-  it must see the worktree unchanged, else the run stops at `fingerprint`. Since 8.10.7 the
+  it must see the worktree unchanged, else the run stops at `fingerprint`. Since 8.10.17
+  (yaadgaar `#191`) the step first runs `uv lock --check` with the same env and runs the warm
+  with `uv run --locked` unless that exits 1, so the warm never rewrites `uv.lock`; the step
+  relays the check's exit code (`lock_check_exit`), and 1 (a stale or missing lock) stops the run
+  with gate `gates` before the coder. Any other code, or no result, is no verdict. A test_cmd
+  with `--frozen` or `--no-sync` cannot rewrite the lock: its warm runs as planned, with no
+  check. The shipFix resume (a run-state resume whose review or CI sends the coder back, the only
+  run-state resume that re-enters the gates) warms the same way before the coder, with its own
+  hasher before the warm (`hasher:uv-warm-pre`). Since 8.10.7 the
   coverage gate runs the same prefill for a `uv run` test_cmd too, with the same rules.
 - **Security gate (8.0.0, G7).** `sec_scan.py` is the 3rd slot (`security_scan`) of
   `infra:gates:r<n>`. Findings `[{path, lines, rule, kind: code|secret}]` are on the added
