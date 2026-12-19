@@ -703,7 +703,14 @@ a header split by a `where` clause, or with `->` in its generics, is no definiti
 fail closed). A `#[...]` attribute on a new method, and a new `type` item, name the impl. A
 Rust `mod x;` or `mod x {` line is a named item (8.10.19, ADR-1757), as `struct X;` is: a new top-level
 one is an addition, a changed or deleted one names the module; a line in a `mod` body keeps the 8.10.16
-reading (Max, 2026-12-19); `macro_rules!` is not read (a new top-level macro still stops). Known
+reading (Max, 2026-12-19); `macro_rules!` is not read (a new top-level macro still stops). A
+header after leading closers on its line (`; public void Evil()`, `} void f() {`, `); void f() {`,
+`]; function f() {`), after a block comment that closes on the line, or after a `*/` that closes a
+comment the line starts in, is read too (8.10.24, yaadgaar #205), in every brace language and in
+Ruby, Perl and Lua: the owner walk and a changed base line name it, and the earlier reading stays.
+When the first closer is `;`, or a comment follows a closer, code that is no readable header is
+unproven (an ASI guard such as `;(function () {` stops); any other such line with no readable
+header (`} else {`, `});`) keeps the earlier reading. A Rust block comment nests. Known
 limit (ADR-0645 exception, Max 2026-11-26): a Rust raw string (`r#"…"#`) or normal string that
 already holds fn-shaped lines on both sides of an insertion. A rename onto an excluded path (a
 criterion test, the plan doc) is checked as a deletion of the old file. JS
@@ -1898,13 +1905,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.23 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.24 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.23/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.23/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.24/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.24/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can

@@ -1,5 +1,42 @@
 # Changelog
 
+## [8.10.24] - 2026-12-19
+
+ccpmcwf 8.10.24 (yaadgaar `#205`): `changed_defs.py` reads a definition header that follows
+leading closers (`;`, `}`, `)`, `]`) or a closed comment on its line. Before, an edit in such a
+definition was a fail-open. The change was built as 8.10.22; its code comments and tests carry
+that number.
+
+### Fixed
+
+- A header after a leading `;` (`; public void Evil()`, where the `;` ends the statement above) or
+  a leading `}` (`} void f() {`) was not read. An edit in that definition's body named only the
+  enclosing class (C#, Java, PHP, Kotlin, Swift, Scala, Ruby, a JS class member, C++). At top level
+  the line was unattributed (JS, TS, C, Go, Lua, Perl), so it passed in a planned file. A rename or
+  a deletion of such a header named only the class. In each case the definition and its callers
+  were never checked. Rust, and `}` forms at top level in JS, C and Go, were already unproven.
+  The bug predates 8.10.9 and does not need a literal.
+- Now every owner walk (`enclosing`) and every changed base line read the code after the leading
+  closers (`lead_read`, `lead_split`). The closers are `;`, `}`, `)` and `]` (`); void f() {`,
+  `]; function f() {`). Block comments that close on the line are stepped over, before or after a
+  closer (`; /* c */ public void Evil()`, `/* c */ ; ...`, Lua `--[[ c ]]`). A Rust block comment
+  nests (`; /* a /* b */ c */ fn f() {`). A line that starts inside a block comment and closes it
+  (`*/ void f() {`) is read after the `*/`. The comment cases come from the security reviews of
+  this change. A name found there is recorded too. The walk then goes on as before, so no name
+  is dropped. Brace languages and Ruby, Perl and Lua only. Python and shell are not affected (a
+  leading `;` is a syntax error there).
+- When the first closer is `;`, or a comment follows a closer (`} /* c */ else {`), code after
+  them that is no readable header is unproven (a tightening). For example, an ASI guard such as
+  `;(function () {` or `;[a] = await f()` now stops an edit in the code it holds. This is the
+  false-stop cost of the fix.
+- A `}`, `)` or `]` line with no readable header (`} else {`, `} catch (e) {`, `});`, `) {`) keeps
+  the 8.10.19 reading. Making it unproven would stop nearly every edit in brace code.
+- A closer line inside a string or comment that a scanner proves (C#, PHP, the multi-line
+  scans, Rust, the Perl/shell/Ruby/Lua line scanner) is text, not a header.
+- An added header after a leading `;` keeps the 8.10.19 reading (its class is named).
+- Sweep (ADR-0645) against 8.10.19 (d57491d): no name dropped and no stop removed. The PR body
+  has the counts.
+
 ## [8.10.23] - 2026-12-19
 
 ccpmcwf 8.10.23 (yaadgaar `#196`, options (a) and (d)): the fleet test database runs the MariaDB major
