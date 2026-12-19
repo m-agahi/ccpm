@@ -150,7 +150,7 @@ def fleet_git_c(cwd):
 # needs packages the base lock does not provide, or the venv and the host test env differ), never an error.
 import hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 DEADLINE, CAP = 540, 400
-SANDBOX_SHA256 = '6ef231433b0333775fc85b0762caff74edd2ae862a3a1bd4b5a73264cfb3fd43'
+SANDBOX_SHA256 = '4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b'
 UV_TIER = 'uv run --frozen coverage'
 UV_HEAD = ['uv', 'run', '--frozen', '--offline', '--no-sync', 'coverage']
 PYPI = {'registry': 'https://pypi.org/simple'}
@@ -201,6 +201,14 @@ def lift():
         _r.setrlimit(k, (_r.getrlimit(k)[1],) * 2)
 class Late(Exception):
     pass
+def common_dir(wt):
+    # 8.10.29 (#221): the common git dir, read through the bound git (fleet_git_c: --git-dir=<checked dir>), for the
+    # spec's "common" field: sandbox.py runs no git of its own, so it never reads <worktree>/.git a second time
+    r = subprocess.run(['git', '-c', 'core.fsmonitor=false', *fleet_git_c(wt), 'rev-parse', '--path-format=absolute', '--git-common-dir'], capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+    p = r.stdout.decode('utf-8', 'surrogateescape').strip()
+    if r.returncode != 0 or not os.path.isabs(p) or not os.path.isdir(p):
+        emit('not_run', 'sandbox unavailable: no git common dir for the worktree')
+    return os.path.realpath(p)
 def helper(mode, spec):
     # sandbox.py <mode> <spec> (the result file it writes, or None); the bytes must match the pin
     try:
@@ -210,7 +218,7 @@ def helper(mode, spec):
         ok = False
     if not ok:
         emit('not_run', 'sandbox unavailable: sandbox.py does not hash to its pinned sha256')
-    spec = dict(spec, worktree=wt, result=os.path.join(work, 'res.json'))
+    spec = dict(spec, worktree=wt, common=common_dir(wt), result=os.path.join(work, 'res.json'))
     if os.path.lexists(spec['result']):
         os.unlink(spec['result'])
     with open(os.path.join(work, 'spec.json'), 'w') as fh:

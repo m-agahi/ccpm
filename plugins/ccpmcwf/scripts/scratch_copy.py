@@ -129,7 +129,7 @@ G = ['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c'
 # around it), and no shell given a command string
 REFUSED = {'terraform', 'tofu', 'tfp', 'terragrunt', 'digger', 'atlantis'}
 SHELLS = {'sh', 'bash', 'zsh', 'dash', 'ksh'}
-SANDBOX_SHA256 = '6ef231433b0333775fc85b0762caff74edd2ae862a3a1bd4b5a73264cfb3fd43'
+SANDBOX_SHA256 = '4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b'
 SBX = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'sandbox.py')
 os.environ['GIT_TERMINAL_PROMPT'] = '0'
 def emit(out):
@@ -141,6 +141,14 @@ def git(cwd, *a, env=None, check=True):
     if check and r.returncode != 0:
         sys.exit(r.stderr.decode('utf-8', 'replace')[-2000:] or 'git ' + ' '.join(a[:2]) + ' failed')
     return r
+def common_dir(wt):
+    # 8.10.29 (#221): the common git dir, read through the bound git (fleet_git_c: --git-dir=<checked dir>), for the
+    # spec's "common" field: sandbox.py runs no git of its own, so it never reads <worktree>/.git a second time
+    r = subprocess.run(['git', '-c', 'core.fsmonitor=false', *fleet_git_c(wt), 'rev-parse', '--path-format=absolute', '--git-common-dir'], capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+    p = r.stdout.decode('utf-8', 'surrogateescape').strip()
+    if r.returncode != 0 or not os.path.isabs(p) or not os.path.isdir(p):
+        sys.exit('sandbox unavailable: no git common dir for the worktree')
+    return os.path.realpath(p)
 def scratch_of(wt):
     if not os.path.isabs(wt) or not os.path.isdir(wt):
         sys.exit('bad worktree: ' + wt)
@@ -310,7 +318,7 @@ elif mode in ('run', 'sandbox-run') and len(args) in (3, 4):
         sd = tempfile.mkdtemp(prefix='sbx-', dir=scratch_of(args[0]))
         res = os.path.join(sd, 'res.json')
         with open(os.path.join(sd, 'spec.json'), 'w') as fh:
-            json.dump({'worktree': args[0], 'cwd': tmp, 'copy': tmp, 'argv': argv, 'env': dict(os.environ, **env, PATH=path), 'git': True, 'check': True, 'result': res}, fh)
+            json.dump({'worktree': args[0], 'common': common_dir(args[0]), 'cwd': tmp, 'copy': tmp, 'argv': argv, 'env': dict(os.environ, **env, PATH=path), 'git': True, 'check': True, 'result': res}, fh)
         cmd = [sys.executable, '-I', SBX, 'run', os.path.join(sd, 'spec.json')]
     try:
         with tempfile.TemporaryFile() as out:

@@ -1,5 +1,23 @@
 # Changelog
 
+## [8.10.29] - 2026-12-19
+
+ccpmcwf 8.10.29 (yaadgaar `#221`): `sandbox.py` no longer reads `<worktree>/.git` a second time. This only
+makes the checks stricter.
+
+### Fixed
+
+- `sandbox.py` ran one unbound `git -C <worktree> rev-parse --git-common-dir`. The callers (`cover_diff.py`,
+  `mutants.py`, `scratch_copy.py`, `clippy_check.py`, `pr_state.py`) check `<worktree>/.git` with `fleet_gitdir()`
+  just before, so a `.git` rewritten after that check could name another repo's git dir to the sandbox. Each
+  caller now reads the common git dir through its bound git (`fleet_git_c`) and passes it as `common` in the
+  spec. `sandbox.py` runs no git for the worktree. A spec with no `common` key is refused; `null` means no git
+  dir. A `common` that is, or holds, HOME, the config dir, the cache dir, the held-out store or the worktree is
+  refused too (it would be bound back read-only after the tmpfs over it). The five callers pin the new `sandbox.py` sha256.
+- The copy's `.git` file that `sandbox.py` reads (git true) and the `git` calls of `cover_diff.py` in the scratch
+  copy are not changed: the copy is a fresh overlay in each sandbox run, so no sandboxed test can leave a changed
+  `.git` behind, and the callers read the copy only outside the sandbox.
+
 ## [8.10.28] - 2026-12-19
 
 ccpmcwf 8.10.28 (yaadgaar `#219`): a tool output is split on LF only, so a U+2028, U+2029, U+0085,
