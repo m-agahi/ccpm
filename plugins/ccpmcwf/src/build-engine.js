@@ -9576,7 +9576,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     if (state.ci) state.ci = Object.assign({}, state.ci, { verdict: "not_run", checks: [] });
     state.ciCounts = null;
     // 6.1.0 (2049): what the refusal rules read after a blocking re-review (data here, never a stop)
-    upd = { head: f.head, base: f.base, tree: h.fingerprint.tree, hashes: h.hashes, surface: hs.surface, moved: Array.from(new Set(h.changed.concat(f.overlap).map((p) => normPath(String(p))))), reviews: 0, pr: [] };
+    upd = { head: f.head, base: f.base, tree: h.fingerprint.tree, hashes: h.hashes, surface: hs.surface, moved: Array.from(new Set(h.changed.concat(f.overlap).map((p) => normPath(String(p))))), movedRaw: Array.from(new Set(h.changed.concat(f.overlap).map(String))), reviews: 0, pr: [] };
   }
   // 6.1.0 (2049) R1-R5 and the budget: why the update merge gets no coder round (null: it gets one)
   async function updRefusal() {
@@ -9584,7 +9584,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     if (state.rounds.code >= MAX_CODE_ROUNDS) return "no code round left after update-branch (" + MAX_CODE_ROUNDS + " used)";
     if (!frozen) return "this run holds no freeze maps (a resumed run)";
     const mv = upd.moved;
-    const list = (a) => " (" + a.join(", ") + ")";
+    // 8.10.26 (#198 review): each listed path through logPath, so a default-branch name keeps the reason one line
+    const list = (a) => " (" + a.map(logPath).join(", ") + ")";
     // R1: a frozen key changed (test files, runner config, ignore rules, git, symlinks, ignored); the fleet's own refs move
     const keys = changedKeys(frozen, upd.hashes, mainWt).filter((x) => !(x.map === "git" && x.key.indexOf(FLEETREF) === 0));
     const sus = upd.hashes.suspicious || [];
@@ -9597,8 +9598,9 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     const hk = mv.filter((p) => isHookPath(p, upd.surface.concat(pb.surface, rs.surface)));
     if (hk.length) return "the base change touches the hook surface" + list(hk);
     // R3
-    const fe = mv.filter((p) => fencePathProblem(p) || isIacPath(p));
-    if (fe.length) return "the base change touches fenced or IaC paths" + list(fe);
+    // 8.10.26 (#198 review): the raw names (normPath trims a leading or trailing newline), each with its fence reason
+    const fe = upd.movedRaw.filter((p) => fencePathProblem(p) || isIacPath(p));
+    if (fe.length) return "the base change touches fenced or IaC paths" + list(fe.map((p) => (fencePathProblem(p) ? capPath(p) + " (" + fencePathProblem(p) + ")" : capPath(p))));
     // R4: what test_cmd or a check_cmd runs (a test_cmd shape it cannot read refuses: fail closed)
     // 7.4.0 (#29 N5): and the files a script test_cmd or check_cmd sources, read at d
     const dt = [];
@@ -11563,7 +11565,7 @@ const RUN_WORKFLOW = "ccpmcwf:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows ccpmcwf:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "53ccb54883bc16d4648bbe0f748a7e928b083d9efdac19f6fd284bd7379f9d69";
+const RUN_SHA256 = "0d2bcbf0c86f5329688281c3df5770a364dee6ae3ffbce06916dfe1ba0da44d5";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

@@ -6079,14 +6079,14 @@ shipDigest=mapsDigest(h.hashes);
 orch=null;
 if(state.ci)state.ci=Object.assign({},state.ci,{verdict:"not_run",checks:[]});
 state.ciCounts=null;
-upd={head:f.head,base:f.base,tree:h.fingerprint.tree,hashes:h.hashes,surface:hs.surface,moved:Array.from(new Set(h.changed.concat(f.overlap).map((p)=>normPath(String(p))))),reviews:0,pr:[]};
+upd={head:f.head,base:f.base,tree:h.fingerprint.tree,hashes:h.hashes,surface:hs.surface,moved:Array.from(new Set(h.changed.concat(f.overlap).map((p)=>normPath(String(p))))),movedRaw:Array.from(new Set(h.changed.concat(f.overlap).map(String))),reviews:0,pr:[]};
 }
 async function updRefusal(){
 if(upd.reviews>=MAX_UPDATE_REVIEWS)return"review round u"+upd.reviews+" after update-branch requested changes again";
 if(state.rounds.code>=MAX_CODE_ROUNDS)return"no code round left after update-branch ("+MAX_CODE_ROUNDS+" used)";
 if(!frozen)return"this run holds no freeze maps (a resumed run)";
 const mv=upd.moved;
-const list=(a)=>" ("+a.join(", ")+")";
+const list=(a)=>" ("+a.map(logPath).join(", ")+")";
 const keys=changedKeys(frozen,upd.hashes,mainWt).filter((x)=>!(x.map==="git"&&x.key.indexOf(FLEETREF)===0));
 const sus=upd.hashes.suspicious||[];
 if(keys.length||sus.length)return"the base change hits frozen hashed keys"+list(keys.map((x)=>(x.key===MAP_ALL?"the "+x.map+" map":x.name)).concat(sus.map((p)=>"suspicious "+p)));
@@ -6096,8 +6096,8 @@ const pb=await hookSurface("infra:hook-surface:u1:pb",mainWt,planBase,makeTarget
 const rs=sealedRs(pf.ruleset_surface)||(await rulesetSurface("infra:ruleset-surface:u1",mainWt,remoteSlug,defaultBranch,"Review"));
 const hk=mv.filter((p)=>isHookPath(p,upd.surface.concat(pb.surface,rs.surface)));
 if(hk.length)return"the base change touches the hook surface"+list(hk);
-const fe=mv.filter((p)=>fencePathProblem(p)||isIacPath(p));
-if(fe.length)return"the base change touches fenced or IaC paths"+list(fe);
+const fe=upd.movedRaw.filter((p)=>fencePathProblem(p)||isIacPath(p));
+if(fe.length)return"the base change touches fenced or IaC paths"+list(fe.map((p)=>(fencePathProblem(p)?capPath(p)+" ("+fencePathProblem(p)+")":capPath(p))));
 const dt=[];
 for(const x of[npmTargetOf(tc)].concat([tc].concat(cmds).map(shTargetOf),[tc].concat(cmds).map(pyTargetOf)))if(x&&dt.indexOf(x)<0)dt.push(x);
 const tm=dt.length?Object.assign({},pb.make_paths,(await hookSurface("infra:hook-surface:u1:d",mainWt,upd.head,dt,"Review")).make_paths):pb.make_paths;
@@ -7643,7 +7643,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "53ccb54883bc16d4648bbe0f748a7e928b083d9efdac19f6fd284bd7379f9d69";
+const RUN_SHA256 = "0d2bcbf0c86f5329688281c3df5770a364dee6ae3ffbce06916dfe1ba0da44d5";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

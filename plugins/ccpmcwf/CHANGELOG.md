@@ -23,6 +23,10 @@ character. Before, only `plan_path` had a character check.
   path in the same plan keeps the secret-like label, and a dot-segment path keeps the dot label.
 - The build-time fence (`scopeProblems`, `fenceChanged`) reads the same function, so a test or code
   round that creates such a name stops at the scope fence.
+- The update-branch base-change check (`updRefusal`) reads it too. Review of #184: its R3 rule checks
+  the raw moved names (`normPath` trims a leading or trailing newline) and lists each path with its
+  fence reason, as `fenceChanged` does. The R1 to R4 lists show each path through `logPath`, so a
+  default-branch name with a newline keeps the stop reason on one line.
 
 ### Tests
 
@@ -33,7 +37,10 @@ character. Before, only `plan_path` had a character check.
 - `v81016_scope_gate`, `v4_s4`, `v8919_cred_path` and `v8924_secret_path` load the new constant.
 - Three renderer tests keep checking their own layer with names the fence lets pass: the `logPath`
   writer-halt test expects the scope stop for a C0, DEL or C1 name, the hook-gate log test uses a
-  U+2028 name, and the advisory test drops the backtick and U+0085 names.
+  U+2028 name, and the advisory test drops the backtick and U+0085 names. The run-result advisory
+  test adds a backtick to its path, so `advText` still sees one.
+- `v610_update_coder`: a moved name with a newline, a leading or trailing newline or a backtick stops
+  at R3 with a one-line reason that names why; the R2 list shows a U+2028 name as `?`.
 
 ## [8.10.24] - 2026-12-19
 
