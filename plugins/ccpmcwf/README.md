@@ -1898,13 +1898,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.22 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.23 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.22/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.22/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.23/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.23/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
@@ -1951,6 +1951,50 @@ throwaway container only, never on another database server. `PROCESS` is the onl
 value: any other value (another privilege, a lower-case `process`, a duplicate, a non-list)
 refuses the whole declaration in all three checks. `[]` grants nothing. Without the key, the SQL
 and the `db_up.py` arguments are the same as before.
+
+Majors (8.10.23, yaadgaar #196): `"major"` picks the image from a fixed list of digest-pinned images,
+`DB_IMAGES` in the engine: `11.4` (11.4.13) and `11.8` (11.8.9, the LTS with `VECTOR`). Any other
+value stops the run with `stop_gate: "db"` and the list of known majors; there is no fallback.
+
+CI version check (8.10.23, yaadgaar #196): `test_db_decl.py` also reads the repo's CI files at the
+same `origin/<default branch>` commit (`.github/workflows/*.yml` and `*.yaml`, `.gitlab-ci.yml`).
+It reports every MariaDB or MySQL reference: each `image:`, `name:` or `container:` value and GitLab
+`services:` list item, and any run of image-ref characters anywhere on a line whose last `/`
+segment is `mariadb` or `mysql` followed by `:` or `@` (flow mappings, flow-sequence matrices,
+anchors, folded scalars, `docker run`). The major comes from the tag (`11.8.9`, `11.8`,
+`11.8-noble` give `11.8`); `latest`, `lts`, a bare `11`, a digest only, `$VAR` or `${{ }}` give no
+readable major. A bare `mariadb:` key is not a reference. A `#` after a space outside quotes starts
+a comment. A file is `unparsed` when it names `mariadb` or `mysql` with no reference, when it runs
+`docker compose`, `docker-compose`, `podman-compose` or `-f`/`--file <x>.yml` (compose files are not
+read), when it builds an image (`docker build`, `docker buildx`, `podman build`, `buildah`, a
+`build:` key), or when its references pass the 64-row cap. "Names `mariadb` or `mysql`" is per line:
+any line outside comments that names one and gives no reference (`DB: mariadb`, a matrix
+`{engine: mariadb, version: '10.6'}`) makes the file unparsed; a bare `mariadb:` or `- mysql:` key
+line is exempt. An `image:`, `container:` or `name:` value with `$` is a reference with no readable
+major even when it names no engine. The engine compares them in
+`infra:branch-scan` (plan) and `infra:verify-plan` (build), before the container starts and before
+any role:
+
+- Every reference with a readable major must be the declared engine and major. Any other (another
+  major, a `mysql` image, a matrix that also lists another major) stops the run (safety,
+  `stop_gate: "db"`). A CI matrix that tests several majors therefore always stops: the fleet test
+  DB runs one major. The reason names both versions and the CI file: change `"major"` in
+  `.fleet-test-db.json` or the CI image, on the default branch.
+- **MATCH is strict.** The run logs a match only when every reference in every CI file has a
+  readable major equal to the declaration, no CI file was skipped (beyond 64 files, over 256 KiB,
+  not UTF-8, not a file) or unparsed, and no file calls a reusable workflow
+  (`uses: <owner>/<repo>/.github/workflows/<file>@<ref>`) or a GitLab `include:`.
+- **Unknown is not a stop.** Anything else that is not a mismatch (no CI file, no reference, a
+  reference with no readable major, an unparsed or skipped file, a call or include) gives one
+  advisory line in the run log (`test database vs CI: unknown (...); advisory: ...`), and the run
+  goes on with the declared major. The program never follows a reusable workflow, an include or a
+  compose file (no network, and the ref can move).
+- **Best-effort.** A parsed mismatch stops the run. A "match" means no mismatch was found in the
+  shapes the check reads; it is not a guarantee. Known limits: custom image names
+  (`ghcr.io/org/mariadb-ci:10.6`), shell string concatenation, reusable workflows (yaadgaar #208),
+  compose files and Dockerfiles (#212). In most real CI files the result is "unknown (advisory)": a
+  clean match needs a CI file with no env-var lines that name the engine (`MARIADB_ROOT_PASSWORD:`),
+  no DB client commands and no templated (`$`, `${{ }}`) `image:`/`container:`/`name:` values.
 
 ### Run lock (8.0.1, yaadgaar #76)
 

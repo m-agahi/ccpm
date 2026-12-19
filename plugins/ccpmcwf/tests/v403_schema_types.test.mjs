@@ -1231,6 +1231,17 @@ const READS = {
   },
   // 5.0.3 (2011): the optional test_db_prefix of the same file; this check IS its refusal
   dbPrefixProblem: { "p string": "parsed: the repo's declaration file (test_db_decl decl.test_db_prefix)" },
+  // 8.10.23 (yaadgaar #196): the relayed CI database images (typed by the program schema; this check is the refusal)
+  ciDbShapeOk: {
+    "c object": "prog:test_db_decl:ci_db",
+    "c array": "!prog:test_db_decl:ci_db",
+    "c.files array": "prog:test_db_decl:ci_db.files",
+    "x string": ["prog:test_db_decl:ci_db.files[]", 2],
+    "c.unparsed array": "prog:test_db_decl:ci_db.unparsed",
+    "a array": "prog:test_db_decl:ci_db.images",
+    "x object": "prog:test_db_decl:ci_db.images[]",
+    "x[k] string": "prog:test_db_decl:ci_db.images[].file",
+  },
   dbUsersOk: { "users object": "prog:db_up:users", "users array": "!prog:db_up:users", "users[d] string": "prog:db_up:users.*" },
   testDbStep: {
     "t object": "infra:test_db",
@@ -1554,7 +1565,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.22\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.22\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.23\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.23\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);
