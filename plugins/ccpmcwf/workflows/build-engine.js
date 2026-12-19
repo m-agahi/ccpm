@@ -107,7 +107,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.10.24";
+const FLEET_VERSION="8.10.25";
 const PLUGIN_NAME="ccpmcwf";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -4824,11 +4824,14 @@ const ta=criterionTestArgsProblem(tc0,c);
 if(ta)halt("s","needs_human","criterion "+String((c&&c.id)||"")+" "+ta,"commands");
 }
 const aaX=plan.allowed_additions&&Array.isArray(plan.allowed_additions.files)?plan.allowed_additions.files.filter((f)=>typeof f!=="string").map(String):[];
-const secWhy=(p)=>[fencePathProblem(p)].filter((w)=>w==="secret-like path"||w==="has a . or .. segment")[0];
-const sec=planScopePaths(plan,plan.criteria).concat(aaX).filter(secWhy).map((p)=>"path "+JSON.stringify(p)+": "+secWhy(p));
+const SEC_W={"secret-like path":["secret-like path","drop it or pick a path outside the secret-like shapes of your role"],"has a . or .. segment":["dot segment","drop it or name the path with no . or .. segment"],"has a backtick or a control character":["backtick or control character","drop it or name the path with no backtick or control character"]};
+const secWhy=(p)=>[fencePathProblem(p)].filter((w)=>w in SEC_W)[0];
+const secP=planScopePaths(plan,plan.criteria).concat(aaX).filter(secWhy);
+const sec=secP.map((p)=>"path "+JSON.stringify(p)+": "+secWhy(p));
 if(sec.length){
 if(ctx.secretRound||(ctx.auditRound||0)>=ctx.maxRounds)halt("s","needs_human","scope check failed: "+sec.join("; "),"scope");
-return planFindingsStop("s",Object.assign({},ctx,{secretRound:true}),planPath,sec.some((f)=>/: secret-like path$/.test(f))?"secret-like path in the plan scope":"dot segment in the plan scope",sec.map((f)=>({criterion:null,finding:f+"; the scope gate refuses it: "+(/: secret-like path$/.test(f)?"drop it or pick a path outside the secret-like shapes of your role":"drop it or name the path with no . or .. segment")})),plan.changed_symbols,plan,"scope");
+const secK=Object.keys(SEC_W).filter((w)=>secP.some((p)=>secWhy(p)===w))[0];
+return planFindingsStop("s",Object.assign({},ctx,{secretRound:true}),planPath,SEC_W[secK][0]+" in the plan scope",secP.map((p,i)=>({criterion:null,finding:sec[i]+"; the scope gate refuses it: "+SEC_W[secWhy(p)][1]})),plan.changed_symbols,plan,"scope");
 }
 if(drift.length)return planFindingsStop("j",ctx,planPath,"role scope-and-plan contract drift",drift,plan.changed_symbols,plan,"contract");
 const obligations=await screenCheckCmds(plan.repo_obligations,ctx.common.worktree,"Plan",sfx);
@@ -5266,6 +5269,7 @@ if(names.indexOf(b)>=0||/\.tfrc$/.test(b))return true;
 return new RegExp("^"+"dig"+"ger\\.ya?ml$").test(b);
 }
 const FENCED_FILES=[".fleet-test-db.json",".fleet-runtime-docs.json"];
+const SCOPE_PATH_CHARS_BAD_RE=/[`\u0000-\u001f\u007f-\u009f]/;
 function fencePathProblem(p){
 const q=normPath(p);
 const segs=q.split("/");
@@ -5279,6 +5283,7 @@ if(HOOK_PATH_RE.test(q))return"hook surface (a CI or hook-manager path)";
 if(q.toLowerCase().indexOf("rulesets")>=0)return"rulesets";
 if(secretLikePath(q,String(p)))return"secret-like path";
 if(q.split(/[\/\\]/).some((x)=>x==="."||x===".."))return"has a . or .. segment";
+if(SCOPE_PATH_CHARS_BAD_RE.test(String(p)))return"has a backtick or a control character";
 return null;
 }
 const SECRET_SOURCE_EXT=/\.(py|pyi|js|mjs|cjs|jsx|ts|tsx|mts|cts|go|rs|java|kt|kts|scala|groovy|rb|php|cs|fs|c|h|cc|cpp|cxx|hpp|hh|m|mm|swift|dart|ex|exs|erl|hs|clj|lua|r|jl|vue|svelte)$/;
@@ -6318,7 +6323,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "908141c712b40be82960596c8d5884ecbe93255231bbd94631d1f53ac932bf4c";
+const RUN_SHA256 = "0d2bcbf0c86f5329688281c3df5770a364dee6ae3ffbce06916dfe1ba0da44d5";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

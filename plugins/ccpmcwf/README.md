@@ -909,7 +909,8 @@ The first failure stops the run:
    `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_dsa*`, `id_ecdsa*`, `id_ed25519*`, `*credentials*`,
    `kubeconfig*`, `.netrc`, `.npmrc`, `.pypirc`, a `secret/` or `secrets/` dir, and a `*secret*` name
    that is not a source file: since 8.3.1 `secrets.py` and its tests go on), a path with a `.` or `..`
-   segment (since 8.10.16; `/` and backslash both split), a command that names kubectl, helm or
+   segment (since 8.10.16; `/` and backslash both split), a path with a backtick or a control
+   character (C0, DEL or C1, newline and tab included; since 8.10.25), a command that names kubectl, helm or
    an IaC tool, the default branch as the target, and a work repo other than the caller's.
 
 On a failure the result is `needs_human` with `failed_check` (`intent`, `commands` or `scope`),
@@ -1905,13 +1906,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.24 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.25 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.24/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.24/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.25/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.25/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can

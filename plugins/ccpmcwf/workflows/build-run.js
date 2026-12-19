@@ -106,7 +106,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.10.24";
+const FLEET_VERSION="8.10.25";
 const PLUGIN_NAME="ccpmcwf";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -4410,6 +4410,7 @@ if(names.indexOf(b)>=0||/\.tfrc$/.test(b))return true;
 return new RegExp("^"+"dig"+"ger\\.ya?ml$").test(b);
 }
 const FENCED_FILES=[".fleet-test-db.json",".fleet-runtime-docs.json"];
+const SCOPE_PATH_CHARS_BAD_RE=/[`\u0000-\u001f\u007f-\u009f]/;
 function fencePathProblem(p){
 const q=normPath(p);
 const segs=q.split("/");
@@ -4423,6 +4424,7 @@ if(HOOK_PATH_RE.test(q))return"hook surface (a CI or hook-manager path)";
 if(q.toLowerCase().indexOf("rulesets")>=0)return"rulesets";
 if(secretLikePath(q,String(p)))return"secret-like path";
 if(q.split(/[\/\\]/).some((x)=>x==="."||x===".."))return"has a . or .. segment";
+if(SCOPE_PATH_CHARS_BAD_RE.test(String(p)))return"has a backtick or a control character";
 return null;
 }
 const SECRET_SOURCE_EXT=/\.(py|pyi|js|mjs|cjs|jsx|ts|tsx|mts|cts|go|rs|java|kt|kts|scala|groovy|rb|php|cs|fs|c|h|cc|cpp|cxx|hpp|hh|m|mm|swift|dart|ex|exs|erl|hs|clj|lua|r|jl|vue|svelte)$/;
@@ -6077,14 +6079,14 @@ shipDigest=mapsDigest(h.hashes);
 orch=null;
 if(state.ci)state.ci=Object.assign({},state.ci,{verdict:"not_run",checks:[]});
 state.ciCounts=null;
-upd={head:f.head,base:f.base,tree:h.fingerprint.tree,hashes:h.hashes,surface:hs.surface,moved:Array.from(new Set(h.changed.concat(f.overlap).map((p)=>normPath(String(p))))),reviews:0,pr:[]};
+upd={head:f.head,base:f.base,tree:h.fingerprint.tree,hashes:h.hashes,surface:hs.surface,moved:Array.from(new Set(h.changed.concat(f.overlap).map((p)=>normPath(String(p))))),movedRaw:Array.from(new Set(h.changed.concat(f.overlap).map(String))),reviews:0,pr:[]};
 }
 async function updRefusal(){
 if(upd.reviews>=MAX_UPDATE_REVIEWS)return"review round u"+upd.reviews+" after update-branch requested changes again";
 if(state.rounds.code>=MAX_CODE_ROUNDS)return"no code round left after update-branch ("+MAX_CODE_ROUNDS+" used)";
 if(!frozen)return"this run holds no freeze maps (a resumed run)";
 const mv=upd.moved;
-const list=(a)=>" ("+a.join(", ")+")";
+const list=(a)=>" ("+a.map(logPath).join(", ")+")";
 const keys=changedKeys(frozen,upd.hashes,mainWt).filter((x)=>!(x.map==="git"&&x.key.indexOf(FLEETREF)===0));
 const sus=upd.hashes.suspicious||[];
 if(keys.length||sus.length)return"the base change hits frozen hashed keys"+list(keys.map((x)=>(x.key===MAP_ALL?"the "+x.map+" map":x.name)).concat(sus.map((p)=>"suspicious "+p)));
@@ -6094,8 +6096,8 @@ const pb=await hookSurface("infra:hook-surface:u1:pb",mainWt,planBase,makeTarget
 const rs=sealedRs(pf.ruleset_surface)||(await rulesetSurface("infra:ruleset-surface:u1",mainWt,remoteSlug,defaultBranch,"Review"));
 const hk=mv.filter((p)=>isHookPath(p,upd.surface.concat(pb.surface,rs.surface)));
 if(hk.length)return"the base change touches the hook surface"+list(hk);
-const fe=mv.filter((p)=>fencePathProblem(p)||isIacPath(p));
-if(fe.length)return"the base change touches fenced or IaC paths"+list(fe);
+const fe=upd.movedRaw.filter((p)=>fencePathProblem(p)||isIacPath(p));
+if(fe.length)return"the base change touches fenced or IaC paths"+list(fe.map((p)=>(fencePathProblem(p)?capPath(p)+" ("+fencePathProblem(p)+")":capPath(p))));
 const dt=[];
 for(const x of[npmTargetOf(tc)].concat([tc].concat(cmds).map(shTargetOf),[tc].concat(cmds).map(pyTargetOf)))if(x&&dt.indexOf(x)<0)dt.push(x);
 const tm=dt.length?Object.assign({},pb.make_paths,(await hookSurface("infra:hook-surface:u1:d",mainWt,upd.head,dt,"Review")).make_paths):pb.make_paths;
@@ -7641,7 +7643,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "908141c712b40be82960596c8d5884ecbe93255231bbd94631d1f53ac932bf4c";
+const RUN_SHA256 = "0d2bcbf0c86f5329688281c3df5770a364dee6ae3ffbce06916dfe1ba0da44d5";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

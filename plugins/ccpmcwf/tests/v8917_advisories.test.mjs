@@ -83,7 +83,9 @@ test("8.9.17 (#133): an entry whose path the change does not hold is dropped, wi
 // dropped. Each is a gate line.
 const cp = (...n) => String.fromCodePoint(...n);
 test("8.9.17 review of 9824547 (R1, R3): a bad entry is rendered or dropped with a gate line, never refused", async () => {
-  const odd = [cp(0x60), cp(0x85), cp(0xe0041), cp(0xfff9), cp(0x600), cp(0xa0), cp(0x3000), cp(0x202e), cp(0x2028)];
+  // 8.10.26 (#198): a backtick (U+0060) or a C1 character (U+0085) in a changed path stops at the scope fence before
+  // the PR body, so those two are no longer in the list
+  const odd = [cp(0xe0041), cp(0xfff9), cp(0x600), cp(0xa0), cp(0x3000), cp(0x202e), cp(0x2028)];
   const oddPaths = odd.map((c, i) => "o" + i + c + "x.pth");
   const long = "d/" + "a".repeat(300) + ".pth";
   const adv = oddPaths.map((p) => ({ path: p, hunk: "added path", signature: "pth" })).concat([
@@ -275,7 +277,8 @@ test("8.9.17 review of 0ee2bba (1): a file named with quotes matches as itself, 
 
 // review of 0ee2bba (2): judge_advisories and memory_notes in the run result are rendered too
 test("8.9.17 review of 0ee2bba (2): the run result's judge_advisories and memory_notes show no control, format or bidi character", async () => {
-  const bad = "a" + cp(0x9b) + "b" + cp(0x202e) + ".pth";
+  // 8.10.26 (#198 review): a backtick too, so advText still sees one (the scope fence keeps it out of a changed path)
+  const bad = "a" + cp(0x9b) + "b" + cp(0x202e) + cp(0x60) + ".pth";
   const s = withAdv([
     { path: bad, hunk: "@@ -1 +1 @@ ctx", signature: "made_up" },
     { path: "p".repeat(300), hunk: "## h", signature: "pth" },
@@ -285,7 +288,7 @@ test("8.9.17 review of 0ee2bba (2): the run result's judge_advisories and memory
   const out = await run(s, ARGS);
   assert.equal(out.result.status, "ok", out.result.reason);
   assert.deepEqual(out.result.judge_advisories, [[
-    { path: "a?b?.pth", hunk: "@@ -1 +1 @@", signature: "?" },
+    { path: "a?b??.pth", hunk: "@@ -1 +1 @@", signature: "?" },
     { path: "p".repeat(255), hunk: "?", signature: "pth" },
     { path: "?", hunk: "?", signature: "?" },
   ]]);

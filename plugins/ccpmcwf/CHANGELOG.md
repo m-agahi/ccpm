@@ -1,5 +1,47 @@
 # Changelog
 
+## [8.10.25] - 2026-12-19
+
+ccpmcwf 8.10.25 (yaadgaar #198): the scope fence refuses a path with a backtick or a control
+character. Before, only `plan_path` had a character check.
+
+### Fixed
+
+- A plan `test_files`, obligation `files`, `allowed_additions.files` or `changed_symbols` occurrence
+  path with a backtick or a newline went on to `awaiting_confirmation`. A formatter that lists file
+  names over the whole tree (`gofmt -l`) can print such a name as the anchored line
+  ``No hook with id `<id>` in stage``. That line makes the build skip a red default formatter (the
+  ADR-1495 spoof channel). Only the LLM plan audit stood in the way.
+- `fencePathProblem` now refuses a backtick and every C0 (newline, CR and tab included), DEL and C1
+  character in the path as given, before `normPath` trims it. The reason is
+  `has a backtick or a control character`. The check runs last, so a path refused before keeps its
+  reason (ADR-0645).
+- It is not a full `[A-Za-z0-9._/-]` rule: Next.js `[id]`, `@scope`, spaces and unicode letters still
+  pass.
+- The plan-time check routes it as the dot-segment refusal: one re-plan round labelled
+  `backtick or control character in the plan scope`, then the `scope` safety halt. A secret-like
+  path in the same plan keeps the secret-like label, and a dot-segment path keeps the dot label.
+- The build-time fence (`scopeProblems`, `fenceChanged`) reads the same function, so a test or code
+  round that creates such a name stops at the scope fence.
+- The update-branch base-change check (`updRefusal`) reads it too. Review of #184: its R3 rule checks
+  the raw moved names (`normPath` trims a leading or trailing newline) and lists each path with its
+  fence reason, as `fenceChanged` does. The R1 to R4 lists show each path through `logPath`, so a
+  default-branch name with a newline keeps the stop reason on one line.
+
+### Tests
+
+- New `v81026_scope_path_chars`: the refused names (the `NO_STAGE` spoof name, backtick, newline,
+  CR, tab, NUL, ESC, DEL, U+0080 to U+009F), the names that still pass, an ADR-0645 sweep of 8.10.20
+  against 8.10.25 (0 refuse to pass, 0 changed reasons), no tracked path of this repo changes its
+  verdict, the plan-time round and halt in every scope shape, and the coder-round fence.
+- `v81016_scope_gate`, `v4_s4`, `v8919_cred_path` and `v8924_secret_path` load the new constant.
+- Three renderer tests keep checking their own layer with names the fence lets pass: the `logPath`
+  writer-halt test expects the scope stop for a C0, DEL or C1 name, the hook-gate log test uses a
+  U+2028 name, and the advisory test drops the backtick and U+0085 names. The run-result advisory
+  test adds a backtick to its path, so `advText` still sees one.
+- `v610_update_coder`: a moved name with a newline, a leading or trailing newline or a backtick stops
+  at R3 with a one-line reason that names why; the R2 list shows a U+2028 name as `?`.
+
 ## [8.10.24] - 2026-12-19
 
 ccpmcwf 8.10.24 (yaadgaar `#205`): `changed_defs.py` reads a definition header that follows

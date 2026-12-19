@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SOURCE } from "./harness.mjs";
 
-const NAMES = ["normPath", "HOOK_PATH_RE", "FENCED_FILES", "fencePathProblem", "SECRET_SOURCE_EXT", "secretLikePath"];
+const NAMES = ["normPath", "HOOK_PATH_RE", "FENCED_FILES", "SCOPE_PATH_CHARS_BAD_RE", "fencePathProblem", "SECRET_SOURCE_EXT", "secretLikePath"];
 function defText(n) {
   const fm = new RegExp("\\nfunction " + n + "\\([\\s\\S]*?\\n\\}\\n").exec(SOURCE);
   if (fm) return fm[0];

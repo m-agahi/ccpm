@@ -144,7 +144,25 @@ test("6.1.0 T6 (R2): a moved path on the hook surface at the base tip or at the 
 
 test("6.1.0 T7 (R3): a moved IaC or fenced path stops", async () => {
   await refused(upd({}, ["src/x.py", "infra/main.tf"]), /the base change touches fenced or IaC paths \(infra\/main\.tf\)/);
-  await refused(upd({}, ["src/x.py", "deploy/.env.prod"]), /fenced or IaC paths \(deploy\/\.env\.prod\)/);
+  await refused(upd({}, ["src/x.py", "deploy/.env.prod"]), /fenced or IaC paths \(deploy\/\.env\.prod \(secret-like path\)\)/);
+});
+
+// 8.10.26 (#198 review): a default-branch name with a backtick or a control character reaches R3. The reason stays
+// one line (logPath) and names why each path stops; the raw name is checked (normPath would trim a leading newline)
+test("8.10.26 (#198 review): a moved name with a newline, a leading newline or a backtick stops at R3 on one line", async () => {
+  for (const [bad, shown] of [["src/a\nb.py", "src/a?b.py"], ["\nsrc/c.py", "?src/c.py"], ["src/c.py\n", "src/c.py?"], ["src/a`b.py", "src/a`b.py"]]) {
+    const out = await refused(upd({}, ["src/x.py", bad]), /the base change touches fenced or IaC paths \(/);
+    assert.ok(out.result.reason.includes("(" + shown + " (has a backtick or a control character))"), JSON.stringify(bad) + ": " + out.result.reason);
+    assert.ok(!/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(out.result.reason), JSON.stringify(out.result.reason));
+  }
+});
+
+test("8.10.26 (#198 review): the R2 and R4 lists show a path through logPath", async () => {
+  const hs = (surface) => (p) => ({ status: "ok", reason: "read", surface, make_paths: {}, error: null, args: [inputsOf(p).worktree, inputsOf(p).rev, JSON.stringify(inputsOf(p).targets)] });
+  const out = await refused(upd({ "infra:hook-surface:u1": hs(["tools/l\u2028int.sh"]) }, ["src/x.py", "tools/l\u2028int.sh"]), /the base change touches the hook surface \(tools\/l\?int\.sh\)/);
+  assert.ok(!/[\u2028]/.test(out.result.reason), JSON.stringify(out.result.reason));
+  const src = /\n  async function updRefusal\(\) \{[\s\S]*?\n  \}\n/.exec(SOURCE)[0];
+  assert.match(src, /const list = \(a\) => " \(" \+ a\.map\(logPath\)\.join\(", "\) \+ "\)";/);
 });
 
 // a plan with one obligation whose check_cmd is `cmd`
