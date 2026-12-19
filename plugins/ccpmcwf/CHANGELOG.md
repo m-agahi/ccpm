@@ -1,5 +1,54 @@
 # Changelog
 
+## [8.10.16] - 2026-12-19
+
+ccpmcwf 8.10.16 (yaadgaar `#156`, `#155` item 3): the scope fence refuses a path with a `.` or `..`
+segment.
+
+### Fixed
+
+- `#156` N1: a plan scope path with a `.` or `..` segment (`secret.json/.`, `secret.json/./`,
+  `secret.json/..`, `credentials.json/.`) passed the scope fence. `normPath` strips only a trailing `/`
+  and a leading `./`, so the secret check read the name `.`. `fencePathProblem` now refuses a path
+  with a `.` or `..` segment (`/` and backslash both split) as `has a . or .. segment`. The check runs
+  after every other check, so a path refused before keeps its reason. The plan-time scope check
+  treats it as a secret-like path: one re-plan round, then the `scope` safety halt. The build-time
+  auto gate and `fenceChanged` use the same function (git reports no dot segment, so `fenceChanged`
+  is unchanged in practice). No new halt site and no new stop class. A `changed_symbols` occurrence
+  at `../x.py:3`, refused before by the caller-map check, now stops earlier at the plan-time scope
+  check (gate `scope`).
+- The plan-time re-plan label is `dot segment in the plan scope` when only dot-segment paths are found
+  (`secret-like path in the plan scope` when any secret-like path is among them). The planner role
+  says a leading `./` is allowed.
+- `#156` N2: the 8.9.19 sweep assertion looks for `secret` in the name after the last `/`, not
+  anywhere in the path.
+- `#156` N4: the planner role names the backslash, trailing space, trailing `/` and dot-segment
+  refusals.
+- `#155` item 3: the engine's `strsOf(base_red)` / `strsOf(check_notes)` guard on the format_files
+  result is live. With it removed, `check_notes: "x"` or `[1]` let the run go on to a PR, and
+  `base_red: [1]` stopped later at the contract check. A test pins the guard.
+
+### Sweep (ADR-0645, 8.10.9 against 8.10.16; 8.10.10 to 8.10.15 did not change the fence)
+
+- Generated corpus of 131,062 paths: directories, stems and extensions crossed with tails `/`, `//`,
+  `/.`, `/./`, `/.//`, `/..`, `/../`, `/. `, ` /.`, backslash forms, `%2e`, `%2E%2e`, fullwidth
+  `\uff0e`, `.x`, `..x`, `...`, mixed case, and a leading space. 64,506 paths go from pass to refuse,
+  every one with a `.` or `..` segment; 0 go from refuse to pass; 0 refused paths change their reason.
+  Encoded and fullwidth dots, `...`, `.x` and `..x` are names, not dot segments: no change.
+- False stops: `git ls-files` of 12 local repos (39,182 tracked paths) and every scope path of the 9
+  local fleet plan refs (140 distinct paths): 0 changed verdicts.
+
+### Not built
+
+- `#155` item 2 (W1): under a whole-tree default, `bad == files` blames the writers on a red base when
+  one writer file is outside the hook's `files:` pattern. Changing it to `bad` (non-empty) turns that
+  stop into a `base_red` warning: a gate loosening under ADR-0645. Held for Max's ruling.
+- `#155` item 1: needs Max's ruling (as filed).
+- `#155` item 4: the cited `[A-Za-z0-9._/-]` check is `planPathProblem`, which checks `plan_path` only.
+  Writer test paths (plan `test_files`) have no character check, so a planner-named test file with a
+  backtick in its name could print an anchored NO_STAGE line through a name-listing formatter. Not
+  built here: a new character rule on `test_files` needs its own sweep.
+
 ## [8.10.15] - 2026-12-19
 
 ccpmcwf 8.10.15: a hook arg that names `.git` no longer stops format steps in a fleet worktree.

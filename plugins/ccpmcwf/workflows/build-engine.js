@@ -114,7 +114,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.10.15";
+const FLEET_VERSION="8.10.16";
 const PLUGIN_NAME="ccpmcwf";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -1463,7 +1463,7 @@ const ROLE_SHA256 = {
 "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
 "plan-audit": "0c7f34e296f841ee272369e03925245a49857f9308bd68733905933585139b16",
 "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
-"scope-and-plan": "0cd7fd454b68fa0691f74bb4d155dbb48f94a4acb85bba70d6e0fbd27369a76e"
+"scope-and-plan": "a5777e4420d9c1f0deedf36d1eb4b01232f8c22d7e32d2fb2ee10c20dca0379b"
 };
 // ROLE_SHA256_END
 // ROLE_DISPATCH_BEGIN
@@ -4811,10 +4811,11 @@ const ta=criterionTestArgsProblem(tc0,c);
 if(ta)halt("s","needs_human","criterion "+String((c&&c.id)||"")+" "+ta,"commands");
 }
 const aaX=plan.allowed_additions&&Array.isArray(plan.allowed_additions.files)?plan.allowed_additions.files.filter((f)=>typeof f!=="string").map(String):[];
-const sec=planScopePaths(plan,plan.criteria).concat(aaX).filter((p)=>fencePathProblem(p)==="secret-like path").map((p)=>"path "+JSON.stringify(p)+": secret-like path");
+const secWhy=(p)=>[fencePathProblem(p)].filter((w)=>w==="secret-like path"||w==="has a . or .. segment")[0];
+const sec=planScopePaths(plan,plan.criteria).concat(aaX).filter(secWhy).map((p)=>"path "+JSON.stringify(p)+": "+secWhy(p));
 if(sec.length){
 if(ctx.secretRound||(ctx.auditRound||0)>=ctx.maxRounds)halt("s","needs_human","scope check failed: "+sec.join("; "),"scope");
-return planFindingsStop("s",Object.assign({},ctx,{secretRound:true}),planPath,"secret-like path in the plan scope",sec.map((f)=>({criterion:null,finding:f+"; the scope gate refuses it: drop it or pick a path outside the secret-like shapes of your role"})),plan.changed_symbols,plan,"scope");
+return planFindingsStop("s",Object.assign({},ctx,{secretRound:true}),planPath,sec.some((f)=>/: secret-like path$/.test(f))?"secret-like path in the plan scope":"dot segment in the plan scope",sec.map((f)=>({criterion:null,finding:f+"; the scope gate refuses it: "+(/: secret-like path$/.test(f)?"drop it or pick a path outside the secret-like shapes of your role":"drop it or name the path with no . or .. segment")})),plan.changed_symbols,plan,"scope");
 }
 if(drift.length)return planFindingsStop("j",ctx,planPath,"role scope-and-plan contract drift",drift,plan.changed_symbols,plan,"contract");
 const obligations=await screenCheckCmds(plan.repo_obligations,ctx.common.worktree,"Plan",sfx);
@@ -5256,6 +5257,7 @@ if(segs.some((x)=>x.toLowerCase()===".github"))return".github/ (CI, settings, ru
 if(HOOK_PATH_RE.test(q))return"hook surface (a CI or hook-manager path)";
 if(q.toLowerCase().indexOf("rulesets")>=0)return"rulesets";
 if(secretLikePath(q,String(p)))return"secret-like path";
+if(q.split(/[\/\\]/).some((x)=>x==="."||x===".."))return"has a . or .. segment";
 return null;
 }
 const SECRET_SOURCE_EXT=/\.(py|pyi|js|mjs|cjs|jsx|ts|tsx|mts|cts|go|rs|java|kt|kts|scala|groovy|rb|php|cs|fs|c|h|cc|cpp|cxx|hpp|hh|m|mm|swift|dart|ex|exs|erl|hs|clj|lua|r|jl|vue|svelte)$/;
@@ -6217,7 +6219,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "5c1e3aa34e6e385afa6ae91f8caaee88ced46d87ae8eceb627f80d121744aff8";
+const RUN_SHA256 = "c1eddbf0b32390e8a8b74f2e02664fef4403416ef808082909913c5fa96332ab";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

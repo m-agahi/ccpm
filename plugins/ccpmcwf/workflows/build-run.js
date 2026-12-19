@@ -95,7 +95,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.10.15";
+const FLEET_VERSION="8.10.16";
 const PLUGIN_NAME="ccpmcwf";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -1541,7 +1541,7 @@ const ROLE_SHA256 = {
 "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
 "plan-audit": "0c7f34e296f841ee272369e03925245a49857f9308bd68733905933585139b16",
 "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
-"scope-and-plan": "0cd7fd454b68fa0691f74bb4d155dbb48f94a4acb85bba70d6e0fbd27369a76e"
+"scope-and-plan": "a5777e4420d9c1f0deedf36d1eb4b01232f8c22d7e32d2fb2ee10c20dca0379b"
 };
 // ROLE_SHA256_END
 // SHARED_SHA256_BEGIN
@@ -4379,6 +4379,7 @@ if(segs.some((x)=>x.toLowerCase()===".github"))return".github/ (CI, settings, ru
 if(HOOK_PATH_RE.test(q))return"hook surface (a CI or hook-manager path)";
 if(q.toLowerCase().indexOf("rulesets")>=0)return"rulesets";
 if(secretLikePath(q,String(p)))return"secret-like path";
+if(q.split(/[\/\\]/).some((x)=>x==="."||x===".."))return"has a . or .. segment";
 return null;
 }
 const SECRET_SOURCE_EXT=/\.(py|pyi|js|mjs|cjs|jsx|ts|tsx|mts|cts|go|rs|java|kt|kts|scala|groovy|rb|php|cs|fs|c|h|cc|cpp|cxx|hpp|hh|m|mm|swift|dart|ex|exs|erl|hs|clj|lua|r|jl|vue|svelte)$/;
@@ -7512,7 +7513,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "5c1e3aa34e6e385afa6ae91f8caaee88ced46d87ae8eceb627f80d121744aff8";
+const RUN_SHA256 = "c1eddbf0b32390e8a8b74f2e02664fef4403416ef808082909913c5fa96332ab";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
