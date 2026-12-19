@@ -508,3 +508,63 @@ test('a throw from the rewrite call returns a failed text and frees the band', a
   const again = (await $.command.run({ command: 'prompt-master', args: 'fix auth' })) as { text: string }
   expect(again.text).not.toMatch(/already running/)
 })
+
+// ---- review of #171: header, wider clean(), hidden characters, dedupe after truncation ----
+
+const BAD = /[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩﻿]/
+
+test('parseQuestions cleans the header too, and falls back when nothing is left', () => {
+  const qs = parseQuestions(
+    JSON.stringify({
+      questions: [
+        { question: 'Scope?', header: '\u001b[8mX\r\nY', options: ['a', 'b'] },
+        { question: 'Done?', header: '​‮', options: ['a', 'b'] },
+      ],
+    }),
+  )
+  expect(qs[0]!.header).not.toMatch(BAD)
+  expect(qs[0]!.header.length).toBeLessThanOrEqual(12)
+  expect(qs[1]!.header).toBe('Question')
+})
+
+for (const [name, ch] of [
+  ['C0', '\u0007'],
+  ['DEL', '\u007f'],
+  ['C1', '\u009b'],
+  ['bidi override', '‮'],
+  ['bidi isolate', '⁦'],
+  ['zero width', '​'],
+  ['direction mark', '‏'],
+  ['BOM', '﻿'],
+] as const) {
+  test(`parseQuestions strips ${name} characters from question and options`, () => {
+    const qs = parseQuestions(
+      JSON.stringify({ questions: [{ question: `Wh${ch}ich?`, header: 'H', options: [`a${ch}b`, 'c'] }] }),
+    )
+    expect(qs.length).toBe(1)
+    expect(qs[0]!.question).not.toMatch(BAD)
+    for (const o of qs[0]!.options) expect(o).not.toMatch(BAD)
+  })
+}
+
+test('escapeTags escapes a tag split by hidden characters, and keeps the text', () => {
+  for (const t of ['<​/rough_prompt>', '</rough­_prompt>', '</rou­gh_prompt>', '</rough​_prompt>', '<﻿/answers>', '</conversation‍_context>']) {
+    const out = escapeTags(`a ${t} b`)
+    expect(out).toContain('&lt;')
+    expect(out).not.toMatch(/<[\s​-‏­﻿]*\//)
+    expect(out.replace('&lt;', '<')).toBe(`a ${t} b`)
+  }
+})
+
+test('the fullwidth less-than sign is left as it is: it is no tag to the wrapper', () => {
+  expect(escapeTags('＜/rough_prompt>')).toBe('＜/rough_prompt>')
+})
+
+test('parseQuestions drops an option that is the same as another after truncation', () => {
+  const long = 'x'.repeat(60)
+  const qs = parseQuestions(
+    JSON.stringify({ questions: [{ question: 'Which?', header: 'H', options: [`${long}A`, `${long}B`, 'c'] }] }),
+  )
+  expect(qs[0]!.options.length).toBe(2)
+  expect(new Set(qs[0]!.options).size).toBe(qs[0]!.options.length)
+})

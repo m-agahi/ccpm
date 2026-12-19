@@ -65,14 +65,24 @@ type Message = { role: string; content: readonly Block[] }
 const WRAPPERS =
   /<(system-reminder|command-name|command-message|command-args|local-command-stdout|local-command-stderr)>[\s\S]*?<\/\1>/g
 
+// Characters that show as nothing. A tag split by one of them is still a tag to the model.
+const HIDDEN = '[\\u200b-\\u200f\\u00ad\\ufeff]*'
+const SPACE = `(?:\\s|${HIDDEN.slice(0, -1)})*`
+const TAG_NAME = ['conversation_context', 'rough_prompt', 'answers'].map(n => [...n].join(HIDDEN)).join('|')
+const TAG_REST = `${SPACE}\\/?${SPACE}(?:${TAG_NAME})(?![A-Za-z0-9_])`
+const TAG = new RegExp(`<(${TAG_REST})`, 'gi')
+const ESCAPED_TAG = new RegExp(`&lt;(${TAG_REST})`, 'gi')
+
 // Wrapper tags inside untrusted text (open or close) become &lt;tag, so the text cannot leave its wrapper.
+// A tag split by a zero-width character or a soft hyphen counts too. The text is kept as it is, not
+// stripped: the draft is the author's. The fullwidth less-than sign stays as it is: it is no tag to the wrapper.
 export function escapeTags(text: string): string {
-  return text.replace(/<(\s*\/?\s*(?:conversation_context|rough_prompt|answers)\b)/gi, '&lt;$1')
+  return text.replace(TAG, '&lt;$1')
 }
 
 // The reverse, for the model's reply: a draft that names a wrapper tag comes back as it was written.
 export function unescapeTags(text: string): string {
-  return text.replace(/&lt;(\s*\/?\s*(?:conversation_context|rough_prompt|answers)\b)/gi, '<$1')
+  return text.replace(ESCAPED_TAG, '<$1')
 }
 
 function messageText(m: Message): string {
@@ -135,8 +145,13 @@ export function buildContext(messages: readonly Message[]): string {
 
 // The dialog shows model text that read untrusted context: one line, no control characters, no links.
 const LINK = /https?:\/\/|www\./i
+// C0, DEL and C1 controls become a space. Zero-width, direction-mark, bidi and BOM characters are removed.
 function clean(text: string): string {
-  return text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s{2,}/g, ' ').trim()
+  return text
+    .replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]+/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
 }
 
 // Model output for call 1 → at most 3 valid questions; anything malformed → none.
@@ -169,13 +184,14 @@ export function parseQuestions(raw: string): Question[] {
     const options: string[] = []
     for (const o of Array.isArray(q.options) ? q.options : []) {
       const label = typeof o === 'string' ? clean(o) : ''
-      if (!label || LINK.test(label) || options.includes(label)) continue
+      if (!label || LINK.test(label)) continue
       // A multiSelect answer is comma-joined, so a comma in a label would be ambiguous.
       if (multiSelect && label.includes(',')) continue
-      options.push(label.length > MAX_LABEL ? `${label.slice(0, MAX_LABEL - 1).trimEnd()}…` : label)
+      const shown = label.length > MAX_LABEL ? `${label.slice(0, MAX_LABEL - 1).trimEnd()}…` : label
+      if (!options.includes(shown)) options.push(shown)
     }
     if (options.length < 2) continue
-    const header = (typeof q.header === 'string' && q.header.trim()) || 'Question'
+    const header = (typeof q.header === 'string' && clean(q.header)) || 'Question'
     out.push({
       question,
       header: header.trim().slice(0, MAX_HEADER).trim(),
