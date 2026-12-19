@@ -33,16 +33,19 @@ after a line that ends a statement is no Allman body of that line.
     goes the same way.
   - Out of scope, the owner only (documented in the README): indexers, the other operators, fields
     and properties with an initializer and no accessor, Python class attributes.
-  - Open decision (not changed here): in two real Kotlin/Swift apps 12 of 59 new member names in a
-    sweep are over the caller read budget (over 200 `git grep -w` hits, e.g. `eventName` 815,
-    `properties` 1137, mostly `override val ... get() =` properties), so an edit to such a member
-    now gets the plan-side "map exactly the code hits" finding where 8.10.7 named only the class.
-    These are true names (8.10.7 failed open for their `obj.eventName` callers), as a method of the
-    same name already is; keeping such members class-only would be a scope decision.
+  - 8.10.8 does not record a member-kind name whose `git grep -w` hits in the tree (the excluded
+    paths left out) are over the callers gate's read budget for one symbol (200:
+    `CALLER_READ_BUDGET` x `CALLER_PAGE`; a test holds the two equal). The plan check would ask for
+    a map of every hit, which no planner can meet: in two real Kotlin/Swift apps 12 of 59 new member
+    names were over it (`shift` 1778 hits, `properties` 1137, `eventName` 815, mostly
+    `override val ... get() =` properties). Such a member falls back to its owner, the 8.10.7
+    reading, so nothing 8.10.7 refused is accepted (review of PR #167, R5). Methods keep their
+    reading whatever their hit count.
 - `#188`: in the brace languages `enclosing()` stepped over a line holding only `{` and took the line
   above as the block header, so `const a = 1;` / `{` / `x();` / `}` named `a`. Now the step is
   refused when the nearest non-blank line above ends a statement: a `;` at its end (a `//` comment
-  cut when no quote precedes it) or a close-only line. A K&R C parameter list
+  cut when no quote precedes it) or a close-only line that holds a `;` or is a `}` alone (review
+  of PR #167: a `)` alone, the close of a multi-line signature, still leads to its header). A K&R C parameter list
   (`int f(a)` / `int a;` / `{`) still leads to its header. The change is then module-level with the proof
   (`brace_top`), else unproven. The column-0 closer of such a block (8.10.7 gave it to the line above
   the `{`; now no definition owns it) is a changed line of its own (module-level with the proof,

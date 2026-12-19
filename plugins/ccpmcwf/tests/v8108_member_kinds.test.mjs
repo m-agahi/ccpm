@@ -21,6 +21,9 @@
 // the block header, so `const a = 1;\n{\n  x();\n}` named `a`. A line above that ends a statement (a
 // `;` at its end, or a close-only line) owns no Allman block; a K&R C parameter list does. Known limit:
 // with no `;` (JS with no semicolons) the 8.10.7 reading stays.
+// Review of PR #167: a `)` alone (the close of a multi-line signature) ends no statement, so its lone
+// `{` still leads to the header; a member-kind name over the callers gate's read budget for one symbol
+// (200 git grep -w hits) is not recorded, its owner is (the 8.10.7 reading).
 // These tests run the shipped program on git trees.
 //
 // Run: node --test plugins/*/tests/*.test.mjs (under the memory cap, see CI)
@@ -29,13 +32,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { SCRIPTS_SRC, HAVE_PY, scratchRepo, sh, spawnSync } from "./harness.mjs";
+import { readFileSync } from "node:fs";
+import { SCRIPTS_SRC, SRC_PATH, HAVE_PY, scratchRepo, sh, spawnSync } from "./harness.mjs";
 
 const PROG = join(SCRIPTS_SRC, "changed_defs.py");
 
-function defsOf(path, before, after) {
+function defsOf(path, before, after, extra = {}) {
   const wt = scratchRepo("fleet-8108-");
   try {
+    for (const [p, t] of Object.entries(extra)) writeFileSync(join(wt, p), t);
     writeFileSync(join(wt, path), before);
     sh(wt, "git", "add", "-A");
     sh(wt, "git", "commit", "-qm", "base");
@@ -168,10 +173,42 @@ test("8.10.8 (#188): a lone { after a line that ends a statement is no Allman bo
   assert.deepEqual(edit("a.c", P, "g();", "h();").defs, ["f@a.c:1"], "multi-line signature");
   const K = "class A\n{\n    void m()\n    {\n        if (x)\n        {\n            g();\n        }\n    }\n}\n";
   assert.deepEqual(edit("A.java", K, "g();", "h();").defs, ["m@A.java:3"], "control header");
+  // review of PR #167: a multi-line signature whose ) closes alone on its line still owns the lone {
+  const MC = "int helper(\n    int a,\n    int b\n)\n{\n    int x = a + 1;\n    return x + b;\n}\n";
+  assert.deepEqual(edit("a.c", MC, "a + 1", "a + 2").defs, ["helper@a.c:1"], "C, ) alone");
+  const MS = "namespace N\n{\n    public class C\n    {\n        public int Get(\n            int a,\n            int b\n        )\n        {\n            var x = a + 1;\n            return x + b;\n        }\n    }\n}\n";
+  assert.deepEqual(edit("B.cs", MS, "a + 1", "a + 2").defs, ["Get@B.cs:5"], "C#, ) alone");
+  const MJ = "function load(\n  a,\n  b,\n)\n{\n  const x = a + 1;\n  return x + b;\n}\n";
+  assert.deepEqual(edit("a.js", MJ, "a + 1", "a + 2").defs, ["load@a.js:1"], "JS, ) alone");
   // a K&R C parameter declaration list ends in ; but its header owns the block
   const KR = "int f(a)\n  int a;\n{\n  g();\n}\n";
   assert.deepEqual(edit("a.c", KR, "g();", "h();").defs, ["f@a.c:1"], "K&R C");
   // known limit: with no ; (JS with no semicolons) the line above still reads as the owner (as 8.10.7)
   const NS = "const a = 1\n{\n  x()\n}\n";
   assert.deepEqual(edit("a.js", NS, "x()", "x(1)").defs, ["a@a.js:1"], "no semicolon: the 8.10.7 reading");
+});
+
+// review of PR #167 (R5): a member-kind name over the callers gate's read budget for one symbol is not
+// recorded (the plan check would ask for a map of every hit); its owner stays recorded and checked:
+// the 8.10.7 reading. A name at the budget is recorded and goes through the normal caller map.
+test("8.10.8 (#184, R5): a member-kind name over the caller read budget falls back to its owner", { skip: !HAVE_PY }, () => {
+  const K = "class A {\n    val shift: Int\n        get() = 1\n}\n";
+  const uses = (n) => Array.from({ length: n }, (_, i) => "val v" + i + " = a.shift\n").join("");
+  const over = defsOf("a.kt", K, rep(K, "get() = 1", "get() = 2"), { "u.kt": uses(200) });
+  // 200 uses + the declaration line: 201 hits, over 200
+  assert.deepEqual(over.defs, ["A@a.kt:1"], "over budget: the owner only");
+  assert.deepEqual(over.unproven, [], "over budget: no unproven line");
+  const at = defsOf("a.kt", K, rep(K, "get() = 1", "get() = 2"), { "u.kt": uses(199) });
+  assert.deepEqual(at.defs, ["A@a.kt:1", "shift@a.kt:2"], "at the budget: the member is named");
+  // a plain method keeps its 8.10.7 reading whatever its hit count (only member kinds fall back)
+  const F = "class A {\n    fun shift(): Int {\n        return 1\n    }\n}\n";
+  const callers = Array.from({ length: 250 }, (_, i) => "val v" + i + " = a.shift()\n").join("");
+  assert.deepEqual(defsOf("a.kt", F, rep(F, "return 1", "return 2"), { "u.kt": callers }).defs, ["shift@a.kt:2"], "a method");
+});
+
+test("8.10.8 (R5): changed_defs' member hit budget is the engine's read budget for one symbol", () => {
+  const py = readFileSync(join(SCRIPTS_SRC, "changed_defs.py"), "utf8");
+  const src = readFileSync(SRC_PATH, "utf8");
+  const n = (re, t) => Number((t.match(re) || [])[1]);
+  assert.equal(n(/^MEMBER_HIT_BUDGET = (\d+)$/m, py), n(/^const CALLER_READ_BUDGET = (\d+);$/m, src) * n(/^const CALLER_PAGE = (\d+);$/m, src));
 });

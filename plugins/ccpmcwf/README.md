@@ -537,7 +537,10 @@ body (the nearest code line above at a smaller indent, through an Allman `{`, is
 interface, record, object, enum, extension, protocol or actor header): `x = () => {` in a method
 and a C# local function are no members. A Swift computed property of an opaque type (`var body:
 some View {`) is not named: the framework calls it, no code spells it (in a real SwiftUI app
-`body` is over the callers gate's read budget); the view stays named. A conversion operator to a
+`body` is over the callers gate's read budget); the view stays named. Any member-kind name with more
+`git grep -w` hits in the tree than the gate can read for one symbol (200, `CALLER_READ_BUDGET` x
+`CALLER_PAGE`) is not recorded either: the plan check would ask for a map of every hit; the owner
+stays named, the 8.10.7 reading. A conversion operator to a
 keyword type (`operator int(`, `operator bool()`: C_FUNC reads the keyword) records no name: a
 keyword type is no name the gate can grep, so its line is unproven (ADR-1575; 8.10.7 recorded
 `int`, a name over every read budget). Known limits (the owner only): an indexer, the other
@@ -608,7 +611,8 @@ decorator line belongs to the definition after it; a line that only closes a blo
 Any other removed line names the innermost definition above it. A multi-line signature (`def f(`
 ... `) -> T:`, Go `func F(` ... `) T {`, a TS method) counts from its opening line, and an
 Allman brace on its own line is stepped over to the signature above it, unless that line ends a
-statement (8.10.8, yaadgaar `#188`: a `;` at its end, or a close-only line; a K&R C parameter list
+statement (8.10.8, yaadgaar `#188`: a `;` at its end, or a close-only line with a `;` or a `}`
+alone, not the `)` that closes a multi-line signature; a K&R C parameter list
 still leads to its header): `const a = 1;` then a lone `{` block names no `a` (a changed line in
 it, or its column-0 closer, is module-level with the proof, else unproven). Known limit: with no
 `;` (JS with no semicolons) the line above is still read as the owner. A decorated new member,

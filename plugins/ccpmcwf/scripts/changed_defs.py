@@ -126,8 +126,31 @@ HOST = {
                         r'(?:class|struct|enum|extension|protocol|actor)\s+(?!(?:var|let|func|subscript|init)\b)[A-Za-z_]'),
     'kt': re.compile(r'^\s*(?:@[A-Za-z_][\w.]*(?:\([^)]*\))?\s+)*(?:(?:public|private|protected|internal|abstract|open|final|sealed|data|enum|inner|value|annotation|companion|expect|actual)\s+)*(?:class|interface|object)\b'),
 }
+# 8.10.8 (review of PR #167, R5): a member-kind name with more `git grep -w` hits in the tree than the
+# callers gate can read for one symbol (CALLER_READ_BUDGET x CALLER_PAGE in build-engine.js, a test
+# holds them equal) is not recorded: the plan check would give it a finding no planner can meet (map
+# every hit). Its owner stays recorded: the 8.10.7 reading, so nothing 8.10.7 refused is accepted
+MEMBER_HIT_BUDGET = 200
+_member_hits = {}
+def member_hits(name):
+    # the lines of the tree that hold name as a word (git grep -w -F -I, the callers.py flags), the
+    # excluded paths (the plan doc, the frozen tests) left out
+    if name not in _member_hits:
+        r = subprocess.run(G + ['grep', '-c', '-z', '-I', '-w', '-F', '--no-color', '-e', name, tree, '--', '.'] + [':(exclude,literal)' + x for x in sorted(excl)], capture_output=True)
+        if r.returncode not in (0, 1):
+            sys.exit(r.stderr.decode('utf-8', 'replace'))
+        n = 0
+        for rec in r.stdout.split(b'\n'):
+            if rec:
+                c = rec.rsplit(b'\0', 1)[-1]
+                if not c.isdigit():
+                    sys.exit('unparseable git grep -c output: ' + repr(rec[:200]))
+                n += int(c)
+        _member_hits[name] = n
+    return _member_hits[name]
 # 8.10.8 (yaadgaar #188): a lone { is the Allman body of the line above unless that line ends a
 # statement: a ; at its end (after a // comment is cut when no quote precedes it), or a close-only line
+# that holds a ; or is a } alone (a ) alone closes a multi-line signature: it leads to the header)
 ENDS_STMT = re.compile(r';\s*(?:/\*.*\*/\s*)*$')
 # 8.9.26 (yaadgaar #134, #135, #158): one pattern for every Rust impl header, plain or generic. An
 # inherent impl (impl X, impl<T> a::X<T>) is named by its type's last path segment. A trait impl
@@ -2642,7 +2665,9 @@ for status, path, newpath in entries:
         cut = lambda t: t[:t.find('//')].rstrip() if t.find('//') >= 0 and not re.search(r'["\'`]', t[:t.find('//')]) else t.rstrip()
         t = cut(lines[q])
         if CLOSE_ONLY.match(t):
-            return True
+            # review of PR #167: only a closer with a ; or a } alone ends a statement; a ) (the close
+            # of a multi-line signature) or a }, (an element) leads to the line that owns the {
+            return t.strip() == '}' or ';' in t
         if not ENDS_STMT.search(t):
             return False
         if ext in ('.c', '.h'):
@@ -2675,7 +2700,7 @@ for status, path, newpath in entries:
             if d:
                 return (d, k)
             x = member_of(k) if braces and not s188 else None
-            if x:
+            if x and member_hits(x) <= MEMBER_HIT_BUDGET:
                 # 8.10.8 (yaadgaar #184): a member kind defname does not read is named too; the walk goes
                 # on to the owner 8.10.7 found
                 record(x, k)
@@ -2697,7 +2722,7 @@ for status, path, newpath in entries:
                     if d and indent(lines[q]) < ind:
                         return (d, q)
                     x = None if d or not braces or s188 or indent(lines[q]) >= ind else member_of(q)
-                    if x:
+                    if x and member_hits(x) <= MEMBER_HIT_BUDGET:
                         record(x, q)
                     k = q - 1
                     continue
@@ -3256,7 +3281,7 @@ for status, path, newpath in entries:
                 continue
             d = dn(t)
             x = member_of(L) if braces and not d else None
-            if x:
+            if x and member_hits(x) <= MEMBER_HIT_BUDGET:
                 # 8.10.8 (yaadgaar #184): a changed member line of a kind defname does not read names that
                 # member; the line is attributed below as before (its class)
                 record(x, L)
