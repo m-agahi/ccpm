@@ -266,7 +266,7 @@ def checks(req=True):
     raise Fail('gh pr checks: ' + err[-300:])
 
 
-SANDBOX_SHA256 = '87550251a5307ed34ec023ea97c7825c306b14ff3bf450fe1069277f32061b34'
+SANDBOX_SHA256 = '4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b'
 SBX = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'sandbox.py')
 
 
@@ -300,7 +300,7 @@ def body_checker(ck, body):
         os.mkdir(os.path.join(tmp, 'home'))
         env = {'PATH': _o.environ.get('PATH', ''), 'HOME': os.path.join(tmp, 'home'), 'LANG': 'C.UTF-8', 'PR_BODY_FILE': os.path.join(tmp, 'body.md'), 'GITHUB_EVENT_PATH': os.path.join(tmp, 'event.json'), 'GITHUB_EVENT_NAME': 'pull_request'}
         gc = subprocess.run(['git', '-c', 'core.fsmonitor=false', *fleet_git_c(wt), 'rev-parse', '--path-format=absolute', '--git-common-dir'], capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
-        # 8.10.31 (#221): the common git dir through the bound git, for the spec's "common" field (sandbox.py runs no git)
+        # 8.10.29 (#221): the common git dir through the bound git, for the spec's "common" field (sandbox.py runs no git)
         common = gc.stdout.decode('utf-8', 'surrogateescape').strip()
         if gc.returncode != 0 or not os.path.isabs(common) or not os.path.isdir(common):
             res['reason'] = 'sandbox unavailable: no git common dir for the worktree'

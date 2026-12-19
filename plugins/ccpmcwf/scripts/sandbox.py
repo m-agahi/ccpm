@@ -66,7 +66,7 @@ except Exception:
 # stay readable). WHOLE roots (/var, /srv, /opt, /mnt, /media, /root, /home) are a tmpfs; only an approved
 # PATH or toolchain dir comes back. Every socket left visible (a bounded walk of /etc and /nix/var, joined with
 # /proc/net/unix) is masked by its real path; a walk error, a cap hit or an unreadable list refuses the run.
-# 8.10.31 (#221): spec.common is the common git dir the caller checked and bound (a path, or null for none); it is
+# 8.10.29 (#221): spec.common is the common git dir the caller checked and bound (a path, or null for none); it is
 # required, and this program runs no git for the worktree.
 # 8.9.1 (#115): the walk caps are 50,000 entries and 3 s of this process's CPU time (no longer wall clock).
 # The relay dir is 0700.
@@ -245,7 +245,7 @@ def dsns(env):
             out.append((m.group(1), m.group(2), int(m.group(3)), m.group(4)))
     return out
 def git_common(spec):
-    # 8.10.31 (#221): the common git dir is what the caller checked and bound (fleet_gitdir), passed as spec.common;
+    # 8.10.29 (#221): the common git dir is what the caller checked and bound (fleet_gitdir), passed as spec.common;
     # this program runs no git for the worktree, so it never reads <worktree>/.git a second time. (None, None): the
     # caller has no git dir (null); (None, why): the field is missing or not an absolute dir
     if 'common' not in spec:
@@ -271,6 +271,12 @@ def plan(spec, sockdir=None):
     gc, why = git_common(spec)
     if why:
         return None, why
+    # 8.10.29 (#221): a common dir that is, or holds, a dir hidden below would be bound back read-only after the tmpfs
+    # over it (HOME with ~/.ssh, the held-out store, the worktree): the spec is refused
+    if gc:
+        for d in (home, cfg, cache, os.path.join(cfg, 'fleet', 'held-out'), os.path.join(cache, 'fleet'), wt):
+            if under(d, gc):
+                return None, 'the spec common git dir %s is, or holds, %s' % (gc, d)
     # never visible again: the held-out store, the caches (fleet's among them), data, runtime and ssh dirs, the worktree, the git dir
     secret = [cfg, os.path.join(cfg, 'fleet', 'held-out'), cache, os.path.join(cache, 'fleet'), data, run_dir, os.path.join(home, '.ssh'), os.path.join(home, '.gnupg'), wt] + ([gc] if gc else [])
     hide = ['/run', home, root, run_dir] + secret + ([os.path.dirname(gc)] if gc else [])

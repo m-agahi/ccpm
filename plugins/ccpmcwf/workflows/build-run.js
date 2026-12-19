@@ -106,7 +106,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.10.31";
+const FLEET_VERSION="8.10.29";
 const PLUGIN_NAME="ccpmcwf";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -1486,8 +1486,8 @@ const PROGRAM_SHA256 = {
 "callers": "efd6cff376b81dcb30e31ca827d9b5972d244d5bada72fc73ab5a58d1ddaf83b",
 "changed_defs": "e14b936aa4a0f1d1d739d7f9f9d3c7dad65345934b4fcbef2b0f66b59502c9ab",
 "ci_watch": "23838fa468ec93a14c1ef094f9ab82388780ca903cab26c826faf4cd5663ac1b",
-"clippy_check": "26b4a8a06e4cc3013c67a572d72eb6036da775b84d32e4719cba7dde7f396306",
-"cover_diff": "b15d435fb51afe6f18686e262cf765f11c391e88e818eba177513b336ad7628f",
+"clippy_check": "c97b84796656b69c930474539297fc5320a3163ee77f9910ed4f4a93506ebb91",
+"cover_diff": "e75aa3141c15df0c54a668e010b95a85404fb6129055e34f44acd65150efe50d",
 "db_down": "ededfa1ee5ca70cdf5e12dae831fb46a4f0b27ee246ff19cb81924f5480d092b",
 "db_sweep": "f557b6d5d55d0139b0340a5d6653847566e6d105ab476e017c7f1bc2213a3f80",
 "db_up": "02675bec7b81431aebca49fb129baed379ff3b1f53f2bb6ba5fba26678e17c3c",
@@ -1501,7 +1501,7 @@ const PROGRAM_SHA256 = {
 "hasher": "8389504d0d5ebd727d9f1a0f182c38c4537b60648b3053a28d49aab6d3cef2c9",
 "held_out": "bf0a828f8463a1029b29430e2e27c1d55b1df0cdb06bf193051a7d018103c8f0",
 "hook_surface": "d8a28270a5602a764355064efd169de1a5c7770ad3c335eb515b45073c139698",
-"mutants": "8210aa5f904a9c730ad7a1799a61f79a5fe94ce5c90901617b3293a81b84320d",
+"mutants": "af3727818f66758e3996b527c5af76746149f99b701da8b53bdd3dadd5ee51c0",
 "orch_scan": "09da0a5988627c196df125a8e4f8a3c2b573158ca3d12a85165f564d129b87b8",
 "parked": "2a735fdbf20a389457786de0d7c2ed4177fa241ce498ad86e23cdd8663994279",
 "path_check": "6a4b0802e16d87850763935068826f1c9c4671ca458a93165c997721921658d7",
@@ -1513,7 +1513,7 @@ const PROGRAM_SHA256 = {
 "policy": "cc6e2915dfb969338e46d0dc114c870739727db275e513d63b2c0e71c49dae43",
 "pr_body_block": "4a7f9203cb9bfbcd87ade22a92ccf483ed303ec2b4d4395cb9e04662ee228bb0",
 "pr_convention": "45e8df7b25854f6f0dc92edad9128572d6c056fb4a2761a91478109b6824d600",
-"pr_state": "25d611547221b5d01ca6120728ee6aee7e333cbc4ce21975cc1e7228306eb971",
+"pr_state": "0177f39f72149cf6556f255b3d08a857fe50f3a2b71422ebd926eed9ea5a1a42",
 "pr_test_block": "9f4047598d925a5d0fdfe19d465799aa1ae778165d94b6f3a688e22c908893ad",
 "precommit_ids": "2246975462db6e010d2d137249c7123223b233dd4d4cb4ae28a6a250adbaef4e",
 "purge": "6b5c7741f6dcb5732e337ab18cb3a8d7028de06802a878418ba4a2166e248dc9",
@@ -1525,8 +1525,8 @@ const PROGRAM_SHA256 = {
 "ruleset_surface": "5a0070dcc9558453d7d0350fb5609a60dadac116e693b55ec0b2143cd70c4e8f",
 "runner_cfg": "b93b83358a0b701eb365a3123f1538477eed10e55187cf9f770da12b0a7d5657",
 "runtime_docs": "b92a6e5a65ecfce2bb791ac7c72123fc1fab30241e2e2b3808ffb96c0b052708",
-"sandbox": "87550251a5307ed34ec023ea97c7825c306b14ff3bf450fe1069277f32061b34",
-"scratch_copy": "f93ac34d1ea38ae500b13c2ef234b1feb1aa8cb8497fa5e63bc152e99c9746a8",
+"sandbox": "4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b",
+"scratch_copy": "b8cbc0bab42262b279c24eacd19ccb8c4a9ab48e9a6ad07cf15b2fc9c6f632d9",
 "script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
@@ -7653,7 +7653,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "aa5830ad76b1cf36da368503cba02171778681e37dbe5899a30dc74eeaf448db";
+const RUN_SHA256 = "fe5fe540c1f95a8e5c46a14373854ac2cc9050bbccca22434e59467b39dc9834";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

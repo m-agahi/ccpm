@@ -138,7 +138,7 @@ def fleet_git_c(cwd):
 # sandbox.py off its pin): not_run "sandbox unavailable: ...", no test run.
 import hashlib, io, json, os, re, shlex, shutil, signal, stat, subprocess, sys, tempfile, time, tokenize
 CAP = 200
-SANDBOX_SHA256 = '87550251a5307ed34ec023ea97c7825c306b14ff3bf450fe1069277f32061b34'
+SANDBOX_SHA256 = '4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b'
 SBX = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'sandbox.py')
 # 8.10.3 (yaadgaar #186, option A): a `uv run` test_cmd first fills the gate uv cache and venv from the plan base's
 # pyproject.toml and uv.lock, outside the sandbox, with cover_diff.py's host prefill (one copy of that code: the
@@ -193,7 +193,7 @@ def lift():
 class Late(Exception):
     pass
 def common_dir(wt):
-    # 8.10.31 (#221): the common git dir, read through the bound git (fleet_git_c: --git-dir=<checked dir>), for the
+    # 8.10.29 (#221): the common git dir, read through the bound git (fleet_git_c: --git-dir=<checked dir>), for the
     # spec's "common" field: sandbox.py runs no git of its own, so it never reads <worktree>/.git a second time
     r = subprocess.run(['git', '-c', 'core.fsmonitor=false', *fleet_git_c(wt), 'rev-parse', '--path-format=absolute', '--git-common-dir'], capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
     p = r.stdout.decode('utf-8', 'surrogateescape').strip()

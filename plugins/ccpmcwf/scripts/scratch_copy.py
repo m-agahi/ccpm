@@ -129,7 +129,7 @@ G = ['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c'
 # around it), and no shell given a command string
 REFUSED = {'terraform', 'tofu', 'tfp', 'terragrunt', 'digger', 'atlantis'}
 SHELLS = {'sh', 'bash', 'zsh', 'dash', 'ksh'}
-SANDBOX_SHA256 = '87550251a5307ed34ec023ea97c7825c306b14ff3bf450fe1069277f32061b34'
+SANDBOX_SHA256 = '4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b'
 SBX = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'sandbox.py')
 os.environ['GIT_TERMINAL_PROMPT'] = '0'
 def emit(out):
@@ -142,7 +142,7 @@ def git(cwd, *a, env=None, check=True):
         sys.exit(r.stderr.decode('utf-8', 'replace')[-2000:] or 'git ' + ' '.join(a[:2]) + ' failed')
     return r
 def common_dir(wt):
-    # 8.10.31 (#221): the common git dir, read through the bound git (fleet_git_c: --git-dir=<checked dir>), for the
+    # 8.10.29 (#221): the common git dir, read through the bound git (fleet_git_c: --git-dir=<checked dir>), for the
     # spec's "common" field: sandbox.py runs no git of its own, so it never reads <worktree>/.git a second time
     r = subprocess.run(['git', '-c', 'core.fsmonitor=false', *fleet_git_c(wt), 'rev-parse', '--path-format=absolute', '--git-common-dir'], capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
     p = r.stdout.decode('utf-8', 'surrogateescape').strip()

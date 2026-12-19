@@ -150,7 +150,7 @@ def fleet_git_c(cwd):
 # needs packages the base lock does not provide, or the venv and the host test env differ), never an error.
 import hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 DEADLINE, CAP = 540, 400
-SANDBOX_SHA256 = '87550251a5307ed34ec023ea97c7825c306b14ff3bf450fe1069277f32061b34'
+SANDBOX_SHA256 = '4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b'
 UV_TIER = 'uv run --frozen coverage'
 UV_HEAD = ['uv', 'run', '--frozen', '--offline', '--no-sync', 'coverage']
 PYPI = {'registry': 'https://pypi.org/simple'}
@@ -202,7 +202,7 @@ def lift():
 class Late(Exception):
     pass
 def common_dir(wt):
-    # 8.10.31 (#221): the common git dir, read through the bound git (fleet_git_c: --git-dir=<checked dir>), for the
+    # 8.10.29 (#221): the common git dir, read through the bound git (fleet_git_c: --git-dir=<checked dir>), for the
     # spec's "common" field: sandbox.py runs no git of its own, so it never reads <worktree>/.git a second time
     r = subprocess.run(['git', '-c', 'core.fsmonitor=false', *fleet_git_c(wt), 'rev-parse', '--path-format=absolute', '--git-common-dir'], capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
     p = r.stdout.decode('utf-8', 'surrogateescape').strip()
