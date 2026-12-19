@@ -444,3 +444,38 @@ test("8.10.25 #213 review 3: buf flags are an allowlist; --config in every form 
     f.done();
   }
 });
+
+// second security review: the .git# selector only at buf's --against value; buf only as the command word
+test("8.10.25 #213 review 4: `.git#tag=` passes only as the value of buf's --against; anywhere else, or when a worktree path has that name, it is refused", SKIP, () => {
+  const f = repo();
+  try {
+    for (const entry of ["mytool .git#tag=v1.0.0", "mytool --x=.git#tag=v1.0.0", "buf lint .git#tag=v1.0.0", ".git#tag=v1.0.0", "git log .git#tag=v1.0.0"]) {
+      const bad = f.hash(entry).bad;
+      assert.ok(bad.some((x) => x.includes(".git#")), entry + " " + JSON.stringify(bad));
+    }
+    assert.ok(f.hash(SHC('p=$(git describe); mytool ".git#tag=$p"')).bad.length > 0);
+    assert.ok(f.hash(SHC('p=$(git describe); buf lint ".git#tag=$p"')).bad.length > 0);
+    // a repo path literally named like the selector is never read as one
+    writeFileSync(join(f.wt, ".git#tag=v1.0.0"), "x\n");
+    const bad = f.hash("buf breaking --against .git#tag=v1.0.0").bad;
+    assert.ok(bad.some((x) => x.includes(".git#tag=v1.0.0")), JSON.stringify(bad));
+  } finally {
+    f.done();
+  }
+});
+
+test("8.10.25 #213 review 5: buf behind a launcher or as any argument is refused (the flag allowlist and buf config checks need buf as the command word)", SKIP, () => {
+  const f = repo();
+  try {
+    mkdirSync(join(f.wt, "node_modules", ".bin"), { recursive: true });
+    writeFileSync(join(f.wt, "node_modules", ".bin", "buf"), "#!/bin/sh\n", { mode: 0o755 });
+    writeFileSync(join(f.wt, "package.json"), '{"scripts":{"buf":"buf lint"},"devDependencies":{"buf":"1"}}');
+    for (const t of ["npx", "uvx", "pnpm", "yarn", "env", "python", "pytest"]) writeFileSync(join(BIN, t), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    for (const entry of ["npx buf lint --config=x.yaml", "uvx buf lint", "pnpm exec buf lint", "yarn buf lint", "env buf lint", "npx @bufbuild/buf lint"]) {
+      const bad = f.hash(entry).bad;
+      assert.ok(bad.some((x) => x.includes("buf")), entry + " " + JSON.stringify(bad));
+    }
+  } finally {
+    f.done();
+  }
+});

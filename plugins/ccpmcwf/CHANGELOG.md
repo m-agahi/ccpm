@@ -49,7 +49,11 @@ hook now stops the run before the test writers.
   a word starting with `-` after `exec` (`exec -a name`, `exec -c`) refuses the payload; a buf
   command's flags are an allowlist (`--against <.git#tag=...>`, `--error-format <format>`,
   `--exclude-imports`), so `--config` in every form (inline JSON or another file) and any other
-  flag are refused.
+  flag are refused. Second review: `.git#tag=` passes only as the value of buf's `--against` (any
+  other position, a non-buf command or a launcher target is refused), and never when a worktree
+  path has that name; `buf` resolves only as the command word, so buf behind a launcher
+  (`npx buf`, `uvx buf`, `pnpm exec buf`, `yarn buf`) or as any other argument (`env buf`) is refused
+  (choice: refuse, rather than locate buf in the token list).
 - An `unresolvable local hook` finding halts at `hasher:pre-writers` (class `safety`, gate `hash`),
   before any test writer runs; it depends only on HEAD's hook config. The freeze check stays as the
   backstop. Plan time has no hasher in every mode (`hasher:pre-intent` runs for auto-confirm only),
