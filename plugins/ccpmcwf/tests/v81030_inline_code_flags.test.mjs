@@ -24,7 +24,7 @@ const HAVE_YAML = spawnSync(PY, ["-I", "-c", "import yaml"]).status === 0;
 const BIN = mkdtempSync(join(tmpdir(), "fleet-81030-bin-"));
 symlinkSync(GIT, join(BIN, "git"));
 const STUBS = ["python", "python3", "python3.12", "pypy3", "node", "nodejs", "deno", "bun", "tsx", "ts-node", "perl", "ruby", "php", "lua", "luajit", "Rscript", "osascript",
-  "awk", "gawk", "sh", "bash", "zsh", "dash", "ksh", "env", "timeout", "make", "mytool", "npx"];
+  "awk", "gawk", "sh", "bash", "zsh", "dash", "ksh", "env", "timeout", "make", "mytool", "npx", "script", "flock", "su", "buf"];
 for (const t of STUBS) writeFileSync(join(BIN, t), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 const ENV = { PATH: BIN, HOME: BIN, GIT_CONFIG_NOSYSTEM: "1" };
 
@@ -67,6 +67,8 @@ const SKIP = { skip: !HAVE_YAML && "PyYAML is not importable under python3 -I" }
 const FLAG = (name, tok) => "interpreter " + name + ": flag outside the allowlist: " + tok;
 const NOPROG = (name) => "interpreter " + name + ": no program file";
 const NOTFILE = (name, tok) => "interpreter " + name + ": program is not a repo file: " + tok;
+const TEXT = (name, tok) => "interpreter " + name + ": program text, not -f <file>: " + tok;
+const WRAP = (name, tok) => "wrapper " + name + ": flag that runs a command string or moves the cwd: " + tok;
 
 // [entry, the finding it must give]
 const REFUSED = [
@@ -161,9 +163,28 @@ const REFUSED = [
   ["osascript -e 1", FLAG("osascript", "-e")],
   ["osascript -l JavaScript scripts/x.scpt", FLAG("osascript", "-l")],
   // awk: the program text is code; only -f <repo file> runs one
-  ["awk '{print}'", "{print}"],
-  ['awk \'BEGIN{system("id")}\'', 'BEGIN{system("id")}'],
-  ["awk make", NOTFILE("awk", "make")],
+  ["awk '{print}'", TEXT("awk", "{print}")],
+  ['awk \'BEGIN{system("id")}\'', TEXT("awk", 'BEGIN{system("id")}')],
+  ["awk make", TEXT("awk", "make")],
+  // review of #188: a program text that names a repo file is still program text
+  ["awk scripts/x.awk", TEXT("awk", "scripts/x.awk")],
+  // review of #188: the options after -f <program> are checked too
+  ['gawk -f scripts/x.awk "-eBEGIN{system(1)}"', FLAG("gawk", "-eBEGIN{system(1)}")],
+  ["awk -f scripts/x.awk -f/tmp/x.awk", NOTFILE("awk", "/tmp/x.awk")],
+  ["php -f scripts/x.php -dauto_prepend_file=/tmp/x.php", FLAG("php", "-dauto_prepend_file=/tmp/x.php")],
+  // review of #188: python -X takes only known options (pycache_prefix reads bytecode from outside the freeze)
+  ["python3 -Xpycache_prefix=tools tools/x.py", FLAG("python3", "-Xpycache_prefix=tools")],
+  ["python3 -X pycache_prefix=tools tools/x.py", FLAG("python3", "-X pycache_prefix=tools")],
+  // review of #188: a wrapper flag that carries a command string or moves the cwd
+  ['env "-Spython3 -c 1"', WRAP("env", "-Spython3 -c 1")],
+  ["env -S python3", WRAP("env", "-S")],
+  ['env "--split-string=python3 -c 1"', WRAP("env", "--split-string=python3 -c 1")],
+  ["env -iS x", WRAP("env", "-iS")],
+  ["env -C tools python3 x.py", WRAP("env", "-C")],
+  ["env --chdir=tools python3 x.py", WRAP("env", "--chdir=tools")],
+  ['script "-qcpython3 -cX"', WRAP("script", "-qcpython3 -cX")],
+  ['flock tools/x.py "--command=python3 -cX"', WRAP("flock", "--command=python3 -cX")],
+  ['su "-cpython3 -c 1"', WRAP("su", "-cpython3 -c 1")],
   ["gawk -e 1", FLAG("gawk", "-e")],
   ["gawk --source=1", FLAG("gawk", "--source=1")],
   ["awk -f mytool", NOTFILE("awk", "mytool")],
@@ -214,6 +235,9 @@ const PASSED = [
   ["Rscript --vanilla scripts/x.R", ["scripts/x.R"]],
   ["osascript scripts/x.scpt", ["scripts/x.scpt"]],
   ["awk -f scripts/x.awk", ["scripts/x.awk"]],
+  ["awk -F, -f scripts/x.awk scripts/x.sh", ["scripts/x.awk"]],
+  ["env -i python3 tools/x.py", ["tools/x.py"]],
+  ["python3 -Xfrozen_modules=off -Xutf8=1 tools/x.py", ["tools/x.py"]],
   ["bash scripts/x.sh", ["scripts/x.sh"]],
   ["sh -eu scripts/x.sh", ["scripts/x.sh"]],
   ["bash --noprofile --norc scripts/x.sh", ["scripts/x.sh"]],
@@ -273,7 +297,10 @@ test("8.10.30 #218: the same forms stop the freeze inside an sh -c payload; a re
       ["ruby -rx scripts/x.rb", FLAG("ruby", "-rx")],
       ["php -r1", FLAG("php", "-r1")],
       ["bash -ec make", FLAG("bash", "-ec")],
-      ["awk make", NOTFILE("awk", "make")],
+      ["awk make", TEXT("awk", "make")],
+      ['env "-Spython3 -c 1"', WRAP("env", "-Spython3 -c 1")],
+      ["python3 -Xpycache_prefix=tools tools/x.py", FLAG("python3", "-Xpycache_prefix=tools")],
+      ["php -f scripts/x.php -dx=1", FLAG("php", "-dx=1")],
       ["python3", NOPROG("python3")],
       ["exec python3 -cX", FLAG("python3", "-cX")],
       ["git status; exec node -p 1", FLAG("node", "-p")],
@@ -292,6 +319,44 @@ test("8.10.30 #218: the same forms stop the freeze inside an sh -c payload; a re
       assert.deepEqual(o.bad, [], cmd);
       assert.ok(o.files[frozen] && o.files[frozen] !== "MISSING", cmd + ": " + frozen + " is frozen");
     }
+  } finally {
+    f.done();
+  }
+});
+
+// yaadgaar #224: buf reads its config from the filesystem, so the hasher finds buf.yaml, buf.work.yaml, buf.lock and
+// buf.gen.yaml by walking the worktree (only .git is skipped), git-ignored and untracked files included
+test("8.10.30 #224: a git-ignored buf config is frozen and checked; one with plugins or one that does not parse stops the run", SKIP, () => {
+  const f = repo();
+  try {
+    mkdirSync(join(f.wt, "sub"), { recursive: true });
+    writeFileSync(join(f.wt, ".gitignore"), "sub/\nbuf.work.yaml\n");
+    writeFileSync(join(f.wt, "buf.yaml"), "version: v2\n");
+    const clean = f.hash("buf lint");
+    assert.deepEqual(clean.bad, []);
+    // an ignored sub/buf.yaml with plugins
+    writeFileSync(join(f.wt, "sub", "buf.yaml"), "version: v2\nplugins:\n  - plugin: buf-plugin-x\n");
+    assert.deepEqual(f.hash("buf lint").bad, ["unresolvable local hook h: sub/buf.yaml names plugins or policies (programs buf runs that the hasher does not freeze)"]);
+    // a clean ignored sub/buf.yaml is frozen: an edit is a hash change
+    writeFileSync(join(f.wt, "sub", "buf.yaml"), "version: v2\n");
+    const a = f.hash("buf lint");
+    assert.deepEqual(a.bad, []);
+    assert.ok(a.files["sub/buf.yaml"] && a.files["sub/buf.yaml"] !== "MISSING", "the ignored sub/buf.yaml is frozen");
+    writeFileSync(join(f.wt, "sub", "buf.yaml"), "version: v2\nlint:\n  use: [MINIMAL]\n");
+    assert.notEqual(f.hash("buf lint").files["sub/buf.yaml"], a.files["sub/buf.yaml"]);
+    // an ignored buf.work.yaml, at the root and below it
+    writeFileSync(join(f.wt, "buf.work.yaml"), "version: v1\nplugins: [x]\n");
+    assert.ok(f.hash("buf lint").bad.some((x) => x.startsWith("unresolvable local hook h: buf.work.yaml ")));
+    rmSync(join(f.wt, "buf.work.yaml"));
+    writeFileSync(join(f.wt, "sub", "buf.work.yaml"), "version: v1\n  : [\n");
+    assert.deepEqual(f.hash("buf lint").bad, ["unresolvable local hook h: sub/buf.work.yaml does not parse"]);
+    rmSync(join(f.wt, "sub", "buf.work.yaml"));
+    // an ignored buf.gen.yaml or buf.lock below the root is frozen by path
+    writeFileSync(join(f.wt, "sub", "buf.lock"), "version: v2\n");
+    writeFileSync(join(f.wt, "sub", "buf.gen.yaml"), "version: v2\n");
+    const g = f.hash("buf lint");
+    assert.deepEqual(g.bad, []);
+    for (const k of ["sub/buf.lock", "sub/buf.gen.yaml"]) assert.ok(g.files[k] && g.files[k] !== "MISSING", k);
   } finally {
     f.done();
   }

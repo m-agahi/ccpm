@@ -2675,7 +2675,7 @@ The hasher freezes every criterion test file, plus:
   substitutions, pipes, other redirections, loops, functions, subshells, globs and backticks stop
   the run. `git describe` and `buf breaking|lint` are table
   subcommands: a buf pass freezes `buf.yaml`, `buf.work.yaml`, `buf.lock` and `buf.gen.yaml`
-  (MISSING when absent) and refuses a buf config with `plugins` or `policies`; a hook that runs
+  (MISSING when absent; from 8.10.30, #224, found by a walk of the worktree, git-ignored ones too) and refuses a buf config with `plugins` or `policies`; a hook that runs
   `git describe` or reads `.git#tag=` freezes every tag (`git:tagref:refs/tags/<name>`). The
   commit step runs these hooks, and G2 checked the hook ids at the plan commit, so the coder may
   not change them. 8.10.30 (yaadgaar #218): an interpreter word anywhere in a command (`python*`,
@@ -2692,7 +2692,10 @@ The hasher freezes every criterion test file, plus:
   (perl `-M`/`-m`, ruby `-r`/`-I`, node `-r`/`--require`/`--import`) among them. The program (the
   first word after the flags, python's `-m` module, attached `-mX` too, or php/awk `-f <file>`)
   must be a repo file and is frozen; a bare interpreter, `-` (stdin) and a program text such as
-  awk's `'{...}'` stop the run. The words after the program are its own arguments;
+  awk's `'{...}'` (even one that names a repo file) stop the run. Python `-X` takes only
+  options that load no code from outside the freeze. A wrapper flag that carries a command string
+  or moves the cwd (env `-S`/`-C`, script, flock and su `-c`) stops the run. The words after the
+  program are its own arguments;
 - git config exec vectors: `git config --local --list` (sorted, with values; `branch.*` is left
   out because the workflow's own push sets it, and the transport settings `remote.*`, `url.*`,
   `credential.*`, `http.*` and `core.sshCommand` because a human may fix them before a resumed

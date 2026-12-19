@@ -1062,7 +1062,15 @@ INTERP = [(re.compile(x[0] + r'\Z'),) + x[1:] for x in INTERP]
 # programs that run their arguments as a command
 WRAPPERS = {'env', 'timeout', 'nice', 'nohup', 'stdbuf', 'xargs', 'command', 'exec', 'sudo', 'doas', 'time', 'setsid', 'chrt',
             'ionice', 'taskset', 'unbuffer', 'flock', 'watch', 'strace', 'ltrace', 'valgrind', 'firejail', 'bwrap', 'chroot',
-            'busybox', 'parallel', 'find', 'entr', 'retry', 'caffeinate', 'script', 'unshare', 'nsenter', 'systemd-run', 'run-parts'}
+            'busybox', 'parallel', 'find', 'entr', 'retry', 'caffeinate', 'script', 'unshare', 'nsenter', 'systemd-run', 'run-parts',
+            'su'}
+# review of #188: wrapper flags that carry a command string (run through a shell, or re-split by env) or move the cwd
+# (the hook would run another file than the one frozen): short letters, long names (with or without =value)
+WRAPPER_FLAGS = {'env': ('SC', ('--split-string', '--chdir')), 'script': ('c', ('--command',)),
+                 'flock': ('c', ('--command',)), 'su': ('c', ('--command', '--session-command'))}
+# review of #188: python -X only with options that load no code from outside the freeze (not pycache_prefix)
+PY_X_OK = re.compile(r'(dev|utf8(=[01])?|importtime|tracemalloc(=[0-9]+)?|faulthandler|warn_default_encoding|'
+                     r'int_max_str_digits=[0-9]+|frozen_modules=(on|off)|no_debug_ranges|showrefcount)\Z')
 SH_OPTIONS = {'errexit', 'nounset', 'pipefail', 'xtrace', 'verbose', 'noglob'}
 
 def interp_spec(t):
@@ -1078,9 +1086,34 @@ def interp_value_ok(name, letter, v):
     if letter == 'W' and name.startswith(('python', 'pypy')):
         parts = v.split(':')
         return len(parts) < 3 or '.' not in parts[2]
+    if letter == 'X' and name.startswith(('python', 'pypy')):
+        return bool(PY_X_OK.match(v))
     if letter == 'o':
         return v in SH_OPTIONS
     return True
+
+def wrapper_flags(hid, toks, k, data, lenient, bad):
+    # review of #188: the flags of a wrapper word at toks[k]; True when one is refused. env stops at its first operand;
+    # script, flock and su take options anywhere (GNU getopt permutes), so every later flag counts until `--`
+    letters, longs = WRAPPER_FLAGS[os.path.basename(toks[k])]
+    permute = os.path.basename(toks[k]) != 'env'
+    for j in range(k + 1, len(toks)):
+        f = toks[j]
+        if j in data or f == '-':
+            continue
+        if f == '--':
+            return False
+        if not f.startswith('-'):
+            if permute:
+                continue
+            return False
+        if f == '-c' and not lenient:
+            # resolve_toks' own rule (`inline payload after -c`)
+            continue
+        if f.startswith('--') and f.partition('=')[0] in longs or not f.startswith('--') and any(c in letters for c in f[1:]):
+            bad.append('unresolvable local hook ' + hid + ': wrapper ' + os.path.basename(toks[k]) + ': flag that runs a command string or moves the cwd: ' + f)
+            return True
+    return False
 
 def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
     # 8.10.30 (#218): every interpreter word in toks (a wrapper such as env or timeout puts one in argument position)
@@ -1094,6 +1127,8 @@ def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
             continue
         if k != cmd_at and repo_dir(t) and not any(os.path.basename(x) in WRAPPERS for x in toks[:k]):
             continue
+        if os.path.basename(t) in WRAPPER_FLAGS and wrapper_flags(hid, toks, k, data, lenient, bad):
+            return True
         name, spec = interp_spec(t)
         if not spec:
             continue
@@ -1101,7 +1136,9 @@ def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
         j = k + 1
         while j < len(toks) and j not in data and toks[j] in subs and toks[j - 1] not in subs:
             j += 1
-        prog = None
+        # review of #188: awk and php go on parsing their options after -f <program>, so every -f value is a
+        # program and every option up to the first operand is checked
+        progs = []
         while j < len(toks) and j not in data:
             f = toks[j]
             if f == '-c' and not lenient:
@@ -1141,7 +1178,7 @@ def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
                     if not interp_value_ok(name, c, v):
                         ok = False
                     elif c == prog_letter:
-                        prog = v
+                        progs.append(v)
                     break
                 ok = False
                 break
@@ -1149,13 +1186,22 @@ def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
                 bad.append(pfx + name + ': flag outside the allowlist: ' + (shown if skip == 2 else f))
                 return True
             j += skip
-            if prog is not None:
-                break
-        if prog is None:
-            if j >= len(toks) or j in data:
-                bad.append(pfx + name + ': no program file')
-                return True
-            prog = toks[j]
+        if progs:
+            for prog in progs:
+                f = repo_file(prog)
+                if not f:
+                    bad.append(pfx + name + ': program is not a repo file: ' + prog)
+                    return True
+                refs.add(f)
+            return False
+        if j >= len(toks) or j in data:
+            bad.append(pfx + name + ': no program file')
+            return True
+        prog = toks[j]
+        if prog_letter == 'f' and 'v' in valued:
+            # review of #188: awk's first operand is program text, even when it names a repo file
+            bad.append(pfx + name + ': program text, not -f <file>: ' + prog)
+            return True
         f = repo_file(prog)
         if not f:
             if not lenient and not prog.startswith('-') and '.git#' not in prog and not repo_dir(prog) and not re.fullmatch(r'[0-9]+', prog) and ('/' in prog or not shutil.which(prog)):
@@ -1173,13 +1219,17 @@ def buf_config(refs):
     # MISSING when absent; one below the root by its path only, not its dir tree). A buf.yaml or buf.work.yaml
     # that does not parse, or names plugins or policies (programs buf runs, which the hasher does not freeze),
     # is a problem
+    # 8.10.30 (#224): buf reads its config from the filesystem, so the files are found by a walk of the worktree
+    # (only .git is skipped; git-ignored and untracked files count), not by git ls-files, which skips ignored ones
     found = set(n for n in BUF_NAMES if os.path.isfile(os.path.join(wt, n)))
-    for x in git('ls-files', '-z', '--cached', '--others', '--exclude-standard').split(b'\x00'):
-        rel = x.decode()
-        if x and os.path.basename(rel) in BUF_NAMES:
-            found.add(rel)
-            if '/' in rel:
-                EXTRA_FROZEN.add(rel)
+    for d, subdirs, names in os.walk(wt):
+        subdirs[:] = sorted(x for x in subdirs if x != '.git')
+        for n in names:
+            if n in BUF_NAMES:
+                rel = os.path.relpath(os.path.join(d, n), wt).replace(os.sep, '/')
+                found.add(rel)
+                if '/' in rel:
+                    EXTRA_FROZEN.add(rel)
     for rel in sorted(found):
         if os.path.basename(rel) not in ('buf.yaml', 'buf.work.yaml'):
             continue

@@ -2,8 +2,8 @@
 
 ## [8.10.30] - 2026-12-19
 
-ccpmcwf 8.10.30 (yaadgaar `#218`): an interpreter in a local hook runs only a repo file it names;
-inline code attached to a flag stops the run.
+ccpmcwf 8.10.30 (yaadgaar `#218`, `#224`): an interpreter in a local hook runs only a repo file it
+names; inline code attached to a flag stops the run. A git-ignored buf config is frozen and checked.
 
 ### Fixed
 
@@ -25,23 +25,38 @@ inline code attached to a flag stops the run.
   run. Python's attached `-mX` now goes through the `-m` rule (before, it was skipped as a flag).
 - The check runs on every word of a command, so an interpreter behind a wrapper
   (`env python3 -cX`, `timeout 5 node --eval=1`) is caught, and on each simple command of an
-  `sh -c` payload.
-  An exact `-c` keeps its finding (`inline payload after -c`); a lenient hook (`npx tsx -c`),
+  `sh -c` payload. An exact `-c` keeps its finding (`inline payload after -c`); a lenient hook (`npx tsx -c`),
   which skipped that rule, now stops too.
 - An argument that names a repo dir (`pytest sh -q` with a `sh/` dir) stays a path unless a wrapper
   word (`env`, `timeout`, `nice`, `xargs`, `exec`, ... the `WRAPPERS` set) comes before it. A
   program word that is no PATH name (`python check_x`) keeps the token rules' finding.
+- Review of #188: awk and php go on parsing their options after `-f <program>`, so each `-f`
+  value must be a repo file and each later option is checked (`gawk -f x.awk "-eBEGIN{...}"`,
+  `php -f x.php -dauto_prepend_file=...`). awk's first operand is program text even when it names
+  a repo file. Python `-X` takes only options that load no code from outside the freeze (`dev`,
+  `utf8`, `importtime`, `tracemalloc`, `faulthandler`, `frozen_modules`, ...; not
+  `pycache_prefix`). A wrapper flag that carries a command string or moves the cwd stops the run
+  in every form (`WRAPPER_FLAGS`: env `-S`/`--split-string`/`-C`/`--chdir`, script, flock and su
+  `-c`/`--command`); script, flock and su take options after their operands too.
 - Tighten only. ADR-0645 sweep of 8.10.27 against 8.10.30 (8.10.26 gives the same result) over
   113,668 generated hook entries (32 command words, about 240 flag forms, 8 program forms, 5
-  wrappers) and 2,507 of them inside `sh -c`: 0 refuse to pass. Pass to refuse: 70,346 plain and 1,567 in `sh -c`, every one on an
-  interpreter word: a flag outside the allowlist (66,646 / 1,493), no program file (1,744 / 37),
-  a program that is a PATH name or a repo dir (1,806 / 31), and an attached `-mX` with no repo
-  module (150 / 6). A false-stop replay over the local hooks of 102 real pre-commit configs (264
-  local hooks) changed no verdict.
+  wrappers) and 2,507 of them inside `sh -c`: 0 refuse to pass. Pass to refuse: 70,500 plain and
+  1,570 in `sh -c`, every one on an interpreter word: a flag outside the allowlist (67,446 /
+  1,511), a program that is a PATH name or a repo dir (1,695 / 31), no program file (985 / 20),
+  awk program text (224 / 2) and an attached `-mX` with no repo module (150 / 6). A false-stop
+  replay over the local hooks of 102 real pre-commit configs (264 local hooks) changed no
+  verdict.
 - `python -m <module>` keeps its rule (a module outside the repo, such as `pytest`, stays
   refused), and a flag value in its own token (`-W error`, `-o pipefail`) stays refused by the
   token rules as before. The 5.0.5 test that a bare `sh -e` passes now expects the new finding
   (a bare shell names no program file).
+- yaadgaar `#224` (from 8.10.26): `buf_config` found buf configs with
+  `git ls-files --cached --others --exclude-standard`, so a git-ignored `sub/buf.yaml` or `buf.work.yaml` that buf reads
+  was neither frozen nor checked for `plugins` or `policies`. It now walks the worktree (only
+  `.git` is skipped; ignored and untracked files count): each `buf.yaml`, `buf.work.yaml`,
+  `buf.lock` and `buf.gen.yaml` found is frozen and the two config files are checked. Chosen over
+  refusing ignored buf files, so a repo that ignores one keeps working and an edit to it is still
+  a hash change.
 
 ## [8.10.34] - 2026-12-20
 
