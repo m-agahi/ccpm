@@ -65,17 +65,18 @@ type Message = { role: string; content: readonly Block[] }
 const WRAPPERS =
   /<(system-reminder|command-name|command-message|command-args|local-command-stdout|local-command-stderr)>[\s\S]*?<\/\1>/g
 
-// Characters that show as nothing (zero-width, soft hyphen, bidi controls, variation selectors, the
-// tag characters U+E0000-U+E007F and the rest of Default_Ignorable_Code_Point). They are stripped from
-// untrusted text, so nothing can hide inside a tag, and the model reads what a person would see.
-// Limit: this also removes the zero-width joiner and variation selectors from emoji sequences.
+// Invisible characters: zero-width, soft hyphen, bidi controls, variation selectors, the tag characters
+// U+E0000-U+E007F and the rest of Default_Ignorable_Code_Point. clean() removes them from the dialog text
+// that a model wrote. Untrusted text from the user is NOT stripped: it is kept as written, because the
+// escape below already stops every `<`, so no hidden character can form a tag, and stripping would
+// break emoji (zero-width joiner, variation selectors).
 const IGNORABLE = /[\p{Default_Ignorable_Code_Point}\u{E0000}-\u{E007F}]/gu
 
 // Untrusted text goes between wrapper tags, so every `<` becomes `&lt;` (no tag names are matched, so
 // nothing can slip past a list). Linear: one single-character replace, no quantifier.
 // The fullwidth less-than sign is no tag to the wrapper and is left alone.
 export function escapeTags(text: string): string {
-  return text.replace(IGNORABLE, '').replace(/</g, '&lt;')
+  return text.replace(/</g, '&lt;')
 }
 
 // The reverse, for the model's reply: `&lt;` becomes `<` everywhere.

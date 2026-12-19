@@ -10,7 +10,7 @@
 - The oldest message uses all the room the newer messages leave (not only 4,000 characters), and the tags and joins count against the 20,000-character cap.
 - A multi-select option with a comma in its label is dropped, because the answers are comma-joined.
 - The dialog text (header too) has control characters (C0, DEL, C1), bidi overrides and isolates, zero-width and direction marks and the BOM removed. A header with nothing left becomes `Question`. Two options that look the same after truncation show once.
-- Untrusted text (conversation, draft, answers) has every `<` escaped to `&lt;` (no tag names are matched, so nothing slips past a list), and default-ignorable characters (zero-width, soft hyphen, bidi controls, variation selectors, tag characters U+E0000-U+E007F) are stripped first. The reply turns `&lt;` back into `<`. Limits: a draft that holds a literal `&lt;` comes back as `<`, and stripping also removes the zero-width joiner and variation selectors from emoji sequences. The fullwidth `＜` is left alone: it is no tag to the wrapper. The escape is one linear replace.
+- Untrusted text (conversation, draft, answers) has every `<` escaped to `&lt;` (no tag names are matched, so nothing slips past a list, and no hidden character can form a tag). The text is otherwise kept as written, so emoji keep their zero-width joiners and variation selectors. The reply turns `&lt;` back into `<`. Limit: a draft that holds a literal `&lt;` comes back as `<`. The fullwidth `＜` is left alone: it is no tag to the wrapper. The escape is one linear replace.
 - Two runs started in the same tick can no longer both start.
 - A throw from the rewrite call returns `Prompt Master failed: ...` and frees the band, instead of an unhandled rejection.
 

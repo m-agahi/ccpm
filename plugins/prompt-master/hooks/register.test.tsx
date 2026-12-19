@@ -556,7 +556,6 @@ test('a closing tag hidden with an invisible character cannot break the wrapper'
       expect(ctx.match(/<\/conversation_context>/g)?.length).toBe(1)
       expect(ctx.endsWith('</conversation_context>')).toBe(true)
       expect(escapeTags(t)).not.toContain('<')
-      expect(escapeTags(t)).not.toMatch(/[\u200b\u00ad\ufeff\u200e\u2060\u202e\ufe0f\u{E0000}-\u{E007F}]/u)
     }
   }
 })
@@ -589,19 +588,39 @@ test('parseQuestions drops an option that is the same as another after truncatio
   expect(new Set(qs[0]!.options).size).toBe(qs[0]!.options.length)
 })
 
-test('escapeTags and unescapeTags run in linear time on a long run of hidden characters', () => {
-  for (const ch of ['﻿', ' ', '​', '­']) {
-    const evil = `${ch.repeat(50000)}<${ch.repeat(50000)}x`
+test('escapeTags and unescapeTags run in linear time on long input (100,000 characters)', () => {
+  const inputs = [
+    ...['\ufeff', ' ', '\u200b', '\u00ad'].map(ch => `${ch.repeat(50000)}<${ch.repeat(50000)}`),
+    '<'.repeat(100000),
+    '< '.repeat(50000),
+    '&lt;'.repeat(25000),
+  ]
+  for (const input of inputs) {
     for (const f of [escapeTags, unescapeTags]) {
-      f(evil.slice(0, -1))
       const t0 = Date.now()
-      f(evil)
-      f(evil.replace('<', '&lt;'))
+      f(input)
       expect(Date.now() - t0).toBeLessThan(100)
     }
   }
-  const t0 = Date.now()
-  escapeTags('<'.repeat(100000))
-  escapeTags('< '.repeat(50000))
-  expect(Date.now() - t0).toBeLessThan(100)
+})
+
+test('an emoji ZWJ sequence and a variation selector in the draft come back byte-identical', async ($, on) => {
+  const draft = 'fix the \u{1F468}\u200d\u{1F469}\u200d\u{1F467} icon and the \u2764\ufe0f one in a < b'
+  const filled: string[] = []
+  on('session.messages', () => ({ value: [] }))
+  on('prompt.read', () => ({ value: { text: draft, cursor: 0 } }))
+  on('model.complete', (_, e) =>
+    isQuestionsCall(e.system)
+      ? answered('{"questions":[]}')
+      : answered(e.prompt.replace(/^[\s\S]*<rough_prompt>\n([\s\S]*)\n<\/rough_prompt>$/, '$1')),
+  )
+  on('prompt.fill', (_, e) => {
+    filled.push(e.text)
+    return { isFilled: true, text: e.text, cursor: e.text.length }
+  })
+  const ui = await $.ui.mount(BAND)
+  await ui.press({ key: 'master' })
+  expect(filled).toEqual([draft])
+  expect(escapeTags(draft)).toBe(draft.replace('<', '&lt;'))
+  await ui.unmount()
 })
