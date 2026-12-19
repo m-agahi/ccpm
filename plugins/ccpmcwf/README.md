@@ -522,9 +522,29 @@ a header that starts with `void` (a package-private method) and a Java generic m
 are definitions. C# (`.cs` only): a property with an accessor list on its line (`int P { get;
 set; }`), and a member with an access modifier that is expression-bodied (`=> x;`), opens a block
 (`public int P {`) or ends at its name (an Allman property). A switch-expression arm and a LINQ
-clause are none. TypeScript: a generic method (`foo<T>(x: T): T {`). Known limits (the class is
-still recorded, yaadgaar `#184`): an indexer, an operator, a field or class attribute, a JS/TS class-property arrow
-function (`handle = () => {`), and Swift and Kotlin computed properties.
+clause are none. TypeScript: a generic method (`foo<T>(x: T): T {`). Since 8.10.8 (yaadgaar `#184`)
+more member kinds are named, in addition to the owner the walk finds (the class stays recorded, so
+no name an earlier version recorded is dropped; every proof still reads the 8.9.36 kinds only): C#
+generic methods with a block or Allman body (`public T Get<T>(int x) where T : new()`), tuple
+return types (`public (int a, int b) M() {`), attributes on the member's line (`[Obsolete] public
+void M() {`), expression-bodied members with no access modifier (`int M() => 1;`, `int P => x;`)
+or with `=>` at the end of the line, and type declarations with modifiers such as `partial` or
+`sealed` (`public partial class Foo : Bar`); JS/TS class-property functions (`handle = () => {`,
+`private load = async (x) => {`); Swift computed properties (`var x: Int {`); Kotlin properties
+with a getter or setter (`val x: Int` + `get() = 1`). A shape that can also be a statement in a
+body (no access modifier, or JS/TS and Swift with no modifier) is a member only in a class-like
+body (the nearest code line above at a smaller indent, through an Allman `{`, is a class, struct,
+interface, record, object, enum, extension, protocol or actor header): `x = () => {` in a method
+and a C# local function are no members. A Swift computed property of an opaque type (`var body:
+some View {`) is not named: the framework calls it, no code spells it (in a real SwiftUI app
+`body` is over the callers gate's read budget); the view stays named. Any member-kind name with more
+`git grep -w` hits in the tree than the gate can read for one symbol (200, `CALLER_READ_BUDGET` x
+`CALLER_PAGE`) is not recorded either: the plan check would ask for a map of every hit; the owner
+stays named, the 8.10.7 reading. A conversion operator to a
+keyword type (`operator int(`, `operator bool()`: C_FUNC reads the keyword) records no name: a
+keyword type is no name the gate can grep, so its line is unproven (ADR-1575; 8.10.7 recorded
+`int`, a name over every read budget). Known limits (the owner only): an indexer, the other
+operators, a field or property with an initializer and no accessor, a Python class attribute.
 Unproven or module-level (8.9.33, yaadgaar `#174`, ADR-1575): a changed line with no enclosing
 definition is `unattributed` only with a proof that it is module-level code, else `unproven`. A
 line that starts inside a string, comment or bracket (the scans above) is a line of the statement
@@ -590,7 +610,12 @@ trait (a new method), which records nothing (known limit: it may override an inh
 decorator line belongs to the definition after it; a line that only closes a block names nothing.
 Any other removed line names the innermost definition above it. A multi-line signature (`def f(`
 ... `) -> T:`, Go `func F(` ... `) T {`, a TS method) counts from its opening line, and an
-Allman brace on its own line is stepped over to the signature above it. A decorated new member,
+Allman brace on its own line is stepped over to the signature above it, unless that line ends a
+statement (8.10.8, yaadgaar `#188`: a `;` at its end, or a close-only line with a `;` or a `}`
+alone, not the `)` that closes a multi-line signature; a K&R C parameter list
+still leads to its header): `const a = 1;` then a lone `{` block names no `a` (a changed line in
+it, or its column-0 closer, is module-level with the proof, else unproven). Known limit: with no
+`;` (JS with no semicolons) the line above is still read as the owner. A decorated new member,
 and a new nested class or struct, name the enclosing class. Since 8.9.13 (yaadgaar `#121`), in `.rs` files only, an
 indented `//`, `///` or `//!` comment above a plain new member of an impl and the rustfmt closing
 line of that member's multi-line signature (`) -> T {` at the member's indent) belong to that
@@ -1806,13 +1831,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.7 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.8 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.7/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.7/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.8/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.8/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can

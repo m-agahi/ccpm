@@ -80,6 +80,78 @@ CS_PROP = re.compile(r'^\s*(?:' + CS_TOK + r')+([A-Za-z_][A-Za-z0-9_]*)\s*\{\s*(
 CS_ACC = re.compile(r'^\s*(?:[A-Za-z_]+\s+)*?(?:public|private|protected|internal)\s+(?:' + CS_TOK + r')+([A-Za-z_][A-Za-z0-9_]*)\s*'
                     r'(?:<[^()=;]*>\s*)?(?:\([^;]*\)\s*=>.*;|=>.*;|\{|)\s*(?://.*)?$')
 CS_NOT = {'get', 'set', 'init', 'add', 'remove', 'namespace', 'value', 'this'}
+# 8.10.8 (yaadgaar #184): member kinds defname does not read. They are read only on base lines, by
+# member_of() in the per-file loop, and only to record the member's name IN ADDITION: the owner the
+# 8.10.7 walk finds (the class) is still recorded, every proof still reads defname (ADR-0645: no name
+# the 8.10.7 program recorded is dropped, no proof changes). A kind whose line shape can also be a
+# statement in a body is read only in a class body (host_of): a C# member with no access modifier, a
+# JS/TS property with no modifier, a Swift computed var with no modifier. Not read (no name the
+# callers gate can grep, or a value, not code): fields and properties with an initializer and no
+# accessor, Python class attributes, C# indexers (`this[`), operators. A conversion operator to a
+# keyword type (`operator int(`, C_FUNC reads `int`) records no name: its line is unproven (ADR-1575)
+# C#: a generic method with a block body or an Allman one (`T Get<T>(int x) where T : new()`)
+CS_GENERIC = re.compile(r'^\s*(?:' + CS_TOK + r')+([A-Za-z_][A-Za-z0-9_]*)\s*<[^()=;]*>\s*\([^;]*$')
+# C#: an expression-bodied method or property (`int M() => 1;`, `int P => x;`, `=>` at the end of the
+# line); not a line that ends in `,` (a switch-expression arm)
+CS_ARROW = re.compile(r'^\s*(?:' + CS_TOK + r')+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^()=;]*>\s*)?(?:\([^;]*\)\s*)?=>(?!.*,\s*(?://.*)?$).*$')
+# C#: a tuple return type (`public (int a, int b) M() {`, `(int, string)? N(int x) => ...;`)
+CS_TUPLE = re.compile(r'^\s*(?:[A-Za-z_][A-Za-z0-9_]*\s+)*\((?:[^()]|\([^()]*\))*\)\??(?:\[\])*\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^()=;]*>\s*)?\((?:[^;]*$|.*=>.*$)')
+# C#: attributes on the member's line (`[Obsolete] public void M() {`): the text after them is read
+CS_ATTRS = re.compile(r'(\s*)(?:\[(?:[^\[\]"]|"(?:[^"\\]|\\.)*"|\[[^\[\]]*\])*\]\s*)+(?=[A-Za-z_(<])')
+# C#: a type declaration with modifiers KEYWORD_DEF does not list (`public partial class Foo : Bar`)
+CS_TYPE = re.compile(r'^\s*(?:(?:public|private|protected|internal|static|abstract|sealed|partial|readonly|ref|unsafe|new|file)\s+)*'
+                     r'(?:class|struct|interface|record(?:\s+(?:class|struct))?|enum)\s+([A-Za-z_][A-Za-z0-9_]*)')
+CS_ACCESS = re.compile(r'^\s*(?:[A-Za-z_]+\s+)*?(?:public|private|protected|internal)\s')
+# a C# or C++ keyword type: C_FUNC reads it as the name of a conversion operator (`operator int(`)
+TYPE_KW = {'bool', 'byte', 'sbyte', 'char', 'decimal', 'double', 'float', 'int', 'uint', 'nint', 'nuint', 'long', 'ulong', 'short',
+           'ushort', 'object', 'string', 'dynamic', 'void', 'var', 'unsigned', 'signed', 'auto', 'wchar_t', 'char8_t', 'char16_t', 'char32_t'}
+# JS/TS: a class property that holds a function (`handle = () => {`, `private load = async (x) => {`,
+# `static #run = function () {`)
+JS_PROP_FN = re.compile(r'^\s*(?:@[A-Za-z_$][\w$.]*(?:\([^)]*\))?\s+)*((?:(?:public|private|protected|readonly|static|override|declare|abstract|accessor)\s+)*)#?'
+                        r'([A-Za-z_$][A-Za-z0-9_$]*)\s*[?!]?\s*(?::[^=]+)?=\s*(?:async\s+)?(?:function\b|\([^()]*\)\s*(?::[^=]+)?=>|[A-Za-z_$][A-Za-z0-9_$]*\s*=>)')
+# Swift: a computed property (`var x: Int {`, no initializer). Not one of an opaque type (`var body: some
+# View {`): a protocol requirement the framework calls, which no code spells (its name, `body` in every
+# SwiftUI view, is over the callers gate's read budget in a real app); the owner stays named
+SW_VAR = re.compile(r'^\s*(?:@[A-Za-z_][\w.]*(?:\([^)]*\))?\s+)*((?:(?:public|private|fileprivate|internal|open|package|static|class|override|final|nonisolated|dynamic|mutating|nonmutating)(?:\([^)]*\))?\s+)*)'
+                    r'var\s+([A-Za-z_][A-Za-z0-9_]*)\s*:(?!\s*some\b)\s*[^={]+\{')
+# Kotlin: a property with a getter or setter (`val x: Int get() = 1`, or the accessor on the next line)
+KT_PROP = re.compile(r'^\s*(?:@[A-Za-z_][\w.]*(?:\([^)]*\))?\s+)*(?:(?:public|private|protected|internal|override|open|final|abstract|lateinit|inline|external|actual|expect)\s+)*'
+                     r'(?:val|var)\s+(?:<[^>]*>\s*)?(?:[A-Za-z_][\w<>?, ]*\.)?([A-Za-z_][A-Za-z0-9_]*)\b(.*)$')
+KT_ACCESSOR = re.compile(r'\s*(?:(?:public|private|protected|internal|override|inline)\s+)*(?:get|set)\s*\(')
+# the header of a class-like body, per kind: C# and C/C++/Java, JS/TS, Swift, Kotlin
+HOST = {
+    'cs': re.compile(r'^\s*(?:\[.*\]\s*)?(?:(?:public|private|protected|internal|static|abstract|sealed|partial|readonly|ref|unsafe|new|file)\s+)*(?:class|struct|interface|record)\b'),
+    'js': re.compile(r'^\s*(?:@[\w$.]+(?:\([^)]*\))?\s+)*(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?class\b|(?:=|\breturn)\s*class\b'),
+    'swift': re.compile(r'^\s*(?:@[A-Za-z_][\w.]*(?:\([^)]*\))?\s+)*(?:(?:public|private|fileprivate|internal|open|package|final|indirect)\s+)*'
+                        r'(?:class|struct|enum|extension|protocol|actor)\s+(?!(?:var|let|func|subscript|init)\b)[A-Za-z_]'),
+    'kt': re.compile(r'^\s*(?:@[A-Za-z_][\w.]*(?:\([^)]*\))?\s+)*(?:(?:public|private|protected|internal|abstract|open|final|sealed|data|enum|inner|value|annotation|companion|expect|actual)\s+)*(?:class|interface|object)\b'),
+}
+# 8.10.8 (review of PR #167, R5): a member-kind name with more `git grep -w` hits in the tree than the
+# callers gate can read for one symbol (CALLER_READ_BUDGET x CALLER_PAGE in build-engine.js, a test
+# holds them equal) is not recorded: the plan check would give it a finding no planner can meet (map
+# every hit). Its owner stays recorded: the 8.10.7 reading, so nothing 8.10.7 refused is accepted
+MEMBER_HIT_BUDGET = 200
+_member_hits = {}
+def member_hits(name):
+    # the lines of the tree that hold name as a word (git grep -w -F -I, the callers.py flags), the
+    # excluded paths (the plan doc, the frozen tests) left out
+    if name not in _member_hits:
+        r = subprocess.run(G + ['grep', '-c', '-z', '-I', '-w', '-F', '--no-color', '-e', name, tree, '--', '.'] + [':(exclude,literal)' + x for x in sorted(excl)], capture_output=True)
+        if r.returncode not in (0, 1):
+            sys.exit(r.stderr.decode('utf-8', 'replace'))
+        n = 0
+        for rec in r.stdout.split(b'\n'):
+            if rec:
+                c = rec.rsplit(b'\0', 1)[-1]
+                if not c.isdigit():
+                    sys.exit('unparseable git grep -c output: ' + repr(rec[:200]))
+                n += int(c)
+        _member_hits[name] = n
+    return _member_hits[name]
+# 8.10.8 (yaadgaar #188): a lone { is the Allman body of the line above unless that line ends a
+# statement: a ; at its end (after a // comment is cut when no quote precedes it), or a close-only line
+# that holds a ; or is a } alone (a ) alone closes a multi-line signature: it leads to the header)
+ENDS_STMT = re.compile(r';\s*(?:/\*.*\*/\s*)*$')
 # 8.9.26 (yaadgaar #134, #135, #158): one pattern for every Rust impl header, plain or generic. An
 # inherent impl (impl X, impl<T> a::X<T>) is named by its type's last path segment. A trait impl
 # (impl a::Trait for X) has two names: the trait's last path segment, and its SELF TYPE: the first type
@@ -2494,9 +2566,84 @@ for status, path, newpath in entries:
         return None
     def record(name, n):
         # 8.9.26: a Rust trait impl line records both its names (the trait and the self type)
+        if lang == 'c' and name in TYPE_KW:
+            # 8.10.8 (yaadgaar #184.7): a keyword type is no name (C_FUNC on `operator int(`): the
+            # callers gate cannot grep the callers of a conversion, so the line is unproven (ADR-1575)
+            unprove(n + 1)
+            return
         ns = def_names(lang, lines[n]) if lang == 'kw' else []
         for x in (ns if name in ns else [name]):
             defs[(x, esc(path) + ':' + str(n + 1))] = span(lines, n)
+    ext = os.path.splitext(path)[1].lower()
+    mkind = 'cs' if ext == '.cs' else 'js' if lang == 'js' else 'swift' if ext == '.swift' else 'kt' if ext in ('.kt', '.kts') else None
+    def host_of(k):
+        # 8.10.8 (yaadgaar #184): base line k is in a class-like body: the nearest code line above it at
+        # a smaller indent (a lone { steps to its header: the nearest line above it at no greater indent;
+        # a line that starts with ) to the line that opens it) is a class header of the file's kind
+        ind, q = indent(lines[k]), k - 1
+        skip = lambda t: not t.strip() or BRACE_NOTE.match(t) or re.match(r'\s*#\s*(?:if|else|elif|endif|region|endregion|pragma|nullable)\b', t)
+        while q >= 0 and (skip(lines[q]) or indent(lines[q]) >= ind):
+            q -= 1
+        if q < 0:
+            return False
+        if OPEN_ONLY.match(lines[q]):
+            i2, q = indent(lines[q]), q - 1
+            while q >= 0 and (skip(lines[q]) or indent(lines[q]) > i2):
+                q -= 1
+            if q < 0:
+                return False
+        if lines[q].lstrip().startswith(')'):
+            q = opener_of(lines, q)
+            if q is None:
+                return False
+        return bool(HOST[mkind].match(lines[q]))
+    def member_of(k):
+        # 8.10.8 (yaadgaar #184): the name of the member that base line k declares, of a kind defname
+        # does not read (see HOST), or None
+        if mkind is None or k < 0 or k >= len(lines):
+            return None
+        t = lines[k]
+        if mkind == 'cs':
+            m = CS_ATTRS.match(t)
+            if m:
+                rest = m.group(1) + t[m.end():]
+                d = defname('c', rest)
+                if d and d not in TYPE_KW:
+                    return d
+                t = rest
+            first = t.split()[0] if t.strip() else ''
+            if first in KW or re.search(r'\boperator\b', t):
+                return None
+            m = CS_TYPE.match(t)
+            if m:
+                return m.group(1)
+            for rx in (CS_GENERIC, CS_ARROW, CS_TUPLE):
+                m = rx.match(t)
+                if m and m.group(1) not in KW and m.group(1) not in CS_NOT and m.group(1) not in TYPE_KW and (CS_ACCESS.match(t) or host_of(k)):
+                    return m.group(1)
+            return None
+        if mkind == 'js':
+            m = JS_PROP_FN.match(t)
+            if m and m.group(2) not in KW and m.group(2) not in ('get', 'set', 'static', 'async') and (re.search(r'\b(?:public|private|protected|readonly|static|override|declare|abstract|accessor)\b', m.group(1)) or host_of(k)):
+                return m.group(2)
+            return None
+        if mkind == 'swift':
+            m = SW_VAR.match(t)
+            if m and (m.group(1).strip() or host_of(k)):
+                return m.group(2)
+            return None
+        m = KT_PROP.match(t)
+        if not m:
+            return None
+        if re.match(r'(?:\s*:[^=]*?)?\s(?:get|set)\s*\(', m.group(2)):
+            # the accessor on the property's line, before any initializer
+            return m.group(1)
+        q = k + 1
+        while q < len(lines) and not lines[q].strip():
+            q += 1
+        if q < len(lines) and indent(lines[q]) > indent(t) and KT_ACCESSOR.match(lines[q]):
+            return m.group(1)
+        return None
     def sig_name(q, closer):
         # a multi-line signature opened at lines[q]: its definition name
         d = dn(lines[q])
@@ -2507,12 +2654,37 @@ for status, path, newpath in entries:
             if m and m.group(1) not in KW:
                 return m.group(1)
         return None
-    def enclosing(L, ind, mid=False, kss=False, sh40=False):
+    def ends_stmt(k):
+        # 8.10.8 (yaadgaar #188): the nearest non-blank line above base line k ends a statement (ENDS_STMT,
+        # or a close-only line), so a lone { at k is a block of its own, not that line's Allman body
+        q = k - 1
+        while q >= 0 and not lines[q].strip():
+            q -= 1
+        if q < 0:
+            return True
+        cut = lambda t: t[:t.find('//')].rstrip() if t.find('//') >= 0 and not re.search(r'["\'`]', t[:t.find('//')]) else t.rstrip()
+        t = cut(lines[q])
+        if CLOSE_ONLY.match(t):
+            # review of PR #167: only a closer with a ; or a } alone ends a statement; a ) (the close
+            # of a multi-line signature) or a }, (an element) leads to the line that owns the {
+            return t.strip() == '}' or ';' in t
+        if not ENDS_STMT.search(t):
+            return False
+        if ext in ('.c', '.h'):
+            # a K&R C parameter declaration list (`int f(a)` / `int a;` / `{`): the ; lines above the {
+            # end in a header that ends in ), which owns the block
+            while q >= 0 and (not lines[q].strip() or ENDS_STMT.search(cut(lines[q]))):
+                q -= 1
+            if q >= 0 and cut(lines[q]).endswith(')') and dn(lines[q]):
+                return False
+        return True
+    def enclosing(L, ind, mid=False, kss=False, sh40=False, s188=False):
         # (name, index) of the innermost definition above lines[L] with a smaller indent, or None.
         # mid (8.9.33): a Python line that starts inside a bracket or string, or after a \, is stepped over.
         # kss (8.10.1): a line that starts inside a literal (a heredoc, POD, a long bracket or a string of
         # Perl, shell, Ruby or Lua; a multi-line string, template or comment of a scanned brace
-        # language), or where that scan is undecidable, is stepped over
+        # language), or where that scan is undecidable, is stepped over. s188 (8.10.8): the 8.10.7 Allman
+        # step (any line above a lone {), which only asks whether 8.10.7 found an owner here
         k = L
         while k >= 0:
             t = lines[k]
@@ -2527,6 +2699,11 @@ for status, path, newpath in entries:
                 continue
             if d:
                 return (d, k)
+            x = member_of(k) if braces and not s188 else None
+            if x and member_hits(x) <= MEMBER_HIT_BUDGET:
+                # 8.10.8 (yaadgaar #184): a member kind defname does not read is named too; the walk goes
+                # on to the owner 8.10.7 found
+                record(x, k)
             if SIG_CLOSE.match(t) and parens(t) < 0:
                 q = opener_of(lines, k)
                 if q is not None and lang == 'py' and lines[q].lstrip().startswith('@'):
@@ -2544,11 +2721,15 @@ for status, path, newpath in entries:
                         d = None
                     if d and indent(lines[q]) < ind:
                         return (d, q)
+                    x = None if d or not braces or s188 or indent(lines[q]) >= ind else member_of(q)
+                    if x and member_hits(x) <= MEMBER_HIT_BUDGET:
+                        record(x, q)
                     k = q - 1
                     continue
-            if (braces or lang == 'sh' and not sh40 and k > 0 and SH_ALLMAN.match(lines[k - 1])) and OPEN_ONLY.match(t):
+            if OPEN_ONLY.match(t) and (braces and (s188 or not ends_stmt(k)) or lang == 'sh' and not sh40 and k > 0 and SH_ALLMAN.match(lines[k - 1])):
                 # an Allman brace: its signature is the line above (shell, 8.10.1: only a function
-                # header there; a top-level { } group owns no line above it; sh40: the 8.10.0 walk)
+                # header there; a top-level { } group owns no line above it; sh40: the 8.10.0 walk). 8.10.8
+                # (yaadgaar #188): the brace languages, only when the line above ends no statement (ends_stmt)
                 k -= 1
                 continue
             if indent(t) == 0:
@@ -3099,6 +3280,11 @@ for status, path, newpath in entries:
             if not t.strip():
                 continue
             d = dn(t)
+            x = member_of(L) if braces and not d else None
+            if x and member_hits(x) <= MEMBER_HIT_BUDGET:
+                # 8.10.8 (yaadgaar #184): a changed member line of a kind defname does not read names that
+                # member; the line is attributed below as before (its class)
+                record(x, L)
             if py_mid('b', L) and (d or deco(t) or lines[py_start('b', L)].lstrip().startswith('@')):
                 # 8.9.32 (yaadgaar #170.1): a def-shaped or decorator line inside a Python string or
                 # bracket is a line of its statement; so is any line of a multi-line decorator (review
@@ -3133,6 +3319,13 @@ for status, path, newpath in entries:
                 e = enclosing(L - 1, 1)
                 if e:
                     record(*e)
+                elif lang != 'sh' and enclosing(L - 1, 1, s188=True):
+                    # 8.10.8 (yaadgaar #188): the closer of a { } block 8.10.7 gave to the statement above
+                    # it (`const a = 1;` / `{`) and 8.10.8 gives to no definition: a changed line of its
+                    # own, module-level only with the proof (brace_top), else unproven. Any other closer
+                    # with no owner (a module-level `if`, a top-level call's callback) keeps the 8.10.7
+                    # reading (nothing named; the depth checks guard a moved bracket)
+                    attribute(L - 1, 0, L + 1, L)
                 if ks or ml_kind_b not in (None, 'none'):
                     # 8.10.1 (the JS fuzz): and the block the indent walk finds when it steps over lines
                     # inside a literal (template text at column 0 ends no block)
@@ -3174,6 +3367,10 @@ for status, path, newpath in entries:
             e = enclosing(q - 1, 1)
             if e:
                 record(*e)
+            elif enclosing(q - 1, 1, s188=True):
+                # 8.10.8 (yaadgaar #188): 8.10.7 named the statement above a lone { here; no owner now,
+                # so no proof: the column-0 line is unproven, as with any other failed proof
+                return False
             return True
         def an(k):
             if (brace or ks) and closed[k] and not indent(added[k]) and not steal_none():
