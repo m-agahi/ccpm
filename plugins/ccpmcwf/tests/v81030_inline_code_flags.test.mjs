@@ -24,7 +24,7 @@ const HAVE_YAML = spawnSync(PY, ["-I", "-c", "import yaml"]).status === 0;
 const BIN = mkdtempSync(join(tmpdir(), "fleet-81030-bin-"));
 symlinkSync(GIT, join(BIN, "git"));
 const STUBS = ["python", "python3", "python3.12", "pypy3", "node", "nodejs", "deno", "bun", "tsx", "ts-node", "perl", "ruby", "php", "lua", "luajit", "Rscript", "osascript",
-  "awk", "gawk", "sh", "bash", "zsh", "dash", "ksh", "env", "timeout", "make", "mytool", "npx", "script", "flock", "su", "buf"];
+  "awk", "gawk", "sh", "bash", "zsh", "dash", "ksh", "env", "timeout", "make", "mytool", "npx", "script", "flock", "su", "buf", "sudo", "nsenter", "unshare", "systemd-run", "bwrap", "entr", "nice"];
 for (const t of STUBS) writeFileSync(join(BIN, t), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 const ENV = { PATH: BIN, HOME: BIN, GIT_CONFIG_NOSYSTEM: "1" };
 
@@ -68,7 +68,7 @@ const FLAG = (name, tok) => "interpreter " + name + ": flag outside the allowlis
 const NOPROG = (name) => "interpreter " + name + ": no program file";
 const NOTFILE = (name, tok) => "interpreter " + name + ": program is not a repo file: " + tok;
 const TEXT = (name, tok) => "interpreter " + name + ": program text, not -f <file>: " + tok;
-const WRAP = (name, tok) => "wrapper " + name + ": flag that runs a command string or moves the cwd: " + tok;
+const WRAP = (name, tok) => "wrapper " + name + ": flag outside the allowlist: " + tok;
 
 // [entry, the finding it must give]
 const REFUSED = [
@@ -185,6 +185,28 @@ const REFUSED = [
   ['script "-qcpython3 -cX"', WRAP("script", "-qcpython3 -cX")],
   ['flock tools/x.py "--command=python3 -cX"', WRAP("flock", "--command=python3 -cX")],
   ['su "-cpython3 -c 1"', WRAP("su", "-cpython3 -c 1")],
+  // second review of #188: getopt_long takes any unambiguous prefix, so a wrapper's long options are an allowlist
+  ["env --split python3", WRAP("env", "--split")],
+  ['env "--spl=python3 -c 1"', WRAP("env", "--spl=python3 -c 1")],
+  ["env --ch=tools python3 x.py", WRAP("env", "--ch=tools")],
+  // env's value options take the next word: what follows -u NAME is still an option
+  ['env -u FOO "-Spython3 -c 1"', WRAP("env", "-Spython3 -c 1")],
+  ["env --unset FOO --chdir=tools python3 x.py", WRAP("env", "--chdir=tools")],
+  ['env --unset=FOO "-Spython3 -c 1"', WRAP("env", "-Spython3 -c 1")],
+  // deny by default: every wrapper flag outside the wrapper's allowlist
+  ["sudo -D tools python3 x.py", WRAP("sudo", "-D")],
+  ["sudo -s", WRAP("sudo", "-s")],
+  ["sudo -i python3 tools/x.py", WRAP("sudo", "-i")],
+  ["sudo --login python3 tools/x.py", WRAP("sudo", "--login")],
+  ["nsenter --wd=tools python3 x.py", WRAP("nsenter", "--wd=tools")],
+  ["nsenter -w python3 tools/x.py", WRAP("nsenter", "-w")],
+  ["unshare --wd tools python3 x.py", WRAP("unshare", "--wd")],
+  ["systemd-run --same-dir python3 tools/x.py", WRAP("systemd-run", "--same-dir")],
+  ["systemd-run --working-directory=tools python3 x.py", WRAP("systemd-run", "--working-directory=tools")],
+  ["bwrap --chdir tools python3 x.py", WRAP("bwrap", "--chdir")],
+  ["entr -s make", WRAP("entr", "-s")],
+  ["timeout --kill=1 5 python3 tools/x.py", WRAP("timeout", "--kill=1")],
+  ["nice --adj=1 python3 tools/x.py", WRAP("nice", "--adj=1")],
   ["gawk -e 1", FLAG("gawk", "-e")],
   ["gawk --source=1", FLAG("gawk", "--source=1")],
   ["awk -f mytool", NOTFILE("awk", "mytool")],
@@ -237,6 +259,10 @@ const PASSED = [
   ["awk -f scripts/x.awk", ["scripts/x.awk"]],
   ["awk -F, -f scripts/x.awk scripts/x.sh", ["scripts/x.awk"]],
   ["env -i python3 tools/x.py", ["tools/x.py"]],
+  ["timeout 5 python3 tools/x.py", ["tools/x.py"]],
+  ["timeout --preserve-status 5 python3 tools/x.py", ["tools/x.py"]],
+  ["nice -n 5 python3 tools/x.py", ["tools/x.py"]],
+  ["nice -n5 python3 tools/x.py", ["tools/x.py"]],
   ["python3 -Xfrozen_modules=off -Xutf8=1 tools/x.py", ["tools/x.py"]],
   ["bash scripts/x.sh", ["scripts/x.sh"]],
   ["sh -eu scripts/x.sh", ["scripts/x.sh"]],
@@ -299,6 +325,8 @@ test("8.10.30 #218: the same forms stop the freeze inside an sh -c payload; a re
       ["bash -ec make", FLAG("bash", "-ec")],
       ["awk make", TEXT("awk", "make")],
       ['env "-Spython3 -c 1"', WRAP("env", "-Spython3 -c 1")],
+      ['env -u FOO "--spl=python3 -c 1"', WRAP("env", "--spl=python3 -c 1")],
+      ["sudo -D tools python3 x.py", WRAP("sudo", "-D")],
       ["python3 -Xpycache_prefix=tools tools/x.py", FLAG("python3", "-Xpycache_prefix=tools")],
       ["php -f scripts/x.php -dx=1", FLAG("php", "-dx=1")],
       ["python3", NOPROG("python3")],

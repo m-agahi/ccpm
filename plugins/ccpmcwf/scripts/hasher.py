@@ -1064,10 +1064,18 @@ WRAPPERS = {'env', 'timeout', 'nice', 'nohup', 'stdbuf', 'xargs', 'command', 'ex
             'ionice', 'taskset', 'unbuffer', 'flock', 'watch', 'strace', 'ltrace', 'valgrind', 'firejail', 'bwrap', 'chroot',
             'busybox', 'parallel', 'find', 'entr', 'retry', 'caffeinate', 'script', 'unshare', 'nsenter', 'systemd-run', 'run-parts',
             'su'}
-# review of #188: wrapper flags that carry a command string (run through a shell, or re-split by env) or move the cwd
-# (the hook would run another file than the one frozen): short letters, long names (with or without =value)
-WRAPPER_FLAGS = {'env': ('SC', ('--split-string', '--chdir')), 'script': ('c', ('--command',)),
-                 'flock': ('c', ('--command',)), 'su': ('c', ('--command', '--session-command'))}
+# second review of #188: a wrapper's flags are an allowlist too (deny by default): a flag can carry a command string
+# (env -S, script/flock/su -c, sudo -s) or move the cwd (env -C, sudo -D, nsenter --wd, unshare --wd, systemd-run
+# --same-dir, bwrap --chdir), so the hook would run code or a file the hasher never froze. Spec: (no-value letters,
+# value letters, long names without a value, long names with a value, operands before the command). Long names match
+# exactly (getopt_long's unambiguous prefixes are refused). A wrapper missing here allows no flag at all
+WRAPPER_SPEC = {
+    'env': ('i0', 'u', ('--ignore-environment', '--null'), ('--unset',), 'NAME=VALUE'),
+    'timeout': ('v', 'sk', ('--preserve-status', '--foreground', '--verbose'), ('--signal', '--kill-after'), 1),
+    'nice': ('0123456789', 'n', (), ('--adjustment',), 0),
+}
+# wrappers whose options may follow their operands (GNU getopt permutes): every later flag is theirs until `--`
+WRAPPER_PERMUTE = {'script', 'flock', 'su', 'find', 'parallel', 'run-parts'}
 # review of #188: python -X only with options that load no code from outside the freeze (not pycache_prefix)
 PY_X_OK = re.compile(r'(dev|utf8(=[01])?|importtime|tracemalloc(=[0-9]+)?|faulthandler|warn_default_encoding|'
                      r'int_max_str_digits=[0-9]+|frozen_modules=(on|off)|no_debug_ranges|showrefcount)\Z')
@@ -1093,26 +1101,59 @@ def interp_value_ok(name, letter, v):
     return True
 
 def wrapper_flags(hid, toks, k, data, lenient, bad):
-    # review of #188: the flags of a wrapper word at toks[k]; True when one is refused. env stops at its first operand;
-    # script, flock and su take options anywhere (GNU getopt permutes), so every later flag counts until `--`
-    letters, longs = WRAPPER_FLAGS[os.path.basename(toks[k])]
-    permute = os.path.basename(toks[k]) != 'env'
-    for j in range(k + 1, len(toks)):
+    # second review of #188: the flags of the wrapper word at toks[k], up to its command word (every later flag for a
+    # permuting wrapper); True when one is refused. A value option takes the next word, so `env -u NAME -S ...` is seen
+    name = os.path.basename(toks[k])
+    noarg, valued, long_noarg, long_valued, operands = WRAPPER_SPEC.get(name, ('', '', (), (), 0))
+    permute = name in WRAPPER_PERMUTE
+    j = k + 1
+    while j < len(toks):
         f = toks[j]
-        if j in data or f == '-':
+        if j in data:
+            j += 1
             continue
         if f == '--':
             return False
-        if not f.startswith('-'):
+        if f == '-' or not f.startswith('-'):
             if permute:
+                j += 1
                 continue
+            if operands == 'NAME=VALUE' and re.match(r'[^=]+=', f):
+                j += 1
+                continue
+            if isinstance(operands, int) and operands > 0:
+                operands -= 1
+                j += 1
+                continue
+            # the command word: the interpreter and token rules check it and what follows
             return False
         if f == '-c' and not lenient:
             # resolve_toks' own rule (`inline payload after -c`)
+            j += 1
             continue
-        if f.startswith('--') and f.partition('=')[0] in longs or not f.startswith('--') and any(c in letters for c in f[1:]):
-            bad.append('unresolvable local hook ' + hid + ': wrapper ' + os.path.basename(toks[k]) + ': flag that runs a command string or moves the cwd: ' + f)
+        ok, skip = True, 1
+        if f.startswith('--'):
+            key, eq, _ = f.partition('=')
+            if key in long_noarg and not eq:
+                pass
+            elif key in long_valued:
+                skip = 1 if eq else 2
+            else:
+                ok = False
+        else:
+            for n, c in enumerate(f[1:], 1):
+                if c in noarg:
+                    continue
+                if c in valued:
+                    if n + 1 == len(f):
+                        skip = 2
+                    break
+                ok = False
+                break
+        if not ok:
+            bad.append('unresolvable local hook ' + hid + ': wrapper ' + name + ': flag outside the allowlist: ' + f)
             return True
+        j += skip
     return False
 
 def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
@@ -1127,7 +1168,7 @@ def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
             continue
         if k != cmd_at and repo_dir(t) and not any(os.path.basename(x) in WRAPPERS for x in toks[:k]):
             continue
-        if os.path.basename(t) in WRAPPER_FLAGS and wrapper_flags(hid, toks, k, data, lenient, bad):
+        if os.path.basename(t) in WRAPPERS and wrapper_flags(hid, toks, k, data, lenient, bad):
             return True
         name, spec = interp_spec(t)
         if not spec:

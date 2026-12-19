@@ -35,17 +35,24 @@ names; inline code attached to a flag stops the run. A git-ignored buf config is
   `php -f x.php -dauto_prepend_file=...`). awk's first operand is program text even when it names
   a repo file. Python `-X` takes only options that load no code from outside the freeze (`dev`,
   `utf8`, `importtime`, `tracemalloc`, `faulthandler`, `frozen_modules`, ...; not
-  `pycache_prefix`). A wrapper flag that carries a command string or moves the cwd stops the run
-  in every form (`WRAPPER_FLAGS`: env `-S`/`--split-string`/`-C`/`--chdir`, script, flock and su
-  `-c`/`--command`); script, flock and su take options after their operands too.
+  `pycache_prefix`).
+- Second review of #188: a wrapper's flags are an allowlist too, deny by default
+  (`WRAPPER_SPEC`). A flag can carry a command string (env `-S`, script/flock/su `-c`, sudo `-s`)
+  or move the cwd (env `-C`, sudo `-D`, nsenter and unshare `--wd`, systemd-run `--same-dir`,
+  bwrap `--chdir`), so every flag outside the list stops the run. Only env (`-i`, `-0`, `-u NAME`,
+  `--unset NAME`), timeout (`-v`, `-s`, `-k`, `--preserve-status`, `--foreground`) and nice
+  (`-n N`) have one. Long names match exactly, so getopt_long's prefixes (`env --split`,
+  `--spl=...`) are refused. A value option takes the next word, so `env -u NAME -S ...` is seen.
+  script, flock, su, find, parallel and run-parts take options after their operands, so every
+  later flag counts.
 - Tighten only. ADR-0645 sweep of 8.10.27 against 8.10.30 (8.10.26 gives the same result) over
-  113,668 generated hook entries (32 command words, about 240 flag forms, 8 program forms, 5
-  wrappers) and 2,507 of them inside `sh -c`: 0 refuse to pass. Pass to refuse: 70,500 plain and
-  1,570 in `sh -c`, every one on an interpreter word: a flag outside the allowlist (67,446 /
-  1,511), a program that is a PATH name or a repo dir (1,695 / 31), no program file (985 / 20),
-  awk program text (224 / 2) and an attached `-mX` with no repo module (150 / 6). A false-stop
-  replay over the local hooks of 102 real pre-commit configs (264 local hooks) changed no
-  verdict.
+  166,308 generated hook entries (32 command words, about 240 flag forms, 8 program forms, 13
+  wrapper forms) and 2,507 of them inside `sh -c`: 0 refuse to pass. Pass to refuse: 110,675
+  plain and 1,667 in `sh -c`: an interpreter flag outside the allowlist (93,221 / 1,374), a
+  wrapper flag outside the allowlist (12,810 / 213), a program that is a PATH name or a repo dir
+  (2,590 / 51), no program file (1,459 / 19), awk program text (395 / 5) and an attached `-mX`
+  with no repo module (200 / 5). A false-stop replay over the local hooks of 102 real pre-commit
+  configs (264 local hooks) changed no verdict.
 - `python -m <module>` keeps its rule (a module outside the repo, such as `pytest`, stays
   refused), and a flag value in its own token (`-W error`, `-o pipefail`) stays refused by the
   token rules as before. The 5.0.5 test that a bare `sh -e` passes now expects the new finding

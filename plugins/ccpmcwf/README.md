@@ -2694,7 +2694,9 @@ The hasher freezes every criterion test file, plus:
   must be a repo file and is frozen; a bare interpreter, `-` (stdin) and a program text such as
   awk's `'{...}'` (even one that names a repo file) stop the run. Python `-X` takes only
   options that load no code from outside the freeze. A wrapper flag that carries a command string
-  or moves the cwd (env `-S`/`-C`, script, flock and su `-c`) stops the run. The words after the
+  or moves the cwd stops the run: a wrapper's flags are an allowlist too (deny by default; only
+  env `-i`/`-0`/`-u`, timeout `-v`/`-s`/`-k`/`--preserve-status`/`--foreground` and nice `-n`
+  pass, long names exactly). The words after the
   program are its own arguments;
 - git config exec vectors: `git config --local --list` (sorted, with values; `branch.*` is left
   out because the workflow's own push sets it, and the transport settings `remote.*`, `url.*`,
