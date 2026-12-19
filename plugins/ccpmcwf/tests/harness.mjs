@@ -400,6 +400,18 @@ function metaName(text, dist) {
   if (!m) throw new Error("dist " + dist + " has no meta name");
   return m[1];
 }
+// 8.10.10 (#192): the titles of a dist's meta.phases (null: its meta has no phases; the child build-run.js uses
+// the parent's list, as the runtime drops a child's phase() calls). A row that is not { title, detail } literals throws
+export function metaPhases(text) {
+  if (!/^export const meta = \{\n/.test(text)) return null;
+  const ph = /\n {2}phases: \[\n([\s\S]*?)\n {2}\],\n/.exec(BUILD.splitMeta(text).meta);
+  if (!ph) return null;
+  return ph[1].split("\n").map((l) => {
+    const m = /^ {4}\{ title: "([^"\\]+)", detail: "[^"\\]*" \},$/.exec(l);
+    if (!m) throw new Error("a meta.phases row that is not { title, detail } literals: " + l);
+    return m[1];
+  });
+}
 // 8.10.0: a source text with region markers (the real source), and the ROLE_DISPATCH table
 const SPLIT_RE = /^\/\/ (ONLY|META)_[A-Z0-9]+_BEGIN$/m;
 const DISPATCH_RE = /^\/\/ ROLE_DISPATCH_BEGIN$/m;
@@ -951,6 +963,12 @@ export async function runOne(script, args0) {
   const children = Object.fromEntries(Object.entries(script.__children || srcChildren || childDists()).map(([k, t]) => [k, swapChild(t)]));
   const runChild = (name, text, a) => compile(text)(agent, parallel, pipeline, (t) => phases.push(t), (m) => (logs.push(m), rawLogs.push("[" + name + "] " + m)), a, budget, nested, ThrowingDate, SafeMath);
   const result = await fn(agent, parallel, pipeline, (t) => phases.push(t), (m) => (logs.push(m), rawLogs.push(m)), args, budget, makeWorkflow({ children, runChild, faults }), ThrowingDate, SafeMath).catch(crashed);
+  // 8.10.10 (#192): the harness matches titles to meta.phases literally; an unlisted title is its own group, so
+  // every phase() title (parent and child) and every agent's opts.phase must be a title of the parent's meta.phases
+  const listed = metaPhases(src);
+  if (listed)
+    for (const t of phases.concat(calls.map((c) => c.opts.phase)))
+      if (!listed.includes(t)) faults.push("8.10.10 #192: phase title " + JSON.stringify(t) + " is not in meta.phases");
   if (faults.length) throw new Error(faults.join("\n"));
   return { result, calls, unscripted, logs, rawLogs, phases, labels: calls.map((c) => c.label) };
 }
@@ -1430,7 +1448,7 @@ export function verifyStub(store) {
 // script's own check (its PROGRAM_SHA256 table entry, 4.0.1) meets the file's. A stub that
 // names a program, or a __raw stub, is left alone.
 export const SCRIPTS_SRC = join(HERE, "..", "scripts");
-export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.10.9/scripts";
+export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.10.10/scripts";
 const GEN = await import(join(SCRIPTS_SRC, "gen.mjs"));
 // [[program name, sha256 the workflow's PROGRAM_SHA256 table holds]] (4.0.1)
 export const PROGRAMS = Object.entries(GEN.programs(SOURCE));

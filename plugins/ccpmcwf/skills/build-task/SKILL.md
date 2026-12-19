@@ -90,8 +90,10 @@ calls in the same run: its agents show in one group, `▸ ccpmcwf:build-run`. Ne
    part of `repo`. `<task>` is the yaadgaar number without `#`, the Jira key, or the issue or PR
    number; for a plan path or a text description, leave out ` #<task>`. `<mode>` is `plan` or
    `build`. Every run shows as `build-engine` in the task list, so this line is the only map from a
-   run to its task. In `/workflows` each phase title of the run starts with a matching
-   `<repo> #<task> <mode>` tag.
+   run to its task. In `/workflows` the run logs a matching `<repo> #<task> <mode>` narrator line
+   (8.10.10, yaadgaar #192): at start, and again when intake has resolved the task. The phase
+   titles are the plain listed ones, so a plan run fills in its phase list. A build run's child
+   steps still show under `▸ ccpmcwf:build-run` (the runtime drops a child's phase titles).
 
 4. **Project (optional).** Use the `<owner>/<repo>` project key from the session banner, if one is
    shown, as `project`. It is a guard, not a selector: `read_task` is bound to the yaadgaar project

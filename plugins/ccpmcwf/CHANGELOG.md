@@ -1,5 +1,50 @@
 # Changelog
 
+## [8.10.10] - 2026-12-19
+
+ccpmcwf 8.10.10 (yaadgaar `#192`): the `/workflows` phase list fills in again; the run's identity
+moves to a narrator line.
+
+### Fixed
+
+- The harness matches each `phase()` title, and each agent's `opts.phase`, to `meta.phases`
+  literally. A title that is not listed becomes its own group. Since 8.9.25 (`#143`) every title
+  carried the run tag (`store #717 plan: Plan`), so no listed phase got work: `/workflows` showed
+  all 14 listed phases as "Not started yet" and the real work as extra groups below them (Max's
+  report, store `#717` plan, 8.10.8).
+- Every `phase()` call is now a string literal of `meta.phases` (the `Ph` wrapper is gone), and
+  `agentT` passes `opts.phase` unchanged. `Cleanup` (run-lock release, build-dir removal, test
+  database drop: agents only, in `build-engine.js`) is the 15th listed phase, so no phase title is
+  unlisted. The child `build-run.js` has no `meta.phases`: its titles are the parent's, and the
+  runtime drops a child's `phase()` calls (`docs/engine-split.md` R2), so build mode still shows
+  the child's work under `ccpmcwf:build-run`; that limit is unchanged.
+- The run tag `<repo> #<task> <mode>` (same sanitizer: `[A-Za-z0-9._/#-]`, at most 40 characters)
+  is now a `log()` line, the narrator line above the progress tree: at run start (`<repo> <mode>`
+  in plan and probe mode, as the task is known only after intake), again when intake resolves the
+  task (`store #717 plan`), and once at the start of the child `build-run`. Build mode logs it once
+  the plan ref names the task. For a yaadgaar task the tag matches the `Run <id>:` launch line;
+  for a slug, Jira key or issue ref it shows the last 12 safe characters of the task id.
+- No API sets a title per run and `meta` must be a pure literal, so the task-list row label stays
+  `build-engine`. The run identity shows in the `/build-task` launch line
+  `Run <id>: <repo> #<task> <mode>` and in the `/workflows` narrator line.
+- SKILL.md says where the tag now shows. A plan run fills in its phase list. A build run's display
+  in `/workflows` is not yet checked on a real run.
+
+### Tests
+
+- `v81010_phase_titles` (new): each built workflow file's `phase()` titles are one string literal
+  of its `meta.phases` (the child uses the parent's list), and each `phase:` / `phaseName:` option
+  is a listed literal or a plain name, never a template or a concatenation.
+- The harness fails a run when a recorded phase title or an agent's `opts.phase` is not in the
+  parent's `meta.phases`, so every scenario test checks it.
+- `v8925_run_labels`: the tag is checked in the logs (start, after intake, the child once; a run
+  that stops at intake logs only `r plan`), not in the phase titles.
+- `v5010_prompt_snapshot`: all four pins move (`opts.phase` loses the tag; prompts and labels are
+  unchanged). Proved by revert: on 8.10.9 with only the tag stripped from `opts.phase`, every pin is
+  the new one.
+- Dist sizes: `build-engine.js` 333,520 B (+143 B: the `Cleanup` row and the log calls),
+  `build-run.js` 395,955 B (-20 B).
+
 ## [8.10.9] - 2026-12-19
 
 ccpmcwf 8.10.9 (yaadgaar `#166`, `#172`): `changed_defs.py` scans C# and PHP literals, reads a
