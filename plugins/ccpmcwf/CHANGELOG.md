@@ -1,5 +1,37 @@
 # Changelog
 
+## [8.10.20] - 2026-12-19
+
+ccpmcwf 8.10.20 (yaadgaar #193): each workflow file has its own `meta.phases`, so a build run's
+parent row in `/workflows` lists only the parent's phases plus one `Build` phase.
+
+### Fixed
+
+- Since 8.10.10 (#192) a plan run fills its listed phases. In a build run, though, the parent
+  `build-engine.js` still listed Verify, Tests, Freeze, Code, PR, Review, Write-back and CI. Those
+  phases run only in the child `build-run.js`. The runtime drops a child's `phase()` calls and shows
+  every child agent under `▸ ccpmcwf:build-run`, so the eight phases stayed "Not started yet".
+- The parent now lists Preflight, Intake, Workspace, Plan, Auto-confirm, Build, Re-plan and
+  Cleanup. It opens `phase("Build")` just before its `workflow(build-run)` call.
+- The child's meta block (`META_RUN`) lists its own titles: Verify, Auto-confirm, Tests, Freeze,
+  Code, PR, Review, Write-back and CI.
+- Review nit of #169: the start log line ran the first 60 characters of `input.input` into `log()`
+  unsanitized. It now goes through a new log-only helper, `logPart`: each whitespace run becomes
+  one space, control characters and any character outside the run tag's charset (`[A-Za-z0-9._/#-]`)
+  are cut, and the text is at most 60 characters. A plain-text input `fix the bug` logs as
+  `plan fix the bug`. The run tag still uses `tagPart`, unchanged.
+
+### Tests
+
+- `v81010_phase_titles` checks each file against its own list (no fallback to the parent's), pins
+  both lists, and checks that `phase("Build")` comes right before the child call.
+- The harness checks each run's titles per file: the parent's `phase()` titles and agents against
+  the parent's list, a child's against that child's list. `runOne` returns `parentPhases` and
+  `childPhases`; each call carries `child` (the child workflow it ran in, or null).
+- New `v81020_meta_phases`: a build run opens `Build` in the parent and the child's work is in the
+  child's phases; the harness fails a child agent that uses a parent-only title; the start log
+  line is sanitized.
+
 ## [8.10.19] - 2026-12-19
 
 ccpmcwf 8.10.19 (ADR-1757): a Rust module declaration is no longer a false stop at the callers gate.

@@ -1,9 +1,13 @@
 // ccpmcwf 8.10.10 (yaadgaar #192): the harness matches each phase() title, and each agent's opts.phase, to
 // meta.phases literally. A title that is not listed becomes its own group, and no listed phase gets work: in
 // 8.9.25..8.10.9 the run tag "<repo> #<task> <mode>: " made every title unlisted, so /workflows showed all 14
-// listed phases as "Not started yet". Each title is now a literal from the file's meta.phases (the child
-// build-run.js has no meta.phases: it uses the parent's list, the runtime drops its phase() calls), and the
-// run's identity goes to log() (the narrator line). "Cleanup" (the teardown agents) is the 15th listed phase.
+// listed phases as "Not started yet". Each title is now a literal from the file's meta.phases, and the run's
+// identity goes to log() (the narrator line). "Cleanup" (the teardown agents) is the parent's last listed phase.
+//
+// 8.10.20 (yaadgaar #193): each dist has its own meta.phases. The runtime drops a child's phase() calls and shows
+// every child agent under "▸ ccpmcwf:build-run", so the parent listed 8 phases (Verify..CI) that stayed "Not started
+// yet" in every build run. The parent now lists only its own phases plus one "Build" phase, opened around the
+// workflow(build-run) call; the child lists its own titles, and each file is checked against its own list.
 //
 // Run: node --test plugins/*/tests/*.test.mjs (under the memory cap, see CI)
 
@@ -13,12 +17,34 @@ import { DISTS as DIST_ROWS } from "../scripts/build-workflow.mjs";
 import { DISTS, metaPhases } from "./harness.mjs";
 
 const PARENT = DIST_ROWS[0].name;
-const listOf = (name) => metaPhases(DISTS[name]) || metaPhases(DISTS[PARENT]);
+// 8.10.20 (#193): each file is checked against its own list (no fallback to the parent's)
+const listOf = (name) => {
+  const l = metaPhases(DISTS[name]);
+  assert.ok(l, name + " has no meta.phases");
+  return l;
+};
+const PARENT_LIST = ["Preflight", "Intake", "Workspace", "Plan", "Auto-confirm", "Build", "Re-plan", "Cleanup"];
+const CHILD_LIST = ["Verify", "Auto-confirm", "Tests", "Freeze", "Code", "PR", "Review", "Write-back", "CI"];
 
-test("8.10.10 #192: the parent lists 15 phases, Cleanup last; the child lists none (it uses the parent's)", () => {
-  const p = metaPhases(DISTS[PARENT]);
-  assert.deepEqual(p, ["Preflight", "Intake", "Workspace", "Plan", "Auto-confirm", "Verify", "Tests", "Freeze", "Code", "Re-plan", "PR", "Review", "Write-back", "CI", "Cleanup"]);
-  for (const d of DIST_ROWS.slice(1)) assert.equal(metaPhases(DISTS[d.name]), null, d.name + " has its own meta.phases: give it its own check list");
+test("8.10.20 #193: the parent lists its own 8 phases, one Build phase for the child, Cleanup last", () => {
+  assert.deepEqual(metaPhases(DISTS[PARENT]), PARENT_LIST);
+});
+
+test("8.10.20 #193: the child build-run.js lists its own phases; none of the child-only ones is in the parent's list", () => {
+  assert.deepEqual(DIST_ROWS.map((d) => d.name), [PARENT, "run"]);
+  assert.deepEqual(metaPhases(DISTS["run"]), CHILD_LIST);
+  for (const t of CHILD_LIST.filter((x) => x !== "Auto-confirm")) assert.ok(!PARENT_LIST.includes(t), t);
+});
+
+test("8.10.20 #193: the parent opens phase(\"Build\") just before the workflow(build-run) call of the build", () => {
+  const text = DISTS[PARENT];
+  const calls = [...text.matchAll(/(?<![\w$.])phase\("Build"\)/g)];
+  assert.equal(calls.length, 1, "one phase(\"Build\") call");
+  const i = text.indexOf("r=await workflow(RUN_WORKFLOW,seamPack(");
+  assert.ok(i > 0, "the build's workflow(build-run) call");
+  const between = text.slice(calls[0].index + calls[0][0].length, i);
+  assert.doesNotMatch(between, /(?<![\w$.])(phase|agentT?|agent|parallel)\(/, "nothing between phase(\"Build\") and the child call: " + between);
+  assert.equal(between, ";\n", JSON.stringify(between));
 });
 
 for (const d of DIST_ROWS) {
