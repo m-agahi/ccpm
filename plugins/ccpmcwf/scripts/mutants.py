@@ -145,7 +145,7 @@ SBX = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'sandbox.py')
 # block between its UV_PREFILL_BEGIN and UV_PREFILL_END lines, read once, its sha256 checked against this pin, then
 # run; programs run under python3 -I, so no sibling import). The gate's UV_CACHE_DIR is fresh per run and the
 # sandbox has no network: on a frozen resume no gate-tier role warms it first, and the baseline exited 2.
-UV_PREFILL_SHA256 = 'a8e86635760ff45b126c952e6bbfad55f5bc852a4c10959eaee833199a0d2ed0'
+UV_PREFILL_SHA256 = 'b039598dbebb9c55403c6d12716437652283a84bf4a3f87706a635317ee4be82'
 COVER = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'cover_diff.py')
 _dl = os.environ.get('FLEET_MUTANTS_DEADLINE') or ''
 # a test may lower the deadline, never raise it

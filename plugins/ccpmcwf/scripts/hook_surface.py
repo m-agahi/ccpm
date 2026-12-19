@@ -566,7 +566,7 @@ for tgt in targets:
         continue
     rec = []
     if mk is not None:
-        lines = mk.splitlines()
+        lines = mk.split('\n')
         for i, line in enumerate(lines):
             m = re.match(r'^([^:=#\t][^:=#]*):(?!=)', line)
             if m and tgt in m.group(1).split():

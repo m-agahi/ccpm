@@ -178,7 +178,9 @@ head = run('rev-parse', '--verify', 'HEAD^{commit}').stdout.decode().strip()
 # committer time of the commit refs/fleet/<task id>/plan targets
 tip = run('log', '-1', '--format=%ct', 'refs/fleet/' + tid + '/plan^{commit}', '--', check=False).stdout.decode().strip()
 plan_tip_time = int(tip) if tip.isdigit() else None
-for line in run('log', '--format=%H%x00%ct%x00%s', base + '..HEAD').stdout.decode('utf-8', 'replace').splitlines():
+for line in run('log', '--format=%H%x00%ct%x00%s', base + '..HEAD').stdout.decode('utf-8', 'replace').split('\n'):
+    if not line:
+        continue
     c, _, rest = line.partition('\0')
     ct, _, subj = rest.partition('\0')
     files = names(run('diff-tree', '--ignore-submodules=none', '-r', '-m', '--root', '--no-commit-id', '--name-only', '-z', '--no-renames', c).stdout)
@@ -186,7 +188,7 @@ for line in run('log', '--format=%H%x00%ct%x00%s', base + '..HEAD').stdout.decod
 pre = 'refs/fleet/' + tid + '/'
 name_re = re.compile(re.escape(pre) + r'plan(-[0-9]+)?')
 refs = []
-for name in run('for-each-ref', '--format=%(refname)', pre).stdout.decode().splitlines():
+for name in run('for-each-ref', '--format=%(refname)', pre).stdout.decode().split('\n'):
     if not name_re.fullmatch(name):
         continue
     e = {'name': name, 'tag_sha': '', 'type': '', 'target': '', 'target_type': '', 'sha256': None, 'task_id': None, 'plan_path': None, 'ref_ok': False}
@@ -196,7 +198,7 @@ for name in run('for-each-ref', '--format=%(refname)', pre).stdout.decode().spli
     if e['type'] == 'tag':
         raw = run('cat-file', 'tag', e['tag_sha']).stdout
         hdr, sep, msg = raw.partition(b'\n\n')
-        for h in hdr.decode('utf-8', 'replace').splitlines():
+        for h in hdr.decode('utf-8', 'replace').split('\n'):
             if h.startswith('object '):
                 e['target'] = h[7:]
             elif h.startswith('type '):

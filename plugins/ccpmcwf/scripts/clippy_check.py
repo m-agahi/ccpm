@@ -314,11 +314,18 @@ except (OSError, ValueError):
     r = None
 if not isinstance(r, dict) or not r.get('started'):
     emit('not_run', 'sandbox unavailable: ' + (str(r.get('reason'))[:300] if isinstance(r, dict) else 'sandbox.py gave no result (exit %d)' % p.returncode))
-fz, cand, errors, lints, msgs = set(frozen), [], 0, set(), 0
-for ln in out.decode('utf-8', 'replace').splitlines():
+fz, cand, errors, lints, msgs, junk = set(frozen), [], 0, set(), 0, 0
+# yaadgaar #219: cargo ends a record with LF; str.splitlines() also splits on U+2028, U+2029, U+0085, VT and FF,
+# which serde_json leaves raw inside a string, so a message for such a file name broke in two and was dropped
+for ln in out.decode('utf-8', 'replace').split('\n'):
+    if ln.endswith('\r'):
+        ln = ln[:-1]
+    if not ln.strip():
+        continue
     try:
         d = json.loads(ln)
     except ValueError:
+        junk += 1
         continue
     m = d.get('message') if isinstance(d, dict) and d.get('reason') == 'compiler-message' else None
     if not isinstance(m, dict):
@@ -339,6 +346,8 @@ for ln in out.decode('utf-8', 'replace').splitlines():
     lints.add(json.dumps(x, sort_keys=True))
     if f in fz and x not in cand:
         cand.append(x)
+if junk:
+    emit('not_run', '%d line(s) of cargo output are not JSON: the lint check cannot be trusted' % junk)
 if errors:
     emit('not_run', '%d compile error(s): lints are checked once the code compiles' % errors)
 if r.get('exit') != 0 and not msgs:

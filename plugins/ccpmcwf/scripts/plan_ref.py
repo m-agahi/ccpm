@@ -127,7 +127,7 @@ fe = run('for-each-ref', '--format=%(refname)', pre)
 if fe.returncode != 0:
     sys.exit(fe.stderr.decode('utf-8', 'replace'))
 out = []
-for name in fe.stdout.decode().splitlines():
+for name in fe.stdout.decode().split('\n'):
     if not name_re.fullmatch(name):
         continue
     e = {'name': name, 'tag_sha': '', 'type': '', 'target': '', 'target_type': '', 'sha256': None, 'content': None}
@@ -137,7 +137,7 @@ for name in fe.stdout.decode().splitlines():
     if e['type'] == 'tag':
         raw = run('cat-file', 'tag', e['tag_sha']).stdout
         hdr, sep, msg = raw.partition(b'\n\n')
-        for line in hdr.decode('utf-8', 'replace').splitlines():
+        for line in hdr.decode('utf-8', 'replace').split('\n'):
             if line.startswith('object '):
                 e['target'] = line[7:]
             elif line.startswith('type '):

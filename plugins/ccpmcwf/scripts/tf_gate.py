@@ -345,7 +345,7 @@ if touched:
         # indentation) never stops the push
         norm = lambda t: ' '.join(t.split())
         added, removed = [], []
-        for line in diff.decode('utf-8', 'replace').splitlines():
+        for line in diff.decode('utf-8', 'replace').split('\n'):
             if line.startswith(('+++', '---')) or not line.startswith(('+', '-')):
                 continue
             (added if line.startswith('+') else removed).append(line[1:])

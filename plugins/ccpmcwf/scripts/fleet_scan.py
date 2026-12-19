@@ -134,7 +134,7 @@ for c in run('rev-list', base + '..' + sha).decode().split():
 if '.gitmodules' in diff:
     def ign(rev):
         r = subprocess.run(G + ['config', '--blob', rev + ':.gitmodules', '--get-regexp', r'^submodule\..*\.ignore$'], capture_output=True)
-        return sorted(r.stdout.decode('utf-8', 'replace').splitlines()) if r.returncode == 0 else []
+        return sorted(x for x in r.stdout.decode('utf-8', 'replace').split('\n') if x) if r.returncode == 0 else []
     mb = run('merge-base', base, sha).decode().strip()
     if ign(mb) != ign(sha):
         sys.exit('the PR adds or changes a submodule ignore key in .gitmodules (it hides gitlink changes from the gates): ' + ', '.join(ign(sha))[:300])

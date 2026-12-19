@@ -85,7 +85,7 @@ def ssh_host(alias):
         return None
     if p.returncode != 0:
         return None
-    for line in p.stdout.decode('utf-8', 'replace').splitlines():
+    for line in p.stdout.decode('utf-8', 'replace').split('\n'):
         k, _, v = line.partition(' ')
         if k == 'hostname':
             return v.strip().lower()

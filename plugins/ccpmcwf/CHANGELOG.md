@@ -1,5 +1,28 @@
 # Changelog
 
+## [8.10.28] - 2026-12-19
+
+ccpmcwf 8.10.28 (yaadgaar `#219`): a tool output is split on LF only, so a U+2028, U+2029, U+0085,
+VT or FF inside a name can no longer drop or forge a record. This only makes the checks stricter.
+
+### Fixed
+
+- `clippy_check.py` split cargo's JSON stream with `str.splitlines()`. serde_json leaves U+2028 and
+  U+2029 raw inside a string, so the message for a file with such a name broke in two, `json.loads`
+  failed on both halves and the lint finding vanished. The script now splits on LF, strips one
+  trailing CR. A non-empty line that is not JSON (a proc-macro or `build.rs` print passes through
+  cargo) is counted and noted in the gate reason ("N non-JSON line(s) in cargo output"); it is never
+  a stop, and every parsed finding still routes.
+- The same split on LF only in the scripts that read git refs, tag headers, git config, a diff or
+  a Makefile: `branch_scan`, `plan_ref`, `fleet_branch`, `fleet_scan`, `hasher` (git config and
+  ref lists), `push` (git output and config keys), `tf_gate` (the fmt-only diff test, where text
+  after a U+2028 in a changed line was ignored), `cover_diff` (the uv workspace log),
+  `hook_surface` (Makefile recipes), `gh_identity` (`ssh -G`), `callers`, `exclude_add` and
+  `session_project`.
+- Left as they are: the pytest ini scan in `hasher` (it mirrors iniconfig's `splitlines` on purpose)
+  and the places that split text the program wrote, or output where a wrong split can only fail
+  closed.
+
 ## [8.10.27] - 2026-12-19
 
 ccpmcwf 8.10.27 (yaadgaar #201): every program that runs git in a fleet worktree checks first that

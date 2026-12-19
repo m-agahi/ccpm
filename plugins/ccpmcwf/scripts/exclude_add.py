@@ -56,7 +56,7 @@ try:
         have = f.read().decode('utf-8', 'replace')
 except FileNotFoundError:
     have = ''
-lines = set(have.splitlines())
+lines = set(have.split('\n'))
 added = []
 for p in pats:
     probe = p + 'probe' if p.endswith('/') else p

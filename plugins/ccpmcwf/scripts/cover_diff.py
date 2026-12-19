@@ -390,7 +390,7 @@ def ws_refusal(log, proj):
     # "Found workspace root: <dir>" line naming the project dir itself (a base that is its own workspace root),
     # and no root line naming any other dir. No such line (a uv that words it differently): not_run.
     seen, other = False, []
-    for x in log.splitlines():
+    for x in log.split('\n'):
         x = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', x).rstrip()
         if re.search(r'(?:^|\s)No workspace root found, using project root$', x):
             seen = True
