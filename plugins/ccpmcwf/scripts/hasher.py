@@ -804,7 +804,14 @@ def resolve_toks(hid, toks, refs, dirs, bad, data=()):
     # argument. A lenient hook's script or tool was taken above.
     cmd_at = -1 if lenient else i
     data = set(data)
-    if 0 <= cmd_at < len(toks) and toks[cmd_at] == 'buf':
+    # 8.10.25 second security review: buf is resolved only as the command word (no launcher, no argument):
+    # the flag allowlist and the buf config checks below key on that position
+    is_buf = 0 <= cmd_at < len(toks) and toks[cmd_at] == 'buf' and not repo_file('buf')
+    for k, t in enumerate(toks):
+        if k not in data and k != cmd_at and re.search(r'(^|[/@])buf($|@)', t):
+            bad.append('unresolvable local hook ' + hid + ': buf only as the command word: ' + t)
+            return launcher is not None
+    if is_buf:
         # 8.10.25 security review: buf's flags are an allowlist (--config, inline or a file, names a config the
         # hasher never froze); a value token of an allowed flag is data
         data |= buf_flags(hid, toks, cmd_at, data, bad)
@@ -816,12 +823,14 @@ def resolve_toks(hid, toks, refs, dirs, bad, data=()):
             continue
         if '.git#' in t:
             # 8.10.25 security review: `.git#` anywhere in a token (after `--opt=` too) names the repo's git dir;
-            # only `tag=<name>` passes (refs/tags is hashed), every other selector reads refs no map freezes
+            # only `tag=<name>` passes (refs/tags is hashed), every other selector reads refs no map freezes. Second
+            # review: only as the value of buf's --against, and never when a worktree path has that name
             v = t.split('=', 1)[1] if t.startswith('-') and '=' in t else t
-            if GIT_TAG_LIT.match(v) and '..' not in v:
+            at = is_buf and i > cmd_at + 1 and (t.startswith('--against=') or (toks[i - 1] == '--against' and not t.startswith('-')))
+            if at and GIT_TAG_LIT.match(v) and '..' not in v and not os.path.lexists(os.path.join(wt, v)) and not os.path.lexists(os.path.join(wt, t)):
                 TAGS_READ[0] = True
             else:
-                bad.append('unresolvable local hook ' + hid + ': .git# selector other than tag=<name>: ' + t)
+                bad.append('unresolvable local hook ' + hid + ': .git# selector other than tag=<name> at buf --against: ' + t)
             i += 1
             continue
         if t == '-c' and not lenient:
@@ -1011,9 +1020,11 @@ def sh_command_refs(hid, words, refs, dirs, bad):
     toks, data = [], set()
     for k, w in enumerate(words):
         t = sh_text(w)
-        if t is not None and not (k and GIT_TAG_LIT.match(t) and '..' not in t):
+        if t is not None:
+            # a literal `.git#tag=` goes through resolve_toks' own rule
             toks.append(t)
-        elif t is not None or (k and sh_git_tag(w)):
+        elif k > 1 and sh_text(words[0]) == 'buf' and sh_text(words[k - 1]) == '--against' and sh_git_tag(w):
+            # second security review: `.git#tag=$name` only as the value of buf's --against
             TAGS_READ[0] = True
             toks.append('')
             data.add(k)
