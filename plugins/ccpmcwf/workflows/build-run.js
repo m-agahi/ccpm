@@ -106,7 +106,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.10.21";
+const FLEET_VERSION="8.10.26";
 const PLUGIN_NAME="ccpmcwf";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -4395,6 +4395,7 @@ if(names.indexOf(b)>=0||/\.tfrc$/.test(b))return true;
 return new RegExp("^"+"dig"+"ger\\.ya?ml$").test(b);
 }
 const FENCED_FILES=[".fleet-test-db.json",".fleet-runtime-docs.json"];
+const SCOPE_PATH_CHARS_BAD_RE=/[`\u0000-\u001f\u007f-\u009f]/;
 function fencePathProblem(p){
 const q=normPath(p);
 const segs=q.split("/");
@@ -4408,6 +4409,7 @@ if(HOOK_PATH_RE.test(q))return"hook surface (a CI or hook-manager path)";
 if(q.toLowerCase().indexOf("rulesets")>=0)return"rulesets";
 if(secretLikePath(q,String(p)))return"secret-like path";
 if(q.split(/[\/\\]/).some((x)=>x==="."||x===".."))return"has a . or .. segment";
+if(SCOPE_PATH_CHARS_BAD_RE.test(String(p)))return"has a backtick or a control character";
 return null;
 }
 const SECRET_SOURCE_EXT=/\.(py|pyi|js|mjs|cjs|jsx|ts|tsx|mts|cts|go|rs|java|kt|kts|scala|groovy|rb|php|cs|fs|c|h|cc|cpp|cxx|hpp|hh|m|mm|swift|dart|ex|exs|erl|hs|clj|lua|r|jl|vue|svelte)$/;
@@ -7586,7 +7588,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "70aa6f9030e984293cd991c29056963f65458998764777551198d59e51f999df";
+const RUN_SHA256 = "e5cc1648d66330983f666a30946a70a777976fe7d7a8d15fe7c99e625f846d12";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

@@ -166,7 +166,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.10.21";
+const FLEET_VERSION = "8.10.26";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 // ONLY_ENGINE_BEGIN
@@ -6682,11 +6682,15 @@ async function planAndAudit(ctx0) {
   // same halt, ahead of every re-plan return
   const aaX = plan.allowed_additions && Array.isArray(plan.allowed_additions.files) ? plan.allowed_additions.files.filter((f) => typeof f !== "string").map(String) : [];
   // 8.10.16 (#156): a path with a "." or ".." segment too
-  const secWhy = (p) => [fencePathProblem(p)].filter((w) => w === "secret-like path" || w === "has a . or .. segment")[0];
-  const sec = planScopePaths(plan, plan.criteria).concat(aaX).filter(secWhy).map((p) => "path " + JSON.stringify(p) + ": " + secWhy(p));
+  // 8.10.26 (#198): a backtick or a control character too. Label and hint per reason; secret-like first, then dot
+  const SEC_W = { "secret-like path": ["secret-like path", "drop it or pick a path outside the secret-like shapes of your role"], "has a . or .. segment": ["dot segment", "drop it or name the path with no . or .. segment"], "has a backtick or a control character": ["backtick or control character", "drop it or name the path with no backtick or control character"] };
+  const secWhy = (p) => [fencePathProblem(p)].filter((w) => w in SEC_W)[0];
+  const secP = planScopePaths(plan, plan.criteria).concat(aaX).filter(secWhy);
+  const sec = secP.map((p) => "path " + JSON.stringify(p) + ": " + secWhy(p));
   if (sec.length) {
     if (ctx.secretRound || (ctx.auditRound || 0) >= ctx.maxRounds) halt("s", "needs_human", "scope check failed: " + sec.join("; "), "scope");
-    return planFindingsStop("s", Object.assign({}, ctx, { secretRound: true }), planPath, sec.some((f) => /: secret-like path$/.test(f)) ? "secret-like path in the plan scope" : "dot segment in the plan scope", sec.map((f) => ({ criterion: null, finding: f + "; the scope gate refuses it: " + (/: secret-like path$/.test(f) ? "drop it or pick a path outside the secret-like shapes of your role" : "drop it or name the path with no . or .. segment") })), plan.changed_symbols, plan, "scope");
+    const secK = Object.keys(SEC_W).filter((w) => secP.some((p) => secWhy(p) === w))[0];
+    return planFindingsStop("s", Object.assign({}, ctx, { secretRound: true }), planPath, SEC_W[secK][0] + " in the plan scope", secP.map((p, i) => ({ criterion: null, finding: sec[i] + "; the scope gate refuses it: " + SEC_W[secWhy(p)][1] })), plan.changed_symbols, plan, "scope");
   }
   if (drift.length) return planFindingsStop("j", ctx, planPath, "role scope-and-plan contract drift", drift, plan.changed_symbols, plan, "contract");
   const obligations = await screenCheckCmds(plan.repo_obligations, ctx.common.worktree, "Plan", sfx);
@@ -7217,6 +7221,7 @@ function isIacPath(p) {
   return new RegExp("^" + "dig" + "ger\\.ya?ml$").test(b);
 }
 const FENCED_FILES = [".fleet-test-db.json", ".fleet-runtime-docs.json"];
+const SCOPE_PATH_CHARS_BAD_RE = /[`\u0000-\u001f\u007f-\u009f]/;
 function fencePathProblem(p) {
   const q = normPath(p);
   const segs = q.split("/");
@@ -7232,6 +7237,9 @@ function fencePathProblem(p) {
   // 8.10.16 (#156): a "." or ".." segment ("secret.json/.", "a/../b"; "/" and backslash split) names another
   // path than the one checked above; last, so a path refused before keeps its reason (ADR-0645)
   if (q.split(/[\/\\]/).some((x) => x === "." || x === "..")) return "has a . or .. segment";
+  // 8.10.26 (#198): a backtick or a C0, DEL or C1 character in the path as given (before normPath trims it): a
+  // name-listing formatter can print such a name as a line the gates read (ADR-1495); last, as the dot check
+  if (SCOPE_PATH_CHARS_BAD_RE.test(String(p))) return "has a backtick or a control character";
   return null;
 }
 // 8.3.1 (#99 a): real secret-file shapes only. A name that holds "secret" stops unless it is a
@@ -11489,7 +11497,7 @@ const RUN_WORKFLOW = "ccpmcwf:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows ccpmcwf:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "70aa6f9030e984293cd991c29056963f65458998764777551198d59e51f999df";
+const RUN_SHA256 = "e5cc1648d66330983f666a30946a70a777976fe7d7a8d15fe7c99e625f846d12";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));
