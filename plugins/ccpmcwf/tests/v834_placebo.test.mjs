@@ -144,8 +144,9 @@ test("8.3.4 #79: a red placebo run with the stub: not_run, no mutant run", { ski
   assert.deepEqual(y.leftovers, []);
 });
 
+// the placebo run sleeps far past any bound (max(10, 4 x baseline + 5) s): a loaded host stretches the baseline and the bound, and a short sleep would then finish inside it (yaadgaar #194)
 test("8.3.4 #79: a placebo run past the mutant bound (10 s for a quick baseline) is a kill: not_run (exit -9), no mutant run", { skip: !HAVE_PY }, () => {
-  const y = once({ add: WEAK, pytest: 'if [ -f "$LOG" ]; then ' + SLEEP + ' 12; fi\necho run >> "$LOG"\nexit 0\n' });
+  const y = once({ add: WEAK, pytest: 'if [ -f "$LOG" ]; then ' + SLEEP + ' 600; fi\necho run >> "$LOG"\nexit 0\n' });
   assert.equal(y.r.status, 0, y.r.stderr);
   assert.equal(y.out.status, "not_run");
   assert.match(y.out.reason, /^placebo mutant killed: the suite fails on a comment-only change \(exit -9\)/);

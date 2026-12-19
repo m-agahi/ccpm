@@ -376,12 +376,11 @@ test("8.2.0 #80 final: a hidden root is never walked: 60,000 files under the fix
     for (let k = 0; k < 100; k++) writeFileSync(join(dd, "f" + k), "");
   }
   try {
-    const t0 = Date.now();
     const p = sbx("plan", { worktree: x.wt, cwd: x.cwd, argv: ["true"], env: { PATH: "/usr/bin" }, hide_roots: [opt], walk: [R], socklist: socklist(x.d, []) }, x.d);
-    const ms = Date.now() - t0;
+    // count-based (yaadgaar #194): the walk refuses past its 50,000 entry cap, and /opt holds 60,000. A plan with no
+    // refusal therefore never counted these entries; a wall-clock budget here only measured host load.
     assert.equal(p.out.reason, null, p.out.reason);
     assert.ok(pairs(p.out.argv, "--tmpfs").includes(opt));
-    assert.ok(ms < 2000, "plan took " + ms + " ms");
     const w = sbx("plan", { worktree: x.wt, cwd: x.cwd, argv: ["true"], env: { PATH: "/usr/bin" }, walk: [R], socklist: socklist(x.d, []) }, x.d);
     assert.match(w.out.reason, /^socket walk over its entry cap/, "control: a walked /opt this big refuses");
   } finally {

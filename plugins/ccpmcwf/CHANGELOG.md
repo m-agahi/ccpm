@@ -140,6 +140,15 @@ ccpmcwf 8.10.19 (ADR-1757): a Rust module declaration is no longer a false stop 
   edge-case file (zero lines misread as code). The differential sweep against 8.10.10 is in the
   PR body.
 
+### Tests
+
+- Two timing flakes fixed, tests only, no shipped code (yaadgaar #194). `v820_hardening` "a hidden
+  root is never walked" no longer asserts a 2 s wall-clock budget: the 60,000 files under the hidden
+  root are over the 50,000 entry cap, so a plan with no refusal proves the root was not walked (the
+  control still refuses on a walked root). `v834_placebo` "a placebo run past the mutant bound" now
+  sleeps 600 s, not 12 s: the bound is max(10, 4 x baseline + 5) s, so a loaded host stretched it
+  past the old sleep.
+
 ## [8.10.18] - 2026-12-19
 
 ccpmcwf 8.10.18 (yaadgaar `#166`, `#172`; ADR-1755): `changed_defs.py`'s owner walk steps over
