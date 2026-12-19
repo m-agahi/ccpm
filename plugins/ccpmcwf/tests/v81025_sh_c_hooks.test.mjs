@@ -379,3 +379,68 @@ test("8.10.25 #213 (A): other suspicious findings at pre-writers do not halt the
   assert.ok(out.labels.includes("hasher:freeze:f1"), out.labels.join(", "));
   assert.match(out.result.reason, /at freeze/);
 });
+
+// security review of the 8.10.25 branch: three bypasses, each now refused (fail closed)
+test("8.10.25 #213 review 1: `.git#` inside `--opt=value` goes through the .git# rule: only tag= passes, and it hashes refs/tags", SKIP, () => {
+  const f = repo();
+  try {
+    const ok = f.hash("buf breaking --against=.git#tag=v1.0.0");
+    assert.deepEqual(ok.bad, []);
+    assert.deepEqual(Object.keys(ok.git).filter((k) => k.startsWith("tagref:")), ["tagref:refs/tags/v1.0.0"]);
+    for (const [entry, tok] of [
+      ["buf breaking --against=.git#branch=main", "--against=.git#branch=main"],
+      ["buf breaking --against-input=.git#branch=main", "--against-input=.git#branch=main"],
+      ["buf breaking --against .git#ref=main", ".git#ref=main"],
+      ["mytool --x=.git#ref=main", "--x=.git#ref=main"],
+      ["mytool --x=.git#tag=v1,subdir=x", "--x=.git#tag=v1,subdir=x"],
+      ["mytool --x=foo.git#tag=v1", "--x=foo.git#tag=v1"],
+    ]) {
+      const bad = f.hash(entry).bad;
+      assert.ok(bad.some((x) => x.includes(".git# selector") && x.includes(tok)), entry + " " + JSON.stringify(bad));
+    }
+    // the same inside an sh -c payload
+    assert.ok(f.hash(SHC("buf breaking --against=.git#branch=main")).bad.some((x) => x.includes(".git# selector")));
+    const t = f.hash(SHC("exec buf breaking --against=.git#tag=v1.0.0"));
+    assert.deepEqual(t.bad, []);
+    assert.ok("tagref:refs/tags/v1.0.0" in t.git);
+  } finally {
+    f.done();
+  }
+});
+
+test("8.10.25 #213 review 2: a word that starts with `-` after exec (exec -a, exec -c, exec -l) refuses the payload", SKIP, () => {
+  const f = repo();
+  try {
+    for (const p of ["exec -a name buf lint", "exec -c buf lint", "exec -l buf lint", 'exec "-a" x buf lint', "exec -- buf lint"]) {
+      const bad = f.hash(SHC(p)).bad;
+      assert.deepEqual(bad, ["unresolvable local hook h: inline payload: exec option"], p);
+    }
+  } finally {
+    f.done();
+  }
+});
+
+test("8.10.25 #213 review 3: buf flags are an allowlist; --config in every form and any other flag are refused", SKIP, () => {
+  const f = repo();
+  try {
+    for (const entry of [
+      "buf breaking --config='{\"version\":\"v2\",\"plugins\":[{\"plugin\":\"x\"}]}' --against .git#tag=v1.0.0",
+      "buf lint --config=other.yaml",
+      "buf lint --config other.yaml",
+      "buf lint --config buf.yaml",
+      "buf lint --path proto",
+      "buf lint -v",
+      "buf breaking --against",
+      "buf breaking --against proto",
+    ]) {
+      const bad = f.hash(JSON.stringify(entry)).bad;
+      assert.ok(bad.some((x) => x.includes("buf flag")), entry + " " + JSON.stringify(bad));
+    }
+    for (const entry of ["buf lint --error-format=json", "buf lint --exclude-imports", "buf breaking --against .git#tag=v1.0.0 --error-format text", "buf lint proto"]) {
+      assert.deepEqual(f.hash(entry).bad, [], entry);
+    }
+    assert.ok(f.hash(SHC("buf lint --config=x.yaml")).bad.some((x) => x.includes("buf flag")));
+  } finally {
+    f.done();
+  }
+});
