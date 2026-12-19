@@ -30,7 +30,10 @@ character. Before, only `plan_path` had a character check.
   CR, tab, NUL, ESC, DEL, U+0080 to U+009F), the names that still pass, an ADR-0645 sweep of 8.10.20
   against 8.10.25 (0 refuse to pass, 0 changed reasons), no tracked path of this repo changes its
   verdict, the plan-time round and halt in every scope shape, and the coder-round fence.
-- `v81016_scope_gate` loads the new constant.
+- `v81016_scope_gate`, `v4_s4`, `v8919_cred_path` and `v8924_secret_path` load the new constant.
+- Three renderer tests keep checking their own layer with names the fence lets pass: the `logPath`
+  writer-halt test expects the scope stop for a C0, DEL or C1 name, the hook-gate log test uses a
+  U+2028 name, and the advisory test drops the backtick and U+0085 names.
 
 ## [8.10.24] - 2026-12-19
 
