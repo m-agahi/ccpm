@@ -36,6 +36,25 @@ jobs:
         with:
           node-version: "24"
 
+      # Mod plugin tests (plugins/prompt-master/hooks/register.test.tsx) run
+      # only through `claude plugin test`, not through node --test. The command
+      # needs no API key and no login. Pin the CLI to an exact version.
+      - name: Install Claude Code CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install -g @anthropic-ai/claude-code@2.1.346
+          claude --version
+
+      - name: Run mod plugin tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Isolated config dir: the test must not depend on any login state.
+          export CLAUDE_CONFIG_DIR="$(mktemp -d)"
+          cd plugins/prompt-master
+          claude plugin test .
+
       # The real-sandbox tests (8.9.15 body checker, sandbox, coverage and
       # mutation gates) skip when bwrap is not on PATH. Ubuntu 24.04 and
       # later block unprivileged user namespaces through AppArmor
