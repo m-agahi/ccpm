@@ -39,7 +39,7 @@ os.environ['GIT_CONFIG_NOSYSTEM'] = '1'
 # fleet 4.0.0 (1981): the throwaway test database declaration, read at
 # origin/<default branch> (never the worktree: a role cannot declare it)
 wt, branch = sys.argv[1], sys.argv[2]
-out = {'decl': None, 'error': None, 'args': [wt, branch]}
+out = {'decl': None, 'error': None, 'args': [wt, branch], 'ci_db': None}
 def done():
     out['program'] = _PROG
     out['digest'] = hashlib.sha256(json.dumps(out, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
@@ -119,6 +119,172 @@ except ValueError:
 p = problem(d)
 if p:
     out['error'] = p
-else:
-    out['decl'] = d
+    done()
+out['decl'] = d
+# 8.10.23 (yaadgaar #196, option d): the MariaDB/MySQL service images of the repo's CI files at the same
+# commit. A line scan (no YAML parser): image:, name:, container: values and GitLab list items whose image
+# name is mariadb or mysql. The engine compares each parseable major with the declared one; this program
+# only reports. A reusable workflow (uses:) or a GitLab include: is recorded, never followed.
+CI_DIR = '.github/workflows'
+CI_MAX_FILES, CI_MAX_BYTES, CI_MAX_ROWS = 64, 1 << 18, 64
+ci = {'files': [], 'images': [], 'calls': [], 'skipped': [], 'unparsed': []}
+def ls_tree(path):
+    r = subprocess.run(G + ['ls-tree', '-z', '--full-tree', base, '--', path], capture_output=True)
+    if r.returncode != 0:
+        out['decl'] = None
+        out['error'] = 'git cannot list ' + path + ' at origin/' + branch
+        done()
+    rows = []
+    for e in r.stdout.split(b'\0'):
+        if not e:
+            continue
+        m, name = e.split(b'\t', 1)
+        rows.append((m.split(b' '), name.decode('utf-8', 'replace')))
+    return rows
+cands = []
+for meta, name in ls_tree(CI_DIR + '/'):
+    if re.search(r'\.ya?ml$', name):
+        cands.append((meta, name))
+for meta, name in ls_tree('.gitlab-ci.yml'):
+    cands.append((meta, name))
+# review of #179: every pattern runs on an rstripped line and ends in (\S.*)$, so a long line is linear
+KEYED = re.compile(r'^\s*(?:-\s+)?(?:image|name|container)\s*:\s*(\S.*)$')
+LISTED = re.compile(r'^\s*-\s+(\S.*)$')
+# review of 3643727: image references are found by RUN, not by a free regex: a run is a maximal stretch of image-ref
+# characters, so the line splits once (linear), and only the run's last "/" segment can name the image. A run is
+# a reference when that segment is mariadb or mysql followed by ":" or "@" (a bare "mariadb:" key before a space or
+# the line end is not). The prefix check runs once per run on a regex with no ambiguity (":" and "/" end a part).
+RUN = re.compile(r'[\w.:/@+-]+')
+PREFIX = re.compile(r'(?:[\w.-]+(?::[0-9]{1,5})?/)*')
+TAIL = re.compile(r'[^\s"\',]{0,100}')
+TAG_MAJOR = re.compile(r'([0-9]{1,3})\.([0-9]{1,3})(?![0-9])')
+MENTION = re.compile(r'mariadb|mysql', re.I)
+# review of 3643727: a compose file is never read, so a compose invocation makes the file unparsed
+COMPOSE = re.compile(r'(?:^|[\s;&|(`"\'])(?:docker[ \t]+compose|docker-compose|podman-compose)\b|(?:^|\s)(?:-f|--file)[ \t=]+[^\s;&|]*\.ya?ml\b')
+# review of 28d745d (Max, fail-safe): an image the CI builds itself is never read either
+BUILD = re.compile(r'(?:^|[\s;&|(`"\'])(?:docker[ \t]+(?:buildx[ \t]+)?build|docker[ \t]+buildx|podman[ \t]+build|buildah)\b|^\s*-?\s*build\s*:')
+# a bare service key (mariadb: / - mysql:) names no image
+BARE_KEY = re.compile(r'^\s*-?\s*(?:mariadb|mysql)\s*:\s*$', re.I)
+USES = re.compile(r'^\s*(?:-\s+)?uses\s*:\s*["\']?([^"\'\s#]+)')
+MAJOR = re.compile(r'([0-9]{1,3})\.([0-9]{1,3})(?:[.+_-].*)?')
+# review of 3643727: a "#" inside a quoted string is not a comment ('db #1'); one left-to-right scan (linear)
+COMMENT_SCAN = re.compile(r'"[^"]*"|\'[^\']*\'|(?:(?<=\s)|^)#')
+def strip_comment(line):
+    if '#' not in line:
+        return line
+    for m in COMMENT_SCAN.finditer(line):
+        if m.group(0) == '#':
+            return line[:m.start()]
+    return line
+def run_refs(line):
+    # every mariadb/mysql reference on the line: {image, engine, major (None: not readable)}
+    refs = []
+    for m in RUN.finditer(line):
+        r = m.group(0)
+        if 'mariadb' not in r and 'mysql' not in r:
+            continue
+        cut = r.rfind('/') + 1
+        seg = r[cut:]
+        eng = 'mariadb' if seg.startswith('mariadb') else 'mysql' if seg.startswith('mysql') else None
+        if eng is None:
+            continue
+        rest = seg[len(eng):]
+        if rest[:1] not in (':', '@'):
+            continue
+        nxt = line[m.end():m.end() + 1]
+        if rest == ':' and (nxt == '' or nxt.isspace()):
+            continue
+        major = None
+        if rest[:1] == ':' and PREFIX.fullmatch(r, 0, cut) and nxt not in ('$', '{'):
+            t = TAG_MAJOR.match(rest, 1)
+            if t:
+                major = t.group(1) + '.' + t.group(2)
+        tail = TAIL.match(line, m.end()).group(0) if nxt in ('$', '{') else ''
+        refs.append({'image': (r + tail)[:300], 'engine': eng, 'major': major})
+    return refs
+def db_image(v):
+    v = v.strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in '"\'':
+        v = v[1:-1].strip()
+    if not v or len(v) > 300:
+        return None
+    if '$' in v:
+        low = v.lower()
+        eng = 'mariadb' if 'mariadb' in low else 'mysql' if 'mysql' in low else None
+        if eng is None or not re.search(r'(^|/)(mariadb|mysql)([:@]|$)', low):
+            return None
+        return {'image': v, 'engine': eng, 'major': None}
+    if re.search(r'\s', v):
+        return None
+    ref = v.split('@', 1)[0]
+    last = ref.rsplit('/', 1)[-1]
+    nm, tag = (last.split(':', 1) + [None])[:2] if ':' in last else (last, None)
+    if nm not in ('mariadb', 'mysql'):
+        return None
+    m = MAJOR.fullmatch(tag) if tag else None
+    return {'image': v, 'engine': nm, 'major': (m.group(1) + '.' + m.group(2)) if m else None}
+for meta, name in cands[:CI_MAX_FILES]:
+    if len(meta) != 3 or meta[1] != b'blob' or meta[0] not in (b'100644', b'100755'):
+        ci['skipped'].append({'file': name, 'why': 'not a file'})
+        continue
+    b = subprocess.run(G + ['cat-file', 'blob', meta[2].decode('ascii', 'replace')], capture_output=True)
+    if b.returncode != 0:
+        out['decl'] = None
+        out['error'] = 'git cannot read ' + name + ' at origin/' + branch
+        done()
+    if len(b.stdout) > CI_MAX_BYTES:
+        ci['skipped'].append({'file': name, 'why': 'larger than %d bytes' % CI_MAX_BYTES})
+        continue
+    try:
+        text = b.stdout.decode('utf-8')
+    except UnicodeDecodeError:
+        ci['skipped'].append({'file': name, 'why': 'not UTF-8'})
+        continue
+    ci['files'].append(name)
+    unparsed = False
+    for line in text.splitlines():
+        line = strip_comment(line).rstrip()
+        u = USES.match(line)
+        if u and '/.github/workflows/' in u.group(1) and not u.group(1).startswith('./') and len(ci['calls']) < CI_MAX_ROWS:
+            ci['calls'].append({'file': name, 'uses': u.group(1)[:300]})
+        if re.match(r'^include\s*:', line) and len(ci['calls']) < CI_MAX_ROWS:
+            ci['calls'].append({'file': name, 'uses': 'include'})
+        if COMPOSE.search(line) or BUILD.search(line):
+            unparsed = True
+        # review of 28d745d (Max, fail-safe): an image/container/name value with $ may name any engine and major
+        ka = KEYED.match(line)
+        var = {'image': ka.group(1)[:300], 'engine': 'unknown', 'major': None} if ka and '$' in ka.group(1) else None
+        if not MENTION.search(line):
+            if var:
+                if len(ci['images']) < CI_MAX_ROWS:
+                    ci['images'].append(dict({'file': name}, **var))
+                else:
+                    unparsed = True
+            continue
+        k = KEYED.match(line) or LISTED.match(line)
+        im = db_image(k.group(1)) if k else None
+        found = [im] if im else []
+        for x in run_refs(line):
+            if not any(y['engine'] == x['engine'] and y['major'] == x['major'] for y in found):
+                found.append(x)
+        if var and not any(y['major'] is None for y in found):
+            found.append(var)
+        # review of 28d745d: unparsed per line: a line that names mariadb or mysql with no reference (not a bare key)
+        if not found and not BARE_KEY.match(line):
+            unparsed = True
+        for x in found:
+            if len(ci['images']) < CI_MAX_ROWS:
+                ci['images'].append(dict({'file': name}, **x))
+            else:
+                # a reference past the row cap is not listed: the file cannot be a clean match
+                unparsed = True
+    if unparsed and len(ci['unparsed']) < CI_MAX_ROWS:
+        ci['unparsed'].append(name)
+for meta, name in cands[CI_MAX_FILES:]:
+    ci['skipped'].append({'file': name, 'why': 'more than %d CI files' % CI_MAX_FILES})
+# at most CI_MAX_ROWS rows: the last one counts the rest
+if len(ci['skipped']) > CI_MAX_ROWS:
+    n = len(ci['skipped']) - (CI_MAX_ROWS - 1)
+    ci['skipped'] = ci['skipped'][:CI_MAX_ROWS - 1] + [{'file': '(%d more)' % n, 'why': 'not listed'}]
+out['ci_db'] = ci
 done()

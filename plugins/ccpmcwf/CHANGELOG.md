@@ -1,5 +1,91 @@
 # Changelog
 
+## [8.10.23] - 2026-12-19
+
+ccpmcwf 8.10.23 (yaadgaar `#196`, options (a) and (d)): the fleet test database runs the MariaDB major
+the repo declares, from a fixed list, and that major must match the database image of the repo's CI.
+
+### Why
+
+yadgarhq/store `#717` was green under the fleet test DB (`.fleet-test-db.json` major `11.4`, the
+repo's own declaration; 11.4 was the only major the fleet had an image for) and red on store's CI,
+which runs MariaDB 11.8.9: two `tests/idem_concurrent.rs` tests fail with error 1020
+(`ER_CHECKREAD`), most likely `innodb_snapshot_isolation`, on by default from 11.6.
+
+### Added
+
+- (a) `DB_IMAGES` pins `mariadb:11.8` to `sha256:f16d7a34...`, an index digest of 11.8.9 that is
+  already pulled on the build host (podman RepoDigests), so no new pull is needed. `skopeo inspect` of
+  that digest on 2026-12-19: version label 11.8.9, created 2026-10-17. Docker Hub rebuilt the tag
+  since: `mariadb:11.8.9` now resolves to `sha256:e1d5495f...`, so a re-check by tag gives another hash.
+  The fixed list is now 11.4 and 11.8. A declared major not in
+  the list stops the run (`stop_gate: "db"`, the known majors in the reason), as before: no fallback.
+  10.11 is not pinned: no repo asks for it.
+- (d) `test_db_decl.py` prints a new key `ci_db` (in its digest): the MariaDB and MySQL images of the
+  repo's CI files at the same `origin/<default branch>` commit (`.github/workflows/*.yml` and
+  `*.yaml`, `.gitlab-ci.yml`; at most 64 files of 256 KiB each; a symlink, a non-file, a larger or a
+  non-UTF-8 file is listed as skipped; each list holds at most 64 rows, the skipped list ends with a
+  `(<n> more)` row when it is cut). It is a line scan (no YAML parser) of `image:`, `name:`,
+  `container:` values and GitLab list items whose image name is `mariadb` or `mysql`, united with every
+  reference found anywhere on a line: a run of image-ref characters whose last `/` segment is `mariadb`
+  or `mysql` followed by `:` or `@` (so flow mappings, flow-sequence matrices, anchors, folded scalars
+  and `docker run` lines count too; a bare `mariadb:` key before a space or the line end does not). The
+  major comes from the tag; `$`, `{`, `latest`, a bare `11` or a digest give a reference with no
+  readable major. Comments are cut at a `#` after a space outside quotes (`'db #1'` is not a comment).
+  An `image:`, `container:` or `name:` value with `$` (a variable, `${{ matrix.db }}:10.6`) is a
+  reference with no readable major, even when it names no engine (`engine: "unknown"`). A file is
+  listed in `unparsed` when any line names `mariadb` or `mysql` (any case, outside comments) and gives
+  no reference (`DB: mariadb`, a matrix `{engine: mariadb, version: '10.6'}`; a bare `mariadb:` or
+  `- mysql:` key line is exempt), when it runs `docker compose`, `docker-compose`, `podman-compose` or
+  `-f`/`--file <x>.yml` (compose files are never read), when it builds an image (`docker build`,
+  `docker buildx`, `podman build`, `buildah`, a `build:` key; the Dockerfile is never read), or when
+  its references pass the 64-row cap. The line is split into runs once and
+  every pattern is linear in the line length (a CPU-time test covers adversarial lines). It
+  also lists reusable workflow calls (`uses: .../.github/workflows/...`) and GitLab `include:` lines,
+  never followed. With no declaration it reads nothing (`ci_db: null`). A git error reading a CI file
+  is an error (fail closed), like the declaration read.
+- The engine checks `ci_db` where it reads the declaration: `infra:branch-scan` (plan) and
+  `infra:verify-plan` (build), before db-up and before any role (chosen over the plan audit: these
+  two steps already read repo facts at `origin/<default branch>` as script facts, and the build
+  re-checks before the test writers). Rules:
+  - Every CI image with a readable major must be the declared engine and major. Otherwise the run
+    stops: a new safety halt (`stop_gate: "db"`, needs_human) that names the declared version, each
+    CI file and image, and says to change `"major"` in `.fleet-test-db.json` or the CI image. A CI
+    matrix that tests several majors always stops, even when one of them is the declared major: the
+    fleet test DB runs one major. A `mysql` image stops too (another engine).
+  - **Unknown is not a stop.** No CI file, no DB image, only tags with no readable major (`latest`,
+    `lts`, a bare `11`, a digest only, `${{ }}` or `$VAR`), a reusable workflow or a GitLab include:
+    one advisory line in the run log (`test database vs CI: unknown (...)`), and the run goes on. An
+    unparsed reference is named as such (`unparsed reference in <file>`), not as "no image".
+  - **MATCH is strict.** The run logs a match only when every database reference in every CI file has
+    a readable major equal to the declaration, and no CI file was skipped (beyond 64 files, over
+    256 KiB, not UTF-8, not a file) or unparsed, and no file calls a reusable workflow or includes
+    another file. Anything else that is not a mismatch is unknown: an advisory that names the
+    references with no readable major, the unparsed and skipped files and the calls.
+  - A declaration relay with no usable `ci_db` halts (`failed`): the shipped program always prints it.
+
+### Limits
+
+- **The CI check is best-effort.** A parsed mismatch stops the run. A logged "match" means no
+  mismatch was found in the shapes the check reads; it is not a guarantee that CI runs the declared
+  major. Known limits: a custom image name (`ghcr.io/org/mariadb-ci:10.6` is not a `mariadb` image),
+  an image name built by shell string concatenation (`"$REG/$NAME:$TAG"` beyond a `$` value of an
+  `image:`/`container:`/`name:` key), and reusable workflows, which are not followed (yaadgaar
+  `#208`). Compose files and Dockerfiles are not read either (`#212`); their invocation makes the
+  result unknown.
+- In most real CI files the result is "unknown (advisory)": a clean match needs a CI file with no
+  env-var lines that name the engine (`MARIADB_ROOT_PASSWORD:`, `MYSQL_DATABASE:`), no DB client
+  commands and no templated (`$`, `${{ }}`) `image:`/`container:`/`name:` values. Unknown and match
+  both let the run go on; only the log line differs.
+
+- store itself gives "unknown", not a stop: its `ci.yaml` only calls
+  `yadgarhq/actions/.github/workflows/ci-pr.yaml@main`, where the MariaDB service is. So this release
+  alone would not have stopped `#717`; it logs the advisory naming that call. store still has to
+  declare `"major": "11.8"` in its own `.fleet-test-db.json`. Following a reusable workflow is
+  yaadgaar `#208`.
+- Not built (need Max, yaadgaar `#209`): `#196` option (b), a list of grant prefixes (ADR-1196
+  amendment), option (c), and any grant change.
+
 ## [8.10.22] - 2026-12-19
 
 ccpmcwf 8.10.22 (yaadgaar `#194`): three load-sensitive tests no longer fail on a busy host. No
