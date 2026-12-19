@@ -54,7 +54,7 @@ r = subprocess.run(G + ['for-each-ref', '--format=%(refname)', 'refs/heads/fleet
 if r.returncode != 0:
     sys.exit(r.stderr.decode('utf-8', 'replace')[-2000:] or 'git for-each-ref failed')
 pre = 'refs/heads/fleet/' + tid + '-'
-slugs = sorted(set(n[len(pre):] for n in r.stdout.decode('utf-8', 'replace').splitlines() if n.startswith(pre) and len(n) > len(pre)))[:50]
+slugs = sorted(set(n[len(pre):] for n in r.stdout.decode('utf-8', 'replace').split('\n') if n.startswith(pre) and len(n) > len(pre)))[:50]
 def canon(v):
     return json.dumps(v, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
 def sealed_branch():

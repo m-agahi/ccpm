@@ -99,7 +99,7 @@ else:
     url = git(['config', 'remote.origin.url'], root)
     if url:
         rules = {}
-        for line in (git(['config', '--get-regexp', r'^url\..*\.insteadof$'], None) or '').splitlines():
+        for line in (git(['config', '--get-regexp', r'^url\..*\.insteadof$'], None) or '').split('\n'):
             k, sp, v = line.partition(' ')
             k = k.lower()
             if sp and k.startswith('url.') and k.endswith('.insteadof') and len(k) > 14:

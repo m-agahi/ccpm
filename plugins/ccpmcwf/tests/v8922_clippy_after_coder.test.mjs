@@ -338,6 +338,39 @@ test("8.9.22 #150: a compile error: not_run (the existing gates handle it); carg
   }
 });
 
+test("8.10.28 #219: a cargo message whose file name holds U+2028 stays one finding (split on LF only)", () => {
+  const name = "tests/fro\u2028zen.rs";
+  const r = repo(HOOK("cargo-clippy"), { files: { [name]: "#[test]\nfn t() {}\n" }, out: [msg("clippy::needless_update", "error", name, 2) + "\r", msg("clippy::needless_return", "error", "src/lib.rs", 1)].join("\n") });
+  try {
+    const x = r.runC({}, [r.wt, r.ftree, JSON.stringify([name]), r.work]);
+    assert.equal(x.status, 0, x.stderr);
+    const o = JSON.parse(x.stdout);
+    assert.equal(o.status, "ran", o.reason);
+    assert.deepEqual(o.findings, [{ path: name, line: 2, lint: "clippy::needless_update" }]);
+  } finally {
+    r.done();
+  }
+});
+
+test("8.10.28 #219: a non-JSON line is counted in the reason, never a stop; the parsed findings still route; blank lines add nothing", () => {
+  const want = [{ path: "tests/frozen.rs", line: 2, lint: "clippy::needless_update" }];
+  for (const [out, note] of [
+    [LINTS + "\nthis is not json\n", "; 1 non-JSON line(s) in cargo output"],
+    ["junk one\n" + LINTS + '\n{"reason": "compiler-mess\nmore', "; 3 non-JSON line(s) in cargo output"],
+    [LINTS + "\n\n   \n", ""],
+  ]) {
+    const r = repo(HOOK("cargo-clippy"), { out });
+    try {
+      const o = r.ok();
+      assert.equal(o.status, "ran", o.reason);
+      assert.deepEqual(o.findings, want);
+      assert.equal(o.reason, "3 lint(s), 1 in frozen test files" + note);
+    } finally {
+      r.done();
+    }
+  }
+});
+
 test("8.9.22 #150: a work dir inside the worktree is refused (non-zero exit)", () => {
   const r = repo(HOOK("cargo-clippy"));
   try {

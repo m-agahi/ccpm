@@ -314,11 +314,19 @@ except (OSError, ValueError):
     r = None
 if not isinstance(r, dict) or not r.get('started'):
     emit('not_run', 'sandbox unavailable: ' + (str(r.get('reason'))[:300] if isinstance(r, dict) else 'sandbox.py gave no result (exit %d)' % p.returncode))
-fz, cand, errors, lints, msgs = set(frozen), [], 0, set(), 0
-for ln in out.decode('utf-8', 'replace').splitlines():
+fz, cand, errors, lints, msgs, junk = set(frozen), [], 0, set(), 0, 0
+# yaadgaar #219: cargo ends a record with LF; str.splitlines() also splits on U+2028, U+2029, U+0085, VT and FF,
+# which serde_json leaves raw inside a string, so a message for such a file name broke in two and was dropped.
+# A non-JSON line (a proc-macro or build.rs print passes through cargo) is counted and noted in the reason, never a stop
+for ln in out.decode('utf-8', 'replace').split('\n'):
+    if ln.endswith('\r'):
+        ln = ln[:-1]
+    if not ln.strip():
+        continue
     try:
         d = json.loads(ln)
     except ValueError:
+        junk += 1
         continue
     m = d.get('message') if isinstance(d, dict) and d.get('reason') == 'compiler-message' else None
     if not isinstance(m, dict):
@@ -374,4 +382,4 @@ for path in sorted({x['path'] for x in found}):
 if len({(x['path'], x['line']) for x in keep}) > 5 or len(keep) > 5:
     flood, keep = sorted({x['path'] for x in found}), []
 emit('ran', '%d lint(s), %d in frozen test files%s%s%s' % (len(lints), len(keep), '; %d unverified on the frozen bytes, dropped' % drop if drop else '', '' if len(keep) <= CAP else ', first %d listed' % CAP,
-     '; not routed: too many findings (possible forgery) in ' + ', '.join(flood) if flood else ''), keep[:CAP])
+     '; not routed: too many findings (possible forgery) in ' + ', '.join(flood) if flood else '') + ('; %d non-JSON line(s) in cargo output' % junk if junk else ''), keep[:CAP])

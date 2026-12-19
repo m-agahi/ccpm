@@ -1209,7 +1209,7 @@ def config_freeze(gitmap):
     # below; every include target
     def lst(*scope):
         r = subprocess.run(GIT + ['config'] + list(scope) + ['--list'], capture_output=True)
-        return r.stdout.decode('utf-8', 'replace').splitlines() if r.returncode == 0 else []
+        return [x for x in r.stdout.decode('utf-8', 'replace').split('\n') if x] if r.returncode == 0 else []
     # left out: branch.* (the workflow's push -u) and transport settings a
     # human may fix between runs (remote.*, url.*, credential.*, http.*,
     # core.sshcommand); none of them weakens a test or a gate
@@ -1311,7 +1311,7 @@ hook_files(gitmap)
 config_freeze(gitmap)
 # every run-state ref (name -> target): only the workflow's own state write may move one;
 # 6.0.0 security review: replacement refs too, which the workflow refuses
-for line in git('for-each-ref', '--format=%(refname) %(objectname)', 'refs/fleet/', 'refs/replace/').decode().splitlines():
+for line in git('for-each-ref', '--format=%(refname) %(objectname)', 'refs/fleet/', 'refs/replace/').decode().split('\n'):
     name, _, obj = line.partition(' ')
     if name:
         gitmap['fleetref:' + name] = obj

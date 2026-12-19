@@ -193,7 +193,8 @@ def tip(url, ref, tmo):
 
 def lines_of(b):
     # bounded: git's own lines come last, so the last 1 MiB is read
-    return b[-(1 << 20):].decode('utf-8', 'replace').splitlines()
+    rows = [x[:-1] if x.endswith('\r') else x for x in b[-(1 << 20):].decode('utf-8', 'replace').split('\n')]
+    return rows[:-1] if rows and rows[-1] == '' else rows
 
 
 def classify(code, lines):
@@ -263,7 +264,7 @@ else:
     if cfg.returncode != 0:
         sys.exit('git config --list: ' + cfg.stderr.decode('utf-8', 'replace').strip()[-500:])
     bad = []
-    for row in cfg.stdout.decode('utf-8', 'replace').splitlines():
+    for row in cfg.stdout.decode('utf-8', 'replace').split('\n'):
         sc, _, key = row.partition('\t')
         # security follow-up: an allowlist for remote.* (url and fetch of a named remote), and none of
         # the transport keys (http.*, credential.*, ssh.*, core.sshCommand, core.gitProxy) outside the

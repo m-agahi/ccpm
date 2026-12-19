@@ -106,7 +106,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.10.27";
+const FLEET_VERSION="8.10.28";
 const PLUGIN_NAME="ccpmcwf";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -1481,34 +1481,34 @@ return typeof r.digest==="string"&&SHA256_RE.test(r.digest)&&sha256Hex(canonical
 }
 // PROGRAM_SHA256_BEGIN
 const PROGRAM_SHA256 = {
-"branch_scan": "06ec621723098cea352066124bb440a96a147676be842411e7e257fa5f5449a0",
+"branch_scan": "29d00c3e5e9b932a7f4e576dd1684d35b5dc86cc406fea30ed30e76c3a6a4697",
 "build_dir": "ed37b63a41c2cebb3821cabf723330464da4ccf6711bbc83e833c509309a4f6a",
-"callers": "9dfb85efcb7d813a385fd4b083307e61e7208a89366f61a75a73fdd8723ebf91",
+"callers": "efd6cff376b81dcb30e31ca827d9b5972d244d5bada72fc73ab5a58d1ddaf83b",
 "changed_defs": "e14b936aa4a0f1d1d739d7f9f9d3c7dad65345934b4fcbef2b0f66b59502c9ab",
 "ci_watch": "23838fa468ec93a14c1ef094f9ab82388780ca903cab26c826faf4cd5663ac1b",
-"clippy_check": "ab28858dec9d49f7bed67c0f9aa064f90adfa9c507e49cc5abf70de4873b2030",
-"cover_diff": "ce275989d86310a072bfab4cc8eca475e923e4bc22b9209d0c9fbf6601ca0ce1",
+"clippy_check": "9c51e351b063f4c278188cb45cda62ccfcab1cbe1eda828f31aef0a8d9a32b3d",
+"cover_diff": "90e71ebe3ea3b500fe25dbe6fe3200639c9b4c078be2ea620a8c4bb8e5fa0789",
 "db_down": "ededfa1ee5ca70cdf5e12dae831fb46a4f0b27ee246ff19cb81924f5480d092b",
 "db_sweep": "f557b6d5d55d0139b0340a5d6653847566e6d105ab476e017c7f1bc2213a3f80",
 "db_up": "02675bec7b81431aebca49fb129baed379ff3b1f53f2bb6ba5fba26678e17c3c",
-"exclude_add": "8e510601a0deac5baa673f1a888a78fa28c3cf49c20e2949a539252ffdea3566",
-"fleet_branch": "f1af514598ab542d58a16456f00e5cba0aeb43131fc2eab1618e2ca87bf846d7",
-"fleet_scan": "eca3e6fa8274816f277905c25d7c14a3fba60ff65991f4a97d11e609fbc89a37",
+"exclude_add": "77f29df10785700e08ce5e9e43559692d5ad78dd8da3122e65fc00e5312f1964",
+"fleet_branch": "a9392280579db55c5cdb771344493c29b2d99901bb520c638bee72f078dd495c",
+"fleet_scan": "2e45f5793950094ca35db69b5fb44f7cc456dbe8b2e32a1da552002c36f0f936",
 "format_files": "197fd7bcef6181f049e551fcd4d0a4a68f40d08c545251851efa78737f3cbf99",
 "gate_tools": "3f492577b49ecbebe80130029573b66faa9f137f717a0e933f0f26a71ee4cee6",
-"gh_identity": "99b67e019edd377735e3a919b1ec66746d73ace9b420aad3756a235e3384418f",
+"gh_identity": "76bd8c02e9d514abfa605585923e7b294405e71f9062cfe4d841b9c4562ffd7a",
 "hash_diff": "c2316c9d945dfdde8f085458f814fc3c7731f39db7e9df9d5b88d84b71702859",
-"hasher": "3c55adb7abef7518b598fea9f48d92902370c13d927655c755131cc65238074f",
+"hasher": "8389504d0d5ebd727d9f1a0f182c38c4537b60648b3053a28d49aab6d3cef2c9",
 "held_out": "bf0a828f8463a1029b29430e2e27c1d55b1df0cdb06bf193051a7d018103c8f0",
-"hook_surface": "cd4e75a57752cb698013a58477f15fd4ef7d7513e04c57dd011dd2421bf31f9f",
-"mutants": "45f6c8277a121a5832f2d78ad1a0564af732ed6ffc66796a7abc840cec40eba6",
+"hook_surface": "d8a28270a5602a764355064efd169de1a5c7770ad3c335eb515b45073c139698",
+"mutants": "698fd90725cf05a58d69cdc109aae4d7dc0c79109699caa00fd0e0323d831fd0",
 "orch_scan": "09da0a5988627c196df125a8e4f8a3c2b573158ca3d12a85165f564d129b87b8",
 "parked": "2a735fdbf20a389457786de0d7c2ed4177fa241ce498ad86e23cdd8663994279",
 "path_check": "6a4b0802e16d87850763935068826f1c9c4671ca458a93165c997721921658d7",
 "plan_dsn": "33394c10417545129c5c056cd2a4dd075198f3c786b123c8b3ad8226cf37d11b",
 "plan_files": "0a2a09d284dbecea8b92b08c6118eb332008b234cc6299dd1740fba063659d58",
 "plan_hash": "5c7a93a41edb01236a52243fcc56639d2d6447409b37fb94161b465495dc56f9",
-"plan_ref": "35c3d10e10159a8958f5b984b1b639e54f68317aa476c6424e6324450bf76d5f",
+"plan_ref": "b6ad6a9261ec5aab23ec8ca6f9a1d5a512c0754139a1ad9bc8b2d98b58d4ff7f",
 "plan_ref_write": "60d8101f7a0d2da42822c2a18a6735f70343c0bd030e6a5f8cbc98a2fa4bda1d",
 "policy": "cc6e2915dfb969338e46d0dc114c870739727db275e513d63b2c0e71c49dae43",
 "pr_body_block": "4a7f9203cb9bfbcd87ade22a92ccf483ed303ec2b4d4395cb9e04662ee228bb0",
@@ -1517,7 +1517,7 @@ const PROGRAM_SHA256 = {
 "pr_test_block": "9f4047598d925a5d0fdfe19d465799aa1ae778165d94b6f3a688e22c908893ad",
 "precommit_ids": "2246975462db6e010d2d137249c7123223b233dd4d4cb4ae28a6a250adbaef4e",
 "purge": "6b5c7741f6dcb5732e337ab18cb3a8d7028de06802a878418ba4a2166e248dc9",
-"push": "daefa47573af70f88712b96a60583999e1cccb0958057222525988e108b691f1",
+"push": "685c69df4d734dc32594b19b8457a7bcb9623ea9a93c2a42ce9d0bceeb77b07a",
 "read_state": "ef0535331dcd9061429a10559dc8d38ba06be5a92d851b9814b09075154d5f35",
 "remote_head": "b5ad5f009c9ca166fefd68fb54a33211465827fe7a78d7fc2e5e6c8afa612f58",
 "remote_url": "d517d6bd1a652378825e115db0ecd01bfe562ca5355a460285327fd7d3b47dfb",
@@ -1529,10 +1529,10 @@ const PROGRAM_SHA256 = {
 "scratch_copy": "8b9f138f85e8bae475b88177a0a06f8a3c152cbd357cfe9425d5ba2cbf3cdf03",
 "script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
-"session_project": "64f18580c60a8713871da5cb26f317023b39ae6f0945172c5c352d58e11cc5bc",
+"session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
 "state_write": "9247cdb68906452a003122a043f432b0a1a3b8a3de79155d43e33d6da3e5d268",
 "test_db_decl": "131d60396b37942968eac3d28547e56164b94bf8bc713e04455ea864e96a8933",
-"tf_gate": "40736254ca1d8c9603a58a5e2cc5c1ab1221d4792aa89bb8764275a54e3451e8",
+"tf_gate": "99c838f6117073d7bb135db85ac7fccd86435d247d15f222ee5c664fa232b439",
 "verify_since": "7d28637ccc15a921de957f3743e11761c1661ad1135e5fe5f63075a6807eb801",
 "workflow_shadow": "29881a99e9ea7110683369ecbc119ebf370ddb0c5bbf18bf545950944f50a138"
 };
@@ -7653,7 +7653,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "1d96c15fedf85c2685a14aca95bd154f1662406c13b4a23f0e8800d89eff7ea3";
+const RUN_SHA256 = "8baeea396cc6f75a29c253451619cc49009765b979767f5254147b7cca856d05";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
