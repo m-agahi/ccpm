@@ -600,6 +600,20 @@ test("8.10.25 #213 review 8: an annotated tag whose internal name differs from i
     bad = f.hashNow().bad;
     assert.ok(bad.some((x) => x.includes("v5.0.0") && x.includes("v1,subdir=nope")), JSON.stringify(bad));
     sh(f.wt, "git", "update-ref", "-d", "refs/tags/v5.0.0");
+    // sixth review: a repeated `tag` header (git reads the first) and an unknown header both stop
+    const raw = (text) => spawnSync(GIT, ["-C", f.wt, "hash-object", "-t", "tag", "-w", "--literally", "--stdin"], { encoding: "utf8", input: text }).stdout.trim();
+    for (const [ref, text] of [
+      ["v6.0.0", "object " + head + "\ntype commit\ntag v1,subdir=nope\ntag v6.0.0\ntagger t <t@example.com> 0 +0000\n\nm\n"],
+      ["v6.0.1", "object " + head + "\ntype commit\ntag v6.0.1\ntag v6.0.1\ntagger t <t@example.com> 0 +0000\n\nm\n"],
+      ["v6.0.2", "object " + head + "\ntype commit\ntag v6.0.2\ntagger t <t@example.com> 0 +0000\nx y\n\nm\n"],
+    ]) {
+      const o = raw(text);
+      assert.match(o, /^[0-9a-f]{40}/, text);
+      sh(f.wt, "git", "update-ref", "refs/tags/" + ref, o);
+      bad = f.hashNow().bad;
+      assert.ok(bad.some((x) => x.includes("annotated tag " + ref)), ref + " " + JSON.stringify(bad));
+      sh(f.wt, "git", "update-ref", "-d", "refs/tags/" + ref);
+    }
     assert.deepEqual(f.hashNow().bad, []);
   } finally {
     f.done();

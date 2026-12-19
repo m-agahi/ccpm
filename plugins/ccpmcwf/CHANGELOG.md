@@ -45,7 +45,9 @@ hook now stops the run before the test writers.
   `--dirty` and a commit-ish read refs no map freezes. A tag-reading hook stops on a tag name
   outside `[A-Za-z0-9._/-]` (`v1,subdir=x` would add a buf selector option). Fifth review:
   `git describe` prints an annotated tag's internal `tag` header, not its ref name, so every
-  header on the chain (a tag of a tag too) must equal the ref name, or the run stops.
+  header on the chain (a tag of a tag too) must equal the ref name, or the run stops. Sixth review:
+  git reads the first of a repeated header, so the header block must be exactly `object`, `type`,
+  `tag`, `tagger`, once each and in that order, and git's own `%(tag)` must equal the ref name.
 - Table: `git describe`; `buf breaking|lint`. A buf pass freezes `buf.yaml`, `buf.work.yaml`,
   `buf.lock` and `buf.gen.yaml` (MISSING when absent; one below the root by its path only), and
   refuses a `buf.yaml` or `buf.work.yaml` that does not parse or names `plugins` or `policies`
