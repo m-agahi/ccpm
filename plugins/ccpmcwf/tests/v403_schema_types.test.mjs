@@ -851,6 +851,15 @@ const READS = {
     // 7.3.0 (#9): parked.py retire
     "rt.moved boolean": "prog:parked:moved",
   },
+  // 8.10.21 (review of #178): a digest-retry key pick only; odForces reads the typed count
+  slotKeyId: { "x.args array": "parsed: a guard (the caller checks the plan_hash args and digest)" },
+  odForces: { "sec.open_decisions_count number-literal": "prog:plan_hash:open_decisions_count" },
+  // 8.10.21 (yaadgaar #207, ADR-1761): plan_hash.py sections mode (k: open_decisions, then non_goals, both STR_OR_NULL)
+  planSectionsProblem: {
+    "n integer": "prog:plan_hash:open_decisions_count",
+    "ph[k] string": "prog:plan_hash:open_decisions",
+    "ph.truncated boolean": "prog:plan_hash:truncated",
+  },
   // 7.3.0 (#47a): the shared rewrite loop; a program's exit-3 list (it only picks chunks to write again)
   chunkRounds: { "r.bad_chunks array": "infra:bad_chunks", "i integer": "infra:bad_chunks[]" },
   // 7.3.0 (#67, #59)
@@ -1005,6 +1014,8 @@ const READS = {
   callRole: { "label string-re": "parsed: the script's own step label" },
   fmtDur: { "s number": "prog:pr_body_block:wall_s" },
   buildFromRef: {
+    // 8.10.21 (review of #178): the open-decisions ask of a confirm auto build
+    "ref.plan_facts.commands array": PARSED_REF,
     // 8.10.5 (#176): the sealed runner config declaration, an object or absent
     "rc object": PARSED_REF,
     "rc array": PARSED_REF,
@@ -1543,7 +1554,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.20\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.20\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.21\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.21\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);

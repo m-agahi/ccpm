@@ -1467,7 +1467,7 @@ export function verifyStub(store) {
 // script's own check (its PROGRAM_SHA256 table entry, 4.0.1) meets the file's. A stub that
 // names a program, or a __raw stub, is left alone.
 export const SCRIPTS_SRC = join(HERE, "..", "scripts");
-export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.10.20/scripts";
+export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.10.21/scripts";
 const GEN = await import(join(SCRIPTS_SRC, "gen.mjs"));
 // [[program name, sha256 the workflow's PROGRAM_SHA256 table holds]] (4.0.1)
 export const PROGRAMS = Object.entries(GEN.programs(SOURCE));
@@ -1675,7 +1675,8 @@ export const PROGRAM_LABELS = [
   // 5.0.2 (ledger 2004): the park program moves the draft
   [/^infra:park-plan/, [["park", "parked", K("parked:park")], ["findings_write", "parked", K("parked:write")]]],
   [/^infra:unpark-plan$/, [[null, "parked", K("parked:unpark")]]],
-  [/^infra:stage-plan/, [["plan_hash", "plan_hash", K("plan_hash")]]],
+  // 8.10.21 (ADR-1761): sections mode (read lazily)
+  [/^infra:stage-plan/, [["plan_hash", "plan_hash", PROGRAM_KEYS["plan_hash:sections"] || null]]],
   [/^infra:format-tests:/, [[null, "format_files", K("format_files")]]],
   // 8.9.22 (#150): format-code also runs the clippy check (read lazily)
   [/^infra:format-code:/, [[null, "format_files", K("format_files")], ["clippy", "clippy_check", PROGRAM_KEYS["clippy_check"] || null]]],
@@ -1687,9 +1688,9 @@ export const PROGRAM_LABELS = [
   // 7.3.0 (#9)
   [/^infra:purge-bytecode:/, [[null, "purge", PROGRAM_KEYS["purge"] || null]]],
   // 4.0.0 review: dsn_paths, the committed files that hold mysql://
-  [/^infra:verify-plan-commit/, [["plan_files", "plan_files", K("plan_files")], ["plan_hash", "plan_hash", K("plan_hash")], ["plan_ref", "plan_ref", null]]],
+  [/^infra:verify-plan-commit/, [["plan_files", "plan_files", K("plan_files")], ["plan_hash", "plan_hash", PROGRAM_KEYS["plan_hash:sections"] || null], ["plan_ref", "plan_ref", null]]],
   [/^infra:load-ref/, [[null, "plan_ref", null]]],
-  [/^infra:verify-plan$/, [[null, "verify_since", K("verify_since")], ["plan_hash", "plan_hash", K("plan_hash")], ["test_db", "test_db_decl", K("test_db_decl")], ["runtime_docs", "runtime_docs", PROGRAM_KEYS["runtime_docs"] || null]]],
+  [/^infra:verify-plan$/, [[null, "verify_since", K("verify_since")], ["plan_hash", "plan_hash", PROGRAM_KEYS["plan_hash:sections"] || null], ["test_db", "test_db_decl", K("test_db_decl")], ["runtime_docs", "runtime_docs", PROGRAM_KEYS["runtime_docs"] || null]]],
   [/^infra:read-state$/, [[null, "read_state", K("read_state")]]],
   [/^infra:state:/, [[null, "state_write", K("state_write")]]],
   [/^infra:tf-gate:/, [[null, "tf_gate", K("tf_gate")]]],
@@ -1791,7 +1792,13 @@ export function fillPrograms(label, r, prompt) {
   // 6.0.0 security review: plan_hash echoes its args (the prompt's)
   if (r.plan_hash && typeof r.plan_hash === "object" && !("args" in r.plan_hash) && !("digest" in r.plan_hash)) {
     const i = inputsOf(prompt);
-    r.plan_hash.args = /^infra:stage-plan/.test(label) ? [i.worktree, "", i.plan_path] : /^infra:verify-plan-commit/.test(label) ? [i.worktree, i.plan_commit, i.plan_path] : [i.main_worktree, i.plan_commit, i.plan_path];
+    r.plan_hash.args = /^infra:stage-plan/.test(label) ? [i.worktree, "", i.plan_path, "sections"] : /^infra:verify-plan-commit/.test(label) ? [i.worktree, i.plan_commit, i.plan_path, "sections"] : [i.main_worktree, i.plan_commit, i.plan_path, "sections"];
+  }
+  // 8.10.21 (ADR-1761): the sections a stub gives none of: the scenario's __sections (an object, or a function of the label), else none
+  if (/^infra:(stage-plan|verify-plan-commit|verify-plan$)/.test(label) && r.plan_hash && typeof r.plan_hash === "object" && !("open_decisions_count" in r.plan_hash) && !("digest" in r.plan_hash)) {
+    const sec = CUR_SCRIPT.s && CUR_SCRIPT.s.__sections;
+    const o = typeof sec === "function" ? sec(label) : sec;
+    Object.assign(r.plan_hash, o || { open_decisions_count: 0, open_decisions_unknown: null, open_decisions: "None.", non_goals: null, truncated: false });
   }
   if (/^infra:verify-plan$/.test(label)) {
   }

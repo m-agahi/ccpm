@@ -208,7 +208,11 @@ calls in the same run: its agents show in one group, `▸ ccpmcwf:build-run`. Ne
      `needs_human` with `failed_check` and `needs_max_section`: show `needs_max_section` verbatim
      and stop. Do not ask, do not retry, do not switch to `"ask"`. After Max rules in the task, the
      run is repeated with step 8 and `confirm: "auto"` (the same `plan_ref`).
-   - `confirm: "auto"` and the result is `awaiting_confirmation` (the code judge found the plan
+   - `confirm: "auto"` and the result is `awaiting_confirmation` with
+     `ask_reason: "open_decisions"` (8.10.21, ADR-1761, ADR-1762): the sealed plan has open
+     decisions, or no Open decisions heading the workflow can read, so the workflow asks even
+     under `"auto"`. Show `confirm_reason`, then go on with step 7.
+   - `confirm: "auto"` and any other `awaiting_confirmation` (the code judge found the plan
      wrong and the workflow re-planned): show `proposed_plan_change`, `tldr`, `plan_diff` and
      `commands`, say the old work is on `superseded_ref` and `superseded_tree_ref`, and stop. Do
      not ask: an unattended run has no one to answer.
@@ -225,7 +229,21 @@ calls in the same run: its agents show in one group, `▸ ccpmcwf:build-run`. Ne
      and `id` for yaadgaar) and the project it resolved in (`null` = the session's yaadgaar
      project, no `project` given). Show it so the user sees which task in which ledger the plan
      builds before they confirm.
-   - `confirm_reason`, when present (`confirm: "default"`): why the workflow asks.
+   - `confirm_reason`, when present (`confirm: "default"`, or `"auto"` with open decisions): why
+     the workflow asks.
+   - **Open decisions and Non-goals (8.10.21, ADR-1761).** Show `open_decisions` under the heading
+     "Open decisions", then `non_goals` under the heading "Non-goals", each verbatim (never
+     paraphrased, shortened or summarised). A field that is `null` or empty shows "none". When
+     `sections_truncated` is true, say that the text is cut at 4000 characters and that the full
+     sections are in `plan_path` at `plan_ref.plan_commit`. `open_decisions_count` is the count
+     plan_hash.py read from the sealed plan commit; when it is above 0, say that the user rules on
+     these decisions with the Build answer. When it is `null`, the count is unknown (ADR-1762):
+     show `open_decisions_unknown` (`missing_heading`: the plan has no Open decisions heading;
+     `unparsed_mention`: it names open decisions in a form the workflow does not read), and say
+     that the user must read the decisions in `plan_path` before the Build answer. The workflow
+     reads both sections; do not read the plan doc yourself. Show the sections in the same way on
+     any result that carries `open_decisions_count`: every `awaiting_confirmation`, and the
+     `needs_human` of an auto-confirm stop (after its `needs_max_section`).
    - `commands`: EVERY entry, its `command` VERBATIM in a code span (never paraphrased, shortened
      or summarised), with its `env` (every name and value, verbatim; `{}` when empty) and `tools`
      (test_cmd), its `rule_source` and `run_by` (`roles` = the test command the agents run,
@@ -258,7 +276,10 @@ calls in the same run: its agents show in one group, `▸ ccpmcwf:build-run`. Ne
    Build mode needs no confirm mode after the user's "Build": `default` and `ask` build at once.
    For a repeat after a ruling on an auto-mode stop (also one under `default`), add
    `confirm: "auto"`: the workflow re-reads the task and runs its gates again before it builds. On `needs_human` with `needs_max_section`,
-   show it verbatim and stop.
+   show it verbatim and stop. On `awaiting_confirmation` with `ask_reason: "open_decisions"`
+   (8.10.21, ADR-1761, ADR-1762), the sealed plan has open decisions, or an unknown section, and
+   no gate ran: go to step 7 with this result and ask. On "Build", repeat step 8 with the same
+   `plan_ref` and no `confirm`.
 
    Every run checks the plugin's role files again (5.0.0); `fresh_preflight` is not needed and
    changes nothing. A stop that names a role file (`... role files were changed: ...` or `role
@@ -273,7 +294,7 @@ calls in the same run: its agents show in one group, `▸ ccpmcwf:build-run`. Ne
 
    If the result is `awaiting_confirmation` again, the code judge found the plan wrong and the
    workflow re-planned. Show `proposed_plan_change` (a bullet list), then the new `tldr`,
-   `plan_diff`, fleet size and `commands` (verbatim, as in step 7), and say that the old work is saved on `superseded_ref`. Ask again as
+   `plan_diff`, fleet size, `commands`, `open_decisions` and `non_goals` (verbatim, as in step 7), and say that the old work is saved on `superseded_ref`. Ask again as
    in step 7. On "Build", repeat step 8 with the NEW `plan_ref`.
 
 9. **Report.** Relay, in this order:

@@ -25,6 +25,18 @@ relaxed round 0, no parked prior was unreadable, and a task id input carries `pr
 plan returns `awaiting_confirmation` with `confirm_reason`, as `ask` does. A failed gate is
 `needs_human`, as under `auto`. With no `confirm` value the workflow asks.
 
+Open decisions force the Build question (8.10.21, ADR-1761, ADR-1762). Under `default`, `auto`
+and unattended runs, plan mode and a confirm `auto` build return `awaiting_confirmation` with
+`ask_reason: "open_decisions"` when the sealed plan doc's "Open decisions" section is not empty,
+or when the doc has no Open decisions ATX heading (count unknown: `missing_heading`, or
+`unparsed_mention` for a heading form the parser does not read). The auto gates do not run. A
+section of only "none" / "None." counts as empty. `plan_hash.py` reads the section from the sealed
+plan commit; the planner always writes `## Open decisions` and plan-audit flags a plan without it.
+Every `awaiting_confirmation` result and auto-confirm stop carries `open_decisions_count` (`null`:
+unknown), `open_decisions_unknown`, `open_decisions`, `non_goals` (verbatim, at most 4000
+characters each) and `sections_truncated`; the skill shows both sections before the Build
+question.
+
 The input is any of: a yaadgaar task id (when that MCP server is present; every project keeps its
 tasks in yaadgaar since 7.0.0), a Jira key, a GitHub or Codeberg issue or PR URL, a plan path, or
 free text.
@@ -245,7 +257,9 @@ the joined parts miss `ref_sha256`, part 0 is read once more for its count befor
 Only a `failed` commit relay steers a rewrite. The joined parts must match `ref_sha256`, as before.
 
 Plan mode returns `awaiting_confirmation` with `tldr`, `plan_diff`, `fleet_size`
-(`{criteria, est_agents, est_rounds}`), `plan_path` and `plan_ref`. It makes no push, no PR, no
+(`{criteria, est_agents, est_rounds}`), `plan_path`, `plan_ref` and (8.10.21) the plan doc's
+`open_decisions_count`, `open_decisions_unknown`, `open_decisions`, `non_goals` and
+`sections_truncated`. It makes no push, no PR, no
 ledger write and no comment. The planner's `held_out_examples` are never returned and never
 forwarded to another role: since 8.0.0 (G3) they go to the held-out store on this machine, and the
 plan ref seals only its sha256 (see "Held-out store" under the gates).
@@ -1884,13 +1898,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.20 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.21 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.20/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.20/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.21/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.21/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can

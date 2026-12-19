@@ -106,7 +106,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.10.20";
+const FLEET_VERSION="8.10.21";
 const PLUGIN_NAME="ccpmcwf";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -1507,7 +1507,7 @@ const PROGRAM_SHA256 = {
 "path_check": "6a4b0802e16d87850763935068826f1c9c4671ca458a93165c997721921658d7",
 "plan_dsn": "33394c10417545129c5c056cd2a4dd075198f3c786b123c8b3ad8226cf37d11b",
 "plan_files": "9c5b4bece57b1f49f3106d015a39c68f640a932c39f9de19ea4660733eafac26",
-"plan_hash": "ee8fdef64dd4c198233adb2e011245fb2c9213d254cb88b2ad57c2edb0473757",
+"plan_hash": "ae3b7d38b5ebb18fdbd513f09c76ab4b3d884a9177ab4a85bfebd56d30902ef2",
 "plan_ref": "283e77c031913136cc0ea9eeeea49db9d0897473dcc0e26721e638a8b2cb37a2",
 "plan_ref_write": "2b5b028ead902f1614cbff58e15c0e2bd07604ce3f4b6e606f8106676f4741a8",
 "policy": "cc6e2915dfb969338e46d0dc114c870739727db275e513d63b2c0e71c49dae43",
@@ -1551,9 +1551,9 @@ const ROLE_SHA256 = {
 "fleet-test-judge": "98db5cc93ce660810f9a4d59fb54c7abeab8e35cc1b66e82a9a1b6fb624d49a2",
 "fleet-test-writer": "0b5c7b55d736e5886467726c38114e12b1162770575cad9152e29b99eebbb32f",
 "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
-"plan-audit": "0c7f34e296f841ee272369e03925245a49857f9308bd68733905933585139b16",
+"plan-audit": "fdee23e6f0e947eab7621332b574b8bd540bd71cfc6c3da23e7b6fa5b886b463",
 "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
-"scope-and-plan": "a5777e4420d9c1f0deedf36d1eb4b01232f8c22d7e32d2fb2ee10c20dca0379b"
+"scope-and-plan": "bd528dceeefaaef4f6692b7151d3a32cf0b2d77bc6dc238be81c62f90da1bd47"
 };
 // ROLE_SHA256_END
 // SHARED_SHA256_BEGIN
@@ -1680,6 +1680,7 @@ const PROGRAM_KEYS={
 "exclude_add":["added","exclude","args"],
 "purge":["purged","args"],
 "plan_hash":["plan_sha256","blob","args"],
+"plan_hash:sections":["plan_sha256","blob","args","open_decisions_count","open_decisions_unknown","open_decisions","non_goals","truncated"],
 "format_files":["ran","note","runs","stable","files","changed","refused","purged","purged_paths","frozen_changed","frozen_map","hook_failed","hook_failures","hook_head","hook_sha256","hook_timeout","fix_timeout","unknown_hooks","base_red","checked_hooks","default_hooks","check_notes"],
 "plan_ref_write":["plan_commit","plan_base","tag_sha","reused","plan_file","dirty"],
 "plan_files":["head","commit","parent","files","args","dsn_paths"],
@@ -1801,7 +1802,7 @@ marker:STR,
 args:STRS,
 digest:STR,
 },
-plan_hash:{plan_sha256:STR,blob:STR_OR_NULL,args:STRS,digest:STR},
+plan_hash:{plan_sha256:STR,blob:STR_OR_NULL,args:STRS,open_decisions_count:INT_OR_NULL,open_decisions_unknown:STR_OR_NULL,open_decisions:STR_OR_NULL,non_goals:STR_OR_NULL,truncated:BOOL,digest:STR},
 fleet_branch:{slugs:STRS,owned:STRS,args:STRS,digest:STR},
 exclude_add:{added:STRS,exclude:STR,args:STRS,digest:STR},
 purge:{purged:INT,args:STRS,digest:STR},
@@ -2505,8 +2506,8 @@ inputsLine(inputs)+
 "\n"+
 "2. `git -C <main_worktree> cat-file -e '<plan_commit>^{commit}'` (keep the quotes: zsh globs `^`) must succeed; else needs_human.\n"+
 "3. Run this"+AS_WRITTEN+":\n"+
-progCmd("plan_hash",[inputs.main_worktree,inputs.plan_commit,inputs.plan_path])+
-"\n"+PRINTS_ONE+printsKeys("plan_hash")+": "+relayAs("plan_hash")+".\n"+
+progCmd("plan_hash",[inputs.main_worktree,inputs.plan_commit,inputs.plan_path,"sections"])+
+"\n"+PRINTS_ONE+printsKeys("plan_hash:sections")+": "+relayAs("plan_hash")+", every text byte for byte.\n"+
 "4. Run this"+AS_WRITTEN+":\n"+
 progCmd("verify_since",[inputs.main_worktree,inputs.plan_base,inputs.plan_path])+
 "\n"+
@@ -3104,9 +3105,12 @@ return null;
 const hit=r&&typeof r==="object"&&r.status==="ok"?PROGRAM_SLOTS.find((e)=>e[0].test(label)):null;
 for(const[slot,name]of hit?hit[1]:[]){
 const x=slot===null?null:r[slot];
-if(x&&typeof x==="object"&&PROGRAM_KEYS[name]&&NO_DIGEST_PROGRAMS.indexOf(name)<0&&!programProblem(x,name)&&!relayDigestOk(x,progKeys(name),name))return slot;
+if(x&&typeof x==="object"&&PROGRAM_KEYS[name]&&NO_DIGEST_PROGRAMS.indexOf(name)<0&&!programProblem(x,name)&&!relayDigestOk(x,progKeys(slotKeyId(name,x)),name))return slot;
 }
 return null;
+}
+function slotKeyId(name,x){
+return name==="plan_hash"&&Array.isArray(x.args)&&x.args[3]==="sections"?"plan_hash:sections":name;
 }
 async function digestRetry(label,prompt,opts,r,again){
 if(!opts||!(opts.digest||opts.nested)||RETRY_RE.test(label))return r;
@@ -4633,7 +4637,7 @@ if(g3.length)return fail("scope",g3);
 gate("auto-confirm: scope fence ok");
 return{ok:true,intent};
 }
-function autoFailResult(g,planPath,tiny){
+function autoFailResult(g,planPath,tiny,sec){
 state.stopGate=g.failedCheck;
 state.stopClass="safety";
 return Object.assign(finish("needs_human","auto-confirm: "+g.failedCheck+" check failed: "+g.reasons.join("; ")),{
@@ -4642,7 +4646,31 @@ intent:g.intent,
 plan_ref:tiny,
 plan_path:planPath,
 needs_max_section:needsMaxSection(g.failedCheck,g.reasons,g.intent,planPath,tiny,g.relaxedAsk===true),
-});
+},sec?sectionsFields(sec):{});
+}
+const OD_UNKNOWN=["missing_heading","unparsed_mention"];
+function planSectionsProblem(ph){
+const n=ph.open_decisions_count;
+const u=ph.open_decisions_unknown;
+if(n===null?OD_UNKNOWN.indexOf(u)<0:!Number.isInteger(n)||n<0||u!==null)
+return"no usable open_decisions_count and open_decisions_unknown ("+JSON.stringify([n===undefined?null:n,u===undefined?null:u])+")";
+for(const k of["open_decisions","non_goals"])if(ph[k]!==null&&typeof ph[k]!=="string")return"no usable "+k;
+if(typeof ph.truncated!=="boolean")return"no usable truncated";
+return null;
+}
+function sectionsOf(ph){
+return{open_decisions_count:ph.open_decisions_count,open_decisions_unknown:ph.open_decisions_unknown,open_decisions:ph.open_decisions,non_goals:ph.non_goals,truncated:ph.truncated};
+}
+function sectionsFields(sec){
+return{open_decisions_count:sec.open_decisions_count,open_decisions_unknown:sec.open_decisions_unknown,open_decisions:sec.open_decisions,non_goals:sec.non_goals,sections_truncated:sec.truncated};
+}
+function odForces(sec){
+return sec.open_decisions_count!==0;
+}
+function openDecisionsText(sec){
+return sec.open_decisions_count===null
+?"the plan's Open decisions section is unknown ("+sec.open_decisions_unknown+") (ADR-1762: a plan with no Open decisions heading asks under every confirm mode)"
+:"the plan has "+sec.open_decisions_count+" open decision(s) (ADR-1761: a non-empty Open decisions section asks under every confirm mode)";
 }
 function relayDecision(it,tag,input,phase){
 const r=it.relay;
@@ -5152,8 +5180,10 @@ halt("s","failed","infra:verify-plan: the relayed lists do not match the program
 if(canonical(v.args)!==canonical([mainWt,planBase,ref.plan_path]))
 halt("s","failed","infra:verify-plan: "+OTHER_ARGS+" ("+JSON.stringify(v.args===undefined?null:v.args)+")");
 const ph=v.plan_hash;
-if(!relayDigestOk(ph,progKeys("plan_hash"),"plan_hash")||canonical(ph.args)!==canonical([mainWt,ref.plan_commit,ref.plan_path])||!/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(String(ph.blob)))
+if(!relayDigestOk(ph,progKeys("plan_hash:sections"),"plan_hash")||canonical(ph.args)!==canonical([mainWt,ref.plan_commit,ref.plan_path,"sections"])||!/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(String(ph.blob)))
 halt("s","failed","infra:verify-plan: the relayed plan hash"+NOT_DIGEST+", arguments or a full blob id");
+if(planSectionsProblem(ph))halt("s","failed","infra:verify-plan: "+planSectionsProblem(ph));
+const sections=sectionsOf(ph);
 if(!Array.isArray(v.replace_refs))halt("s","failed","infra:verify-plan: no replace_refs list");
 if(v.replace_refs.length)halt("s","needs_human","verify: "+v.replace_refs[0]+" exists; replacement objects could change what a sealed object id reads as; remove refs/replace/*, then re-run the build","refs");
 const planBlob=v.plan_hash.blob;
@@ -5295,15 +5325,33 @@ gate("frozen resume: "+(hz.fingerprint.tree===refTree?"worktree is the freeze tr
 let intent=resume?resume.intent||null:opt.intent;
 if(opt.rerunGates&&!resume){
 phase("Auto-confirm");
+if(odForces(sections)){
+const why=openDecisionsText(sections);
+gate("confirm auto: asking Max ("+why+")");
+const cum=Object.assign({},ref.history);
+delete cum.preflight;
+return Object.assign(finish("awaiting_confirmation","plan ready: confirm, then run mode build with plan_ref"),{
+tldr:ref.tldr,
+plan_diff:ref.plan_diff,
+plan_path:ref.plan_path,
+commands:Array.isArray(ref.plan_facts.commands)?ref.plan_facts.commands:[],
+fleet_size:{criteria:testable.length,est_agents:null,est_rounds:null},
+plan_ref:tiny,
+cumulative:cum,
+ask_reason:"open_decisions",
+confirm_reason:why,
+},sectionsFields(sections));
+}
 if(!Array.isArray(ref.plan_diff))halt("s","needs_human",LEGACY_REF);
 if(planFacts.change_kind===null||planFacts.new_behaviour===null)
 return autoFailResult(
 {failedCheck:"intent",reasons:["plan_ref sealed before 4.0.0 (no plan_facts change_kind/new_behaviour in "+tiny.plan_ref+"): re-plan to build under confirm auto"],intent:null},
 ref.plan_path,
 tiny,
+sections,
 );
 const rx=state.sealedRelaxed||[];
-if(rx.length&&!state.unattended)return autoFailResult({failedCheck:"intent",reasons:["re-plan relaxed: "+rx.join("; ")],intent:null,relaxedAsk:true},ref.plan_path,tiny);
+if(rx.length&&!state.unattended)return autoFailResult({failedCheck:"intent",reasons:["re-plan relaxed: "+rx.join("; ")],intent:null,relaxedAsk:true},ref.plan_path,tiny,sections);
 if(rx.length)state.relaxed=rx;
 const fresh=await rereadBrief(brief,input.project,repo);
 const g=await autoGates({
@@ -5322,7 +5370,7 @@ planFacts:ref.plan_facts,
 files:hashedFiles,
 relaxed:rx,
 });
-if(!g.ok)return autoFailResult(g,ref.plan_path,tiny);
+if(!g.ok)return autoFailResult(g,ref.plan_path,tiny,sections);
 intent=g.intent;
 }
 const autoConfirmed=!!intent;
@@ -7538,7 +7586,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "25743f2ab86feb12dcf8efd3722fefbc90a177c912a41e07e60dd2f0b77a7d55";
+const RUN_SHA256 = "70aa6f9030e984293cd991c29056963f65458998764777551198d59e51f999df";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

@@ -166,7 +166,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.10.20";
+const FLEET_VERSION = "8.10.21";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 // ONLY_ENGINE_BEGIN
@@ -1957,7 +1957,7 @@ const PROGRAM_SHA256 = {
   "path_check": "6a4b0802e16d87850763935068826f1c9c4671ca458a93165c997721921658d7",
   "plan_dsn": "33394c10417545129c5c056cd2a4dd075198f3c786b123c8b3ad8226cf37d11b",
   "plan_files": "9c5b4bece57b1f49f3106d015a39c68f640a932c39f9de19ea4660733eafac26",
-  "plan_hash": "ee8fdef64dd4c198233adb2e011245fb2c9213d254cb88b2ad57c2edb0473757",
+  "plan_hash": "ae3b7d38b5ebb18fdbd513f09c76ab4b3d884a9177ab4a85bfebd56d30902ef2",
   "plan_ref": "283e77c031913136cc0ea9eeeea49db9d0897473dcc0e26721e638a8b2cb37a2",
   "plan_ref_write": "2b5b028ead902f1614cbff58e15c0e2bd07604ce3f4b6e606f8106676f4741a8",
   "policy": "cc6e2915dfb969338e46d0dc114c870739727db275e513d63b2c0e71c49dae43",
@@ -2003,9 +2003,9 @@ const ROLE_SHA256 = {
   "fleet-test-judge": "98db5cc93ce660810f9a4d59fb54c7abeab8e35cc1b66e82a9a1b6fb624d49a2",
   "fleet-test-writer": "0b5c7b55d736e5886467726c38114e12b1162770575cad9152e29b99eebbb32f",
   "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
-  "plan-audit": "0c7f34e296f841ee272369e03925245a49857f9308bd68733905933585139b16",
+  "plan-audit": "fdee23e6f0e947eab7621332b574b8bd540bd71cfc6c3da23e7b6fa5b886b463",
   "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
-  "scope-and-plan": "a5777e4420d9c1f0deedf36d1eb4b01232f8c22d7e32d2fb2ee10c20dca0379b"
+  "scope-and-plan": "bd528dceeefaaef4f6692b7151d3a32cf0b2d77bc6dc238be81c62f90da1bd47"
 };
 // ROLE_SHA256_END
 // ONLY_ENGINE_BEGIN
@@ -2180,6 +2180,9 @@ const PROGRAM_KEYS = {
   "exclude_add": ["added", "exclude", "args"],
   "purge": ["purged", "args"],
   "plan_hash": ["plan_sha256", "blob", "args"],
+  // 8.10.21 (yaadgaar #207, ADR-1761): the plan doc's Open decisions and Non-goals sections
+  // 8.10.21 (ADR-1762): open_decisions_count null is unknown, with open_decisions_unknown missing_heading or unparsed_mention
+  "plan_hash:sections": ["plan_sha256", "blob", "args", "open_decisions_count", "open_decisions_unknown", "open_decisions", "non_goals", "truncated"],
   "format_files": ["ran", "note", "runs", "stable", "files", "changed", "refused", "purged", "purged_paths", "frozen_changed", "frozen_map", "hook_failed", "hook_failures", "hook_head", "hook_sha256", "hook_timeout", "fix_timeout", "unknown_hooks", "base_red", "checked_hooks", "default_hooks", "check_notes"],
   "plan_ref_write": ["plan_commit", "plan_base", "tag_sha", "reused", "plan_file", "dirty"],
   "plan_files": ["head", "commit", "parent", "files", "args", "dsn_paths"],
@@ -2318,7 +2321,7 @@ const PROGRAM_OUT = {
     args: STRS,
     digest: STR,
   },
-  plan_hash: { plan_sha256: STR, blob: STR_OR_NULL, args: STRS, digest: STR },
+  plan_hash: { plan_sha256: STR, blob: STR_OR_NULL, args: STRS, open_decisions_count: INT_OR_NULL, open_decisions_unknown: STR_OR_NULL, open_decisions: STR_OR_NULL, non_goals: STR_OR_NULL, truncated: BOOL, digest: STR },
   fleet_branch: { slugs: STRS, owned: STRS, args: STRS, digest: STR },
   // 7.3.0 (#9)
   exclude_add: { added: STRS, exclude: STR, args: STRS, digest: STR },
@@ -2742,9 +2745,9 @@ function fleetInternalPaths(paths) {
 // ONLY_RUN_END
 // ONLY_ENGINE_BEGIN
 
-// It prints {plan_sha256, program}
-function planHashCmd(worktree, rev, planPath) {
-  return progCmd("plan_hash", [worktree, rev, planPath]);
+// It prints {plan_sha256, program}; 8.10.21 (ADR-1761): mode "sections" adds the Open decisions and Non-goals sections
+function planHashCmd(worktree, rev, planPath, mode) {
+  return progCmd("plan_hash", [worktree, rev, planPath].concat(mode ? [mode] : []));
 }
 const SCRIPTS_GLOB = '"$HOME"/.claude/plugins/cache/*/' + PLUGIN_NAME + "/" + FLEET_VERSION + "/scripts";
 // and its sibling roles dir, with every file in it
@@ -3050,9 +3053,9 @@ function stagePlanPrompt(inputs) {
     "1. " +
     planWorktreeSteps(inputs) +
     "3. Run this one" + AS_WRITTEN + " (it hashes the worktree file):\n" +
-    planHashCmd(inputs.worktree, "", inputs.plan_path) +
+    planHashCmd(inputs.worktree, "", inputs.plan_path, "sections") +
     "\n" +
-    PRINTS_ONE + printsKeys("plan_hash") + ": " + relayAs("plan_hash") + FAIL_STDERR +
+    PRINTS_ONE + printsKeys("plan_hash:sections") + ": " + relayAs("plan_hash") + ", every text byte for byte" + FAIL_STDERR +
     "Return {status, reason, plan_hash}."
   );
 }
@@ -3350,9 +3353,9 @@ function verifyPlanCommitPrompt(inputs) {
     "\n" +
     PRINTS_ONE + printsKeys("plan_files") + ": " + relayAs("plan_files") + ", every path in order" + RECOMPUTES + ". Never list the files with git yourself.\n" +
     "2. Run this" + AS_WRITTEN + ":\n" +
-    planHashCmd(inputs.worktree, inputs.plan_commit, inputs.plan_path) +
+    planHashCmd(inputs.worktree, inputs.plan_commit, inputs.plan_path, "sections") +
     "\n" +
-    PRINTS_ONE + printsKeys("plan_hash") + ": " + relayAs("plan_hash") + ".\n" +
+    PRINTS_ONE + printsKeys("plan_hash:sections") + ": " + relayAs("plan_hash") + ", every text byte for byte.\n" +
     "3. Run this" + AS_WRITTEN + ":\n" +
     planRefsCmd(inputs.worktree, inputs.task_id, "meta") +
     "\n" +
@@ -3538,8 +3541,8 @@ function verifyPlanPrompt(inputs) {
     "\n" +
     "2. `git -C <main_worktree> cat-file -e '<plan_commit>^{commit}'` (keep the quotes: zsh globs `^`) must succeed; else needs_human.\n" +
     "3. Run this" + AS_WRITTEN + ":\n" +
-    progCmd("plan_hash", [inputs.main_worktree, inputs.plan_commit, inputs.plan_path]) +
-    "\n" + PRINTS_ONE + printsKeys("plan_hash") + ": " + relayAs("plan_hash") + ".\n" +
+    progCmd("plan_hash", [inputs.main_worktree, inputs.plan_commit, inputs.plan_path, "sections"]) +
+    "\n" + PRINTS_ONE + printsKeys("plan_hash:sections") + ": " + relayAs("plan_hash") + ", every text byte for byte.\n" +
     "4. Run this" + AS_WRITTEN + ":\n" +
     progCmd("verify_since", [inputs.main_worktree, inputs.plan_base, inputs.plan_path]) +
     "\n" +
@@ -4376,9 +4379,13 @@ function nestedMiss(label, r, nested) {
   const hit = r && typeof r === "object" && r.status === "ok" ? PROGRAM_SLOTS.find((e) => e[0].test(label)) : null;
   for (const [slot, name] of hit ? hit[1] : []) {
     const x = slot === null ? null : r[slot];
-    if (x && typeof x === "object" && PROGRAM_KEYS[name] && NO_DIGEST_PROGRAMS.indexOf(name) < 0 && !programProblem(x, name) && !relayDigestOk(x, progKeys(name), name)) return slot;
+    if (x && typeof x === "object" && PROGRAM_KEYS[name] && NO_DIGEST_PROGRAMS.indexOf(name) < 0 && !programProblem(x, name) && !relayDigestOk(x, progKeys(slotKeyId(name, x)), name)) return slot;
   }
   return null;
+}
+// 8.10.21 (ADR-1761): plan_hash's sections mode (its 4th argument) prints the keys of plan_hash:sections
+function slotKeyId(name, x) {
+  return name === "plan_hash" && Array.isArray(x.args) && x.args[3] === "sections" ? "plan_hash:sections" : name;
 }
 async function digestRetry(label, prompt, opts, r, again) {
   if (!opts || !(opts.digest || opts.nested) || RETRY_RE.test(label)) return r;
@@ -6938,16 +6945,20 @@ async function commitPlanAndRef(ctx) {
   const st = await infra(stLabel, stagePlanPrompt(base), ctx.phaseName, INFRA_AGENT);
   requireProgram(st.plan_hash, "plan_hash", stLabel);
   const stagedSha = st.plan_hash.plan_sha256;
-  if (!relayDigestOk(st.plan_hash, progKeys("plan_hash"), "plan_hash") || canonical(st.plan_hash.args) !== canonical([ctx.worktree, "", ctx.fields.planPath]))
+  if (!relayDigestOk(st.plan_hash, progKeys("plan_hash:sections"), "plan_hash") || canonical(st.plan_hash.args) !== canonical([ctx.worktree, "", ctx.fields.planPath, "sections"]))
     halt("s", "failed", stLabel + ": the relayed plan hash" + NOT_DIGEST + " or arguments");
   if (typeof stagedSha !== "string" || !SHA256_RE.test(stagedSha)) halt("s", "failed", stLabel + " returned no usable plan_sha256");
+  if (planSectionsProblem(st.plan_hash)) halt("s", "failed", stLabel + ": " + planSectionsProblem(st.plan_hash));
+  const stagedOd = sectionsOf(st.plan_hash);
   if (stagedSha !== ctx.auditedSha) halt("s", "needs_human", stLabel + ": plan doc changed after audit: " + stagedSha + ", audited " + ctx.auditedSha, "scope");
   // 8.0.0 (G3, ADR-1152): the held-out examples go to the store on this machine; the ref seals its sha256, or null
   const heldOut = (state.heldMeta = ctx.held !== undefined ? ctx.held : await heldOutWrite(ctx, stagedSha));
   // + 2: the PATH re-check before the commit and the verify step; + the first-round chunk writers
   // (6.3.4, 2176: their count depends on the message's length, which holds it; rewrite rounds are not counted)
   const sealAt = (writers) => {
-    const history = Object.assign({}, ctx.fields.history, { agents: ctx.fields.history.agents + state.agents + ctx.after + 2 + writers, audits: (ctx.fields.history.audits || 0) + (state.audits || 0) }, ctx.from && { resumed_from: ctx.from });
+    // 8.10.21 (ADR-1761): the auto gates never run when an open decision forces the ask
+    const gates = odForces(stagedOd) ? 0 : ctx.gates || 0;
+    const history = Object.assign({}, ctx.fields.history, { agents: ctx.fields.history.agents + state.agents + ctx.after + gates + 2 + writers, audits: (ctx.fields.history.audits || 0) + (state.audits || 0) }, ctx.from && { resumed_from: ctx.from });
     return makePlanRef(Object.assign({}, ctx.fields, { planSha: stagedSha, history, planBase: ctx.planBase, heldOut }));
   };
   let writers = 1;
@@ -6990,9 +7001,13 @@ async function commitPlanAndRef(ctx) {
   }
   const tiny = { branch: full.branch, plan_commit: r.plan_commit, plan_ref: refName, ref_sha256: msgSha, repo: full.brief.repo };
   const v = await verifyPlanCommit(ctx, sfx, r, full, stagedSha, msgSha, tiny);
+  // 8.10.21 (ADR-1761): the sealed commit's count decides; the staged doc has the same sha256
+  const sections = sectionsOf(v.plan_hash);
+  if (odState(sections) !== odState(stagedOd))
+    halt("s", "failed", "infra:verify-plan-commit" + sfx + ": the sealed plan's open decisions are " + odState(sections) + ", the staged plan's " + odState(stagedOd));
   if (ctx.onRefs) ctx.onRefs(v.plan_ref.refs);
   gate("plan sealed locally at " + r.plan_commit + " on " + r.plan_base + ", off the branch (" + full.plan_path + " sha256 " + full.plan_sha256 + "); sealed ref at " + refName + " (sha256 " + msgSha + "); not pushed");
-  return { full, tiny };
+  return { full, tiny, sections };
 }
 
 // The read-only check of the plan commit and its ref
@@ -7012,7 +7027,8 @@ async function verifyPlanCommit(ctx, sfx, w, full, stagedSha, msgSha, tiny) {
       return "the relayed head and files do not match the program's digest (a path was dropped or changed in the copy)";
     if (!Array.isArray(pf.dsn_paths)) return "no dsn_paths list in the plan_files output";
     if (canonical(pf.args) !== canonical([ctx.worktree, w.plan_commit])) return OTHER_ARGS + " (" + JSON.stringify(pf.args === undefined ? null : pf.args) + ")";
-    if (typeof ph.plan_sha256 !== "string" || !SHA256_RE.test(ph.plan_sha256) || !relayDigestOk(ph, progKeys("plan_hash"), "plan_hash") || canonical(ph.args) !== canonical([ctx.worktree, w.plan_commit, full.plan_path])) return "no usable plan_sha256 (digest or arguments)";
+    if (typeof ph.plan_sha256 !== "string" || !SHA256_RE.test(ph.plan_sha256) || !relayDigestOk(ph, progKeys("plan_hash:sections"), "plan_hash") || canonical(ph.args) !== canonical([ctx.worktree, w.plan_commit, full.plan_path, "sections"])) return "no usable plan_sha256 (digest or arguments)";
+    if (planSectionsProblem(ph)) return planSectionsProblem(ph);
     if (!Array.isArray(pr.refs)) return "no plan ref list";
     return null;
   };
@@ -7141,7 +7157,9 @@ function countsOf(h) {
   return o;
 }
 
-function awaiting(reason, p, tiny, full, extra) {
+function awaiting(reason, p, pc, extra) {
+  const sec = pc.sections;
+  // 8.10.21 (ADR-1761): the sealed plan's sections, read by plan_hash.py
   return stripHeldOut(
     Object.assign(finish("awaiting_confirmation", reason), {
       tldr: p.tldr,
@@ -7149,9 +7167,9 @@ function awaiting(reason, p, tiny, full, extra) {
       fleet_size: p.fleetSize,
       plan_path: p.planPath,
       commands: p.planFacts.commands,
-      plan_ref: tiny,
-      cumulative: countsOf(full.history),
-    }, extra || {}),
+      plan_ref: pc.tiny,
+      cumulative: countsOf(pc.full.history),
+    }, sectionsFields(sec), extra || {}),
   );
 }
 function isPlanCommit(c, taskId, refs) {
@@ -7470,7 +7488,7 @@ function autoGateAgents(commands) {
 }
 // ONLY_ENGINE_END
 
-function autoFailResult(g, planPath, tiny) {
+function autoFailResult(g, planPath, tiny, sec) {
   state.stopGate = g.failedCheck;
   state.stopClass = "safety";
   return Object.assign(finish("needs_human", "auto-confirm: " + g.failedCheck + " check failed: " + g.reasons.join("; ")), {
@@ -7479,9 +7497,40 @@ function autoFailResult(g, planPath, tiny) {
     plan_ref: tiny,
     plan_path: planPath,
     needs_max_section: needsMaxSection(g.failedCheck, g.reasons, g.intent, planPath, tiny, g.relaxedAsk === true),
-  });
+  }, sec ? sectionsFields(sec) : {});
+}
+// 8.10.21 (ADR-1761, ADR-1762): the typed section fields of a plan_hash sections relay, or null. A count is an
+// integer with no unknown reason, or null (unknown) with the reason missing_heading or unparsed_mention
+const OD_UNKNOWN = ["missing_heading", "unparsed_mention"];
+function planSectionsProblem(ph) {
+  const n = ph.open_decisions_count;
+  const u = ph.open_decisions_unknown;
+  if (n === null ? OD_UNKNOWN.indexOf(u) < 0 : !Number.isInteger(n) || n < 0 || u !== null)
+    return "no usable open_decisions_count and open_decisions_unknown (" + JSON.stringify([n === undefined ? null : n, u === undefined ? null : u]) + ")";
+  for (const k of ["open_decisions", "non_goals"]) if (ph[k] !== null && typeof ph[k] !== "string") return "no usable " + k;
+  if (typeof ph.truncated !== "boolean") return "no usable truncated";
+  return null;
+}
+function sectionsOf(ph) {
+  return { open_decisions_count: ph.open_decisions_count, open_decisions_unknown: ph.open_decisions_unknown, open_decisions: ph.open_decisions, non_goals: ph.non_goals, truncated: ph.truncated };
+}
+// the result fields of the sealed plan's sections (null text: no such heading)
+function sectionsFields(sec) {
+  return { open_decisions_count: sec.open_decisions_count, open_decisions_unknown: sec.open_decisions_unknown, open_decisions: sec.open_decisions, non_goals: sec.non_goals, sections_truncated: sec.truncated };
+}
+// an unknown or non-zero count asks under every confirm mode that could build without asking
+function odForces(sec) {
+  return sec.open_decisions_count !== 0;
+}
+function openDecisionsText(sec) {
+  return sec.open_decisions_count === null
+    ? "the plan's Open decisions section is unknown (" + sec.open_decisions_unknown + ") (ADR-1762: a plan with no Open decisions heading asks under every confirm mode)"
+    : "the plan has " + sec.open_decisions_count + " open decision(s) (ADR-1761: a non-empty Open decisions section asks under every confirm mode)";
 }
 // ONLY_ENGINE_BEGIN
+function odState(sec) {
+  return sec.open_decisions_count === null ? "unknown (" + sec.open_decisions_unknown + ")" : sec.open_decisions_count + " open decision(s)";
+}
 
 // ---------------------------------------------------------------- plan mode
 function defaultBlockers(p, input, raw) {
@@ -7761,7 +7810,9 @@ async function planMode(input, date) {
       worktree: lay.mainWt,
       branch: lay.branch,
       phaseName: "Plan",
-      after: 1 + (runGates ? autoGateAgents(p.planFacts.commands) : 0),
+      after: 1,
+      // 8.10.21 (ADR-1761): the gate agents count into the seal unless an open decision forces the ask
+      gates: runGates ? autoGateAgents(p.planFacts.commands) : 0,
       planBase: scan.head,
       expectHead: scan.head,
       auditedSha: p.auditedSha,
@@ -7794,24 +7845,37 @@ async function planMode(input, date) {
     await parkOnStop(e);
   }
   const ls = ledgerSourceOf(brief, input.project);
+  // 8.10.21 (ADR-1761): a non-empty Open decisions section in the sealed plan asks under every confirm mode
+  // that could build without asking; it is never decided, unattended included
+  // 8.10.21 (ADR-1762): an unknown count (no Open decisions heading) asks too
+  const od = odForces(pc.sections) && confirm !== "ask";
+  if (od) {
+    if (confirm === "default" || ua) blockers.push(openDecisionsText(pc.sections));
+    runGates = false;
+  }
   if (ua && confirm !== confirm0) autoDecide("confirm", "auto", "the Build confirmation (confirm " + confirm0 + (input.brief_marker ? "; the fleet-brief marker is treated as a ruling" : "") + ")");
   for (const b of decided) autoDecide("default-blocker", "decided", b + (/^re-plan relaxed/.test(b) ? "; the intent judge rules on it" : b === PARKED_UNREADABLE ? ": " + parked.unreadable + "; plan-audit passed; the auto gates run" : /^task id /.test(b) && ls ? "; ledger_source " + ls.ledger + " " + ls.ref : ""));
   if (ua && blockers.length) {
     gate("unattended: asking Max (" + blockers.join("; ") + ")");
-    return awaiting("plan ready: confirm, then run mode build with plan_ref" + ledgerSourceText(ls), p, pc.tiny, pc.full, { ledger_source: ls, confirm_reason: blockers.concat(p.relaxed.length && !blockers.some((b) => /^re-plan relaxed/.test(b)) ? ["re-plan relaxed: " + p.relaxed.join("; ")] : []).join("; ") });
+    return awaiting("plan ready: confirm, then run mode build with plan_ref" + ledgerSourceText(ls), p, pc, Object.assign(od ? { ask_reason: "open_decisions" } : {}, { ledger_source: ls, confirm_reason: blockers.concat(p.relaxed.length && !blockers.some((b) => /^re-plan relaxed/.test(b)) ? ["re-plan relaxed: " + p.relaxed.join("; ")] : []).join("; ") }));
   }
-  // a relaxed re-plan never reaches the auto gates (unattended: the intent judge rules on it)
-  if (auto && !ua && p.relaxed.length)
-    return autoFailResult({ failedCheck: "intent", reasons: ["re-plan relaxed: " + p.relaxed.join("; ")], intent: null, relaxedAsk: true }, p.planPath, pc.tiny);
-  if (auto && !ua && parkedBad)
-    return autoFailResult({ failedCheck: "intent", reasons: [PARKED_UNREADABLE + ": " + parked.unreadable], intent: null }, p.planPath, pc.tiny);
+  // a relaxed re-plan never reaches the auto gates (unattended: the intent judge rules on it); 8.10.21 (review of
+  // #178): open decisions ask first, so the user sees them with the other reasons
+  if (auto && !ua && p.relaxed.length && !od)
+    return autoFailResult({ failedCheck: "intent", reasons: ["re-plan relaxed: " + p.relaxed.join("; ")], intent: null, relaxedAsk: true }, p.planPath, pc.tiny, pc.sections);
+  if (auto && !ua && parkedBad && !od)
+    return autoFailResult({ failedCheck: "intent", reasons: [PARKED_UNREADABLE + ": " + parked.unreadable], intent: null }, p.planPath, pc.tiny, pc.sections);
   if (!runGates) {
     const extra = { ledger_source: ls };
+    if (od) extra.ask_reason = "open_decisions";
     if (confirm === "default") {
       extra.confirm_reason = blockers.join("; ");
       gate("confirm default: asking Max (" + extra.confirm_reason + ")");
+    } else if (od) {
+      extra.confirm_reason = [openDecisionsText(pc.sections)].concat(p.relaxed.length ? ["re-plan relaxed: " + p.relaxed.join("; ")] : [], parkedBad ? [PARKED_UNREADABLE + ": " + parked.unreadable] : []).join("; ");
+      gate("confirm auto: asking Max (" + extra.confirm_reason + ")");
     } else if (p.relaxed.length) extra.confirm_reason = "re-plan relaxed: " + p.relaxed.join("; ");
-    return awaiting("plan ready: confirm, then run mode build with plan_ref" + ledgerSourceText(ls), p, pc.tiny, pc.full, extra);
+    return awaiting("plan ready: confirm, then run mode build with plan_ref" + ledgerSourceText(ls), p, pc, extra);
   }
   if (confirm === "default") gate("confirm default: eligible (bug_fix, new_behaviour false, no IaC path, no relaxed re-plan, no unreadable parked prior); running the auto gates");
   phase("Auto-confirm");
@@ -7833,7 +7897,7 @@ async function planMode(input, date) {
     files: p.testable.reduce((a, c) => a.concat(c.test_files), []),
     relaxed: ua ? p.relaxed : [],
   });
-  if (!g.ok) return autoFailResult(g, p.planPath, pc.tiny);
+  if (!g.ok) return autoFailResult(g, p.planPath, pc.tiny, pc.sections);
   gate("auto-confirm: all gates pass; building " + pc.tiny.branch + " from " + pc.tiny.plan_commit + " in this run");
   return buildFromRef(input, date, pc.tiny, lay, ws, { rerunGates: false, intent: g.intent, agentsBase: state.agents, full: pc.full });
 }
@@ -8448,8 +8512,11 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     halt("s", "failed", "infra:verify-plan: " + OTHER_ARGS + " (" + JSON.stringify(v.args === undefined ? null : v.args) + ")");
   // security review: no replacement object may stand in for a sealed id; roles read the plan by its own blob id
   const ph = v.plan_hash;
-  if (!relayDigestOk(ph, progKeys("plan_hash"), "plan_hash") || canonical(ph.args) !== canonical([mainWt, ref.plan_commit, ref.plan_path]) || !/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(String(ph.blob)))
+  if (!relayDigestOk(ph, progKeys("plan_hash:sections"), "plan_hash") || canonical(ph.args) !== canonical([mainWt, ref.plan_commit, ref.plan_path, "sections"]) || !/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(String(ph.blob)))
     halt("s", "failed", "infra:verify-plan: the relayed plan hash" + NOT_DIGEST + ", arguments or a full blob id");
+  // 8.10.21 (review of #178, ADR-1762): the sealed plan's sections, for a confirm auto build
+  if (planSectionsProblem(ph)) halt("s", "failed", "infra:verify-plan: " + planSectionsProblem(ph));
+  const sections = sectionsOf(ph);
   if (!Array.isArray(v.replace_refs)) halt("s", "failed", "infra:verify-plan: no replace_refs list");
   if (v.replace_refs.length) halt("s", "needs_human", "verify: " + v.replace_refs[0] + " exists; replacement objects could change what a sealed object id reads as; remove refs/replace/*, then re-run the build", "refs");
   const planBlob = v.plan_hash.blob;
@@ -8624,16 +8691,37 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   let intent = resume ? resume.intent || null : opt.intent;
   if (opt.rerunGates && !resume) {
     phase("Auto-confirm");
+    // 8.10.21 (review of #178, ADR-1761, ADR-1762): open decisions (or an unknown section) ask before any gate; the
+    // user's Build (build mode with no confirm "auto") builds this plan ref
+    if (odForces(sections)) {
+      const why = openDecisionsText(sections);
+      gate("confirm auto: asking Max (" + why + ")");
+      const cum = Object.assign({}, ref.history);
+      delete cum.preflight;
+      return Object.assign(finish("awaiting_confirmation", "plan ready: confirm, then run mode build with plan_ref"), {
+        tldr: ref.tldr,
+        plan_diff: ref.plan_diff,
+        plan_path: ref.plan_path,
+        commands: Array.isArray(ref.plan_facts.commands) ? ref.plan_facts.commands : [],
+        // the sealed ref holds no estimates
+        fleet_size: { criteria: testable.length, est_agents: null, est_rounds: null },
+        plan_ref: tiny,
+        cumulative: cum,
+        ask_reason: "open_decisions",
+        confirm_reason: why,
+      }, sectionsFields(sections));
+    }
     if (!Array.isArray(ref.plan_diff)) halt("s", "needs_human", LEGACY_REF);
     if (planFacts.change_kind === null || planFacts.new_behaviour === null)
       return autoFailResult(
         { failedCheck: "intent", reasons: ["plan_ref sealed before 4.0.0 (no plan_facts change_kind/new_behaviour in " + tiny.plan_ref + "): re-plan to build under confirm auto"], intent: null },
         ref.plan_path,
         tiny,
+        sections,
       );
     // 8.9.2 (#116 a): the sealed relaxed list (never a relayed one); attended, it never reaches the auto gates (as plan mode)
     const rx = state.sealedRelaxed || [];
-    if (rx.length && !state.unattended) return autoFailResult({ failedCheck: "intent", reasons: ["re-plan relaxed: " + rx.join("; ")], intent: null, relaxedAsk: true }, ref.plan_path, tiny);
+    if (rx.length && !state.unattended) return autoFailResult({ failedCheck: "intent", reasons: ["re-plan relaxed: " + rx.join("; ")], intent: null, relaxedAsk: true }, ref.plan_path, tiny, sections);
     if (rx.length) state.relaxed = rx;
     const fresh = await rereadBrief(brief, input.project, repo);
     const g = await autoGates({
@@ -8652,7 +8740,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       files: hashedFiles,
       relaxed: rx,
     });
-    if (!g.ok) return autoFailResult(g, ref.plan_path, tiny);
+    if (!g.ok) return autoFailResult(g, ref.plan_path, tiny, sections);
     intent = g.intent;
   }
   const autoConfirmed = !!intent;
@@ -10903,17 +10991,19 @@ async function replan(ctx) {
   else if (state.unattended && state.autoReplanned) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": the run already built one re-plan");
   else if (state.unattended && (state.gates.held_out || {}).seen) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": this build already ran the held-out gate");
   else if (state.unattended && iac.length) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": plan touches IaC path " + logPath(iac.join(", ")));
+  // 8.10.21 (ADR-1761)
+  else if (state.unattended && odForces(pc.sections)) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": " + openDecisionsText(pc.sections));
   else if (state.unattended) {
     state.autoReplanned = true;
     autoDecide("plan_wrong", "build", who + " re-plan " + n + ": the auto gates, then the build in this run" + (prHead ? "; the PR is open: the new commits go on its head " + prHead + ", never force-pushed" : ""));
     reserve(autoGateAgents(p.planFacts.commands), "the re-plan's auto gates");
     if (p.relaxed.length) state.relaxed = p.relaxed;
     const g = await autoGates({ sfx: ":replan", common, mainWt: lay.mainWt, planCommit: newHead, brief, callerRepo: brief.repo, branch: lay.branch, defaultBranch: common.default_branch, criteria: p.criteria, planPath: p.planPath, planDiff: p.planDiff, planFacts: p.planFacts, files: p.testable.reduce((a, c) => a.concat(c.test_files), []), relaxed: p.relaxed });
-    if (!g.ok) return autoFailResult(g, p.planPath, pc.tiny);
+    if (!g.ok) return autoFailResult(g, p.planPath, pc.tiny, pc.sections);
     Object.assign(state, { rounds: { tests: 0, code: 0 }, freezeDigest: null, gatesNotRun: null, advisories: null, gates: {}, review: null });
     return buildFromRef(ctx.input, date, pc.tiny, lay, ctx.ws, { rerunGates: false, intent: g.intent, agentsBase: state.agents, full: pc.full, prHead });
   }
-  return awaiting(who + " plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref", p, pc.tiny, pc.full, {
+  return awaiting(who + " plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref", p, pc, {
     proposed_plan_change: proposed,
     plan_findings: ctx.findings,
     superseded_ref: superseded,
@@ -11399,7 +11489,7 @@ const RUN_WORKFLOW = "ccpmcwf:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows ccpmcwf:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "25743f2ab86feb12dcf8efd3722fefbc90a177c912a41e07e60dd2f0b77a7d55";
+const RUN_SHA256 = "70aa6f9030e984293cd991c29056963f65458998764777551198d59e51f999df";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));
