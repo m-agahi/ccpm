@@ -261,12 +261,15 @@ LAUNCHER_WORDS = {'run', 'exec', '--'}
 # the hook's inputs are data. A build, check, lint or test subcommand stays refused.
 SUBCOMMANDS = {'cargo': {'metadata', 'tree'},
                'go': {'mod'},
-               'git': {'diff', 'status', 'log', 'ls-files'}}
+               'git': {'diff', 'status', 'log', 'ls-files', 'describe'},
+               # 8.10.25 (#213, ADR-1763): buf's checks read the protos and the frozen buf config only
+               'buf': {'breaking', 'lint'}}
 # the word after `go mod`: reads only (not tidy, download, edit, init, vendor)
 SUBCOMMANDS2 = {('go', 'mod'): {'verify', 'graph'}}
 # the repo files that choose which binary a table tool runs: frozen with the pass
 # (a rustc-wrapper in .cargo/config runs on cargo metadata; a rust-toolchain path toolchain)
-TOOL_CONFIG = {'cargo': ('.cargo/config', '.cargo/config.toml', 'rust-toolchain', 'rust-toolchain.toml')}
+TOOL_CONFIG = {'cargo': ('.cargo/config', '.cargo/config.toml', 'rust-toolchain', 'rust-toolchain.toml'),
+               'buf': ('buf.yaml', 'buf.work.yaml', 'buf.lock', 'buf.gen.yaml')}
 
 def root_json(name):
     try:
@@ -387,6 +390,24 @@ def local_hooks():
         return [], []
     with open(p, 'rb') as fh:
         raw = fh.read(262145)
+    return parse_hooks(raw)
+
+# 8.10.25 (#213): True when the last parse_hooks call read the YAML with PyYAML (an sh -c hook needs it)
+HOOKS_YAML = [False]
+
+def head_hooks():
+    # the local hooks of HEAD's .pre-commit-config.yaml, or None (no HEAD, no file, or not parsed with PyYAML)
+    r = subprocess.run(GIT + ['cat-file', 'blob', 'HEAD:.pre-commit-config.yaml'], capture_output=True)
+    if r.returncode != 0:
+        return None
+    was = HOOKS_YAML[0]
+    hooks, hb = parse_hooks(r.stdout[:262145])
+    ok = HOOKS_YAML[0]
+    HOOKS_YAML[0] = was
+    return hooks if ok and not hb else None
+
+def parse_hooks(raw):
+    HOOKS_YAML[0] = False
     if len(raw) > 262144:
         return [], ['unresolvable local hook *: .pre-commit-config.yaml is over 256 KiB']
     out = []
@@ -399,6 +420,7 @@ def local_hooks():
             data = yaml.safe_load(raw)
         except Exception:
             return [], ['unresolvable local hook *: .pre-commit-config.yaml does not parse']
+        HOOKS_YAML[0] = True
         # only strings are read: an alias is never stringified (3.1.0)
         for repo in (data.get('repos') or []) if isinstance(data, dict) else []:
             if isinstance(repo, dict) and repo.get('repo') == 'local':
@@ -428,100 +450,680 @@ def local_hooks():
                 cur[2] = [x.strip().strip('"').strip("'") for x in v[1:-1].split(',') if x.strip()]
     return [tuple(x) for x in out], []
 
+# SH_GRAMMAR_BEGIN
+# 8.10.25 (yaadgaar #213, ADR-1763, Max): the fixed grammar of an inline `sh|bash -c '<payload>'` local hook.
+# sh_parse(payload) gives the payload's simple commands as [words], a word as [(kind, value)]: ('lit', text),
+# ('var', name) or ('sub', ...); it raises ShRefuse(<the construct>) on anything outside the grammar. It never runs
+# anything. The grammar: `;`, newline, `&&`, `||`; if/then/elif/else/fi; a simple command with `>/dev/null` or
+# `2>/dev/null`; single and double quotes; `$name` and `${name}` of a variable assigned earlier at the top level;
+# `name=word` and `name=$(...)` alone at the top level. Refused: every other redirection and the here-doc, pipes
+# (choice: refused even when both sides resolve), `&`, backticks, backslashes, subshells and functions, loops, case,
+# brace groups, `!`, `[[`, comments, globs, brace and tilde expansion, `$((`, `${...}` with an operator, special
+# parameters, a variable or `$(...)` in command position, `$(...)` anywhere but an assignment's whole value, and
+# every shell builtin but echo, test, [, true, false, exit and exec (cd, set, export, eval, ., source, ...).
+# The hasher then checks each command word and argument (sh_hook).
+class ShRefuse(Exception):
+    pass
+SH_META = ' \t\n;&|()<>'
+SH_KEYWORDS = {'if', 'then', 'elif', 'else', 'fi'}
+SH_REFUSED_WORDS = {'for': 'loop', 'while': 'loop', 'until': 'loop', 'select': 'loop', 'do': 'loop', 'done': 'loop',
+                    'case': 'case', 'esac': 'case', 'in': 'case', 'function': 'function', '{': 'brace group',
+                    '}': 'brace group', '!': 'negation !', '[[': '[[ test', ']]': '[[ test', 'time': 'time', 'coproc': 'coproc'}
+SH_BUILTINS_OK = {'echo', 'test', '[', 'true', 'false', 'exit', 'exec'}
+SH_BUILTINS = {'.', 'source', 'eval', ':', 'alias', 'unalias', 'bg', 'bind', 'break', 'builtin', 'caller', 'cd', 'command',
+               'compgen', 'complete', 'compopt', 'continue', 'declare', 'dirs', 'disown', 'enable', 'export', 'fc', 'fg',
+               'getopts', 'hash', 'help', 'history', 'jobs', 'kill', 'let', 'local', 'logout', 'mapfile', 'popd', 'printf',
+               'pushd', 'pwd', 'read', 'readarray', 'readonly', 'return', 'set', 'shift', 'shopt', 'suspend', 'times',
+               'trap', 'type', 'typeset', 'ulimit', 'umask', 'unset', 'wait'}
+# lower-case names only (no shell or tool variable such as PATH, IFS, GIT_DIR), and no proxy variable
+SH_NAME_OK = re.compile(r'[a-z][a-z0-9_]*\Z')
+SH_NAME_REFUSED = {'http_proxy', 'https_proxy', 'ftp_proxy', 'all_proxy', 'no_proxy'}
+SH_MAX_LEN = 4096
+# fourth security review: the only command substitution is `name=$(git describe <these flags>)` (tags only: --all,
+# --contains, --dirty, --broken, a commit-ish and every other word are refused), assigned once; a variable is
+# allowed only quoted, as a [/test operand next to these operators, or as buf's `--against ".git#tag=$name"`
+GIT_DESCRIBE_FLAG = re.compile(r'(--tags|--abbrev=[0-9]{1,2}|--match=[^\s]+|--exclude=[^\s]+|--exact-match)\Z')
+SH_TEST_OPS = {'-z', '-n', '=', '!=', '!', '-eq', '-ne', '-lt', '-le', '-gt', '-ge'}
+SH_MAX_DEPTH = 4
+
+def sh_dollar(s, i, depth, quoted):
+    # a `$` at s[i]: a command substitution, ${name} or $name; quoted: inside double quotes (fourth security
+    # review: an unquoted expansion is split into fields at run time, so the part keeps its quote state)
+    n = len(s)
+    c = s[i + 1] if i + 1 < n else ''
+    if c == '(':
+        if s.startswith('$((', i):
+            raise ShRefuse('arithmetic $((')
+        toks, j = sh_lex(s, i + 2, depth + 1)
+        return ('sub', tuple(toks), quoted), j
+    if c == '{':
+        m = re.match(r'\{([A-Za-z_][A-Za-z0-9_]*)\}', s[i + 1:])
+        if not m:
+            raise ShRefuse('parameter expansion ${...}')
+        return ('var', m.group(1), quoted), i + 1 + m.end()
+    m = re.match(r'[A-Za-z_][A-Za-z0-9_]*', s[i + 1:])
+    if not m:
+        raise ShRefuse('special parameter $' + c)
+    return ('var', m.group(0), quoted), i + 1 + m.end()
+
+def sh_word(s, i, depth):
+    # one word from s[i]: its parts, and where it ends. An unquoted literal keeps the flag u (glob checks)
+    parts, n = [], len(s)
+    while i < n and s[i] not in SH_META:
+        c = s[i]
+        if c == "'":
+            j = s.find("'", i + 1)
+            if j < 0:
+                raise ShRefuse('unclosed quote')
+            parts.append(('lit', s[i + 1:j]))
+            i = j + 1
+        elif c == '"':
+            i += 1
+            buf = ''
+            while True:
+                if i >= n:
+                    raise ShRefuse('unclosed quote')
+                c = s[i]
+                if c == '"':
+                    i += 1
+                    break
+                if c == '`':
+                    raise ShRefuse('backtick')
+                if c == '\\':
+                    raise ShRefuse('backslash')
+                if c == '$':
+                    if buf:
+                        parts.append(('lit', buf))
+                        buf = ''
+                    p, i = sh_dollar(s, i, depth, True)
+                    parts.append(p)
+                    continue
+                buf += c
+                i += 1
+            parts.append(('lit', buf))
+        elif c == '$':
+            p, i = sh_dollar(s, i, depth, False)
+            parts.append(p)
+        elif c == '`':
+            raise ShRefuse('backtick')
+        elif c == '\\':
+            raise ShRefuse('backslash')
+        else:
+            j = i
+            while j < n and s[j] not in SH_META + '\'"$`\\':
+                j += 1
+            parts.append(('u', s[i:j]))
+            i = j
+    return parts, i
+
+def sh_redir(s, i, fd, toks, depth):
+    # only >/dev/null and 2>/dev/null
+    n = len(s)
+    if s[i] == '<' or s.startswith('>>', i) or s.startswith('>&', i) or s.startswith('>|', i) or fd not in ('', '2'):
+        raise ShRefuse('redirection (only >/dev/null and 2>/dev/null)')
+    i += 1
+    while i < n and s[i] in ' \t':
+        i += 1
+    parts, j = sh_word(s, i, depth)
+    if [p[1] for p in parts] != ['/dev/null'] or parts[0][0] not in ('lit', 'u'):
+        raise ShRefuse('redirection (only >/dev/null and 2>/dev/null)')
+    toks.append(('redir',))
+    return j
+
+def sh_lex(s, i, depth):
+    # the tokens from s[i] to the end (depth 0) or to the `)` that closes a `$(` (depth > 0)
+    if depth > SH_MAX_DEPTH:
+        raise ShRefuse('nesting deeper than %d' % SH_MAX_DEPTH)
+    toks, n = [], len(s)
+    while True:
+        while i < n and s[i] in ' \t':
+            i += 1
+        if i >= n:
+            if depth:
+                raise ShRefuse('unclosed $(')
+            return toks, i
+        c = s[i]
+        if c in '\n;':
+            if s.startswith(';;', i):
+                raise ShRefuse('case ;;')
+            toks.append(('op', ';'))
+            i += 1
+        elif c == '&':
+            if not s.startswith('&&', i):
+                raise ShRefuse('background &')
+            toks.append(('op', '&&'))
+            i += 2
+        elif c == '|':
+            if not s.startswith('||', i):
+                raise ShRefuse('pipe')
+            toks.append(('op', '||'))
+            i += 2
+        elif c == ')':
+            if depth:
+                return toks, i + 1
+            raise ShRefuse('parenthesis (subshell or function)')
+        elif c == '(':
+            raise ShRefuse('parenthesis (subshell or function)')
+        elif c in '<>':
+            i = sh_redir(s, i, '', toks, depth)
+        elif c == '#':
+            raise ShRefuse('comment')
+        else:
+            parts, j = sh_word(s, i, depth)
+            if j < n and s[j] in '<>' and len(parts) == 1 and parts[0][0] == 'u' and parts[0][1].isdigit():
+                i = sh_redir(s, j, parts[0][1], toks, depth)
+            else:
+                toks.append(('word', tuple(parts)))
+                i = j
+
+def sh_text(word):
+    # the literal text of a word with no expansion, else None
+    return ''.join(p[1] for p in word) if all(p[0] in ('lit', 'u') for p in word) else None
+
+def sh_kw(tok):
+    # a keyword only as one unquoted literal in command position
+    if tok[0] == 'word' and len(tok[1]) == 1 and tok[1][0][0] == 'u':
+        return tok[1][0][1]
+    return None
+
+def sh_list(toks, i, st, top, stop):
+    # commands separated by ; && || until a stop keyword (returned at) or the end
+    state, count = 'cmd_or_end', 0
+    while i < len(toks):
+        t = toks[i]
+        kw = sh_kw(t)
+        if state == 'sep':
+            if t[0] != 'op':
+                raise ShRefuse('syntax: ' + (kw or 'a word') + ' after a compound command')
+            state = 'cmd' if t[1] in ('&&', '||') else 'cmd_or_end'
+            i += 1
+            continue
+        if kw in stop:
+            if state == 'cmd' or not count:
+                raise ShRefuse('syntax: empty command before ' + kw)
+            return i
+        if t[0] == 'op':
+            raise ShRefuse('syntax: empty command')
+        i = sh_command(toks, i, st, top)
+        count += 1
+        state = 'sep'
+        # a simple command ends at an op or the end; only a compound command can leave a word next
+    if state == 'cmd':
+        raise ShRefuse('syntax: a command must follow && or ||')
+    if stop:
+        raise ShRefuse('unterminated if')
+    return i
+
+def sh_if(toks, i, st):
+    # if LIST then LIST [elif LIST then LIST]* [else LIST] fi; i is after `if`
+    st['ifs'] += 1
+    if st['ifs'] > SH_MAX_DEPTH:
+        raise ShRefuse('nesting deeper than %d' % SH_MAX_DEPTH)
+    i = sh_list(toks, i, st, False, {'then'}) + 1
+    i = sh_list(toks, i, st, False, {'elif', 'else', 'fi'})
+    while sh_kw(toks[i]) == 'elif':
+        i = sh_list(toks, i + 1, st, False, {'then'}) + 1
+        i = sh_list(toks, i, st, False, {'elif', 'else', 'fi'})
+    if sh_kw(toks[i]) == 'else':
+        i = sh_list(toks, i + 1, st, False, {'fi'})
+    st['ifs'] -= 1
+    i += 1
+    if i < len(toks) and toks[i][0] == 'redir':
+        raise ShRefuse('redirection on a compound command')
+    return i
+
+def sh_command(toks, i, st, top):
+    kw = sh_kw(toks[i])
+    if kw == 'if':
+        return sh_if(toks, i + 1, st)
+    if kw in SH_KEYWORDS:
+        raise ShRefuse('syntax: unexpected ' + kw)
+    if kw in SH_REFUSED_WORDS:
+        raise ShRefuse(SH_REFUSED_WORDS[kw])
+    words = []
+    while i < len(toks) and toks[i][0] != 'op':
+        if toks[i][0] == 'word':
+            words.append(toks[i][1])
+        i += 1
+    if not words:
+        raise ShRefuse('redirection without a command')
+    w0 = words[0]
+    m = re.match(r'([A-Za-z_][A-Za-z0-9_]*)=', w0[0][1]) if w0[0][0] == 'u' else None
+    if m:
+        name = m.group(1)
+        if len(words) > 1:
+            raise ShRefuse('assignment prefix on a command')
+        if not top:
+            raise ShRefuse('assignment outside the top level')
+        if not SH_NAME_OK.match(name) or name in SH_NAME_REFUSED:
+            raise ShRefuse('variable name ' + name)
+        value = [p for p in ((('u', w0[0][1][m.end():]),) + tuple(w0[1:])) if p[1] != '']
+        if len(value) != 1 or value[0][0] != 'sub':
+            raise ShRefuse('assignment value: only $(git describe ...)')
+        if name in st['assigned']:
+            raise ShRefuse('variable assigned twice: ' + name)
+        sub = list(value[0][1])
+        st2 = {'cmds': [], 'assigned': st['assigned'], 'ifs': st['ifs']}
+        if not sub or sh_list(sub, 0, st2, False, ()) != len(sub) or len(st2['cmds']) != 1:
+            raise ShRefuse('command substitution other than git describe')
+        ws = [sh_text(w) for w in st2['cmds'][0]]
+        if None in ws or ws[:2] != ['git', 'describe']:
+            raise ShRefuse('command substitution other than git describe')
+        for t in ws[2:]:
+            if not GIT_DESCRIBE_FLAG.match(t):
+                raise ShRefuse('git describe flag outside the allowlist: ' + t)
+        st['cmds'].extend(st2['cmds'])
+        st['assigned'].add(name)
+        return i
+    name = sh_text(w0)
+    if name is None:
+        raise ShRefuse('dynamic command word')
+    for w in words:
+        if any(p[0] == 'sub' for p in w):
+            raise ShRefuse('command substitution outside an assignment')
+    for w in words:
+        lone = len(w) == 1 and w[0][0] == 'u'
+        for p in w:
+            if p[0] == 'u':
+                sh_unquoted(p[1], lone and p[1] in ('[', ']', '!', '!='))
+    if name == 'exec':
+        words = words[1:]
+        if not words:
+            raise ShRefuse('exec without a command')
+        # security review: exec's own options (-a name, -c, -l, --) are refused, never parsed
+        if (sh_text(words[0]) or '').startswith('-'):
+            raise ShRefuse('exec option')
+        name = sh_text(words[0])
+        if name is None:
+            raise ShRefuse('dynamic command word')
+        if name in SH_BUILTINS_OK or name in SH_BUILTINS or name in SH_KEYWORDS or name in SH_REFUSED_WORDS:
+            raise ShRefuse('exec of a builtin')
+    if name in ('.', 'source'):
+        raise ShRefuse('source')
+    if name == 'eval':
+        raise ShRefuse('eval')
+    if name in SH_BUILTINS:
+        raise ShRefuse('builtin ' + name)
+    for w in words:
+        for p in w:
+            if p[0] == 'var' and p[1] not in st['assigned']:
+                raise ShRefuse('unassigned variable ' + p[1])
+    for k, w in enumerate(words):
+        if not any(p[0] == 'var' for p in w):
+            continue
+        for p in w:
+            if p[0] == 'var' and not p[2]:
+                raise ShRefuse('unquoted variable ' + p[1])
+        ps = [p for p in w if p[1] != '']
+        lone = len(ps) == 1
+        tag = (len(ps) == 2 and ps[0][0] in ('lit', 'u') and ps[0][1] == '.git#tag=' and ps[1][0] == 'var')
+        if not ((name in ('[', 'test') and k > 0 and lone) or (name == 'buf' and k > 1 and tag and sh_text(words[k - 1]) == '--against')):
+            raise ShRefuse('variable outside a [ string test or buf --against ".git#tag=$name": ' + ''.join(p[1] if p[0] != 'var' else '$' + p[1] for p in w))
+    if name in ('[', 'test'):
+        # fourth security review: string and number tests only; a file test reads a path no map freezes
+        for w in words[1:]:
+            t = sh_text(w)
+            if t is not None and t.startswith('-') and t not in SH_TEST_OPS:
+                raise ShRefuse('file test or other test operator ' + t)
+    st['cmds'].append(tuple(words))
+    return i
+
+def sh_unquoted(text, lone_op):
+    # an unquoted literal: no glob, brace or tilde expansion, no ! (a lone [ ] ! test word is fine)
+    if lone_op:
+        return
+    for ch, what in (('*', 'glob'), ('?', 'glob'), ('[', 'glob'), (']', 'glob'), ('{', 'brace expansion'), ('}', 'brace expansion'),
+                     ('~', 'tilde'), ('!', 'negation !')):
+        if ch in text:
+            raise ShRefuse(what + ' ' + text)
+
+def sh_parse(payload):
+    if len(payload) > SH_MAX_LEN:
+        raise ShRefuse('payload over %d characters' % SH_MAX_LEN)
+    toks, _ = sh_lex(payload, 0, 0)
+    if not toks:
+        raise ShRefuse('empty payload')
+    st = {'cmds': [], 'assigned': set(), 'ifs': 0}
+    if sh_list(toks, 0, st, True, ()) != len(toks):
+        raise ShRefuse('syntax')
+    return st['cmds']
+# SH_GRAMMAR_END
+
+def resolve_toks(hid, toks, refs, dirs, bad, data=()):
+    # one command's tokens (a hook's entry and args, or one simple command of an sh -c payload): the repo
+    # files and dirs it names go to refs and dirs, each token no rule resolves to bad. data: token indexes
+    # that are data (8.10.25). True when the command runs behind a launcher. 8.10.25 (#213): the 2.1.0-8.10.24
+    # loop of hook_refs, unchanged but for data and the table side effects
+    if not REPO_NAMES:
+        REPO_NAMES.append(repo_names())
+    npm_scripts, py_scripts, tools = REPO_NAMES[0]
+    i = 0
+    # lenient: the rest are the arguments of a frozen script or a declared tool
+    lenient = False
+    launcher = toks[0] if toks and toks[0] in LAUNCHERS else None
+    if launcher:
+        i = 1
+        sub = []
+        while i < len(toks) and toks[i] in LAUNCHER_WORDS:
+            sub.append(toks[i])
+            i += 1
+        name = toks[i] if i < len(toks) else None
+        if launcher in ('npm', 'pnpm', 'yarn') and ('run' in sub or (launcher == 'yarn' and not sub)):
+            if name not in npm_scripts:
+                bad.append('unresolvable local hook ' + hid + ': npm script missing: ' + str(name))
+                return True
+            i += 1
+            lenient = True
+        elif launcher in ('npx', 'uvx') or (launcher == 'pnpm' and 'exec' in sub):
+            if not name or not declared_tool(name, tools):
+                bad.append('unresolvable local hook ' + hid + ': ' + str(name))
+                return True
+            i += 1
+            lenient = True
+        elif name in py_scripts:
+            i += 1
+            lenient = True
+    # 5.0.5: in a non-lenient hook the command token (the first one after
+    # launcher handling) may be a PATH binary; every other token is an
+    # argument. A lenient hook's script or tool was taken above.
+    cmd_at = -1 if lenient else i
+    data = set(data)
+    # 8.10.25 second security review: buf is resolved only as the command word (no launcher, no argument):
+    # the flag allowlist and the buf config checks below key on that position
+    # third security review: a bare command word that is both a repo file and a PATH binary is refused: the
+    # hasher would freeze the file while the shell runs the PATH binary (or the reverse), and a repo file named
+    # like a table tool would switch that tool's checks off
+    if 0 <= cmd_at < len(toks) and cmd_at not in data and '/' not in toks[cmd_at] and repo_file(toks[cmd_at]) and shutil.which(toks[cmd_at]):
+        bad.append('unresolvable local hook ' + hid + ': command word is both a repo file and a PATH binary: ' + toks[cmd_at])
+        return launcher is not None
+    is_buf = 0 <= cmd_at < len(toks) and toks[cmd_at] == 'buf'
+    for k, t in enumerate(toks):
+        if k not in data and k != cmd_at and re.search(r'(^|[/@])buf($|@)', t):
+            bad.append('unresolvable local hook ' + hid + ': buf only as the command word: ' + t)
+            return launcher is not None
+    if is_buf:
+        # 8.10.25 security review: buf's flags are an allowlist (--config, inline or a file, names a config the
+        # hasher never froze); a value token of an allowed flag is data
+        data |= buf_flags(hid, toks, cmd_at, data, bad)
+    while i < len(toks):
+        t = toks[i]
+        if i in data:
+            # 8.10.25 (#213): a `.git#tag=` argument of an sh -c payload (sh_command_refs), or a buf flag value: data
+            i += 1
+            continue
+        if '.git#' in t:
+            # 8.10.25 security review: `.git#` anywhere in a token (after `--opt=` too) names the repo's git dir;
+            # only `tag=<name>` passes (refs/tags is hashed), every other selector reads refs no map freezes. Second
+            # review: only as the value of buf's --against, and never when a worktree path has that name
+            v = t.split('=', 1)[1] if t.startswith('-') and '=' in t else t
+            at = is_buf and i > cmd_at + 1 and (t.startswith('--against=') or (toks[i - 1] == '--against' and not t.startswith('-')))
+            if at and GIT_TAG_LIT.match(v) and '..' not in v and not os.path.lexists(os.path.join(wt, v)) and not os.path.lexists(os.path.join(wt, t)):
+                TAGS_READ[0] = True
+            else:
+                bad.append('unresolvable local hook ' + hid + ': .git# selector other than tag=<name> at buf --against: ' + t)
+            i += 1
+            continue
+        if t == '-c' and not lenient:
+            bad.append('unresolvable local hook ' + hid + ': inline payload after -c')
+            break
+        if t == '-m' and not lenient:
+            mod = toks[i + 1].replace('.', '/') if i + 1 < len(toks) else ''
+            f = repo_file(mod + '.py') or repo_file(mod + '/__init__.py') if mod else None
+            if f:
+                refs.add(f)
+            else:
+                bad.append('unresolvable local hook ' + hid + ': module ' + (toks[i + 1] if i + 1 < len(toks) else '?'))
+            i += 2
+            continue
+        if t.startswith('-'):
+            # 7.4.0 (#16 a): the repo file of a --opt=value token is frozen too
+            if '=' in t:
+                f = repo_file(t.split('=', 1)[1])
+                if f:
+                    refs.add(f)
+            i += 1
+            continue
+        f = repo_file(t)
+        if f:
+            refs.add(f)
+        elif i == cmd_at and '/' not in t and shutil.which(t):
+            pass
+        elif not lenient and i != cmd_at and repo_dir(t):
+            # 5.0.5: an argument naming a repo directory freezes its tree,
+            # whatever binary shares its name. A lenient hook keeps 5.0.4:
+            # its directory arguments are data for the tool, not frozen.
+            dirs.add(repo_dir(t))
+        elif lenient or ('/' not in t and shutil.which(t)):
+            pass
+        elif i != cmd_at and re.fullmatch(r'[0-9]+', t):
+            # 7.4.0 (#20, Max ruling Q1 (a)): a number is an argument
+            pass
+        elif i == cmd_at + 1 and cmd_at >= 0 and t in SUBCOMMANDS.get(toks[cmd_at], ()) and not repo_file(toks[cmd_at]) and shutil.which(toks[cmd_at]):
+            # 7.4.0 (#20): a known subcommand right after its PATH command (cargo metadata),
+            # never after a repo script of that name; the tool's exec config is frozen
+            # (frozen when absent too: file_hash gives MISSING, so a new one is a change)
+            refs.update(TOOL_CONFIG.get(toks[cmd_at], ()))
+            # 8.10.25 (#213, ADR-1763): git describe reads refs/tags (hashed into the git map); a buf pass
+            # freezes every buf config in the repo and refuses one that names plugins or policies
+            if toks[cmd_at] == 'git' and t == 'describe':
+                TAGS_READ[0] = True
+                # fourth security review: tags only (--all, --contains and a commit-ish read refs no map freezes)
+                for k in range(i + 1, len(toks)):
+                    if k not in data and not GIT_DESCRIBE_FLAG.match(toks[k]):
+                        bad.append('unresolvable local hook ' + hid + ': git describe flag outside the allowlist: ' + toks[k])
+            if toks[cmd_at] == 'buf':
+                p = buf_config(refs)
+                if p:
+                    bad.append('unresolvable local hook ' + hid + ': ' + p)
+        elif i == cmd_at + 2 and cmd_at >= 0 and t in SUBCOMMANDS2.get((toks[cmd_at], toks[cmd_at + 1]), ()) and not repo_file(toks[cmd_at]) and shutil.which(toks[cmd_at]):
+            pass
+        else:
+            bad.append('unresolvable local hook ' + hid + ': ' + t)
+        i += 1
+    return launcher is not None
+
+REPO_NAMES = []
+TAGS_READ = [False]
+# 8.10.25 (#213): files frozen by path alone (their dir tree is not), such as a buf.yaml below the root
+EXTRA_FROZEN = set()
+BUF_NAMES = ('buf.yaml', 'buf.work.yaml', 'buf.lock', 'buf.gen.yaml')
+GIT_TAG_LIT = re.compile(r'\.git#tag=[A-Za-z0-9][A-Za-z0-9._/-]*\Z')
+TEST_OPS = {'=', '!=', '!', '-a', '-o', '-eq', '-ne', '-lt', '-le', '-gt', '-ge', '-z', '-n'}
+
+BUF_FLAGS = {'--exclude-imports'}
+BUF_FORMATS = {'text', 'json', 'msvs', 'junit', 'github-actions', 'gitlab-code-quality', 'config-ignore-yaml'}
+
+def buf_flags(hid, toks, cmd_at, data, bad):
+    # 8.10.25 security review: each flag of a buf command must be --against <.git#tag=..>, --error-format <format>
+    # or --exclude-imports (either value form); any other flag, --config in every form among them, is refused.
+    # Returns the indexes of the --error-format values (data)
+    skip = set()
+    k = cmd_at + 1
+    while k < len(toks):
+        t = toks[k]
+        if k in data or not t.startswith('-'):
+            k += 1
+            continue
+        name, eq, val = t.partition('=')
+        if name == '--against':
+            v = val if eq else (toks[k + 1] if k + 1 < len(toks) else '')
+            if not (eq or k + 1 in data or (GIT_TAG_LIT.match(v) and '..' not in v)) or (eq and not (GIT_TAG_LIT.match(v) and '..' not in v)):
+                bad.append('unresolvable local hook ' + hid + ': buf flag --against needs a .git#tag= value: ' + t)
+            k += 1 if eq else 2
+            continue
+        if name == '--error-format':
+            v = val if eq else (toks[k + 1] if k + 1 < len(toks) else '')
+            if v not in BUF_FORMATS:
+                bad.append('unresolvable local hook ' + hid + ': buf flag --error-format needs a known format: ' + t)
+            if not eq:
+                skip.add(k + 1)
+            k += 1 if eq else 2
+            continue
+        if t not in BUF_FLAGS:
+            bad.append('unresolvable local hook ' + hid + ': buf flag outside the allowlist: ' + t)
+        k += 1
+    return skip
+
+def buf_config(refs):
+    # 8.10.25 (#213, ADR-1763): every buf config file of the repo is frozen (the root ones through TOOL_CONFIG,
+    # MISSING when absent; one below the root by its path only, not its dir tree). A buf.yaml or buf.work.yaml
+    # that does not parse, or names plugins or policies (programs buf runs, which the hasher does not freeze),
+    # is a problem
+    found = set(n for n in BUF_NAMES if os.path.isfile(os.path.join(wt, n)))
+    for x in git('ls-files', '-z', '--cached', '--others', '--exclude-standard').split(b'\x00'):
+        rel = x.decode()
+        if x and os.path.basename(rel) in BUF_NAMES:
+            found.add(rel)
+            if '/' in rel:
+                EXTRA_FROZEN.add(rel)
+    for rel in sorted(found):
+        if os.path.basename(rel) not in ('buf.yaml', 'buf.work.yaml'):
+            continue
+        try:
+            import yaml
+        except ImportError:
+            return rel + ' cannot be read (no PyYAML)'
+        try:
+            with open(os.path.join(wt, rel), 'rb') as fh:
+                raw = fh.read(262145)
+            if len(raw) > 262144:
+                return rel + ' is over 256 KiB'
+            data = yaml.safe_load(raw)
+        except Exception:
+            return rel + ' does not parse'
+        if data is not None and not isinstance(data, dict):
+            return rel + ' is not a mapping'
+        if isinstance(data, dict) and (data.get('plugins') or data.get('policies')):
+            return rel + ' names plugins or policies (programs buf runs that the hasher does not freeze)'
+    return None
+
+def sh_var_prefix(w):
+    # the literal text before a word's first variable
+    pre = ''
+    for p in w:
+        if p[0] == 'var':
+            break
+        pre += p[1]
+    return pre
+
+def sh_prefix_ok(w):
+    # ADR-1763: a variable is data only when the literal before it is no repo path
+    pre = sh_var_prefix(w)
+    return not pre or not ('/' in pre or pre in ('.', '..') or repo_file(pre) or repo_dir(pre))
+
+def sh_word_text(w):
+    return ''.join(p[1] if p[0] != 'var' else '$' + p[1] for p in w)
+
+def sh_git_tag(w):
+    # `.git#tag=$name`: the repo's own git dir at the tag a variable names
+    ps = [p for p in w if p[1] != '']
+    return len(ps) == 2 and ps[0][0] in ('lit', 'u') and ps[0][1] == '.git#tag=' and ps[1][0] == 'var'
+
+def sh_command_refs(hid, words, refs, dirs, bad):
+    # one simple command of a parsed payload; True when it runs behind a launcher
+    pfx = 'unresolvable local hook ' + hid + ': inline payload: '
+    name, args = sh_text(words[0]), list(words[1:])
+    if name in ('echo', 'test', '['):
+        if name == '[':
+            if not args or sh_text(args[-1]) != ']':
+                bad.append(pfx + '[ without ]')
+                return False
+            args = args[:-1]
+        for w in args:
+            t = sh_text(w)
+            if t is None:
+                if not sh_prefix_ok(w):
+                    bad.append(pfx + 'repo path before a variable: ' + sh_word_text(w))
+                    return False
+            elif name != 'echo' and not (t.startswith('-') or t in TEST_OPS or re.fullmatch(r'[0-9]+', t)):
+                # a test operand that names a repo file or dir freezes it; any other literal is data
+                if repo_file(t):
+                    refs.add(repo_file(t))
+                elif repo_dir(t):
+                    dirs.add(repo_dir(t))
+        return False
+    if name in ('true', 'false'):
+        if args:
+            bad.append(pfx + name + ' with arguments')
+        return False
+    if name == 'exit':
+        if len(args) > 1 or (args and not re.fullmatch(r'[0-9]{1,3}', sh_text(args[0]) or '')):
+            bad.append(pfx + 'exit takes at most one number')
+        return False
+    # a program: the existing token rules; a variable only as the tag of `.git#tag=`
+    toks, data = [], set()
+    for k, w in enumerate(words):
+        t = sh_text(w)
+        if t is not None:
+            # a literal `.git#tag=` goes through resolve_toks' own rule
+            toks.append(t)
+        elif k > 1 and sh_text(words[0]) == 'buf' and sh_text(words[k - 1]) == '--against' and sh_git_tag(w):
+            # second security review: `.git#tag=$name` only as the value of buf's --against
+            TAGS_READ[0] = True
+            toks.append('')
+            data.add(k)
+        else:
+            bad.append(pfx + "variable in a program's arguments: " + sh_word_text(w))
+            return False
+    return resolve_toks(hid, toks, refs, dirs, bad, data)
+
+def sh_hook(hid, args, toks, hooks, head, refs, dirs, bad):
+    # 8.10.25 (#213, ADR-1763, Max): `sh|bash -c '<payload>'` resolves only when the entry and args are
+    # byte-identical in the worktree and at HEAD (in a build HEAD is the plan base, or fleet commits on it, which
+    # cannot change the frozen .pre-commit-config.yaml), the payload parses under the fixed grammar (sh_parse),
+    # and every simple command passes the token rules. True when one runs behind a launcher
+    pfx = 'unresolvable local hook ' + hid + ': inline payload: '
+    if len(toks) != 3 or args or repo_file(toks[0]) or not shutil.which(toks[0]):
+        bad.append(pfx + 'only `sh|bash -c <payload>` on PATH, with no other token and no args')
+        return False
+    if not HOOKS_YAML[0]:
+        bad.append(pfx + 'the hook config was not read with PyYAML')
+        return False
+    mine = [(e, a) for h, e, a in hooks if h == hid]
+    if len(mine) != 1:
+        bad.append(pfx + 'the hook id is not unique')
+        return False
+    if head is None or [(e, a) for h, e, a in head if h == hid] != mine:
+        bad.append(pfx + 'entry or args differ from HEAD')
+        return False
+    try:
+        cmds = sh_parse(toks[2])
+    except ShRefuse as e:
+        bad.append(pfx + str(e))
+        return False
+    except RecursionError:
+        bad.append(pfx + 'nesting too deep')
+        return False
+    launcher = False
+    for words in cmds:
+        launcher = sh_command_refs(hid, words, refs, dirs, bad) or launcher
+    return launcher
+
 def hook_refs():
     # repo files every local hook names (entry and args, shlex-split; -m mod
     # resolved to its file), and an alarm for any token that is neither a repo
     # file nor a binary on PATH, or an inline payload after -c. A launcher hook
-    # also freezes the script tables (see launcher_tables).
+    # also freezes the script tables (see launcher_tables). 8.10.25 (#213): an
+    # `sh|bash -c` hook goes through sh_hook
     hooks, bad = local_hooks()
+    yaml_read = HOOKS_YAML[0]
     refs = set()
     dirs = set()
     used_launcher = False
-    npm_scripts, py_scripts, tools = repo_names()
+    head = False
     for hid, entry, args in hooks:
         try:
             toks = shlex.split(entry) + [t for x in args for t in shlex.split(x)]
         except ValueError:
             bad.append('unresolvable local hook ' + hid + ': entry or args do not shell-split')
             continue
-        i = 0
-        # lenient: the rest are the arguments of a frozen script or a declared tool
-        lenient = False
-        launcher = toks[0] if toks and toks[0] in LAUNCHERS else None
-        if launcher:
-            used_launcher = True
-            i = 1
-            sub = []
-            while i < len(toks) and toks[i] in LAUNCHER_WORDS:
-                sub.append(toks[i])
-                i += 1
-            name = toks[i] if i < len(toks) else None
-            if launcher in ('npm', 'pnpm', 'yarn') and ('run' in sub or (launcher == 'yarn' and not sub)):
-                if name not in npm_scripts:
-                    bad.append('unresolvable local hook ' + hid + ': npm script missing: ' + str(name))
-                    continue
-                i += 1
-                lenient = True
-            elif launcher in ('npx', 'uvx') or (launcher == 'pnpm' and 'exec' in sub):
-                if not name or not declared_tool(name, tools):
-                    bad.append('unresolvable local hook ' + hid + ': ' + str(name))
-                    continue
-                i += 1
-                lenient = True
-            elif name in py_scripts:
-                i += 1
-                lenient = True
-        # 5.0.5: in a non-lenient hook the command token (the first one after
-        # launcher handling) may be a PATH binary; every other token is an
-        # argument. A lenient hook's script or tool was taken above.
-        cmd_at = -1 if lenient else i
-        while i < len(toks):
-            t = toks[i]
-            if t == '-c' and not lenient:
-                bad.append('unresolvable local hook ' + hid + ': inline payload after -c')
-                break
-            if t == '-m' and not lenient:
-                mod = toks[i + 1].replace('.', '/') if i + 1 < len(toks) else ''
-                f = repo_file(mod + '.py') or repo_file(mod + '/__init__.py') if mod else None
-                if f:
-                    refs.add(f)
-                else:
-                    bad.append('unresolvable local hook ' + hid + ': module ' + (toks[i + 1] if i + 1 < len(toks) else '?'))
-                i += 2
-                continue
-            if t.startswith('-'):
-                # 7.4.0 (#16 a): the repo file of a --opt=value token is frozen too
-                if '=' in t:
-                    f = repo_file(t.split('=', 1)[1])
-                    if f:
-                        refs.add(f)
-                i += 1
-                continue
-            f = repo_file(t)
-            if f:
-                refs.add(f)
-            elif i == cmd_at and '/' not in t and shutil.which(t):
-                pass
-            elif not lenient and i != cmd_at and repo_dir(t):
-                # 5.0.5: an argument naming a repo directory freezes its tree,
-                # whatever binary shares its name. A lenient hook keeps 5.0.4:
-                # its directory arguments are data for the tool, not frozen.
-                dirs.add(repo_dir(t))
-            elif lenient or ('/' not in t and shutil.which(t)):
-                pass
-            elif i != cmd_at and re.fullmatch(r'[0-9]+', t):
-                # 7.4.0 (#20, Max ruling Q1 (a)): a number is an argument
-                pass
-            elif i == cmd_at + 1 and cmd_at >= 0 and t in SUBCOMMANDS.get(toks[cmd_at], ()) and not repo_file(toks[cmd_at]) and shutil.which(toks[cmd_at]):
-                # 7.4.0 (#20): a known subcommand right after its PATH command (cargo metadata),
-                # never after a repo script of that name; the tool's exec config is frozen
-                # (frozen when absent too: file_hash gives MISSING, so a new one is a change)
-                refs.update(TOOL_CONFIG.get(toks[cmd_at], ()))
-            elif i == cmd_at + 2 and cmd_at >= 0 and t in SUBCOMMANDS2.get((toks[cmd_at], toks[cmd_at + 1]), ()) and not repo_file(toks[cmd_at]) and shutil.which(toks[cmd_at]):
-                pass
-            else:
-                bad.append('unresolvable local hook ' + hid + ': ' + t)
-            i += 1
+        if len(toks) >= 2 and toks[0] in ('sh', 'bash') and toks[1] == '-c':
+            if head is False:
+                head = head_hooks()
+            HOOKS_YAML[0] = yaml_read
+            used_launcher = sh_hook(hid, args, toks, hooks, head, refs, dirs, bad) or used_launcher
+            continue
+        used_launcher = resolve_toks(hid, toks, refs, dirs, bad) or used_launcher
     # the whole dir tree of each referenced file, and of each referenced
     # directory (tracked and untracked-not-ignored)
     frozen = set(refs)
@@ -644,8 +1246,50 @@ for line in git('for-each-ref', '--format=%(refname) %(objectname)', 'refs/fleet
     if name:
         gitmap['fleetref:' + name] = obj
 hook_frozen, hook_bad, hook_launcher = hook_refs()
-for rel in hook_frozen:
+for rel in hook_frozen + sorted(EXTRA_FROZEN):
     files[rel] = file_hash(rel)
+# 8.10.25 (#213, ADR-1763): a hook that runs `git describe` or reads `.git#tag=`: every tag (name -> object)
+if TAGS_READ[0]:
+    for line in git('for-each-ref', '--format=%(refname) %(objectname)', 'refs/tags/').decode().splitlines():
+        name, _, obj = line.partition(' ')
+        if name:
+            gitmap['tagref:' + name] = obj
+            # fourth security review: a describe output becomes a buf selector at run time; a tag name outside this
+            # charset (`v1,subdir=x`) could add selector options, so it stops the run (tags are frozen from here on)
+            tn = name[len('refs/tags/'):]
+            if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._/-]*', tn) or '..' in tn:
+                SUSPICIOUS.append('unresolvable local hook *: tag name outside [A-Za-z0-9._/-]: ' + tn)
+                continue
+            # fifth security review: git describe prints an annotated tag's internal `tag` header, not the ref
+            # name; every header on the chain (a tag of a tag too) must equal the ref name
+            o, depth = obj, 0
+            while True:
+                r = subprocess.run(GIT + ['cat-file', '-t', o], capture_output=True)
+                if r.returncode != 0 or r.stdout.strip() != b'tag':
+                    break
+                depth += 1
+                body = subprocess.run(GIT + ['cat-file', 'tag', o], capture_output=True).stdout.decode('utf-8', 'replace')
+                # sixth security review: git reads the FIRST of a repeated header; the header block must be exactly
+                # object, type, tag, tagger (each once, in that order), and at the top git's own %(tag) must agree
+                lines = body.split('\n\n', 1)[0].split('\n')
+                pairs = [l.split(' ', 1) for l in lines]
+                head = dict(x for x in pairs if len(x) == 2)
+                if depth == 1:
+                    git_tag = git('for-each-ref', '--format=%(tag)', name).decode('utf-8', 'replace').rstrip('\n')
+                else:
+                    git_tag = head.get('tag')
+                keys = [x[0] for x in pairs]
+                why = None
+                if keys != ['object', 'type', 'tag', 'tagger'] or any(len(x) != 2 for x in pairs):
+                    why = ': header block is not object/type/tag/tagger (' + ', '.join(keys) + ')'
+                elif head.get('tag') != tn or git_tag != tn:
+                    why = ' names itself ' + repr(head.get('tag') if head.get('tag') != tn else git_tag)
+                elif depth > 8:
+                    why = ': tag chain deeper than 8'
+                if why:
+                    SUSPICIOUS.append('unresolvable local hook *: annotated tag ' + tn + why + (' (nested)' if depth > 1 else ''))
+                    break
+                o = head['object']
 if hook_launcher:
     sections.update(launcher_tables())
 SUSPICIOUS.extend(hook_bad)

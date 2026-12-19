@@ -1906,13 +1906,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.25 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.26 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.25/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.25/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.26/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.26/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
@@ -2637,9 +2637,23 @@ The hasher freezes every criterion test file, plus:
   (a PATH lookup alone is not enough). The words after such a script or tool are its arguments:
   repo files among them are frozen, other words are accepted. The whole dir tree of
   every repo file named this way is frozen (tracked and untracked-not-ignored). A `-c` payload, or
-  a token that is neither a repo file nor a binary on PATH, is suspicious and stops the run at
-  freeze ("unresolvable local hook <id>"). The commit step runs these hooks, and G2 checked the
-  hook ids at the plan commit, so the coder may not change them;
+  a token that is neither a repo file nor a binary on PATH, is suspicious and stops the run
+  ("unresolvable local hook <id>"): from 8.10.26 at `hasher:pre-writers`, before any test writer
+  runs, and again at freeze. 8.10.26 (ADR-1763): an `sh -c '<payload>'` or `bash -c '<payload>'`
+  hook (no other token, no `args`) resolves only when its entry and args are the same at HEAD,
+  the payload parses under a fixed grammar (`;`, `&&`, `||`, `if`/`then`/`elif`/`else`/`fi`,
+  `[`/`test` string and number tests, `echo`, `exit N`, `exec`, `name=$(git describe ...)` once at
+  the top level,
+  `>/dev/null` and `2>/dev/null`), and each command in it, `$(...)` included, passes the rules
+  above. A variable is allowed only quoted, as a `[`/`test` string-test operand and as buf's
+  `--against ".git#tag=$name"`; source, eval, other builtins, file tests, other command
+  substitutions, pipes, other redirections, loops, functions, subshells, globs and backticks stop
+  the run. `git describe` and `buf breaking|lint` are table
+  subcommands: a buf pass freezes `buf.yaml`, `buf.work.yaml`, `buf.lock` and `buf.gen.yaml`
+  (MISSING when absent) and refuses a buf config with `plugins` or `policies`; a hook that runs
+  `git describe` or reads `.git#tag=` freezes every tag (`git:tagref:refs/tags/<name>`). The
+  commit step runs these hooks, and G2 checked the hook ids at the plan commit, so the coder may
+  not change them;
 - git config exec vectors: `git config --local --list` (sorted, with values; `branch.*` is left
   out because the workflow's own push sets it, and the transport settings `remote.*`, `url.*`,
   `credential.*`, `http.*` and `core.sshCommand` because a human may fix them before a resumed
@@ -3283,7 +3297,7 @@ change that a judge makes and reverts within its own run.
 - The hook surface is frozen, so a change that must edit `.pre-commit-config.yaml`, a local hook
   script (or anything in its dir) or the hooks dir cannot pass the fleet. A local hook whose
   command uses a word that is neither a repo file, a binary on PATH nor a launcher subcommand
-  stops every run at freeze. The real-change scope fence likewise stops any
+  stops every run before the test writers (8.10.26; at freeze before). The real-change scope fence likewise stops any
   change to `.github/`, IaC, Kubernetes, rulesets or secret-like paths, in every mode.
 - A re-plan after `plan_wrong` saves the uncommitted work with `git commit-tree` (a plumbing commit
   object on a side branch, no hooks). That is not a `git commit`, and it is never pushed.

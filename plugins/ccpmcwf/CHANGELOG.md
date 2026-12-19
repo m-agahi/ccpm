@@ -1,5 +1,81 @@
 # Changelog
 
+## [8.10.26] - 2026-12-19
+
+ccpmcwf 8.10.26 (yaadgaar `#213`, ADR-1763): an unchanged inline `sh -c` local hook resolves under a
+fixed shell grammar, and the fleet freezes what it reaches (buf config, tags). An unresolvable local
+hook now stops the run before the test writers.
+
+### Fixed
+
+- yadgarhq/proto `#741` (8.10.17) stopped at the freeze on its project-authored hook
+  `buf-breaking-previous`, an `sh -c` payload that runs `git describe` and then
+  `exec buf breaking --against ".git#tag=$previous"`. `hasher.py` has refused every `-c` payload
+  since 2.1.0, so every proto build would stop there.
+- `hasher.py` resolves a local hook whose tokens are exactly `sh|bash`, `-c`, `<payload>` (no
+  `args`) when all of these hold:
+  - the hook's entry and args are the same in the worktree and at HEAD
+    (`git cat-file blob HEAD:.pre-commit-config.yaml`, read with PyYAML). In a build, HEAD is the plan base, or fleet
+    commits on it, which cannot change the frozen `.pre-commit-config.yaml`; the hasher gets no new
+    argument;
+  - the payload parses under a fixed grammar (`sh_parse`, the `SH_GRAMMAR` block, never run):
+    `;`, newline, `&&`, `||`, `if`/`then`/`elif`/`else`/`fi`, simple commands with `>/dev/null`
+    or `2>/dev/null`, single and double quotes, a quoted `"$name"`/`"${name}"` of a variable
+    assigned earlier, and `name=$(git describe <flags>)` alone at the top level, once per name
+    (lower-case names; flags `--tags`, `--abbrev=N`, `--match=<lit>`, `--exclude=<lit>`,
+    `--exact-match` only);
+  - each simple command, those in `$(...)` too, passes the existing token rules: the command
+    word is a PATH binary or the existing allowed forms, and each argument a repo file, dir,
+    option, number, PATH name or table subcommand.
+- Refused, each with a finding that names it: `.`/`source`, `eval`, every other builtin (`cd`,
+  `set`, `export`, `trap`, `read`, ...), a variable or `$(...)` in command position, `$(...)`
+  anywhere but an assignment's whole value, every other redirection and the here-doc, pipes (even
+  when both sides resolve), `&`, backticks, backslashes, subshells, functions, loops, `case`,
+  brace groups, `!`, `[[`, comments, globs, brace and tilde expansion, `$((`, `${x:-y}`, special
+  parameters (`$1`, `$@`, `$?`), unassigned variables (the environment), and an assignment prefix
+  (`X=1 cmd`).
+- Stricter than the ruling's wording (fail closed, after the fourth security review): the shell
+  expands a variable at run time, so a variable is allowed only quoted and only in two places: as
+  an operand of a `[`/`test` string or number test (`-z`, `-n`, `=`, `!=`, `-eq`, ...), and as
+  buf's `--against ".git#tag=$name"`. An unquoted variable (field splitting turns a planted file
+  name `v1.0.0 --config=evil.yaml` into a buf flag), a variable in `echo` or any other argument,
+  a literal assignment, any command substitution other than the `git describe` one, and every
+  file test (`-e`, `-f`, `-d`, ...; an empty directory is not even listed by git) are refused.
+  `git describe` (in a payload or a plain hook) takes only the flags above: `--all`, `--contains`,
+  `--dirty` and a commit-ish read refs no map freezes. A tag-reading hook stops on a tag name
+  outside `[A-Za-z0-9._/-]` (`v1,subdir=x` would add a buf selector option). Fifth review:
+  `git describe` prints an annotated tag's internal `tag` header, not its ref name, so every
+  header on the chain (a tag of a tag too) must equal the ref name, or the run stops. Sixth review:
+  git reads the first of a repeated header, so the header block must be exactly `object`, `type`,
+  `tag`, `tagger`, once each and in that order, and git's own `%(tag)` must equal the ref name.
+  A header block of another shape (no `tagger`, a `gpgsig*` header) stops with its own message:
+  `annotated tag <ref>: header block is not object/type/tag/tagger (<keys seen>)`.
+- Table: `git describe`; `buf breaking|lint`. A buf pass freezes `buf.yaml`, `buf.work.yaml`,
+  `buf.lock` and `buf.gen.yaml` (MISSING when absent; one below the root by its path only), and
+  refuses a `buf.yaml` or `buf.work.yaml` that does not parse or names `plugins` or `policies`
+  (programs buf runs). `.git#tag=<name>` and `.git#tag=$name` name the repo's own git dir; other
+  `.git#` refs (`branch=`, `ref=`, `subdir=`) stay refused, as refs/heads is not frozen.
+- A hook that runs `git describe` or reads `.git#tag=` hashes every tag into the git map
+  (`tagref:refs/tags/<name>`): a new, moved or deleted tag is a hash violation. A
+  `git fetch --tags` in the main checkout during a build therefore stops the run.
+- Security review of the branch (each refused, each with a test): `.git#` anywhere in a token,
+  after `--opt=` too, goes through the `.git#` rule (only `tag=<name>`, which hashes refs/tags);
+  a word starting with `-` after `exec` (`exec -a name`, `exec -c`) refuses the payload; a buf
+  command's flags are an allowlist (`--against <.git#tag=...>`, `--error-format <format>`,
+  `--exclude-imports`), so `--config` in every form (inline JSON or another file) and any other
+  flag are refused. Second review: `.git#tag=` passes only as the value of buf's `--against` (any
+  other position, a non-buf command or a launcher target is refused), and never when a worktree
+  path has that name; `buf` resolves only as the command word, so buf behind a launcher
+  (`npx buf`, `uvx buf`, `pnpm exec buf`, `yarn buf`) or as any other argument (`env buf`) is refused
+  (choice: refuse, rather than locate buf in the token list). Third review: a bare command word
+  that is both a repo file and a PATH binary (a root file `buf`, `git`, ...) is refused, for every
+  hook: the hasher froze the file while the shell runs the PATH binary, and a repo file `buf`
+  switched buf's checks off. A command word with a path (`./tool`) keeps the existing rule.
+- An `unresolvable local hook` finding halts at `hasher:pre-writers` (class `safety`, gate `hash`),
+  before any test writer runs; it depends only on HEAD's hook config. The freeze check stays as the
+  backstop. Plan time has no hasher in every mode (`hasher:pre-intent` runs for auto-confirm only),
+  so the halt is at pre-writers.
+
 ## [8.10.25] - 2026-12-19
 
 ccpmcwf 8.10.25 (yaadgaar #198): the scope fence refuses a path with a backtick or a control

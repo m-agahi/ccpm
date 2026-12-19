@@ -166,7 +166,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.10.25";
+const FLEET_VERSION = "8.10.26";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 // ONLY_ENGINE_BEGIN
@@ -1948,7 +1948,7 @@ const PROGRAM_SHA256 = {
   "gate_tools": "3f492577b49ecbebe80130029573b66faa9f137f717a0e933f0f26a71ee4cee6",
   "gh_identity": "99b67e019edd377735e3a919b1ec66746d73ace9b420aad3756a235e3384418f",
   "hash_diff": "c2316c9d945dfdde8f085458f814fc3c7731f39db7e9df9d5b88d84b71702859",
-  "hasher": "9676431d3cdacf0989ed272648a2a455778ce6525a0e6f24c057efe261979ebe",
+  "hasher": "fdbbc206c2193ac33518c446f3212793a41868c36dff981435659df603bbaa2d",
   "held_out": "bf0a828f8463a1029b29430e2e27c1d55b1df0cdb06bf193051a7d018103c8f0",
   "hook_surface": "14e0c99c025fa9c7035c7ea357f36aabb7a9066851c5242d020ccd17913936bc",
   "mutants": "a5facd719c33e00e24379035483bae2d5a09b8f8f2338e537f3a7139ddcd91af",
@@ -9912,6 +9912,11 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   }
   async function writerRound(n, pending, codeFindings) {
     const pre = last || (await hasher("hasher:pre-writers:r" + n, mainWt, hashedFiles, "Tests"));
+    // 8.10.25 (yaadgaar #213, ADR-1763): an unresolvable local hook depends only on HEAD's hook config, so it halts
+    // here, before any writer runs, not first at the freeze (which keeps its check as the backstop)
+    const hookBad = pre.hashes.suspicious.filter((x) => x.indexOf("unresolvable local hook ") === 0);
+    if (hookBad.length)
+      halt("s", "needs_human", "hasher:pre-writers:r" + n + ": local hook findings before any test writer runs (the freeze would refuse them): " + logPath(hookBad.join(", ")), "hash");
     // each writer's own build dir, emptied first
     await resetBuild("writers:r" + n, shortPath ? [writerKey(null, n)] : pending.map((p) => writerKey(p.criterion, n)), "Tests");
     if (shortPath) await shortWriter(n, pending, codeFindings);
@@ -11565,7 +11570,7 @@ const RUN_WORKFLOW = "ccpmcwf:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows ccpmcwf:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "0d2bcbf0c86f5329688281c3df5770a364dee6ae3ffbce06916dfe1ba0da44d5";
+const RUN_SHA256 = "00e73af024aba8a8d5be96fb8149b50585d39c0ca017c17546f9d4768a431de5";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));
