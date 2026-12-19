@@ -150,10 +150,11 @@ test("8.2.0 #80: a listed host unix socket the child could reach: a tmpfs over i
   }
 });
 
-test("8.2.0 #80: a big tree costs nothing: 30,000 files bound back, the socket deep in them is still hidden, the plan takes under 2 s", { skip: !HAVE_PY }, async () => {
+test("8.2.0 #80: a big tree costs nothing: 52,000 files bound back, the socket deep in them is still hidden, bound back once, never walked", { skip: !HAVE_PY }, async () => {
   const x = plainFixture();
   const opt = join(x.d, "opt");
-  for (let i = 0; i < 300; i++) {
+  // 520 dirs x 100 files + the dirs: over the 50,000 entry cap of the socket walk (a walk of /opt here refuses)
+  for (let i = 0; i < 520; i++) {
     const dd = join(opt, "d" + i);
     mkdirSync(dd, { recursive: true });
     for (let k = 0; k < 100; k++) writeFileSync(join(dd, "f" + k), "");
@@ -162,12 +163,14 @@ test("8.2.0 #80: a big tree costs nothing: 30,000 files bound back, the socket d
   mkdirSync(dirname(sock), { recursive: true });
   const srv = await listen(sock);
   try {
-    const t0 = Date.now();
     const p = sbx("plan", { worktree: x.wt, cwd: x.cwd, argv: ["true"], env: { PATH: "/usr/bin" }, ro: [opt] }, x.d);
-    const ms = Date.now() - t0;
     assert.equal(p.out.reason, null, p.out.reason);
     assert.ok(pairs(p.out.argv, "--tmpfs").includes(dirname(sock)), "the socket (from the real /proc/net/unix) is hidden");
-    assert.ok(ms < 2000, "plan took " + ms + " ms");
+    // count-based (yaadgaar #194), two guards. (1) No walk: the tree is over the walk's 50,000 entry cap, so reason null
+    // proves the walk never counted it (a walk of /opt would refuse). (2) One bind: the only --ro-bind source under /opt
+    // is /opt itself, never a dir or file in it.
+    const binds = pairs(p.out.argv, "--ro-bind").filter((v) => v === opt || v.startsWith(opt + "/"));
+    assert.deepEqual(binds, [opt], "the big tree is bound back as one dir");
   } finally {
     srv.close();
     x.done();
@@ -376,12 +379,11 @@ test("8.2.0 #80 final: a hidden root is never walked: 60,000 files under the fix
     for (let k = 0; k < 100; k++) writeFileSync(join(dd, "f" + k), "");
   }
   try {
-    const t0 = Date.now();
     const p = sbx("plan", { worktree: x.wt, cwd: x.cwd, argv: ["true"], env: { PATH: "/usr/bin" }, hide_roots: [opt], walk: [R], socklist: socklist(x.d, []) }, x.d);
-    const ms = Date.now() - t0;
+    // count-based (yaadgaar #194): the walk refuses past its 50,000 entry cap, and /opt holds 60,000. A plan with no
+    // refusal therefore never counted these entries; a wall-clock budget here only measured host load.
     assert.equal(p.out.reason, null, p.out.reason);
     assert.ok(pairs(p.out.argv, "--tmpfs").includes(opt));
-    assert.ok(ms < 2000, "plan took " + ms + " ms");
     const w = sbx("plan", { worktree: x.wt, cwd: x.cwd, argv: ["true"], env: { PATH: "/usr/bin" }, walk: [R], socklist: socklist(x.d, []) }, x.d);
     assert.match(w.out.reason, /^socket walk over its entry cap/, "control: a walked /opt this big refuses");
   } finally {
