@@ -75,6 +75,16 @@ C_FUNC = re.compile(r'^\s*(?:(?:[A-Za-z_]|<[A-Za-z_?])[\w<>\[\],.*&:?]*\s+)+[*&]
 # (`this[int i]`) and a conversion operator are not read: `this` and a type are no names the callers
 # gate can grep
 CS_NOW = [False]
+# 8.10.19: a Rust `mod` item (`mod x;`, `pub(crate) mod x {`; .rs files only, RS_NOW[0]). KEYWORD_DEF
+# reads `module`, not `mod`, so brace_top took the line for an item keyword it cannot read
+# (RS_OWNER_WORD) and left it unproven: a new crate module stopped the callers gate. `macro_rules!`
+# stays unread (the sweep: reading it moved a line of a macro body from its fn-shaped line to the macro)
+RS_NOW = [False]
+# review of #177: only a line that is the whole `mod` header: `mod x;`, `mod x {` or `mod x` (Allman), then at
+# most a // comment. A line that opens more after the `{` (`mod x { fn f() {`) is no `mod` line (the 8.10.16
+# reading). Max's ruling 2026-12-19: only the header line names the module; a line in a mod body keeps the
+# 8.10.16 reading (rs_owner never gives a line to a module)
+RS_MOD = re.compile(r'^\s*(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?mod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*(?:[;{]\s*)?(?://.*)?\Z')
 CS_TOK = r'[A-Za-z_][\w<>\[\],.?]*\s+'
 CS_PROP = re.compile(r'^\s*(?:' + CS_TOK + r')+([A-Za-z_][A-Za-z0-9_]*)\s*\{\s*(?:(?:public|private|protected|internal)\s+)*(?:get|set|init)\b')
 CS_ACC = re.compile(r'^\s*(?:[A-Za-z_]+\s+)*?(?:public|private|protected|internal)\s+(?:' + CS_TOK + r')+([A-Za-z_][A-Za-z0-9_]*)\s*'
@@ -206,6 +216,9 @@ def defname(lang, line):
     ns = rs_impl(line) if lang == 'kw' else None
     if ns and ns[0] not in KW:
         return ns[0]
+    m = RS_MOD.match(line) if lang == 'kw' and RS_NOW[0] else None
+    if m and m.group(1) not in KW:
+        return m.group(1)
     for rx in ([KEYWORD_DEF, JS_ARROW, JS_MEMBER_FN, JS_METHOD] if lang == 'js' else [SH_FUNC, KEYWORD_DEF] if lang == 'sh'
                else [KEYWORD_DEF, C_FUNC, CS_PROP, CS_ACC] if lang == 'c' and CS_NOW[0] else [KEYWORD_DEF, C_FUNC] if lang == 'c' else [KEYWORD_DEF]):
         m = rx.match(line)
@@ -2698,6 +2711,7 @@ for status, path, newpath in entries:
         continue
     CS_NOW[0] = os.path.splitext(path)[1].lower() == '.cs'
     KT_NOW[0] = os.path.splitext(path)[1].lower() in ('.kt', '.kts')
+    RS_NOW[0] = os.path.splitext(path)[1].lower() == '.rs'
     dn = mk_defname if lang == 'mk' else (lambda x, _l=lang: defname(_l, x))
     braces = lang in ('js', 'kw', 'c')
     lines = blob.decode('utf-8', 'replace').split('\n')
@@ -2853,6 +2867,11 @@ for status, path, newpath in entries:
                 k -= 1
                 continue
             d = dn(t)
+            if d and RS_NOW[0] and RS_MOD.match(t):
+                # 8.10.19: the walk steps over a `mod` header as 8.10.10 did: by indent it would own a line
+                # of an inner item (a `}` at its fn's indent, a body under a where-split impl header) that
+                # the lexer gives to that item (brace_top: rs_owner, which names a `mod` block too)
+                d = None
             if d and py_mid('b', k):
                 # 8.9.32 (yaadgaar #170.1): a Python def-shaped line inside a string or a bracket is no
                 # definition (an undecidable scan keeps the 8.9.31 reading: the hunk-end check fails it)
@@ -3497,6 +3516,9 @@ for status, path, newpath in entries:
             if ch != '{':
                 continue
             d = dn(t)
+            if d and RS_NOW[0] and RS_MOD.match(t):
+                # 8.10.19 (Max's ruling 2026-12-19): a module owns no body line; the 8.10.16 reading (unknown owner)
+                d = None
             if d and RS_OWNER.match(t):
                 return (d, L)
             m = re.match(r'\s*macro_rules!\s*([A-Za-z_][A-Za-z0-9_]*)', t)
@@ -3565,6 +3587,10 @@ for status, path, newpath in entries:
                     unattributed.add(esc(path) + ':' + str(L + 1))
             elif d:
                 record(d, L)
+                if RS_NOW[0] and RS_MOD.match(t) and rs_state('b', L)[0]:
+                    # 8.10.19: a changed `mod` line inside a block (a macro body, another mod) keeps the
+                    # 8.10.10 reading too: a line of its owner (rs_owner), or unproven
+                    attribute(L - 1, indent(t), L + 1, L)
                 if (ks or (braces and os.path.splitext(path)[1].lower() != '.rs')) and not indent(t) and (pdepth('b', L) or 0) > 0:
                     # 8.10.1 (the shell fuzz): a column-0 definition-shaped line (an assignment) at a counted
                     # depth over 0 is a body line too: its owner is named, or it is unproven (an uncountable

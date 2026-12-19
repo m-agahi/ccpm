@@ -1,5 +1,41 @@
 # Changelog
 
+## [8.10.19] - 2026-12-19
+
+ccpmcwf 8.10.19 (ADR-1757): a Rust module declaration is no longer a false stop at the callers gate.
+
+### Fixed
+
+- `changed_defs.py` left a Rust `mod` line unproven, so the callers gate stopped (class `safety`)
+  whatever the plan named. Any change that added a module stopped: the store `#717` build (8.10.8)
+  added `pub mod idem;` at the crate root. Cause: the definition patterns read `module`, not `mod`,
+  so in `brace_top` the line had an item keyword that no pattern reads (`RS_OWNER_WORD`) and
+  failed closed. Rust already had a literal lexer (`rs_lex`, 8.9.26), so no new scanner was needed.
+- In `.rs` files only (`RS_NOW`), `mod x;` and `pub(crate) mod x {` are now named items, the way
+  `struct X;` and `type X = ..;` are, and only when the whole line is the header (`mod x;`,
+  `mod x {`, `mod x`, then at most a `//` comment). A new top-level one is an addition
+  (`rs_item_end`, unchanged). A changed or deleted header line names the module. Per Max's ruling
+  of 2026-12-19, only header lines name the module: a line in a `mod` body keeps the 8.10.16
+  reading (`rs_owner` gives no line to a module). A `mod` line inside a string or a comment, or
+  after a lexer error, still fails closed, as `struct X;` there does. `use` and `//!` lines are unattributed at module level, as before.
+- No 8.10.10 name is dropped: the indent walk still steps over a `mod` header, so the lexer owner
+  of an inner item (a `}` at its fn's indent, a body under a where-split impl header) is still
+  named, not the module. A changed `mod` line inside a block (a macro body, another mod) also
+  keeps its 8.10.10 reading (its owner, or the stop).
+- Reviews of #177 (fail-open fixes): a line that opens more after the header (`mod x { fn f() {`,
+  `mod m { const D: u8 = {`, `mod a { mod b {`) is no `mod` line, and no body line is given to a
+  module (an array element, a const or static continuation): each keeps the 8.10.16 reading
+  (unproven).
+- An item moved into or out of a `mod` body (a moved `}`) still stops, as in 8.10.16; the single-line
+  sweep cannot make that edit, so `tests/v81019_rust_mod.test.mjs` holds the cases.
+- Known limit: `macro_rules!` stays unread, so a new top-level macro still stops. Reading it
+  dropped a name in the sweep (a changed line of a macro body moved from its fn-shaped line to the
+  macro).
+- Oracle: the line-start state of `rs_lex` matches the proc-macro2 1.0.107 tokenizer
+  (span-locations) on every line of the local cargo registry, the store crate and a synthetic
+  edge-case file (zero lines misread as code). The differential sweep against 8.10.10 is in the
+  PR body.
+
 ## [8.10.18] - 2026-12-19
 
 ccpmcwf 8.10.18 (yaadgaar `#166`, `#172`; ADR-1755): `changed_defs.py`'s owner walk steps over
