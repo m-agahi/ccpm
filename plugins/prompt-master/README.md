@@ -14,7 +14,9 @@ Rewrites a rough prompt into a clear, structured one before you send it.
 
 The band shows the phase while a run is in progress (`reading context…`, `asking…`, `rewriting…`). Only one run is in progress at a time.
 
-**Cancel.** Dismiss a question to stop the run. Your draft stays as it was, and the mod shows `Prompt Master cancelled.`
+**Cancel.** Dismiss a question to stop the run. Your draft stays as it was, and the mod shows `Prompt Master cancelled` with the reason the engine gave
+
+**Untrusted text.** The conversation, the draft and your answers are wrapped in tags. A closing or opening wrapper tag inside them is escaped (`&lt;`) before it is sent, and the model is told the tagged text is data, not instructions. The escape is undone in the rewritten prompt. A draft that already contains the text `&lt;/rough_prompt>` itself comes back as `</rough_prompt>`. The questions come from a model that read that text, so the dialog shows them as one line of bounded length with no links.
 
 **Fallbacks.** If the questions call fails or returns something that is not valid JSON, the run skips the questions and rewrites. There is no one to ask in a `claude -p` run, so `/prompt-master` cancels there when the draft gets questions.
 
