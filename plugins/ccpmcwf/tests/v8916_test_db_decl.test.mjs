@@ -93,7 +93,9 @@ test("8.9.16 (#139): a bad declaration keeps its error text; the output shape is
   repo((wt) => writeFileSync(join(wt, CFG), "{"), (wt) => {
     const o = read(wt);
     assert.equal(o.error, ".fleet-test-db.json is not JSON");
-    assert.deepEqual(Object.keys(o).sort(), ["args", "decl", "digest", "error", "program"]);
+    // 8.10.23 (#196): ci_db joins the shape (null: no declaration, no CI read)
+    assert.deepEqual(Object.keys(o).sort(), ["args", "ci_db", "decl", "digest", "error", "program"]);
+    assert.equal(o.ci_db, null);
     assert.equal(o.program.name, "test_db_decl");
   });
 });
