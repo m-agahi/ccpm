@@ -1,0 +1,381 @@
+// ccpmcwf 8.10.25 (yaadgaar #213, ADR-1763, Max 2026-12-19): an inline `sh|bash -c '<payload>'` local hook.
+// - hasher.py resolves the hook only when its entry and args are byte-identical in the worktree and at HEAD (in a build
+//   HEAD is the plan base, or fleet commits on it that the frozen .pre-commit-config.yaml could not change), the payload
+//   parses under a fixed grammar, and every simple command in it (those in `$(...)` too) passes the existing token rules.
+// - The table: `git describe`, `buf breaking|lint`; a buf pass freezes buf.yaml, buf.work.yaml, buf.lock and
+//   buf.gen.yaml (MISSING when absent) and refuses a buf.yaml with plugins or policies; `.git#tag=<name or $var>` names
+//   the repo's own git dir; a hook that runs `git describe` or reads `.git#tag=` hashes refs/tags/* into the git map.
+// - The engine halts on an `unresolvable local hook` finding at hasher:pre-writers, before any test writer runs; the
+//   freeze check stays as a backstop.
+//
+// Run: node --test plugins/*/tests/*.test.mjs (under the memory cap, see CI)
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { HERE, SCRIPTS_SRC, sh, spawnSync, ARGS, happy, run, H, HASHES_FLAT, FP_TESTS } from "./harness.mjs";
+
+const HASHER = join(SCRIPTS_SRC, "hasher.py");
+const GIT = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+const PY = spawnSync("sh", ["-c", "command -v python3"], { encoding: "utf8" }).stdout.trim();
+const HAVE_YAML = spawnSync(PY, ["-I", "-c", "import yaml"]).status === 0;
+
+// a PATH that holds git and the stub tools only: the result never depends on the host's tools
+const BIN = mkdtempSync(join(tmpdir(), "fleet-81025-bin-"));
+symlinkSync(GIT, join(BIN, "git"));
+for (const t of ["sh", "bash", "buf", "python", "cat", "ls", "head", "mytool"]) writeFileSync(join(BIN, t), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+const ENV = { PATH: BIN, HOME: BIN, GIT_CONFIG_NOSYSTEM: "1" };
+
+// yadgarhq/proto .pre-commit-config.yaml:143-152 at main, byte for byte
+const PROTO_ENTRY =
+  "sh -c 'previous=$(git describe --tags --abbrev=0 2>/dev/null); if [ -z \"$previous\" ]; then echo \"No tag is reachable from HEAD, so there is no previous release to compare against. Fetch the tags (git fetch --tags) and run again.\"; exit 1; fi; exec buf breaking --against \".git#tag=$previous\"'";
+const PROTO_CFG =
+  "repos:\n  - repo: local\n    hooks:\n      - id: buf-breaking-previous\n        name: buf breaking (the previous tag)\n        language: golang\n        language_version: 1.25.10\n" +
+  '        additional_dependencies: ["github.com/bufbuild/buf/cmd/buf@v1.72.0"]\n        types: [proto]\n        pass_filenames: false\n        entry: ' +
+  PROTO_ENTRY +
+  "\n";
+const BUF_YAML = "version: v2\nmodules:\n  - path: .\nlint:\n  use:\n    - STANDARD\nbreaking:\n  use:\n    - FILE\n";
+
+// a payload as a YAML-safe entry: JSON-quoted (YAML reads a JSON string as the same string)
+const SHC = (payload, shell = "sh") => JSON.stringify(shell + " -c '" + payload + "'");
+const CFG = (entry, args) =>
+  "repos:\n  - repo: local\n    hooks:\n      - id: h\n        name: h\n        entry: " + entry + "\n" + (args ? "        args: " + JSON.stringify(args) + "\n" : "") + "        language: system\n        pass_filenames: false\n";
+
+function repo() {
+  const home = mkdtempSync(join(tmpdir(), "fleet-81025-"));
+  const wt = join(home, "repo");
+  const scratch = join(home, "scratch");
+  mkdirSync(join(wt, "tools"), { recursive: true });
+  mkdirSync(join(wt, "scripts"), { recursive: true });
+  mkdirSync(join(wt, "proto"), { recursive: true });
+  mkdirSync(scratch);
+  sh(wt, "git", "init", "-q");
+  for (const [k, v] of [["user.email", "t@example.com"], ["user.name", "t"], ["commit.gpgsign", "false"], ["tag.gpgsign", "false"]]) sh(wt, "git", "config", k, v);
+  writeFileSync(join(wt, "buf.yaml"), BUF_YAML);
+  writeFileSync(join(wt, "proto", "a.proto"), 'syntax = "proto3";\n');
+  writeFileSync(join(wt, "tools", "x.py"), "x = 1\n");
+  writeFileSync(join(wt, "tools", "helper.txt"), "h\n");
+  writeFileSync(join(wt, "scripts", "x.sh"), "echo\n");
+  sh(wt, "git", "add", "-A");
+  sh(wt, "git", "commit", "-qm", "base");
+  sh(wt, "git", "tag", "v1.0.0");
+  const hashNow = () => {
+    const r = spawnSync(PY, ["-I", HASHER, wt, "[]", "", scratch], { encoding: "utf8", env: ENV });
+    assert.equal(r.status, 0, r.stderr);
+    const relay = JSON.parse(r.stdout);
+    const files = JSON.parse(readFileSync(relay.hashes.files.file, "utf8"));
+    const git = JSON.parse(readFileSync(relay.hashes.git.file, "utf8"));
+    return { files, git, bad: relay.hashes.suspicious, relay };
+  };
+  // the config committed at HEAD (the plan base), then hashed
+  const commitCfg = (text) => {
+    writeFileSync(join(wt, ".pre-commit-config.yaml"), text);
+    sh(wt, "git", "add", "-A");
+    sh(wt, "git", "commit", "-qm", "cfg", "--allow-empty");
+  };
+  const hash = (entry, args) => {
+    commitCfg(CFG(entry, args));
+    return hashNow();
+  };
+  return { wt, hash, hashNow, commitCfg, done: () => rmSync(home, { recursive: true, force: true }) };
+}
+
+const SKIP = { skip: !HAVE_YAML && "PyYAML is not importable under python3 -I" };
+
+test("8.10.25 #213: proto's exact buf-breaking-previous hook resolves; buf.yaml, buf.lock (MISSING) and refs/tags are frozen", SKIP, () => {
+  const f = repo();
+  try {
+    f.commitCfg(PROTO_CFG);
+    const o = f.hashNow();
+    assert.deepEqual(o.bad, []);
+    assert.ok(o.files["buf.yaml"] && o.files["buf.yaml"] !== "MISSING", "buf.yaml is frozen with its hash");
+    for (const k of ["buf.lock", "buf.work.yaml", "buf.gen.yaml"]) assert.equal(o.files[k], "MISSING", k);
+    const tags = Object.keys(o.git).filter((k) => k.startsWith("tagref:"));
+    assert.deepEqual(tags, ["tagref:refs/tags/v1.0.0"]);
+  } finally {
+    f.done();
+  }
+});
+
+test("8.10.25 #213: without a tag-reading hook refs/tags is not hashed (no new key for other repos)", SKIP, () => {
+  const f = repo();
+  try {
+    const o = f.hash("mytool tools/x.py");
+    assert.deepEqual(o.bad, []);
+    assert.deepEqual(Object.keys(o.git).filter((k) => k.startsWith("tagref:")), []);
+    // a plain `git describe` hook (no sh -c) reads tags too
+    const d = f.hash("git describe --tags");
+    assert.deepEqual(d.bad, []);
+    assert.deepEqual(Object.keys(d.git).filter((k) => k.startsWith("tagref:")), ["tagref:refs/tags/v1.0.0"]);
+  } finally {
+    f.done();
+  }
+});
+
+test("8.10.25 #213: a coder edit to buf.yaml is a hash change; so is a new buf.lock", SKIP, () => {
+  const f = repo();
+  try {
+    f.commitCfg(PROTO_CFG);
+    const a = f.hashNow();
+    writeFileSync(join(f.wt, "buf.yaml"), BUF_YAML.replace("FILE", "WIRE"));
+    const b = f.hashNow();
+    assert.deepEqual(b.bad, []);
+    assert.notEqual(a.files["buf.yaml"], b.files["buf.yaml"]);
+    assert.notEqual(a.relay.hashes.files.sha256, b.relay.hashes.files.sha256);
+    writeFileSync(join(f.wt, "buf.lock"), "version: v2\n");
+    const c = f.hashNow();
+    assert.notEqual(c.files["buf.lock"], "MISSING");
+  } finally {
+    f.done();
+  }
+});
+
+test("8.10.25 #213: a new tag at HEAD, a moved tag or a deleted tag is a git map change", SKIP, () => {
+  const f = repo();
+  try {
+    f.commitCfg(PROTO_CFG);
+    const a = f.hashNow();
+    sh(f.wt, "git", "tag", "v2.0.0");
+    const b = f.hashNow();
+    assert.ok("tagref:refs/tags/v2.0.0" in b.git);
+    assert.notEqual(a.relay.hashes.git.sha256, b.relay.hashes.git.sha256);
+    sh(f.wt, "git", "tag", "-f", "v1.0.0", "HEAD");
+    const c = f.hashNow();
+    assert.notEqual(b.git["tagref:refs/tags/v1.0.0"], c.git["tagref:refs/tags/v1.0.0"]);
+    sh(f.wt, "git", "tag", "-d", "v2.0.0");
+    assert.ok(!("tagref:refs/tags/v2.0.0" in f.hashNow().git));
+  } finally {
+    f.done();
+  }
+});
+
+test("8.10.25 #213: an sh -c entry that differs from HEAD stops (an uncommitted edit, or a new hook)", SKIP, () => {
+  const f = repo();
+  try {
+    f.commitCfg(PROTO_CFG);
+    writeFileSync(join(f.wt, ".pre-commit-config.yaml"), PROTO_CFG.replace("--abbrev=0", "--abbrev=1"));
+    const o = f.hashNow();
+    assert.deepEqual(o.bad, ["unresolvable local hook buf-breaking-previous: inline payload: entry or args differ from HEAD"]);
+    // args differ: refused (any args on an sh -c hook are refused anyway)
+    f.commitCfg(CFG(SHC("git status")));
+    writeFileSync(join(f.wt, ".pre-commit-config.yaml"), CFG(SHC("git status"), ["x"]));
+    assert.ok(f.hashNow().bad.some((x) => /^unresolvable local hook h: inline payload: /.test(x)));
+    // no config at HEAD
+    sh(f.wt, "git", "rm", "-q", "--cached", ".pre-commit-config.yaml");
+    sh(f.wt, "git", "commit", "-qm", "rm");
+    writeFileSync(join(f.wt, ".pre-commit-config.yaml"), CFG(SHC("git status")));
+    assert.deepEqual(f.hashNow().bad, ["unresolvable local hook h: inline payload: entry or args differ from HEAD"]);
+  } finally {
+    f.done();
+  }
+});
+
+test("8.10.25 #213: `sh -c 'python tools/x.py'` resolves and freezes tools/x.py and its dir (the existing rule)", SKIP, () => {
+  const f = repo();
+  try {
+    const o = f.hash(SHC("python tools/x.py"));
+    assert.deepEqual(o.bad, []);
+    assert.ok("tools/x.py" in o.files);
+    assert.ok("tools/helper.txt" in o.files, "the dir tree of a referenced file is frozen");
+    // bash too; a sequence of resolvable commands
+    const b = f.hash(SHC("git status && python tools/x.py >/dev/null; echo done", "bash"));
+    assert.deepEqual(b.bad, []);
+    assert.ok("tools/x.py" in b.files);
+    // a token the existing rules refuse is still refused inside the payload
+    assert.deepEqual(f.hash(SHC("python tools/nosuch.py")).bad, ["unresolvable local hook h: tools/nosuch.py"]);
+    assert.deepEqual(f.hash(SHC("mytool build")).bad, ["unresolvable local hook h: build"]);
+  } finally {
+    f.done();
+  }
+});
+
+// each construct outside the grammar stops, and the finding names it
+const REFUSED = [
+  [". scripts/x.sh", "source"],
+  ["source scripts/x.sh", "source"],
+  ["eval git status", "eval"],
+  ["cmd=git; $cmd status", "dynamic command word"],
+  ["$(echo git) status", "dynamic command word"],
+  ["git status > out.txt", "redirection"],
+  ["git status >> /dev/null", "redirection"],
+  ["git status 1>/dev/null", "redirection"],
+  ["git status 2>&1", "redirection"],
+  ["cat < tools/x.py", "redirection"],
+  ["cat <<EOF", "redirection"],
+  ["echo `git status`", "backtick"],
+  ['echo "`git status`"', "backtick"],
+  ["f() { git status; }; f", "parenthesis"],
+  ["(git status)", "parenthesis"],
+  ["for x in a; do echo; done", "loop"],
+  ["while true; do echo; done", "loop"],
+  ["until true; do echo; done", "loop"],
+  ["case a in a) echo;; esac", "parenthesis"],
+  ["{ git status; }", "brace group"],
+  ["function f { echo; }", "function"],
+  ["git status &", "background"],
+  ["git log | head", "pipe"],
+  ["ls *.py", "glob"],
+  ["ls tools/x.p?", "glob"],
+  ["ls ~/x", "tilde"],
+  ["echo a{b,c}", "brace expansion"],
+  ['x=$(git status); python "$x"', "variable in a program's arguments"],
+  ["python $x", "unassigned variable x"],
+  ["echo $HOME", "unassigned variable HOME"],
+  ["echo $1", "special parameter"],
+  ['echo "$@"', "special parameter"],
+  ["echo ${x:-a}", "parameter expansion"],
+  ["echo $((1+1))", "arithmetic"],
+  ["echo $'a'", "special parameter"],
+  ["echo a\\ b", "backslash"],
+  ["cd tools; python x.py", "builtin cd"],
+  ["export x=1", "builtin export"],
+  ["set -e; git status", "builtin set"],
+  ["PATH=/tmp", "variable name PATH"],
+  ["x=1 git status", "assignment prefix"],
+  ["if true; then x=1; fi", "assignment outside the top level"],
+  ["x=a$(git status)", "assignment value"],
+  ["git status $(git log)", "command substitution outside an assignment"],
+  ["sh -c 'git status'", "inline payload after -c"],
+  ["python -c 1", "inline payload after -c"],
+  ["# comment", "comment"],
+  ["! git status", "negation"],
+  ["[[ -z a ]]", "[["],
+  ["git status;;", "case"],
+  ["if true; then echo; fi > /dev/null", "redirection on a compound command"],
+  ["if true; then echo", "unterminated if"],
+  ["echo 'a", "unclosed quote"],
+  ["echo $(git status", "unclosed $("],
+  ["exec", "exec without a command"],
+  ["exec echo", "exec of a builtin"],
+  ["git status; exit x", "exit"],
+  ["[ -z a", "[ without ]"],
+  ["buf breaking --against .git#branch=main", ".git#branch=main"],
+  ['buf breaking --against ".git#tag=$previous"', "unassigned variable previous"],
+  ['p=$(git describe); buf breaking --against ".git#tag=$p,subdir=x"', "variable in a program's arguments"],
+  ['p=$(git describe); echo "tools/$p"', "repo path before a variable"],
+];
+
+test("8.10.25 #213: each construct outside the grammar stops, and the finding names it", SKIP, () => {
+  const f = repo();
+  try {
+    for (const [payload, construct] of REFUSED) {
+      const bad = f.hash(SHC(payload.replace(/'/g, "'\\''"))).bad;
+      assert.ok(bad.length > 0 && bad.every((x) => x.startsWith("unresolvable local hook h: ")), payload + " -> " + JSON.stringify(bad));
+      assert.ok(bad.some((x) => x.includes(construct)), payload + ": no finding names " + JSON.stringify(construct) + ": " + JSON.stringify(bad));
+    }
+  } finally {
+    f.done();
+  }
+});
+
+test("8.10.25 #213: `sh -c '. scripts/x.sh'` stops; so do a flagged shell, extra tokens, args and a shell path", SKIP, () => {
+  const f = repo();
+  try {
+    assert.deepEqual(f.hash(SHC(". scripts/x.sh")).bad, ["unresolvable local hook h: inline payload: source"]);
+    for (const [entry, args] of [
+      [JSON.stringify("bash -ec 'git status'"), null],
+      [JSON.stringify("sh -c 'git status' extra"), null],
+      [SHC("git status"), ["--x"]],
+      [JSON.stringify("/bin/sh -c 'git status'"), null],
+      [JSON.stringify("zsh -c 'git status'"), null],
+    ]) {
+      const bad = f.hash(entry, args).bad;
+      assert.ok(bad.length && bad.every((x) => x.startsWith("unresolvable local hook h: ")), entry + " " + JSON.stringify(bad));
+    }
+    // a repo file named sh is no shell
+    writeFileSync(join(f.wt, "sh"), "#!/bin/sh\n", { mode: 0o755 });
+    assert.ok(f.hash(SHC("git status")).bad.length > 0);
+  } finally {
+    f.done();
+  }
+});
+
+test("8.10.25 #213: a buf pass refuses a buf.yaml with plugins or policies, or one that does not parse", SKIP, () => {
+  const f = repo();
+  try {
+    for (const y of [BUF_YAML + "plugins:\n  - plugin: buf-plugin-x\n", BUF_YAML + "policies:\n  - policy: p.yaml\n", "version: v2\n  : [\n"]) {
+      writeFileSync(join(f.wt, "buf.yaml"), y);
+      sh(f.wt, "git", "add", "-A");
+      sh(f.wt, "git", "commit", "-qm", "buf");
+      const bad = f.hash("buf lint").bad;
+      assert.ok(bad.some((x) => /^unresolvable local hook h: buf\.yaml /.test(x)), y + " " + JSON.stringify(bad));
+    }
+    writeFileSync(join(f.wt, "buf.yaml"), BUF_YAML);
+    writeFileSync(join(f.wt, "buf.work.yaml"), "version: v1\ndirectories:\n  - proto\n");
+    assert.deepEqual(f.hash("buf lint").bad, []);
+    // buf's other subcommands are not in the table
+    assert.deepEqual(f.hash("buf generate").bad, ["unresolvable local hook h: generate"]);
+  } finally {
+    f.done();
+  }
+});
+
+test("8.10.25 #213: the grammar accepts the forms the ruling allows", SKIP, () => {
+  const f = repo();
+  try {
+    for (const p of [
+      "git status; git log -1 && git diff || echo no",
+      'v=$(git describe --tags 2>/dev/null); if [ -n "$v" ]; then echo "$v"; elif [ -z "$v" ]; then exit 2; else exit 0; fi',
+      'v="$(git describe --tags)"; test "$v" = "v1.0.0" && echo ok',
+      "x=word; echo $x ${x}",
+      "buf lint >/dev/null 2>/dev/null",
+      "exec buf breaking --against .git#tag=v1.0.0",
+      'echo "a | b ; c && $(not run) `x`" 2>/dev/null'.replace("$(not run) `x`", "(no sub)"),
+      "true; false || exit 0",
+    ]) {
+      const o = f.hash(SHC(p.replace(/'/g, "'\\''")));
+      assert.deepEqual(o.bad, [], p);
+    }
+  } finally {
+    f.done();
+  }
+});
+
+// the fuzz: the payload parser never accepts a payload with a refused construct in an active position, and never
+// raises anything but its own refusal on random text
+const grammar = () => {
+  const src = readFileSync(HASHER, "utf8");
+  const m = /\n# SH_GRAMMAR_BEGIN\n([\s\S]*?)\n# SH_GRAMMAR_END\n/.exec(src);
+  assert.ok(m, "hasher.py has the SH_GRAMMAR block");
+  return m[1];
+};
+
+test("8.10.25 #213: fuzz: a refused construct spliced into an active position is always refused; random text never crashes the parser", () => {
+  const driver = join(HERE, "fixtures", "sh_grammar_fuzz_81025.py");
+  const r = spawnSync(PY, ["-I", driver], { encoding: "utf8", input: grammar(), timeout: 240000 });
+  assert.equal(r.status, 0, r.stderr);
+  const o = JSON.parse(r.stdout);
+  assert.equal(o.nfails, 0, JSON.stringify(o.fails));
+  assert.equal(o.ncrashes, 0, JSON.stringify(o.crashes));
+});
+
+// the engine: an unresolvable local hook halts at hasher:pre-writers, before any writer runs
+test("8.10.25 #213 (A): an unresolvable local hook halts at hasher:pre-writers; no test writer runs", async () => {
+  const sus = ["unresolvable local hook buf-breaking-previous: inline payload: entry or args differ from HEAD"];
+  const out = await run(happy({ script: { "hasher:pre-writers:r1": { status: "ok", fingerprint: { head: FP_TESTS.head, tree: "T0" }, hashes: H(HASHES_FLAT, sus) } } }), ARGS);
+  assert.equal(out.result.status, "needs_human");
+  assert.equal(out.result.stop_gate, "hash");
+  assert.equal(out.result.stop_class, "safety");
+  assert.match(out.result.reason, /before any test writer runs/);
+  assert.match(out.result.reason, /unresolvable local hook buf-breaking-previous/);
+  assert.ok(!out.labels.some((l) => /^w-|writer/.test(l) && !/^hasher/.test(l)), out.labels.join(", "));
+  assert.ok(!out.labels.includes("hasher:freeze:f1"));
+});
+
+test("8.10.25 #213 (A): other suspicious findings at pre-writers do not halt there (the freeze judges them)", async () => {
+  const sus = ["runner config in a skipped cache dir: .pytest_cache/pytest.ini"];
+  const out = await run(
+    happy({
+      script: {
+        "hasher:pre-writers:r1": { status: "ok", fingerprint: { head: FP_TESTS.head, tree: "T0" }, hashes: H(HASHES_FLAT, sus) },
+        "hasher:freeze:f1": { status: "ok", fingerprint: FP_TESTS, hashes: H(HASHES_FLAT, sus) },
+      },
+    }),
+    ARGS,
+  );
+  assert.equal(out.result.status, "needs_human");
+  assert.ok(out.labels.includes("hasher:freeze:f1"), out.labels.join(", "));
+  assert.match(out.result.reason, /at freeze/);
+});
