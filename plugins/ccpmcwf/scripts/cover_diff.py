@@ -34,6 +34,75 @@ try:
         _PROG = {'name': _o.path.basename(_fh.name)[:-3], 'sha256': _hl.sha256(_fh.read(1 << 22)).hexdigest()}
 except Exception:
     _PROG = {'name': None, 'sha256': None}
+# FLEET_GITDIR_BEGIN
+# 8.10.27 (yaadgaar #201): the worktree's .git must name the worktree's own git dir. Every program that runs git
+# in a worktree calls fleet_gitdir(<worktree>) before its first git call; this block is the same in each of them
+# (tests/v81027_gitdir.test.mjs). A role agent can write <worktree>/.git, and a gitdir: line that names another
+# repo turns every later git read to that repo. The git env vars that override the .git file are dropped first.
+# <worktree>/.git is lstat'ed: a symlink, or anything but a real dir or a regular file, is refused.
+# - A fleet worktree <repo>/.claude/worktrees/fleet-<key>/<leaf>, <leaf> main or replan-<n> (the re-plan worktree):
+#   .git is a regular file whose gitdir: line names the dir git reads (--absolute-git-dir), <common>/worktrees/
+#   <leaf>[N] (git adds N when the name is taken), whose
+#   gitdir file names <worktree>/.git back and whose commondir is <common>, the repo's common git dir (<repo>/.git
+#   when that is a real dir, else what git reads in <repo>, which is outside the worktree).
+# - Any other path (a main checkout): .git must be a real dir, and git must read it. A .git file outside the fleet
+#   layout is refused (no trusted repo root names its common dir).
+# A mismatch exits 3 with "fleet gitdir check:" on stderr, before any other git call (fail closed). The checked
+# dir is bound: every later git call in <worktree> goes through fleet_git_c(<worktree>), which passes
+# --git-dir=<checked dir> --work-tree=<worktree> -C <worktree>, so git never reads <worktree>/.git again.
+def fleet_gitdir(wt):
+    import os as o, re as e, stat as st, subprocess as sp, sys as y
+    for k in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE'):
+        o.environ.pop(k, None)
+    def fail(why):
+        y.stderr.write('fleet gitdir check: ' + why + '\n')
+        y.exit(3)
+    def git(at, *a):
+        r = sp.run(['git', '-c', 'core.fsmonitor=false', '-C', at, 'rev-parse'] + list(a), capture_output=True, stdin=sp.DEVNULL, timeout=60)
+        if r.returncode != 0 or not r.stdout.strip():
+            fail('git rev-parse ' + ' '.join(a) + ' failed in ' + at)
+        return o.path.realpath(r.stdout.decode('utf-8', 'surrogateescape').strip())
+    def read(path):
+        try:
+            with open(path, 'rb') as fh:
+                return fh.read(1 << 16).decode('utf-8', 'surrogateescape').strip()
+        except OSError:
+            return ''
+    def back(gd, name):
+        t = read(o.path.join(gd, name))
+        return o.path.realpath(o.path.join(gd, t)) if t else None
+    p = o.path.normpath(o.path.abspath(wt))
+    real = o.path.realpath(p)
+    dot = o.path.join(real, '.git')
+    try:
+        mode = o.lstat(dot).st_mode
+    except OSError:
+        fail(p + ' has no .git')
+    if not (st.S_ISDIR(mode) or st.S_ISREG(mode)):
+        fail(p + '/.git is not a real dir or a regular file')
+    gd = git(p, '--absolute-git-dir')
+    m = e.fullmatch(r'(/.*)/\.claude/worktrees/fleet-[^/]+/(main|replan-[0-9]+)', p)
+    if m:
+        rg = o.path.join(m.group(1), '.git')
+        common = o.path.realpath(rg) if o.path.isdir(rg) and not o.path.islink(rg) else git(m.group(1), '--path-format=absolute', '--git-common-dir')
+        t = read(dot) if st.S_ISREG(mode) else ''
+        named = o.path.realpath(o.path.join(real, t[7:].strip())) if t.startswith('gitdir:') and '\n' not in t else None
+        ok = (named == gd and o.path.dirname(gd) == o.path.join(common, 'worktrees') and e.fullmatch(e.escape(m.group(2)) + r'[0-9]*', o.path.basename(gd))
+              and back(gd, 'commondir') == common and back(gd, 'gitdir') == dot)
+    else:
+        ok = st.S_ISDIR(mode) and gd == dot
+    if not ok:
+        fail(p + "'s .git names " + gd + ', not its own git dir')
+    fleet_gitdir.bound = (p, gd)
+    return gd
+def fleet_git_c(cwd):
+    # the -C part of a git call: in the checked worktree, its checked git dir and work tree too
+    import os as o
+    b = getattr(fleet_gitdir, 'bound', None)
+    if b and o.path.normpath(o.path.abspath(cwd)) == b[0]:
+        return ['--git-dir=' + b[1], '--work-tree=' + b[0], '-C', cwd]
+    return ['-C', cwd]
+# FLEET_GITDIR_END
 # fleet 8.0.0 (G2, ADR-1316): the coverage gate. Args: <worktree> <base> <tree> <test_cmd> <env json> <exclude json>.
 # A throwaway detached worktree <dirname(worktree)>/scratch/copy-* at <base> with the judged <tree>
 # read in (read-tree -u --reset; the main worktree is never touched). The test_cmd (a pytest
@@ -122,7 +191,7 @@ def emit(status, reason, findings=()):
     print(json.dumps(out, ensure_ascii=False))
     sys.exit(0)
 def git(cwd, *a):
-    r = subprocess.run(G + ['-C', cwd] + list(a), capture_output=True, stdin=subprocess.DEVNULL)
+    r = subprocess.run(G + fleet_git_c(cwd) + list(a), capture_output=True, stdin=subprocess.DEVNULL)
     if r.returncode != 0:
         sys.exit('git ' + ' '.join(a[:2]) + ' failed: ' + r.stderr.decode('utf-8', 'replace')[-1000:])
     return r.stdout
@@ -199,6 +268,7 @@ except ValueError:
     env_in, exclude = None, None
 if not os.path.isabs(wt) or not os.path.isdir(wt) or not all(re.match(r'^[0-9a-f]{40}$', x) for x in (base, tree)):
     sys.exit('bad worktree, base or tree')
+fleet_gitdir(wt)
 if not isinstance(env_in, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in env_in.items()) or not isinstance(exclude, list) or not all(isinstance(x, str) for x in exclude):
     sys.exit('env is not a JSON object of strings or exclude is not a JSON list of strings')
 # the pytest shapes of the workflow's testRunnerPrefix: pytest | python[3] -m pytest | uv run [--frozen|--no-sync|--extra X]... pytest
@@ -255,12 +325,12 @@ UV_SYNC = ['sync', '--frozen', '--no-install-project', '--no-build', '--all-extr
 BLOB_CAP = 16777216
 def blob(rev, n):
     # a git object's bytes; None when absent, False when over BLOB_CAP (the size is read first)
-    z = subprocess.run(G + ['-C', wt, 'cat-file', '-s', rev + ':' + n], capture_output=True, stdin=subprocess.DEVNULL)
+    z = subprocess.run(G + [*fleet_git_c(wt), 'cat-file', '-s', rev + ':' + n], capture_output=True, stdin=subprocess.DEVNULL)
     if z.returncode != 0 or not z.stdout.strip().isdigit():
         return None
     if int(z.stdout) > BLOB_CAP:
         return False
-    r = subprocess.run(G + ['-C', wt, 'cat-file', 'blob', rev + ':' + n], capture_output=True, stdin=subprocess.DEVNULL)
+    r = subprocess.run(G + [*fleet_git_c(wt), 'cat-file', 'blob', rev + ':' + n], capture_output=True, stdin=subprocess.DEVNULL)
     return r.stdout if r.returncode == 0 else None
 def under(p, d):
     p, d = os.path.realpath(p), os.path.realpath(d)
@@ -499,8 +569,8 @@ try:
     emit('partial' if other else 'ran', '; '.join(x for x in (note, miss_note) if x) or None, findings)
 finally:
     if added:
-        subprocess.run(G + ['-C', wt, 'worktree', 'remove', '--force', tmp], capture_output=True)
+        subprocess.run(G + [*fleet_git_c(wt), 'worktree', 'remove', '--force', tmp], capture_output=True)
     shutil.rmtree(tmp, ignore_errors=True)
     shutil.rmtree(work, ignore_errors=True)
     shutil.rmtree(guard, ignore_errors=True)
-    subprocess.run(G + ['-C', wt, 'worktree', 'prune'], capture_output=True)
+    subprocess.run(G + [*fleet_git_c(wt), 'worktree', 'prune'], capture_output=True)

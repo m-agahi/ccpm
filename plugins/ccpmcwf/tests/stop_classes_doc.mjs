@@ -210,6 +210,8 @@ const GATE = {
   budget: "run budget: never auto-repaired (ADR-1397 budget next to the cap)",
   push: "push access is not known or is refused",
   refs: "refs/replace could change what a sealed object id reads as",
+  // 8.10.27 (#201)
+  integrity: "a worktree's .git file does not name the worktree's own git dir (git reads would follow another repo)",
   resume: "run-state or resume trust",
   commit: "the commit or its tree is not the checked one",
   review: "the review state does not match the pushed head, or a review role broke its contract",
@@ -316,7 +318,7 @@ export function render(source) {
   for (const r of rows) for (const c of r.names.split(" / ")) count[c] = (count[c] || 0) + 1;
   const counts = ["safety", "judgment", "transient", "mechanical", "per caller"].map((c) => c + " " + (count[c] || 0)).join(", ");
   return [
-    "# Stop classes of build-engine.js (ccpmcwf 8.10.26)",
+    "# Stop classes of build-engine.js (ccpmcwf 8.10.27)",
     "",
     "yaadgaar #108 step 5, ADR-1397. Every stop site of `src/build-engine.js` names its stop class in",
     "script code, as the first argument of `halt`, `stop` or `planFindingsStop`. No LLM sets or",

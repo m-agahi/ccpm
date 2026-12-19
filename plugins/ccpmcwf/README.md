@@ -1906,13 +1906,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.26 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.27 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.26/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.26/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.27/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.27/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
@@ -2183,6 +2183,18 @@ Defended (each by a gate in script code):
   files in PR diff: <paths>";
 - planner-command injection: `test_cmd` and `check_cmd` pass a script allowlist and Max approves
   them verbatim (or G2 checks them), and the workflow script runs none of them.
+- a rewritten worktree `.git` file (8.10.27, yaadgaar #201): the coder and the test writers keep
+  Write, Edit and Bash and run outside any sandbox, so they can write `<worktree>/.git`. A
+  `gitdir:` line that names another repo would turn every git read of a program to that repo. So
+  each program that runs git in a worktree first calls `fleet_gitdir` (a block copied the same into
+  each program): it drops `GIT_DIR` and the other git env vars that override the `.git` file,
+  refuses a `.git` that is a symlink or not a real dir or regular file, then requires the gitfile's
+  `gitdir:` target and `git rev-parse --absolute-git-dir` to be the same
+  `<common>/worktrees/main[N]` (or `replan-<n>[N]` for the re-plan worktree), whose `gitdir` file names `<worktree>/.git` back and whose
+  `commondir` is the repo's common git dir. Outside the fleet layout only a real `.git` dir passes.
+  A mismatch exits 3 before any other git call, and the engine stops as safety at gate
+  `integrity`. Every later git call in the worktree passes `--git-dir` (the checked dir) and
+  `--work-tree`, so git never reads `.git` again.
 
 Instruction channels (8.4.0, yaadgaar #25, ADR-1348): every agent of the workflow runs under one of
 four plugin agent types in `agents/`, and each sets `omitClaudeMd: true`. So the user's global
@@ -3107,8 +3119,9 @@ The script pins the role contract, not the prose:
   `audit` (8.5.4: the plan-audit verdict after the re-plan rounds), `rounds` (8.5.4: the test or
   code rounds ran out), `relay-size` (8.5.4: the hasher output is over the relay cap), `plan`
   (8.5.5: a plan-findings stop whose site names no other gate), `push` (8.5.5: no push access, or
-  push access still unknown at the PR step), `refs` (8.5.5: a refs/replace ref exists) or `budget`
-  (8.5.6: the run's output-token budget is spent) (`null` when the run did not stop at one of them). `cap`, `rounds`, `audit`, `relay-size`,
+  push access still unknown at the PR step), `refs` (8.5.5: a refs/replace ref exists), `budget`
+  (8.5.6: the run's output-token budget is spent) or `integrity` (8.10.27: a program found that the worktree's
+  `.git` file does not name the worktree's own git dir) (`null` when the run did not stop at one of them). `cap`, `rounds`, `audit`, `relay-size`,
   `push` and `refs` each mean one thing; `role` and `hash` still cover other cases, which a later
   step classifies.
   A rounds stop names the gate that rejected the last round (hash, obligations

@@ -107,7 +107,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.10.26";
+const FLEET_VERSION="8.10.27";
 const PLUGIN_NAME="ccpmcwf";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -174,7 +174,7 @@ const CALLER_LIMITS=[
 "the 100-hit cap counts call-shaped hits only (the name, optional spaces or tabs, then `(`); every hit is still listed and mapped",
 ];
 const PLAN_PATH_CHARS_RE=/^[A-Za-z0-9._\/-]+$/;
-const STOP_GATES=["hash","fingerprint","commands","contract","role","cap","ownership","commit","review","intent","scope","resume","iac","iac-push","callers","hooks","db","relaunch","policy","stats","ci","merge","gates","audit","rounds","relay-size","plan","push","refs","budget"];
+const STOP_GATES=["hash","fingerprint","commands","contract","role","cap","ownership","commit","review","intent","scope","resume","iac","iac-push","callers","hooks","db","relaunch","policy","stats","ci","merge","gates","audit","rounds","relay-size","plan","push","refs","budget","integrity"];
 const LEGACY_REF="plan_ref from an unsupported fleet version; re-run plan";
 const CONFIRMS=["ask","auto","default"];
 const BRIEF_MARKER="<!-- fleet-brief:v1 -->";
@@ -1384,59 +1384,59 @@ return typeof r.digest==="string"&&SHA256_RE.test(r.digest)&&sha256Hex(canonical
 }
 // PROGRAM_SHA256_BEGIN
 const PROGRAM_SHA256 = {
-"branch_scan": "b74d9dd5692933e455dbe90923b9687e27ac63a8c73234a8d57f97587cbf8feb",
+"branch_scan": "06ec621723098cea352066124bb440a96a147676be842411e7e257fa5f5449a0",
 "build_dir": "ed37b63a41c2cebb3821cabf723330464da4ccf6711bbc83e833c509309a4f6a",
-"callers": "8aee44358efd7a7b1de4965c0043d83b37bb7a27712d9e0de89ef1b0ee9ee039",
-"changed_defs": "d98b41f369763789952f2c8050ea21bf3dfc755d69e2171f3efcbbfd3e97efed",
+"callers": "9dfb85efcb7d813a385fd4b083307e61e7208a89366f61a75a73fdd8723ebf91",
+"changed_defs": "e14b936aa4a0f1d1d739d7f9f9d3c7dad65345934b4fcbef2b0f66b59502c9ab",
 "ci_watch": "23838fa468ec93a14c1ef094f9ab82388780ca903cab26c826faf4cd5663ac1b",
-"clippy_check": "e872e891539e474433fdd66fd468b4f227aadd49c37cac3bfa08d9db27c65649",
-"cover_diff": "0b79c6e142255216def06140472033837a215cce7ca4577c69647dd42f8e4fad",
+"clippy_check": "ab28858dec9d49f7bed67c0f9aa064f90adfa9c507e49cc5abf70de4873b2030",
+"cover_diff": "ce275989d86310a072bfab4cc8eca475e923e4bc22b9209d0c9fbf6601ca0ce1",
 "db_down": "ededfa1ee5ca70cdf5e12dae831fb46a4f0b27ee246ff19cb81924f5480d092b",
 "db_sweep": "f557b6d5d55d0139b0340a5d6653847566e6d105ab476e017c7f1bc2213a3f80",
 "db_up": "02675bec7b81431aebca49fb129baed379ff3b1f53f2bb6ba5fba26678e17c3c",
 "exclude_add": "8e510601a0deac5baa673f1a888a78fa28c3cf49c20e2949a539252ffdea3566",
 "fleet_branch": "f1af514598ab542d58a16456f00e5cba0aeb43131fc2eab1618e2ca87bf846d7",
-"fleet_scan": "2cd4e1171e82f47fa2c1356ba175398f33bc10ae65258720cf113b65cb78969f",
-"format_files": "730838a0bc3333098686960e84b44a72658cfef1cf79e312502c1ccf51d72be5",
+"fleet_scan": "eca3e6fa8274816f277905c25d7c14a3fba60ff65991f4a97d11e609fbc89a37",
+"format_files": "197fd7bcef6181f049e551fcd4d0a4a68f40d08c545251851efa78737f3cbf99",
 "gate_tools": "3f492577b49ecbebe80130029573b66faa9f137f717a0e933f0f26a71ee4cee6",
 "gh_identity": "99b67e019edd377735e3a919b1ec66746d73ace9b420aad3756a235e3384418f",
 "hash_diff": "c2316c9d945dfdde8f085458f814fc3c7731f39db7e9df9d5b88d84b71702859",
-"hasher": "fdbbc206c2193ac33518c446f3212793a41868c36dff981435659df603bbaa2d",
+"hasher": "3c55adb7abef7518b598fea9f48d92902370c13d927655c755131cc65238074f",
 "held_out": "bf0a828f8463a1029b29430e2e27c1d55b1df0cdb06bf193051a7d018103c8f0",
-"hook_surface": "14e0c99c025fa9c7035c7ea357f36aabb7a9066851c5242d020ccd17913936bc",
-"mutants": "a5facd719c33e00e24379035483bae2d5a09b8f8f2338e537f3a7139ddcd91af",
-"orch_scan": "f258c42373a7061959dab45d630af903d749a2b249dd9d3b46e19a57d707a45a",
-"parked": "60f378be58e54214b9d8688a0ba905feac5ab053f7e52981faeb7cbd2970d6ff",
+"hook_surface": "cd4e75a57752cb698013a58477f15fd4ef7d7513e04c57dd011dd2421bf31f9f",
+"mutants": "45f6c8277a121a5832f2d78ad1a0564af732ed6ffc66796a7abc840cec40eba6",
+"orch_scan": "09da0a5988627c196df125a8e4f8a3c2b573158ca3d12a85165f564d129b87b8",
+"parked": "2a735fdbf20a389457786de0d7c2ed4177fa241ce498ad86e23cdd8663994279",
 "path_check": "6a4b0802e16d87850763935068826f1c9c4671ca458a93165c997721921658d7",
 "plan_dsn": "33394c10417545129c5c056cd2a4dd075198f3c786b123c8b3ad8226cf37d11b",
-"plan_files": "9c5b4bece57b1f49f3106d015a39c68f640a932c39f9de19ea4660733eafac26",
-"plan_hash": "ae3b7d38b5ebb18fdbd513f09c76ab4b3d884a9177ab4a85bfebd56d30902ef2",
-"plan_ref": "283e77c031913136cc0ea9eeeea49db9d0897473dcc0e26721e638a8b2cb37a2",
-"plan_ref_write": "2b5b028ead902f1614cbff58e15c0e2bd07604ce3f4b6e606f8106676f4741a8",
+"plan_files": "0a2a09d284dbecea8b92b08c6118eb332008b234cc6299dd1740fba063659d58",
+"plan_hash": "5c7a93a41edb01236a52243fcc56639d2d6447409b37fb94161b465495dc56f9",
+"plan_ref": "35c3d10e10159a8958f5b984b1b639e54f68317aa476c6424e6324450bf76d5f",
+"plan_ref_write": "60d8101f7a0d2da42822c2a18a6735f70343c0bd030e6a5f8cbc98a2fa4bda1d",
 "policy": "cc6e2915dfb969338e46d0dc114c870739727db275e513d63b2c0e71c49dae43",
 "pr_body_block": "4a7f9203cb9bfbcd87ade22a92ccf483ed303ec2b4d4395cb9e04662ee228bb0",
-"pr_convention": "f26cb4a739d549ccfc5554a9deaa94a44698e71c2039e16d77247fdfdbf1d17f",
-"pr_state": "47572a3baa0d1f0ce76b96ba069fc24986cc50215845b0d48fe61af0ee86b8bd",
+"pr_convention": "45e8df7b25854f6f0dc92edad9128572d6c056fb4a2761a91478109b6824d600",
+"pr_state": "1eee996f8df812e6939394bb6963d73b2d1af8a294c1aac146d5ec7c94aa2e25",
 "pr_test_block": "9f4047598d925a5d0fdfe19d465799aa1ae778165d94b6f3a688e22c908893ad",
-"precommit_ids": "3869d8543ddd83c394bd7076a580b8246350e00d558fc550cad03259641952cb",
+"precommit_ids": "2246975462db6e010d2d137249c7123223b233dd4d4cb4ae28a6a250adbaef4e",
 "purge": "6b5c7741f6dcb5732e337ab18cb3a8d7028de06802a878418ba4a2166e248dc9",
-"push": "c164956e3b5bf968f527688fb3125d7821d42b9a8843353186d9e8dfbc64166e",
-"read_state": "c6ce8ab9dfe4ae85b144e3cc90c007334794f8e725bd8bfba071544365e18c89",
+"push": "daefa47573af70f88712b96a60583999e1cccb0958057222525988e108b691f1",
+"read_state": "ef0535331dcd9061429a10559dc8d38ba06be5a92d851b9814b09075154d5f35",
 "remote_head": "b5ad5f009c9ca166fefd68fb54a33211465827fe7a78d7fc2e5e6c8afa612f58",
 "remote_url": "d517d6bd1a652378825e115db0ecd01bfe562ca5355a460285327fd7d3b47dfb",
-"review_paths": "5ceb77f6ea2e07085bc282d83542a6b3af812e9e89695fa245e6f72c426667bf",
-"ruleset_surface": "37fb467c0f9208ddd1b798cbba209cbf9732923bcd0bc25a407fbd2f3c46475b",
-"runner_cfg": "001040f76eee4f2a9a4eb1b371d6d9baf0aea03f4f8a4d9914eb9c620d51c692",
-"runtime_docs": "a302940e60db2a040bd185b57ebef0912d2416605e7c228a9c87a433e241bd32",
+"review_paths": "ac0bb58d9cb0b2ee6c418f737b7d11af6626c110474d055dd6bdd4a8931ad51d",
+"ruleset_surface": "5a0070dcc9558453d7d0350fb5609a60dadac116e693b55ec0b2143cd70c4e8f",
+"runner_cfg": "b93b83358a0b701eb365a3123f1538477eed10e55187cf9f770da12b0a7d5657",
+"runtime_docs": "b92a6e5a65ecfce2bb791ac7c72123fc1fab30241e2e2b3808ffb96c0b052708",
 "sandbox": "6ef231433b0333775fc85b0762caff74edd2ae862a3a1bd4b5a73264cfb3fd43",
-"scratch_copy": "f5e0a7bc1b20ac3188cad8bd100436958fd825813667b894fa8af52742793046",
-"script_check": "5c88c6b884d5905ff0f4ac854650ffc60ffa162aad4a3964fbedaccdc7af8573",
-"sec_scan": "ef33b6e2742b2f2e877be7e676f030be129b72461dd49836b0b93a3626fbf06b",
+"scratch_copy": "8b9f138f85e8bae475b88177a0a06f8a3c152cbd357cfe9425d5ba2cbf3cdf03",
+"script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
+"sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "64f18580c60a8713871da5cb26f317023b39ae6f0945172c5c352d58e11cc5bc",
-"state_write": "1cb22321d67b6ee4580a46ed6d1096ff4bebcc2b27e1af28d6a6164be2e7bb93",
-"test_db_decl": "917dc7c00ef29fbe5db1ede319b1fa9d592f4abd9a877b1614923cd612ced3ce",
-"tf_gate": "758589362151c24837a3dbd0c6b9161da2e07c4fb91b93e9b3a5508b2f8e815f",
-"verify_since": "49e9c91f4bfe302b9a7c5c88c20636518521515becfd2e4a709f5f3a8ad4b786",
+"state_write": "9247cdb68906452a003122a043f432b0a1a3b8a3de79155d43e33d6da3e5d268",
+"test_db_decl": "131d60396b37942968eac3d28547e56164b94bf8bc713e04455ea864e96a8933",
+"tf_gate": "40736254ca1d8c9603a58a5e2cc5c1ab1221d4792aa89bb8764275a54e3451e8",
+"verify_since": "7d28637ccc15a921de957f3743e11761c1661ad1135e5fe5f63075a6807eb801",
 "workflow_shadow": "29881a99e9ea7110683369ecbc119ebf370ddb0c5bbf18bf545950944f50a138"
 };
 // PROGRAM_SHA256_END
@@ -3122,7 +3122,14 @@ const m=(opts&&opts.model)||"default";
 TOK[m]=(TOK[m]||0)+Math.max(0,s-tokAt);
 tokAt=s;
 }
+gitdirStop(opts.label,r);
 return r;
+}
+const GITDIR_MARK="fleet gitdir check:";
+function gitdirStop(label,r){
+if(!r||typeof r!=="object"||r.status==="ok"||typeof r.reason!=="string"||r.reason.indexOf(GITDIR_MARK)<0)return;
+if(!PROGRAM_SLOTS.some((e)=>e[0].test(String(label))))return;
+halt("s","failed",label+": a program's gitdir check refused the worktree: its .git file does not name the worktree's own git dir (a role agent may have rewritten it); check <worktree>/.git before any re-run","integrity");
 }
 async function dispatch(label,prompt,opts){
 const model=relayModel(label);
@@ -6323,7 +6330,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "00e73af024aba8a8d5be96fb8149b50585d39c0ca017c17546f9d4768a431de5";
+const RUN_SHA256 = "1d96c15fedf85c2685a14aca95bd154f1662406c13b4a23f0e8800d89eff7ea3";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

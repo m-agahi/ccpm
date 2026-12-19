@@ -206,7 +206,8 @@ test("8.0.1 #76: release unlinks only its own lock; a foreign lock stays; an abs
 test("8.0.1 #76: a claim from a linked worktree lands in the main repo's common dir; the hasher's output does not change", () => {
   const t = repo();
   try {
-    const wt = join(t.root, "wt");
+    // 8.10.27 (#201): the fleet layout (a .git file elsewhere is refused)
+    const wt = join(t.repo, ".claude/worktrees/fleet-y41-x/main");
     t.git("worktree", "add", "-q", "-b", "fleet/y41-x", wt);
     const scratch = join(t.root, "scratch");
     mkdirSync(scratch);
@@ -233,10 +234,12 @@ test("8.0.1 #76: a claim from a linked worktree lands in the main repo's common 
 
 function planRepo() {
   const t = repo();
-  const wt = join(t.root, "main");
+  // 8.10.27 (#201): the fleet layout (a .git file elsewhere is refused)
+  const wt = join(t.repo, ".claude/worktrees/fleet-t1-x/main");
   t.git("worktree", "add", "-q", "-b", "fleet/t1-x", wt);
   mkdirSync(join(wt, "docs"), { recursive: true });
-  const scratch = join(t.root, "scratch");
+  // the run's scratch dir sits next to the worktree (plan_ref_write.py derives it)
+  const scratch = join(t.repo, ".claude/worktrees/fleet-t1-x/scratch");
   mkdirSync(scratch);
   return Object.assign(t, { wt, scratch, base: t.git("rev-parse", "HEAD") });
 }
@@ -258,7 +261,7 @@ test("8.0.1 #76 seal 1: plan_ref_write.py refuses a doc that does not hash to th
     assert.equal(ok.status, 0, ok.stderr);
     const tag = refOf(rp, "refs/fleet/t1/plan");
     assert.ok(tag);
-    const planDir = join(rp.root, "plan");
+    const planDir = join(dirname(rp.wt), "plan");
     const kept = readFileSync(join(planDir, "docs", "p.md"), "utf8");
     // another run's bytes in the worktree doc: the audited sha in the message is not theirs
     const bad = writeRef(rp, "# b\n", JSON.stringify({ plan_sha256: sha256("# a\n") }) + "\n", "c2");

@@ -37,8 +37,9 @@ function rcNone(files, tests, outside) {
     }
     sh(repo, "git", "add", "-A");
     sh(repo, "git", "commit", "-q", "-m", "base");
-    sh(repo, "git", "worktree", "add", "-q", ".claude/worktrees/fleet-x");
-    const wt = join(repo, ".claude/worktrees/fleet-x");
+    // 8.10.27 (#201): the fleet layout <repo>/.claude/worktrees/fleet-<key>/main
+    sh(repo, "git", "worktree", "add", "-q", ".claude/worktrees/fleet-x/main");
+    const wt = join(repo, ".claude/worktrees/fleet-x/main");
     for (const [f, b] of Object.entries(outside || {})) writeFileSync(join(repo, f), b);
     return runHasherRaw(wt, "hash", tests || ["tests/test_a.py"]).rc_none;
   } finally {
