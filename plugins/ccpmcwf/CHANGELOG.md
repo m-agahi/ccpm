@@ -53,7 +53,10 @@ hook now stops the run before the test writers.
   other position, a non-buf command or a launcher target is refused), and never when a worktree
   path has that name; `buf` resolves only as the command word, so buf behind a launcher
   (`npx buf`, `uvx buf`, `pnpm exec buf`, `yarn buf`) or as any other argument (`env buf`) is refused
-  (choice: refuse, rather than locate buf in the token list).
+  (choice: refuse, rather than locate buf in the token list). Third review: a bare command word
+  that is both a repo file and a PATH binary (a root file `buf`, `git`, ...) is refused, for every
+  hook: the hasher froze the file while the shell runs the PATH binary, and a repo file `buf`
+  switched buf's checks off. A command word with a path (`./tool`) keeps the existing rule.
 - An `unresolvable local hook` finding halts at `hasher:pre-writers` (class `safety`, gate `hash`),
   before any test writer runs; it depends only on HEAD's hook config. The freeze check stays as the
   backstop. Plan time has no hasher in every mode (`hasher:pre-intent` runs for auto-confirm only),

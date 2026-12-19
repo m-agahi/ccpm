@@ -479,3 +479,23 @@ test("8.10.25 #213 review 5: buf behind a launcher or as any argument is refused
     f.done();
   }
 });
+
+// third security review: a repo file named like the bare command word (`buf`) must not switch the PATH tool's checks off
+test("8.10.25 #213 review 6: a bare command word that is both a repo file and a PATH binary is refused (buf, git, mytool)", SKIP, () => {
+  const f = repo();
+  try {
+    assert.deepEqual(f.hash("buf lint").bad, []);
+    for (const name of ["buf", "git", "mytool"]) writeFileSync(join(f.wt, name), "#!/bin/sh\n", { mode: 0o755 });
+    for (const entry of ["buf lint --config=x.yaml", "buf lint", "git describe", "mytool tools"]) {
+      const bad = f.hash(entry).bad;
+      assert.ok(bad.some((x) => x.includes("command word")), entry + " " + JSON.stringify(bad));
+    }
+    assert.ok(f.hash(SHC("buf lint")).bad.some((x) => x.includes("command word")));
+    // a repo script named with a path stays the existing rule (frozen)
+    const o = f.hash("./mytool tools");
+    assert.deepEqual(o.bad, []);
+    assert.ok("mytool" in o.files);
+  } finally {
+    f.done();
+  }
+});
