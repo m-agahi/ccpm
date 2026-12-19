@@ -1,5 +1,23 @@
 # Changelog
 
+## [8.10.22] - 2026-12-19
+
+ccpmcwf 8.10.22 (yaadgaar `#194`): three load-sensitive tests no longer fail on a busy host. No
+shipped code changes, only the version and the tests.
+
+### Fixed
+
+- `v820_hardening` "a hidden root is never walked" no longer asserts a 2 s wall-clock budget. The
+  60,000 files under the hidden root are over the 50,000 entry cap of the socket walk, so a plan
+  with no refusal proves the root was not walked. The control (the same tree walked, refused) stays.
+- `v820_hardening` "a big tree costs nothing" no longer asserts a 2 s wall-clock budget. The fixture
+  now holds 52,000 files, over the walk's entry cap, so a plan that walks the tree refuses. The
+  test also asserts that the only `--ro-bind` source under `/opt` is `/opt` itself (one bind, no
+  per-dir or per-file bind).
+- `v834_placebo` "a placebo run past the mutant bound": the bound is `max(10, 4 x baseline + 5)` s,
+  so a loaded host stretched it past the old 12 s sleep. The fixture now sleeps 600 s, and the test
+  passes `FLEET_MUTANTS_DEADLINE=120`, so a broken bound fails in about two minutes, not nine.
+
 ## [8.10.21] - 2026-12-19
 
 ccpmcwf 8.10.21 (yaadgaar `#207`, `#211`; ADR-1761, ADR-1762): the plan's Open decisions and
