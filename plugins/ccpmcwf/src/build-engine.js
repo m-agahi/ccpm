@@ -166,7 +166,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.10.21";
+const FLEET_VERSION = "8.10.23";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 // ONLY_ENGINE_BEGIN
@@ -1981,7 +1981,7 @@ const PROGRAM_SHA256 = {
   "sec_scan": "ef33b6e2742b2f2e877be7e676f030be129b72461dd49836b0b93a3626fbf06b",
   "session_project": "64f18580c60a8713871da5cb26f317023b39ae6f0945172c5c352d58e11cc5bc",
   "state_write": "1cb22321d67b6ee4580a46ed6d1096ff4bebcc2b27e1af28d6a6164be2e7bb93",
-  "test_db_decl": "af76250f86363bf6b614ded8b9ec209fca64c908fe403048ef734d6029da1261",
+  "test_db_decl": "917dc7c00ef29fbe5db1ede319b1fa9d592f4abd9a877b1614923cd612ced3ce",
   "tf_gate": "758589362151c24837a3dbd0c6b9161da2e07c4fb91b93e9b3a5508b2f8e815f",
   "verify_since": "49e9c91f4bfe302b9a7c5c88c20636518521515becfd2e4a709f5f3a8ad4b786",
   "workflow_shadow": "29881a99e9ea7110683369ecbc119ebf370ddb0c5bbf18bf545950944f50a138"
@@ -2160,7 +2160,7 @@ const PROGRAM_KEYS = {
   "hasher": ["fingerprint", "hashes", "scripts", "rc_none"],
   "hasher:base": ["fingerprint", "hashes", "changed", "added", "scripts", "rc_none"],
   "branch_scan": ["head", "commits", "refs", "plan_tip_time"],
-  "test_db_decl": ["decl", "error", "args"],
+  "test_db_decl": ["decl", "error", "args", "ci_db"],
   // 8.9.14 (yaadgaar #119)
   "runtime_docs": ["docs", "error", "args"],
   "parked:read": ["parked", "args"],
@@ -2290,7 +2290,24 @@ const PROGRAM_OUT = {
     plan_tip_time: INT_OR_NULL,
     digest: STR,
   },
-  test_db_decl: { decl: { type: ["object", "null"] }, error: STR_OR_NULL, args: STRS, digest: STR },
+  // 8.10.23 (yaadgaar #196): ci_db, the CI database images (null when there is no declaration)
+  test_db_decl: {
+    decl: { type: ["object", "null"] },
+    error: STR_OR_NULL,
+    args: STRS,
+    ci_db: {
+      type: ["object", "null"],
+      properties: {
+        files: STRS,
+        images: { type: "array", items: { type: "object", properties: { file: STR, image: STR, engine: STR, major: STR_OR_NULL } } },
+        calls: { type: "array", items: { type: "object", properties: { file: STR, uses: STR } } },
+        skipped: { type: "array", items: { type: "object", properties: { file: STR, why: STR } } },
+        // review of #179: files that name mariadb or mysql with no image parsed
+        unparsed: STRS,
+      },
+    },
+    digest: STR,
+  },
   // 8.9.14 (yaadgaar #119)
   runtime_docs: { docs: STRS_OR_NULL, error: STR_OR_NULL, args: STRS, digest: STR },
   parked: {
@@ -11233,6 +11250,10 @@ async function writeBack(ctx) {
 // engine:major -> the image, pinned by digest
 const DB_IMAGES = {
   "mariadb:11.4": "docker.io/library/mariadb@sha256:d1891ede5a559f1086f55053bb8cc1569b0298338c4d72d71725a7f74f6ba620",
+  // 8.10.23 (yaadgaar #196): an index digest of 11.8.9 (the LTS with VECTOR), as pulled on this host (podman RepoDigests);
+  // skopeo inspect of this digest on 2026-12-19: org.opencontainers.image.version 11.8.9, created 2026-10-17. The tag
+  // 11.8.9 was rebuilt since and resolves to sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc
+  "mariadb:11.8": "docker.io/library/mariadb@sha256:f16d7a344413e519dff518f27bdb221388f84b0d274c97c4fb5f2cb0dc1b34fa",
 };
 const DB_DECL_FILE = ".fleet-test-db.json";
 const DB_TTL_SECONDS = 6 * 3600;
@@ -11360,6 +11381,50 @@ async function dbDispatch(label, prompt, phaseName) {
   if (r.status !== "ok") halt("s", r.status === "failed" ? "failed" : "needs_human", label + " returned " + r.status + ": " + (r.reason || "no reason"), "db");
   return r;
 }
+// 8.10.23 (yaadgaar #196, option d): the declared major against the repo's CI database images (test_db_decl.py's
+// ci_db, read at the same origin/<default> commit). Every parseable CI image must be the declared engine and major,
+// or the run stops before db-up and before any role. No parseable image is "unknown": an advisory line, no stop.
+function ciDbShapeOk(c) {
+  if (!c || typeof c !== "object" || Array.isArray(c)) return false;
+  const rows = (a, keys) => Array.isArray(a) && a.length <= 64 && a.every((x) => x && typeof x === "object" && keys.every((k) => typeof x[k] === "string"));
+  return (
+    Array.isArray(c.files) && c.files.every((x) => typeof x === "string") &&
+    rows(c.images, ["file", "image", "engine"]) && c.images.every((x) => x.major === null || /^[0-9]{1,3}\.[0-9]{1,3}$/.test(x.major)) &&
+    rows(c.calls, ["file", "uses"]) && rows(c.skipped, ["file", "why"]) &&
+    Array.isArray(c.unparsed) && c.unparsed.length <= 64 && c.unparsed.every((x) => typeof x === "string")
+  );
+}
+function testDbCiCheck(decl, c, label, defaultBranch) {
+  if (!ciDbShapeOk(c)) halt("s", "failed", label + ": the relayed " + DB_DECL_FILE + " read has no usable ci_db (the CI database images)", "db");
+  const known = c.images.filter((x) => x.major !== null);
+  const bad = known.filter((x) => x.engine !== decl.engine || x.major !== decl.major);
+  if (bad.length)
+    halt(
+      "s",
+      "needs_human",
+      DB_DECL_FILE + " at origin/" + defaultBranch + " declares " + decl.engine + " " + decl.major + ", but CI " +
+        bad.slice(0, 5).map((x) => x.file + " runs " + x.image + " (" + x.engine + " " + x.major + ")").join("; ") +
+        ": the fleet's tests would pass on a database version CI does not run. Make them one version: change \"major\" in " + DB_DECL_FILE +
+        " (known: " + Object.keys(DB_IMAGES).join(", ") + ") or the CI image, on " + defaultBranch + ", then run again",
+      "db"
+    );
+  // review of 3643727: MATCH only when every database reference in every CI file has a known major equal to the
+  // declaration and nothing was skipped, unparsed or called (a reusable workflow or an include may hold another
+  // major); anything else that is not a mismatch is unknown
+  const nulls = c.images.filter((x) => x.major === null);
+  if (known.length && !nulls.length && !c.skipped.length && !c.unparsed.length && !c.calls.length) {
+    gate("test database vs CI: " + decl.engine + " " + decl.major + " matches " + known.slice(0, 5).map((x) => x.file + " (" + x.image + ")").join(", ") + (known.length > 5 ? " (+" + (known.length - 5) + " more)" : ""));
+    return;
+  }
+  const why = [];
+  if (known.length) why.push(decl.engine + " " + decl.major + " matches " + known.slice(0, 5).map((x) => x.file + " (" + x.image + ")").join(", ") + ", but not every CI database reference could be read");
+  if (nulls.length) why.push("no readable major in " + nulls.slice(0, 5).map((x) => x.file + ": " + x.image).join(", "));
+  if (!c.images.length && !c.unparsed.length) why.push("no MariaDB or MySQL service image in the CI files" + (c.files.length ? " (" + c.files.slice(0, 5).join(", ") + ")" : " (none read)"));
+  for (const x of c.unparsed.slice(0, 5)) why.push("unparsed reference in " + x);
+  for (const x of c.calls.slice(0, 5)) why.push(x.file + " calls " + x.uses + " (not read)");
+  for (const x of c.skipped.slice(0, 5)) why.push(x.file + " skipped: " + x.why);
+  gate("test database vs CI: unknown (" + why.join("; ") + "); advisory: the run goes on with " + decl.engine + " " + decl.major + " as " + DB_DECL_FILE + " declares, so check that CI runs the same major");
+}
 async function testDbStep(t, label, wt, defaultBranch, phaseName, consumers, taskId) {
   if (!t || typeof t !== "object") halt("s", "failed", label + ": no test_db relay (the " + DB_DECL_FILE + " read)", "db");
   requireProgram(t, "test_db_decl", label + " (test_db)", "failed", "db");
@@ -11372,6 +11437,7 @@ async function testDbStep(t, label, wt, defaultBranch, phaseName, consumers, tas
   }
   const dp = testDbDeclProblem(t.decl);
   if (dp) halt("s", "needs_human", DB_DECL_FILE + " at origin/" + defaultBranch + " refused: " + dp, "db");
+  testDbCiCheck(t.decl, t.ci_db, label, defaultBranch);
   const image = DB_IMAGES[t.decl.engine + ":" + t.decl.major];
   // db_up's optional last argument
   const prefix = t.decl.test_db_prefix === undefined ? null : t.decl.test_db_prefix;
@@ -11489,7 +11555,7 @@ const RUN_WORKFLOW = "ccpmcwf:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows ccpmcwf:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "70aa6f9030e984293cd991c29056963f65458998764777551198d59e51f999df";
+const RUN_SHA256 = "46825baebeb4db2320e03a9679e58ae42025832a3529f47a722f87cf02cc226d";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

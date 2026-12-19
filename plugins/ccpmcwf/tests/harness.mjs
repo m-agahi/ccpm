@@ -882,7 +882,7 @@ export async function runOne(script, args0) {
     // 4.0.0 (1981): a read step's stub with no test_db finds no declaration
     if (/^infra:(branch-scan|verify-plan)$/.test(label) && !raw && r.status === "ok" && !("test_db" in r)) {
       const i = inputsOf(prompt);
-      r.test_db = { decl: null, error: null, args: [i.main_worktree, i.default_branch] };
+      r.test_db = { decl: null, error: null, args: [i.main_worktree, i.default_branch], ci_db: null };
     }
     // 8.9.14 (yaadgaar #119): and no runtime-doc file
     if (/^infra:(branch-scan|verify-plan)$/.test(label) && !raw && r.status === "ok" && !("runtime_docs" in r)) {
@@ -1467,7 +1467,7 @@ export function verifyStub(store) {
 // script's own check (its PROGRAM_SHA256 table entry, 4.0.1) meets the file's. A stub that
 // names a program, or a __raw stub, is left alone.
 export const SCRIPTS_SRC = join(HERE, "..", "scripts");
-export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.10.21/scripts";
+export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.10.23/scripts";
 const GEN = await import(join(SCRIPTS_SRC, "gen.mjs"));
 // [[program name, sha256 the workflow's PROGRAM_SHA256 table holds]] (4.0.1)
 export const PROGRAMS = Object.entries(GEN.programs(SOURCE));
@@ -1822,6 +1822,9 @@ export function fillPrograms(label, r, prompt) {
   }
   // 7.3.0 (#9): purge.py echoes its worktree
   if (/^infra:purge-bytecode:/.test(label) && !("args" in r)) r.args = [/purge\.py' '([^']*)'/.exec(prompt)[1]];
+  // 8.10.23 (#196): a test_db stub with no ci_db read no CI files: null with no declaration, else an empty read (unknown)
+  if (/^infra:(branch-scan|verify-plan)$/.test(label) && r.test_db && typeof r.test_db === "object" && !("ci_db" in r.test_db))
+    r.test_db.ci_db = r.test_db.decl ? { files: [], images: [], calls: [], skipped: [], unparsed: [] } : null;
   const hit = PROGRAM_LABELS.find(([re]) => re.test(label));
   if (!hit) return r;
   for (const [slot, name, keys0] of hit[1]) fillSlot(slot ? r[slot] : r, name, keys0, label, prompt);
