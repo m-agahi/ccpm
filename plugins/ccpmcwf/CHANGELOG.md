@@ -44,6 +44,12 @@ hook now stops the run before the test writers.
 - A hook that runs `git describe` or reads `.git#tag=` hashes every tag into the git map
   (`tagref:refs/tags/<name>`): a new, moved or deleted tag is a hash violation. A
   `git fetch --tags` in the main checkout during a build therefore stops the run.
+- Security review of the branch (each refused, each with a test): `.git#` anywhere in a token,
+  after `--opt=` too, goes through the `.git#` rule (only `tag=<name>`, which hashes refs/tags);
+  a word starting with `-` after `exec` (`exec -a name`, `exec -c`) refuses the payload; a buf
+  command's flags are an allowlist (`--against <.git#tag=...>`, `--error-format <format>`,
+  `--exclude-imports`), so `--config` in every form (inline JSON or another file) and any other
+  flag are refused.
 - An `unresolvable local hook` finding halts at `hasher:pre-writers` (class `safety`, gate `hash`),
   before any test writer runs; it depends only on HEAD's hook config. The freeze check stays as the
   backstop. Plan time has no hasher in every mode (`hasher:pre-intent` runs for auto-confirm only),

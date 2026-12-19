@@ -723,6 +723,9 @@ def sh_command(toks, i, st, top):
         words = words[1:]
         if not words:
             raise ShRefuse('exec without a command')
+        # security review: exec's own options (-a name, -c, -l, --) are refused, never parsed
+        if (sh_text(words[0]) or '').startswith('-'):
+            raise ShRefuse('exec option')
         name = sh_text(words[0])
         if name is None:
             raise ShRefuse('dynamic command word')
@@ -800,10 +803,25 @@ def resolve_toks(hid, toks, refs, dirs, bad, data=()):
     # launcher handling) may be a PATH binary; every other token is an
     # argument. A lenient hook's script or tool was taken above.
     cmd_at = -1 if lenient else i
+    data = set(data)
+    if 0 <= cmd_at < len(toks) and toks[cmd_at] == 'buf':
+        # 8.10.25 security review: buf's flags are an allowlist (--config, inline or a file, names a config the
+        # hasher never froze); a value token of an allowed flag is data
+        data |= buf_flags(hid, toks, cmd_at, data, bad)
     while i < len(toks):
         t = toks[i]
         if i in data:
-            # 8.10.25 (#213): a `.git#tag=` argument of an sh -c payload (sh_command_refs), data
+            # 8.10.25 (#213): a `.git#tag=` argument of an sh -c payload (sh_command_refs), or a buf flag value: data
+            i += 1
+            continue
+        if '.git#' in t:
+            # 8.10.25 security review: `.git#` anywhere in a token (after `--opt=` too) names the repo's git dir;
+            # only `tag=<name>` passes (refs/tags is hashed), every other selector reads refs no map freezes
+            v = t.split('=', 1)[1] if t.startswith('-') and '=' in t else t
+            if GIT_TAG_LIT.match(v) and '..' not in v:
+                TAGS_READ[0] = True
+            else:
+                bad.append('unresolvable local hook ' + hid + ': .git# selector other than tag=<name>: ' + t)
             i += 1
             continue
         if t == '-c' and not lenient:
@@ -868,6 +886,40 @@ EXTRA_FROZEN = set()
 BUF_NAMES = ('buf.yaml', 'buf.work.yaml', 'buf.lock', 'buf.gen.yaml')
 GIT_TAG_LIT = re.compile(r'\.git#tag=[A-Za-z0-9][A-Za-z0-9._/-]*\Z')
 TEST_OPS = {'=', '!=', '!', '-a', '-o', '-eq', '-ne', '-lt', '-le', '-gt', '-ge', '-z', '-n'}
+
+BUF_FLAGS = {'--exclude-imports'}
+BUF_FORMATS = {'text', 'json', 'msvs', 'junit', 'github-actions', 'gitlab-code-quality', 'config-ignore-yaml'}
+
+def buf_flags(hid, toks, cmd_at, data, bad):
+    # 8.10.25 security review: each flag of a buf command must be --against <.git#tag=..>, --error-format <format>
+    # or --exclude-imports (either value form); any other flag, --config in every form among them, is refused.
+    # Returns the indexes of the --error-format values (data)
+    skip = set()
+    k = cmd_at + 1
+    while k < len(toks):
+        t = toks[k]
+        if k in data or not t.startswith('-'):
+            k += 1
+            continue
+        name, eq, val = t.partition('=')
+        if name == '--against':
+            v = val if eq else (toks[k + 1] if k + 1 < len(toks) else '')
+            if not (eq or k + 1 in data or (GIT_TAG_LIT.match(v) and '..' not in v)) or (eq and not (GIT_TAG_LIT.match(v) and '..' not in v)):
+                bad.append('unresolvable local hook ' + hid + ': buf flag --against needs a .git#tag= value: ' + t)
+            k += 1 if eq else 2
+            continue
+        if name == '--error-format':
+            v = val if eq else (toks[k + 1] if k + 1 < len(toks) else '')
+            if v not in BUF_FORMATS:
+                bad.append('unresolvable local hook ' + hid + ': buf flag --error-format needs a known format: ' + t)
+            if not eq:
+                skip.add(k + 1)
+            k += 1 if eq else 2
+            continue
+        if t not in BUF_FLAGS:
+            bad.append('unresolvable local hook ' + hid + ': buf flag outside the allowlist: ' + t)
+        k += 1
+    return skip
 
 def buf_config(refs):
     # 8.10.25 (#213, ADR-1763): every buf config file of the repo is frozen (the root ones through TOOL_CONFIG,
