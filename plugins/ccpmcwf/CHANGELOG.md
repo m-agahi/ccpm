@@ -1,5 +1,78 @@
 # Changelog
 
+## [8.10.9] - 2026-12-19
+
+ccpmcwf 8.10.9 (yaadgaar `#166`, `#172`): `changed_defs.py` scans C# and PHP literals, reads a
+`.js` file that holds JSX with the JSX scan, and closes two Python residuals.
+
+### Fixed
+
+- `#166.1`: C# and PHP had no multi-line literal scan (`ML_NONE`), so every definition line on the
+  brace paths failed closed, a heredoc, verbatim or raw string line could not be counted, and any
+  C# or PHP file with `@"`, `"""` or `<<<` failed the module-level proof. Their per-line counters
+  now follow every literal and give the lexer state at each line start (the C/C++ and JSX scan
+  precedent, Max 2026-12-03): C# `@"..."` (`""`), `$@"..."` / `@$"..."` holes (`{{` `}}` text),
+  raw `"""..."""` with `$`-count hole braces; PHP heredoc and nowdoc (the PHP 7.3 closer rule, the
+  rest of the closing line read as code), multi-line strings, `#` comments, `?>` HTML mode,
+  `{$...}` holes. Undecidable shapes fail closed from that line on: a hole that spans lines, a
+  heredoc opener with text after its label, a raw opener with text after it or a closer with
+  text before it, a C# preprocessor line inside a literal or comment, `__halt_compiler`.
+  - The owner search from a statement start also records the owner the walk over literal lines
+    finds (only adds names). A changed close-only line that closes a block the hunk did not open
+    keeps the 8.10.8 reading (a changed line of its owner): without it the sweep dropped the owner
+    of a moved `}`.
+  - Known limit (as JS templates): the plain indent walk still stops at a column-0 line of a
+    literal (verbatim or heredoc text, a `EOT;` closer), so a line after it in the same body is
+    unproven when no proof holds (the owner found over literal lines is named too).
+  - Oracles: PHP's tokenizer (`token_get_all`) on 7,021 real files: 0 lines read as code that
+    are not (the only disagreements are the `<?php` first lines, read as HTML: stricter); bracket
+    counts: 0 new mismatches, 788 more lines counted. Roslyn (C# 12) on 352 files (300 synthetic
+    with every literal form, 52 real): 0 lines read as code that are not, 0 count mismatches.
+- `#166.3`: a `.js` file (not `.mjs` or `.cjs`) whose plain JS scan is undecidable on either side is
+  read with the `.jsx` scan when that scan gives the same state on every line the plain scan
+  decided, on both sides. JSX text with an apostrophe no longer fails a React `.js` file closed.
+- `#172.1`: a new column-0 `def` or `class` that shadows a builtin the module names (`def open`)
+  recorded nothing. It now records the name at the new line, or (over the callers gate's read
+  budget for one symbol, 200 `git grep -w` hits, as the 8.10.8 member names) makes the line
+  module-level: the callers that change are in that file.
+- `#172.5`: an added or removed blank line inside a Python string names the string's owner.
+
+### Sweep (ADR-0645, 8.10.8 against 8.10.9)
+
+Edits per file and round: `sp` a space appended (the realistic no-op), `del` a line deleted, `dup`
+a line duplicated; plus additions. Per edit: a stop (an `unproven` line, which always stops), `una+`
+(a new `unattributed` line: a stop only when the plan does not name the file), `names+` (a new name
+the plan must map), a dropped name.
+
+- Go, Kotlin, Swift, Java, C, C++, TS, TSX (corpora of 80 to 200 files), shell/Perl/Lua (300
+  files) and plain JS (300 files, this repo's `.js`/`.mjs` among them): no output changed.
+- Python (300 stdlib files, 5 rounds): `sp`/`del`/`dup` and a new column-0 def: no output
+  changed. A blank line inserted anywhere (1,500 edits): 112 `names+`, 49 `una+`, no stop. A
+  column-0 def of a builtin the file names (1,335 edits): 307 `names+`, 908 `una+` (most common
+  builtins are over the 200-hit budget, so the usual result is `unattributed`), no stop.
+- PHP (300 real files, 6 rounds, 5,400 edits): no name and no `unattributed` line dropped. Stops
+  on `sp`: 221 of 1,800 (12.3%) to 63 (3.5%), none new. `del`/`dup`: 167 new stops, every one
+  deletes or repeats a comment or literal delimiter (`/**`, `*/`), which changes how later lines
+  read. Over all three modes: 57 `names+`, 2 `una+`. A new column-0 function appended: 8.10.8
+  stopped on 300 of 300, 8.10.9 on 4; a new method before a class's closing `}`: 291 of 291 to 5
+  (the 261 names dropped in these additions were named by 8.10.8 runs that stopped anyway).
+- C# (300 synthetic files with every literal form, 52 real; 6 rounds, 6,336 edits): `sp` stops
+  1,185 of 2,112 to 478, none new; `del`/`dup` 117 new stops, every one at a literal or comment
+  delimiter. `names+` 1,593, `una+` 436. Additions: a new class 352 of 352 to 7, a new method
+  352 of 352 to 205 (the synthetic corpus puts verbatim text at column 0, where the indent walk
+  stops). Dropped names: 1,011 edits, 163 of them where 8.10.8 did not stop either; every one is
+  an edit of a line the 8.10.8 counter could not count (a literal line), where 8.10.8 named every
+  definition after it and 8.10.9 names the owner.
+- JS with JSX (284 real `.js` files): 4,260 edits, 61 changed, all on files 8.10.8 stopped on; 35
+  of them no longer stop; 28 drop a name 8.10.8 named in a run that stopped.
+- The previous candidate of this program (a close-only line always skipped) dropped the owner in
+  60 PHP edits and an `unattributed` line in 11, and on a new PHP function gave 297 `unattributed`
+  lines where the final program gives 2.
+- Not built (need Max's ruling, ADR-1442 / ADR-0645): JS nested templates and regexes in `${...}`
+  (`#166.2`), the per-hunk end-state check (`#166.4`), Python string-interior owner and rebinding
+  rules (`#172.2`, `#172.4`), and the star-import narrowing (`#172.3`): every case it changes goes
+  from unproven to nothing.
+
 ## [8.10.8] - 2026-12-18
 
 ccpmcwf 8.10.8 (yaadgaar `#184`, `#188`): `changed_defs.py` names more member kinds, and a lone `{`

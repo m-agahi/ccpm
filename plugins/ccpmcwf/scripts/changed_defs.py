@@ -573,28 +573,40 @@ def js_count(t, dot=True):
             i += 1
         return d
     return code(0, 0)
-PHP_LABEL = re.compile(r'<<<\s*[\'"]?([A-Za-z_][A-Za-z0-9_]*)')
+# 8.10.9 (yaadgaar #166.1): a heredoc or nowdoc opener: <<< then a label (bare, "..." heredoc, '...'
+# nowdoc) and the line end; a PHP label is [A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*
+PHP_LBL = r'[A-Za-z_\x80-\U0010ffff][A-Za-z0-9_\x80-\U0010ffff]*'
+PHP_LABEL = re.compile(r'<<<[ \t]*(?:(' + PHP_LBL + r')|"(' + PHP_LBL + r')"|\'(' + PHP_LBL + r')\')\r?\Z')
+PHP_HALT = re.compile(r'__halt_compiler', re.I)
 def php_counts(X):
     # 8.9.33 (delta review of PR #152): the net bracket change of each line of a PHP file, or None
-    # for a line that opens, closes or is inside a heredoc or nowdoc (<<<), holds ?> in code, or is
-    # outside <?php. '...', "..." and `...` strings (they may span lines), //, # and /* */ comments
-    # carry their state to the next line; #[ is an attribute (code); a // or # comment ends at ?>.
+    # for a line that cannot be counted; and the lexer state at each line start, (state, label).
+    # '...', "..." and `...` strings (they may span lines), //, # and /* */ comments carry their
+    # state to the next line; #[ is an attribute (code); a // or # comment ends at ?>.
     # Review of 25d2e5f: a "..." or `...` string holds {$...} and ${...} holes, which may hold a
     # nested string: the holes are tracked (php_str); a hole left open at the line end: that line
     # and every later one cannot be counted. Review of 2820add: ?> (in code, or ending a // or #
     # comment) returns to HTML, whose text counts no bracket, up to the next <?php or <?=; a file
     # starts in HTML. Another <? (a short open tag, read or not by the ini): that line and every
-    # later one cannot be counted
+    # later one cannot be counted ('dead').
+    # 8.10.9 (yaadgaar #166.1): a heredoc ('h') or nowdoc ('n') is read too: its opener line is code
+    # up to <<<, its text lines count nothing (a heredoc hole that closes on its line nets 0), and
+    # its closing line (the label after spaces or tabs, then no label character: PHP 7.3) is code
+    # after the label. Dead (fail closed): an opener with no label or with text after it, a heredoc
+    # hole that does not close on its line, __halt_compiler (the rest of the file is data)
     out, sts, st, label = [], [], 'html', None
     for t in X:
         sts.append((st, label))
-        if label is not None:
-            out.append(None)
-            if re.match(r'\s*' + re.escape(label) + r'\b', t):
-                label = None
-            continue
-        # 8.10.1 (yaadgaar #178.5c): a line after a dead one cannot be counted, an empty one too
         d, i, n, bad = 0, 0, len(t), st == 'dead'
+        if st in ('h', 'n'):
+            m = re.match(r'[ \t]*' + re.escape(label) + r'(?![A-Za-z0-9_\x80-\U0010ffff])', t)
+            if m:
+                st, label, i = 'code', None, m.end()
+            elif st == 'h' and php_str(t, 0, '\n') is None:
+                bad, st, label = True, 'dead', None
+            else:
+                out.append(0)
+                continue
         while i < n and not bad:
             if st == 'html':
                 k = t.find('<?', i)
@@ -631,9 +643,14 @@ def php_counts(X):
                 st, i = 'html', i + 2
                 continue
             if t.startswith('<<<', i):
-                bad = True
                 m = PHP_LABEL.match(t, i)
-                label = m.group(1) if m else ''
+                if not m:
+                    bad, st = True, 'dead'
+                    break
+                st, label = ('n' if m.group(3) else 'h'), m.group(1) or m.group(2) or m.group(3)
+                break
+            if PHP_HALT.match(t, i):
+                bad, st = True, 'dead'
                 break
             if t.startswith('//', i) or (c == '#' and not t.startswith('#[', i)):
                 k = t.find('?>', i)
@@ -686,53 +703,87 @@ def php_str(t, i, q):
             continue
         i += 1
     return n + 1
+# 8.10.9 (yaadgaar #166.1): a C# literal start: $ and @ prefixes, then a run of quotes
+CS_LIT = re.compile(r'(\$*)(@?)(\$*)("+)')
+# a preprocessor directive line (C# reads it before it lexes: a disabled region is not lexed)
+CS_PP = re.compile(r'\s*#\s*(?:if|else|elif|endif|define|undef|region|endregion|pragma|nullable|line|warning|error)\b')
+CS_CODE, CS_DEAD = ('code', '', 0), ('dead', '', 0)
 def cs_counts(X):
     # 8.9.33 (delta review of PR #152): the net bracket change of each line of a C# file, or None for
-    # a line inside or touching a verbatim (@"...") or raw ("""...) string. "..." and '...' are one
-    # line ($"..." holes stepped over); /* */ comments carry their state to the next line
-    out, sts, st, st_end = [], [], 'code', ['']
+    # a line that cannot be counted; and the lexer state at each line start. "..." and '...' are one
+    # line ($"..." holes stepped over); /* */ comments carry their state to the next line.
+    # 8.10.9 (yaadgaar #166.1): verbatim (@"...", "" a quote) and raw ("""...""", the closing run as
+    # long as the opening one) strings are read too, interpolated or not: a state ('v', '"', k) or
+    # ('r', quotes, k), k the hole brace count (verbatim: 1 for $@ or @$, {{ and }} text; raw: the
+    # number of $, a shorter brace run is text). A hole is code (cs_hole). Only the code parts of a
+    # line are counted. Dead from that line on (fail closed): a hole that does not close on its
+    # line, a raw opener with text after it or a raw closer with text before it, a run of quotes
+    # longer than the closer, two $ before @, a preprocessor line inside a literal or a comment (a
+    # disabled region may hold its opener)
+    out, sts, st = [], [], CS_CODE
     for t in X:
-        sts.append((st, st_end[0]))
-        d, i, n, bad = 0, 0, len(t), st in ('v', 'dead')
-        while i < n and st != 'dead':
-            if st == 'v':
-                k = t.find(st_end[0], i)
-                if k < 0:
+        sts.append(st)
+        d, i, n, bad = 0, 0, len(t), st[0] == 'dead'
+        if st[0] in ('v', 'r', 'm') and CS_PP.match(t):
+            bad, st = True, CS_DEAD
+        while i < n and not bad:
+            s = st[0]
+            if s in ('v', 'r'):
+                j = cs_vtext(t, i, st[2]) if s == 'v' else cs_rtext(t, i, len(st[1]), st[2], True)
+                if j is None:
+                    bad, st = True, CS_DEAD
                     break
-                if st_end[0] == '"' and t.startswith('""', k):
-                    i = k + 2
-                    continue
-                st, i = 'code', k + len(st_end[0])
+                if j <= n:
+                    st, i = CS_CODE, j
+                else:
+                    i = n
                 continue
-            if st == 'm':
+            if s == 'm':
                 k = t.find('*/', i)
                 if k < 0:
                     break
-                st, i = 'code', k + 2
+                st, i = CS_CODE, k + 2
                 continue
             c = t[i]
             if t.startswith('//', i) or (i == 0 and t.lstrip().startswith('#')):
                 # (a preprocessor line: #region, #if, #define, #pragma, ... counts nothing)
                 break
             if t.startswith('/*', i):
-                st, i = 'm', i + 2
+                st, i = ('m', '', 0), i + 2
                 continue
-            if t.startswith('$"', i) and not t.startswith('$"""', i):
+            m = CS_LIT.match(t, i) if c in '$@"' else None
+            if m and (m.group(2) or len(m.group(4)) >= 3):
+                dl, q = len(m.group(1)) + len(m.group(3)), len(m.group(4))
+                if m.group(2):
+                    # a verbatim string: its text starts after the first quote
+                    if dl > 1:
+                        bad, st = True, CS_DEAD
+                        break
+                    st, i = ('v', '"', dl), m.start(4) + 1
+                    continue
+                j = cs_rtext(t, m.end(), q, dl, False)
+                if j is None or (j > n and t[m.end():].strip()):
+                    bad, st = True, CS_DEAD
+                    break
+                if j > n:
+                    st, i = ('r', '"' * q, dl), n
+                else:
+                    i = j
+                continue
+            if t.startswith('$"', i):
                 # review of 25d2e5f: an interpolated string: its holes are code (cs_istr)
                 j = cs_istr(t, i + 2)
                 if j is None:
                     # 8.10.1 (yaadgaar #178.5a): a hole or string that does not close on its line (a C# 11
                     # hole may span lines): this line and every later one cannot be counted
-                    bad, st = True, 'dead'
+                    bad, st = True, CS_DEAD
                     break
                 i = j
                 continue
-            m = re.compile(r'(?:\$*@\$*"|@\$+"|\$*"""+)').match(t, i)
-            if m:
-                bad, st = True, 'v'
-                st_end = ['"' if '@' in m.group(0) else '"' * m.group(0).count('"')]
-                i = m.end()
-                continue
+            if c == '$' and m:
+                # two or more $ before one quote
+                bad, st = True, CS_DEAD
+                break
             if c in '"\'':
                 j = i + 1
                 while j < n and t[j] != c:
@@ -745,12 +796,92 @@ def cs_counts(X):
             d += (c in '([{') - (c in ')]}')
             i += 1
         out.append(None if bad else d)
-    sts.append((st, st_end[0]))
+    sts.append(st)
     return out, sts
+def cs_vtext(t, i, k):
+    # 8.10.9: the text of a C# verbatim string from t[i] on: the index after its closing ", len(t) + 1
+    # when it goes on past the line end, None when a hole (k 1) does not close on the line
+    n = len(t)
+    while i < n:
+        if t.startswith('""', i) or (k and (t.startswith('{{', i) or t.startswith('}}', i))):
+            i += 2
+            continue
+        if t[i] == '"':
+            return i + 1
+        if k and t[i] == '{':
+            i = cs_hole(t, i + 1, 1)
+            if i is None:
+                return None
+            continue
+        i += 1
+    return n + 1
+def cs_rtext(t, i, q, k, mid):
+    # 8.10.9: the text of a C# raw string with q quotes from t[i] on: the index after its closing run,
+    # len(t) + 1 when it goes on past the line end, None when it cannot be read: a run of more than q
+    # quotes, a hole (k $: a run of k to 2k - 1 braces, the last k open it) that does not close on its
+    # line, 2k or more braces, or (mid: a line of a multi-line raw string) a closer with text before it
+    n = len(t)
+    while i < n:
+        c = t[i]
+        if c == '"':
+            j = i
+            while j < n and t[j] == '"':
+                j += 1
+            if j - i > q:
+                return None
+            if j - i == q:
+                return j if not mid or not t[:i].strip() else None
+            i = j
+            continue
+        if k and c == '{':
+            j = i
+            while j < n and t[j] == '{':
+                j += 1
+            if j - i >= 2 * k:
+                return None
+            if j - i >= k:
+                i = cs_hole(t, j, k)
+                if i is None:
+                    return None
+                continue
+            i = j
+            continue
+        i += 1
+    return n + 1
+def cs_hole(t, j, k):
+    # a C# interpolation hole from t[j] (after its opening braces) on: the index after the k braces
+    # that close it, or None (it does not close on the line, or it holds a verbatim or raw string). A
+    # hole is code: nested "...", '...' and $"..." strings, braces
+    n, dep = len(t), 0
+    while j < n:
+        x = t[j]
+        if t.startswith('$"', j) and not t.startswith('$"""', j):
+            j = cs_istr(t, j + 2)
+            if j is None:
+                return None
+            continue
+        if x == '@' or t.startswith('"""', j):
+            return None
+        if x in '"\'':
+            m = j + 1
+            while m < n and t[m] != x:
+                m += 2 if t[m] == '\\' else 1
+            if m >= n:
+                return None
+            j = m + 1
+            continue
+        if x == '{':
+            dep += 1
+        elif x == '}':
+            if not dep:
+                return j + k if t.startswith('}' * k, j) else None
+            dep -= 1
+        j += 1
+    return None
 def cs_istr(t, i):
     # 8.9.33 (review of 25d2e5f): a C# $"..." string from t[i] on: the index after its closing ",
     # or None (it does not close on the line, or a hole holds a verbatim or raw string). {{ and }}
-    # are text; a { opens a hole of code (nested "...", '...' and $"..." strings, braces) up to its }
+    # are text; a { opens a hole of code (cs_hole)
     n = len(t)
     while i < n:
         c = t[i]
@@ -763,34 +894,9 @@ def cs_istr(t, i):
             i += 2
             continue
         if c == '{':
-            j, dep = i + 1, 0
-            while j < n:
-                x = t[j]
-                if t.startswith('$"', j) and not t.startswith('$"""', j):
-                    j = cs_istr(t, j + 2)
-                    if j is None:
-                        return None
-                    continue
-                if x == '@' or t.startswith('"""', j):
-                    return None
-                if x in '"\'':
-                    k = j + 1
-                    while k < n and t[k] != x:
-                        k += 2 if t[k] == '\\' else 1
-                    if k >= n:
-                        return None
-                    j = k + 1
-                    continue
-                if x == '{':
-                    dep += 1
-                elif x == '}':
-                    if not dep:
-                        break
-                    dep -= 1
-                j += 1
-            if j >= n:
+            i = cs_hole(t, i + 1, 1)
+            if i is None:
                 return None
-            i = j + 1
             continue
         i += 1
     return None
@@ -1388,9 +1494,10 @@ def ks_states(X, kind):
 ML_KIND = {'.go': 'go', '.kt': 'kt', '.kts': 'kt', '.swift': 'swift', '.scala': 'scala', '.java': 'java',
            '.c': 'c', '.h': 'c', '.cc': 'c', '.cpp': 'c', '.cxx': 'c', '.hpp': 'c'}
 # review of PR #146: a brace-language file with multi-line literals and no scan (C# verbatim and raw
-# strings, PHP heredocs and multi-line strings) fails closed: undecidable. Max 2026-12-03: .tsx and
-# .jsx get the JS scan plus JSX tag and text state (kinds 'tsx', 'jsx')
-ML_NONE = {'.cs', '.php'}
+# strings, PHP heredocs and multi-line strings) failed closed. Max 2026-12-03: .tsx and .jsx get the
+# JS scan plus JSX tag and text state (kinds 'tsx', 'jsx'). 8.10.9 (yaadgaar #166.1): C# and PHP are
+# read by their per-line counters (cs_counts, php_counts: kinds 'cs', 'php'), on that precedent
+ML_LEX = {'.cs': 'cs', '.php': 'php'}
 JSK = ('js', 'jsx', 'tsx')
 # delta review of PR #146: the word classes are allowlists. JS_EXPR_KW: reserved words (never a
 # name) that an expression always follows: a / after one is a regex, a < JSX (void is a TS type, so
@@ -1926,11 +2033,25 @@ def ml_scan(t, i, st, kind, forks, pv=''):
     return (tuple(st), pv)
 ML_DOT_SKIP = re.compile(r'\s*(?://|/\*|\*|$)')
 ML_DOT_CUT = re.compile(r'\s*//.*$')
+def lex_states(text_lines, kind):
+    # 8.10.9 (yaadgaar #166.1): the C# or PHP lexer state at each line start (cs_counts, php_counts)
+    # as ml_states gives it: ML_TOP in code, None from the first undecidable line on (dead), else the
+    # state (in a literal or a comment; PHP: or in HTML)
+    sts = (cs_counts if kind == 'cs' else php_counts)(text_lines)[1]
+    out = []
+    for x in sts:
+        if x[0] == 'dead' or (out and out[-1] is None):
+            out.append(None)
+        else:
+            out.append(ML_TOP if x[0] == 'code' else (kind,) + tuple(x))
+    return out
 def ml_states(text_lines, kind):
     # the multi-line string state at the start of each line; None from the first undecidable line on.
     # dot: the last line before that is not blank or a comment line may end in a . (a trailing //
     # comment cut off) or in */ (review of PR #146, B2: x.\nin is a property), or in :, as or
     # satisfies (a type may follow: round-5 review)
+    if kind in ('cs', 'php'):
+        return lex_states(text_lines, kind)
     out, s, dot = [], (ML_TOP, ''), False
     for j, t in enumerate(text_lines):
         out.append(s and s[0])
@@ -2087,6 +2208,23 @@ def py_binds(text):
         return None
     return out
 PY_CONT_KW = re.compile(r'(?:else|elif|except|finally)\b')
+# 8.10.9 (yaadgaar #172.1): the public names of the Python builtins module (3.14; fixed here, so the
+# output does not depend on the runner's Python)
+PY_BUILTINS = frozenset((
+    'ArithmeticError AssertionError AttributeError BaseException BaseExceptionGroup BlockingIOError BrokenPipeError '
+    'BufferError BytesWarning ChildProcessError ConnectionAbortedError ConnectionError ConnectionRefusedError '
+    'ConnectionResetError DeprecationWarning EOFError Ellipsis EncodingWarning EnvironmentError Exception ExceptionGroup '
+    'FileExistsError FileNotFoundError FloatingPointError FutureWarning GeneratorExit IOError ImportError ImportWarning '
+    'IndentationError IndexError InterruptedError IsADirectoryError KeyError KeyboardInterrupt LookupError MemoryError '
+    'ModuleNotFoundError NameError NotADirectoryError NotImplemented NotImplementedError OSError OverflowError '
+    'PendingDeprecationWarning PermissionError ProcessLookupError PythonFinalizationError RecursionError ReferenceError '
+    'ResourceWarning RuntimeError RuntimeWarning StopAsyncIteration StopIteration SyntaxError SyntaxWarning SystemError '
+    'SystemExit TabError TimeoutError TypeError UnboundLocalError UnicodeDecodeError UnicodeEncodeError UnicodeError '
+    'UnicodeTranslateError UnicodeWarning UserWarning ValueError Warning ZeroDivisionError abs aiter all anext any ascii '
+    'bin bool breakpoint bytearray bytes callable chr classmethod compile complex copyright credits delattr dict dir '
+    'divmod enumerate eval exec exit filter float format frozenset getattr globals hasattr hash help hex id input int '
+    'isinstance issubclass iter len license list locals map max memoryview min next object oct open ord pow print '
+    'property quit range repr reversed round set setattr slice sorted staticmethod str sum super tuple type vars zip').split())
 # 8.9.33: the first line of a Python def or class header
 PY_HEADER = re.compile(r'\s*(?:async\s+)?(?:def|class)\s+[A-Za-z_][A-Za-z0-9_]*\s*[(:\[]')
 # 8.9.36: the keywords of the Python block headers other than def and class
@@ -2742,8 +2880,8 @@ for status, path, newpath in entries:
     def lit_start(side, j):
         # 8.9.33 (yaadgaar #174): line j (0-based) of the base ('b') or NEW ('n') file: j when it starts
         # in plain code, else the line that opened the string or comment (Python: also the bracket or
-        # line continuation) it starts in; None when the scan is undecidable there. No scan (C#, PHP
-        # and the languages with no multi-line string kind): j
+        # line continuation) it starts in; None when the scan is undecidable there. No scan (the
+        # languages with no multi-line string kind): j
         if lang == 'py':
             return None if py_state(side, j) is None else py_start(side, j)
         if os.path.splitext(path)[1].lower() == '.rs':
@@ -2753,7 +2891,7 @@ for status, path, newpath in entries:
                 j -= 1
             return j
         k = ml_kind if side == 'n' else ml_kind_b
-        if k is None or k == 'none':
+        if k is None:
             return j
         x = ml_side(side)
         at = lambda q: x[min(q, len(x) - 1)]
@@ -2797,6 +2935,12 @@ for status, path, newpath in entries:
             # over 0 is a body statement: it is named, and its owner needs the proof (None)
             record(d, s)
             return None
+        if not d and (ks or ml_kind_b is not None):
+            # 8.10.9 (yaadgaar #166.1): and the definition the walk finds when it steps over lines inside a
+            # literal (a column-0 line of an earlier heredoc or verbatim string ends no block)
+            e2 = enclosing(s - 1, indent(t), kss=True)
+            if e2:
+                record(*e2)
         return (d, s) if d else enclosing(s - 1, indent(t))
     def attribute(L, ind, at_line, j=None, side='b', o40=True):
         # j: the changed line itself (0-based, on that side) when known. 8.9.33 (yaadgaar #174): a line
@@ -2828,7 +2972,7 @@ for status, path, newpath in entries:
                         if e3:
                             record(*e3)
                         return
-        if ks or ml_kind_b not in (None, 'none'):
+        if ks or ml_kind_b is not None:
             # 8.10.1 (the shell and JS fuzz): and the definition the indent walk finds when it steps over
             # lines inside a literal (a heredoc body or template text at column 0 ends no block)
             e2 = enclosing(L, ind, kss=True)
@@ -2882,8 +3026,9 @@ for status, path, newpath in entries:
         # one above it on that side) is proven top-level: the code line before it is none, or at column
         # 0 and opens nothing (ends in none of { ( [ , = => :), or is indented while the column-0 line
         # starts with a closer (} catch {, } else {: then the same proof for the column-0 line above
-        # that block); and after s at column 0 comes no column-0 closer. C# and PHP (no scan): and the
-        # file holds no multi-line literal opener (@" """ <<<). None: module-level; False: unproven
+        # that block); and after s at column 0 comes no column-0 closer (8.10.9: C# and PHP are scanned,
+        # so their depth counts literal lines too; 8.10.8 refused any file with @" """ or <<<).
+        # None: module-level; False: unproven
         X = lines if side == 'b' else new_file_lines()
         if os.path.splitext(path)[1].lower() == '.rs':
             if '{' not in rs_state(side, s)[0]:
@@ -2921,8 +3066,6 @@ for status, path, newpath in entries:
             return False
         if pdepth(side, k) != 0:
             return False
-        if 'none' in (ml_kind, ml_kind_b) and re.search(r'@"|"""|<<<', '\n'.join(X)):
-            return False
         return None
     def opens_block(t):
         x = t.rstrip()
@@ -2952,12 +3095,24 @@ for status, path, newpath in entries:
     def ml_kind_of(q):
         # the scan kind of a path (review of PR #146, N2: the NEW file's kind comes from its own path)
         e = os.path.splitext(q.rsplit('/', 1)[-1])[1].lower()
-        if e in ML_NONE:
-            return 'none'
+        if e in ML_LEX:
+            return ML_LEX[e]
         if e in ('.tsx', '.jsx'):
             return e[1:]
         return 'js' if LANG.get(e) == 'js' or (not e and lang == 'js') else ML_KIND.get(e)
     ml_kind, ml_kind_b = ml_kind_of(newpath or path), ml_kind_of(path)
+    if ml_kind == ml_kind_b == 'js' and status != 'D' and all(os.path.splitext(q)[1].lower() == '.js' for q in (path, newpath or path)):
+        # 8.10.9 (yaadgaar #166.3, Max 2026-12-03 precedent): a .js file (not .mjs or .cjs) that may hold JSX. When the plain JS
+        # scan of either side is undecidable somewhere and the JSX scan of each side gives the same state
+        # on every line the plain scan decided, both sides are read with the JSX scan (it decides at least
+        # as much). Else the plain scan, as before
+        sj = [ml_states(lines, 'js'), ml_states(new_file_lines(), 'js')]
+        if any(None in x for x in sj):
+            sx = [ml_states(lines, 'jsx'), ml_states(new_file_lines(), 'jsx')]
+            if all(a is None or a == b for x, y in zip(sj, sx) for a, b in zip(x, y)):
+                ml_kind = ml_kind_b = 'jsx'
+                rs_st['b_ml'] = sx[0]
+                ml_st.append(sx[1])
     def ks_kind_of(q):
         # 8.10.1: the line-scanner kind of a path (Perl, shell, Ruby, Lua), or None
         e = os.path.splitext(q.rsplit('/', 1)[-1])[1].lower()
@@ -3004,15 +3159,11 @@ for status, path, newpath in entries:
         return rs_st['b_ml']
     def ml_end_differs(jb, jn):
         # review of PR #146, B1: the base state at base line jb and the NEW state at line jn differ, or
-        # either is undecidable, or one side has no scan or fails closed and the other does not (a
-        # rename to or from a scanned kind, or between C#/PHP and a scanned kind: delta review, N1)
-        if (ml_kind is None) != (ml_kind_b is None) or ('none' in (ml_kind, ml_kind_b) and ml_kind != ml_kind_b):
+        # either is undecidable, or one side has no scan and the other does, or a rename between C# or
+        # PHP and another kind (delta review, N1: their states are not comparable)
+        if (ml_kind is None) != (ml_kind_b is None) or ({'cs', 'php'} & {ml_kind, ml_kind_b} and ml_kind != ml_kind_b):
             return True
-        if not ml_st:
-            ml_st.append(ml_states(new_file_lines(), ml_kind))
-        if 'b_ml' not in rs_st:
-            rs_st['b_ml'] = ml_states(lines, ml_kind_b)
-        xb, xn = rs_st['b_ml'], ml_st[0]
+        xb, xn = ml_side('b'), ml_side('n')
         sb, sn = xb[min(jb, len(xb) - 1)], xn[min(jn, len(xn) - 1)]
         return sb is None or sn is None or sb != sn
     def bdepth(side, k0, n):
@@ -3029,12 +3180,11 @@ for status, path, newpath in entries:
             return None if None in dd else sum(dd)
         k = ml_kind if side == 'n' else ml_kind_b
         X = new_file_lines() if side == 'n' else lines
-        if k == 'none':
-            # C# and PHP (no scan): their own per-line counts (cs_counts, php_counts)
-            e = os.path.splitext((newpath or path) if side == 'n' else path)[1].lower()
+        if k in ('cs', 'php'):
+            # C# and PHP: their own per-line counts (cs_counts, php_counts)
             key = 'cnt_' + side
             if key not in rs_st:
-                rs_st[key] = cs_counts(X) if e == '.cs' else php_counts(X) if e == '.php' else ([None] * len(X), [None] * (len(X) + 1))
+                rs_st[key] = cs_counts(X) if k == 'cs' else php_counts(X)
             dd = rs_st[key][0][k0:k0 + n]
             return None if None in dd else sum(dd)
         if k is None:
@@ -3073,9 +3223,6 @@ for status, path, newpath in entries:
         # a comment or an interpolation, or the state there is undecidable
         if ml_kind is None:
             return False
-        if ml_kind == 'none':
-            # review of PR #146: multi-line literals and no scan: undecidable (fail closed)
-            return True
         if not ml_st:
             ml_st.append(ml_states(new_file_lines(), ml_kind))
         x = ml_st[0]
@@ -3126,7 +3273,15 @@ for status, path, newpath in entries:
         if t.lstrip().startswith('@'):
             return py_deco_def(s)
         return enclosing(s - 1, indent(t))
-    def py_shadow(t, at_line):
+    def py_blank(L):
+        # 8.10.9 (yaadgaar #172.5): base line L is in the statement of a Python string that gains or loses a
+        # blank line: the owner of that statement (py_owner) is named; none: a module-level statement
+        e = py_owner(L)
+        if e:
+            record(*e)
+        else:
+            unattributed.add(esc(path) + ':' + str(py_start('b', L) + 1))
+    def py_shadow(t, at_line, new_line):
         # 8.9.32 (yaadgaar #170.2): a new column-0 Python def or class rebinds its name for every
         # caller in the module: each base binding of that name at module scope is recorded (so the
         # callers gate needs the name mapped). A new column-0 assignment: only an import of that name
@@ -3149,6 +3304,15 @@ for status, path, newpath in entries:
         for x in def_names(lang, t):
             for n in sorted(b.get(x if kwd else 'import:' + x, ())):
                 record(x, n)
+            if kwd and x in PY_BUILTINS and x not in b and re.search(r'(?<![A-Za-z0-9_])' + re.escape(x) + r'(?![A-Za-z0-9_])', '\n'.join(lines)):
+                # 8.10.9 (yaadgaar #172.1): a def or class that shadows a builtin the module names: every
+                # use of it in the module now reaches the new definition. The name is recorded at the new
+                # line; over the callers gate's read budget (git grep -w hits in the tree, as member names)
+                # the plan check could not be met, and the callers are in this file: module-level
+                if member_hits(x) <= MEMBER_HIT_BUDGET:
+                    defs[(x, esc(path) + ':' + str(new_line))] = new_line
+                else:
+                    unattributed.add(esc(path) + ':' + str(at_line))
     def py_n2b(s):
         # the base line that NEW line s is, or None when s is an added line of some hunk
         off = 0
@@ -3278,6 +3442,9 @@ for status, path, newpath in entries:
         for L in range(a - 1, a - 1 + b):
             t = lines[L] if L < len(lines) else ''
             if not t.strip():
+                if py_str('b', L):
+                    # 8.10.9 (yaadgaar #172.5): a blank line inside a Python string is part of its value
+                    py_blank(L)
                 continue
             d = dn(t)
             x = member_of(L) if braces and not d else None
@@ -3326,7 +3493,7 @@ for status, path, newpath in entries:
                     # with no owner (a module-level `if`, a top-level call's callback) keeps the 8.10.7
                     # reading (nothing named; the depth checks guard a moved bracket)
                     attribute(L - 1, 0, L + 1, L)
-                if ks or ml_kind_b not in (None, 'none'):
+                if ks or ml_kind_b is not None:
                     # 8.10.1 (the JS fuzz): and the block the indent walk finds when it steps over lines
                     # inside a literal (template text at column 0 ends no block)
                     e = enclosing(L - 1, 1, kss=True)
@@ -3389,7 +3556,7 @@ for status, path, newpath in entries:
             if sb != rs_state('n', c - 1 + len(added) if added else c) or sb[1] == 'err':
                 unprove(max(a, 1))
         brace = not rust and (lang in ('js', 'c') or os.path.splitext(path)[1].lower() in BRACE_EXT)
-        if brace and status != 'D' and (ml_kind or ml_kind_b) and not ml_kind == ml_kind_b == 'none' and ml_end_differs(a - 1 + b if b > 0 else a, c - 1 + len(added) if added else c):
+        if brace and status != 'D' and (ml_kind or ml_kind_b) and ml_end_differs(a - 1 + b if b > 0 else a, c - 1 + len(added) if added else c):
             # review of PR #146, B1 (the rcheck of the languages with no lexer): after the hunk the NEW
             # file must be in the multi-line string state the base is in, else the hunk opens or closes a
             # template, string or comment around unchanged base lines: unproven
@@ -3717,6 +3884,12 @@ for status, path, newpath in entries:
         pe = -1
         for i, t in enumerate(added):
             if not t.strip():
+                if py_str('n', c - 1 + i):
+                    # 8.10.9 (yaadgaar #172.5): a blank line added inside a Python string that starts on a base
+                    # line changes that string's value (one that starts in the hunk: its first line counts)
+                    sb = py_n2b(py_start('n', c - 1 + i))
+                    if sb is not None:
+                        py_blank(sb)
                 continue
             ind = indent(t)
             if pe >= 0 and i > pe:
@@ -3756,9 +3929,11 @@ for status, path, newpath in entries:
             if lang != 'mk' and CLOSE_ONLY.match(t):
                 # a line that only closes a block adds no behaviour; the lines it
                 # moves in or out of a block are changed lines of their own
-                if (ks and ks_at('n', c - 1 + i) != 'c') or (brace and ml_open(c - 1 + i)):
+                if (ks and ks_at('n', c - 1 + i) != 'c') or (brace and (ml_open(c - 1 + i) or (ml_kind in ('cs', 'php') and closed[i]))):
                     # 8.10.1 (the JS fuzz): one inside a literal (template, string, heredoc text) changes
-                    # that literal: a changed line
+                    # that literal: a changed line. 8.10.9: in C# and PHP one that closes a block the hunk did
+                    # not open (closed) keeps the 8.10.8 reading, a changed line of its owner (8.10.8 had no
+                    # scan there; without it the sweep dropped the owner of a moved })
                     an(i)
                 for x in notes:
                     an(x)
@@ -3787,7 +3962,7 @@ for status, path, newpath in entries:
                 continue
             if d:
                 if ind == 0 and lang == 'py' and py_state('n', c - 1 + i) == PY_TOP:
-                    py_shadow(t, max(a, 1))
+                    py_shadow(t, max(a, 1), c + i)
                 if not (lang == 'kw' and new_impl_block(added, i, *ctx, lambda _c=c, _i=i: new_file_lines()[:_c - 1 + _i])):
                     for x in def_names(lang, t):
                         for n in by_name.get(x, []):
