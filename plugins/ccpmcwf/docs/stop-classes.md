@@ -1,4 +1,4 @@
-# Stop classes of build-engine.js (ccpmcwf 8.10.24)
+# Stop classes of build-engine.js (ccpmcwf 8.10.25)
 
 yaadgaar #108 step 5, ADR-1397. Every stop site of `src/build-engine.js` names its stop class in
 script code, as the first argument of `halt`, `stop` or `planFindingsStop`. No LLM sets or
@@ -165,7 +165,7 @@ three stops that return without `halt` are listed after the table.
 | 125 | `planAndAudit` | commands | safety | "test_cmd refused: " + tcProblem + ": " + JSON.stringify(tc0.command) | command allowlist |
 | 126 | `planAndAudit` | commands | safety | "criterion " + String((c && c.id) \|\| "") + " " + ta | command allowlist |
 | 127 | `planAndAudit` | scope | safety | "scope check failed: " + sec.join("; ") | a path outside the scope fence, or the plan doc in the diff (scope rule) |
-| 128 | `planAndAudit` | scope | safety | sec.some((f) => /: secret-like path$/.test(f)) ? "secret-like path in the plan scope" : "dot segment in the pl | a secret-like path in the plan scope; the planner gets one re-plan round (scope rule) |
+| 128 | `planAndAudit` | scope | safety | SEC_W[secK][0] + " in the plan scope" | a secret-like, dot-segment, backtick or control-character path in the plan scope; the planner gets one re-plan round (scope rule) |
 | 129 | `planAndAudit` | contract | judgment | "role scope-and-plan contract drift" | the planner's output breaks its contract after the re-plan rounds (8.5.5 routes these to the planner first) |
 | 130 | `planAndAudit` | - | judgment | "criteria refused" | criterion ids or test_files the planner did not fix in its rounds |
 | 131 | `planAndAudit` | - | judgment | "criteria hold an invisible or confusable character" | a criterion holds a confusable character the planner did not fix |
