@@ -1,8 +1,8 @@
 # Changelog
 
-## [8.10.31] - 2026-12-20
+## [8.10.30] - 2026-12-20
 
-ccpmcwf 8.10.31 (yaadgaar `#218`, `#224`): an interpreter in a local hook runs only a repo file it
+ccpmcwf 8.10.30 (yaadgaar `#218`, `#224`): an interpreter in a local hook runs only a repo file it
 names; inline code attached to a flag stops the run. A git-ignored buf config is frozen and checked.
 
 ### Fixed
@@ -57,7 +57,7 @@ names; inline code attached to a flag stops the run. A git-ignored buf config is
   suffix (`python3.13t`, `python3.12d`, `pypy3.10`, `nodejs20`, `node20`, `Python3`, `NODE`). The
   suffix must start with a digit or `.`, `_`, `-`, so `shellcheck`, `phpcs`, `perltidy` or
   `luacheck` is no interpreter.
-- Tighten only. ADR-0645 sweep of 8.10.28 against 8.10.31 (8.10.26 and 8.10.27 give the same
+- Tighten only. ADR-0645 sweep of 8.10.29 against 8.10.30 (8.10.26 to 8.10.28 give the same
   result) over 211,828 generated hook entries (37 command words, about 240 flag forms, 8 program
   forms, 18 wrapper and launcher forms) and 2,507 of them inside `sh -c`: 0 refuse to pass. Pass
   to refuse: 134,377 plain and 1,523 in `sh -c`: an interpreter flag outside the allowlist
