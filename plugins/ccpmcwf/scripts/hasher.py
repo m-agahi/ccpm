@@ -806,7 +806,13 @@ def resolve_toks(hid, toks, refs, dirs, bad, data=()):
     data = set(data)
     # 8.10.25 second security review: buf is resolved only as the command word (no launcher, no argument):
     # the flag allowlist and the buf config checks below key on that position
-    is_buf = 0 <= cmd_at < len(toks) and toks[cmd_at] == 'buf' and not repo_file('buf')
+    # third security review: a bare command word that is both a repo file and a PATH binary is refused: the
+    # hasher would freeze the file while the shell runs the PATH binary (or the reverse), and a repo file named
+    # like a table tool would switch that tool's checks off
+    if 0 <= cmd_at < len(toks) and cmd_at not in data and '/' not in toks[cmd_at] and repo_file(toks[cmd_at]) and shutil.which(toks[cmd_at]):
+        bad.append('unresolvable local hook ' + hid + ': command word is both a repo file and a PATH binary: ' + toks[cmd_at])
+        return launcher is not None
+    is_buf = 0 <= cmd_at < len(toks) and toks[cmd_at] == 'buf'
     for k, t in enumerate(toks):
         if k not in data and k != cmd_at and re.search(r'(^|[/@])buf($|@)', t):
             bad.append('unresolvable local hook ' + hid + ': buf only as the command word: ' + t)
