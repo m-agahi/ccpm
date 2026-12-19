@@ -1,5 +1,48 @@
 # Changelog
 
+## [8.10.30] - 2026-12-19
+
+ccpmcwf 8.10.30 (yaadgaar `#218`): an interpreter in a local hook runs only a repo file it names;
+inline code attached to a flag stops the run.
+
+### Fixed
+
+- `resolve_toks` in `hasher.py` skipped every token that starts with `-`, and the `-c` refusal
+  matched only the exact token `-c`. So `python3 "-cimport os; ..."`, `node --eval=...` and
+  `perl -esystem(1)` passed, as plain hooks and (since 8.10.26) inside `sh -c` payloads. The
+  inline code ran logic the hasher never froze. The hole is older than 8.10.26.
+- `hasher.py` now gives each interpreter a flag allowlist (`INTERP`, `interp_flags`): python,
+  pypy, node, nodejs, tsx, ts-node, deno, bun, perl, ruby, php, lua, luajit, Rscript, osascript,
+  awk, gawk, mawk, nawk and the shells sh, bash, zsh, dash, ksh, mksh, ash, fish. An allowlist,
+  not a list of code flags, because one letter means different things per interpreter (python
+  `-E` and perl `-E`, bash `-e` and ruby `-e`, python `-I` and perl `-I`). A flag outside the
+  list stops the run in every form: exact, attached (`-cX`), with `=` (`--eval=X`) and in a
+  cluster (`-Bc`, `-Ic`). Module and include flags (perl `-M`/`-m`, ruby `-r`/`-I`, node
+  `-r`/`--require`/`--import`/`--loader`, php `-d`) are refused, never resolved.
+- The interpreter's program (the first word after its flags, python's `-m` module, or php/awk
+  `-f <file>`) must be a repo file, which is frozen. A bare interpreter (pre-commit would run the
+  first staged file), `-` (stdin), a PATH name (`python3 mytool`) and awk's program text stop the
+  run. Python's attached `-mX` now goes through the `-m` rule (before, it was skipped as a flag).
+- The check runs on every word of a command, so an interpreter behind a wrapper
+  (`env python3 -cX`, `timeout 5 node --eval=1`) is caught, and on each simple command of an
+  `sh -c` payload.
+  An exact `-c` keeps its finding (`inline payload after -c`); a lenient hook (`npx tsx -c`),
+  which skipped that rule, now stops too.
+- An argument that names a repo dir (`pytest sh -q` with a `sh/` dir) stays a path unless a wrapper
+  word (`env`, `timeout`, `nice`, `xargs`, `exec`, ... the `WRAPPERS` set) comes before it. A
+  program word that is no PATH name (`python check_x`) keeps the token rules' finding.
+- Tighten only. ADR-0645 sweep of 8.10.27 against 8.10.30 (8.10.26 gives the same result) over
+  113,668 generated hook entries (32 command words, about 240 flag forms, 8 program forms, 5
+  wrappers) and 2,507 of them inside `sh -c`: 0 refuse to pass. Pass to refuse: 70,346 plain and 1,567 in `sh -c`, every one on an
+  interpreter word: a flag outside the allowlist (66,646 / 1,493), no program file (1,744 / 37),
+  a program that is a PATH name or a repo dir (1,806 / 31), and an attached `-mX` with no repo
+  module (150 / 6). A false-stop replay over the local hooks of 102 real pre-commit configs (264
+  local hooks) changed no verdict.
+- `python -m <module>` keeps its rule (a module outside the repo, such as `pytest`, stays
+  refused), and a flag value in its own token (`-W error`, `-o pipefail`) stays refused by the
+  token rules as before. The 5.0.5 test that a bare `sh -e` passes now expects the new finding
+  (a bare shell names no program file).
+
 ## [8.10.34] - 2026-12-20
 
 ccpmcwf 8.10.34 (yaadgaar `#227`): the lock check of the uv cache warm applies the ADR-1433 root

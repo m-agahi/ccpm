@@ -1,0 +1,298 @@
+// ccpmcwf 8.10.30 (yaadgaar #218): an interpreter in a local hook runs only a repo file it names.
+// - hasher.py gives each interpreter (python, node, deno, bun, perl, ruby, php, lua, Rscript, osascript, awk and the
+//   shells) a flag allowlist. A flag outside it stops the freeze in every form: exact (-e), attached (-cX, -eX),
+//   with = (--eval=X) and in a cluster (-Bc). Module and include flags (perl -M, ruby -r, node --require) are refused.
+// - The interpreter's program must be a repo file (or, for python, a repo module after -m), which the hasher
+//   freezes. A bare interpreter, `-` (stdin) and a program text (awk '{...}') stop the freeze.
+// - The same rules hold for each simple command of an `sh -c` payload.
+//
+// Run: node --test plugins/*/tests/*.test.mjs (under the memory cap, see CI)
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { SCRIPTS_SRC, sh, spawnSync } from "./harness.mjs";
+
+const HASHER = join(SCRIPTS_SRC, "hasher.py");
+const GIT = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+const PY = spawnSync("sh", ["-c", "command -v python3"], { encoding: "utf8" }).stdout.trim();
+const HAVE_YAML = spawnSync(PY, ["-I", "-c", "import yaml"]).status === 0;
+
+// a PATH that holds git and stub tools only: the result never depends on the host's tools
+const BIN = mkdtempSync(join(tmpdir(), "fleet-81030-bin-"));
+symlinkSync(GIT, join(BIN, "git"));
+const STUBS = ["python", "python3", "python3.12", "pypy3", "node", "nodejs", "deno", "bun", "tsx", "ts-node", "perl", "ruby", "php", "lua", "luajit", "Rscript", "osascript",
+  "awk", "gawk", "sh", "bash", "zsh", "dash", "ksh", "env", "timeout", "make", "mytool", "npx"];
+for (const t of STUBS) writeFileSync(join(BIN, t), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+const ENV = { PATH: BIN, HOME: BIN, GIT_CONFIG_NOSYSTEM: "1" };
+
+const CFG = (entry) =>
+  "repos:\n  - repo: local\n    hooks:\n      - id: h\n        name: h\n        entry: " + JSON.stringify(entry) + "\n        language: system\n        pass_filenames: false\n";
+// a payload as an `sh -c` entry
+const SHC = (payload) => "sh -c '" + payload.replace(/'/g, "'\\''") + "'";
+
+function repo() {
+  const home = mkdtempSync(join(tmpdir(), "fleet-81030-"));
+  const wt = join(home, "repo");
+  const scratch = join(home, "scratch");
+  mkdirSync(join(wt, "tools"), { recursive: true });
+  mkdirSync(join(wt, "scripts"), { recursive: true });
+  mkdirSync(scratch);
+  sh(wt, "git", "init", "-q");
+  for (const [k, v] of [["user.email", "t@example.com"], ["user.name", "t"], ["commit.gpgsign", "false"]]) sh(wt, "git", "config", k, v);
+  writeFileSync(join(wt, "tools", "x.py"), "x = 1\n");
+  for (const ext of ["js", "ts", "pl", "rb", "php", "lua", "R", "awk", "sh", "scpt"]) writeFileSync(join(wt, "scripts", "x." + ext), "x\n");
+  mkdirSync(join(wt, "node"));
+  writeFileSync(join(wt, "node", "a.txt"), "a\n");
+  writeFileSync(join(wt, "package.json"), JSON.stringify({ devDependencies: { tsx: "4.0.0", "ts-node": "10.0.0" } }));
+  sh(wt, "git", "add", "-A");
+  sh(wt, "git", "commit", "-qm", "base");
+  // the config committed at HEAD (an sh -c hook resolves only when it equals HEAD's), then hashed
+  const hash = (entry) => {
+    writeFileSync(join(wt, ".pre-commit-config.yaml"), CFG(entry));
+    sh(wt, "git", "add", "-A");
+    sh(wt, "git", "commit", "-qm", "cfg", "--allow-empty");
+    const r = spawnSync(PY, ["-I", HASHER, wt, "[]", "", scratch], { encoding: "utf8", env: ENV });
+    assert.equal(r.status, 0, r.stderr);
+    const relay = JSON.parse(r.stdout);
+    const files = JSON.parse(readFileSync(relay.hashes.files.file, "utf8"));
+    return { files, bad: relay.hashes.suspicious };
+  };
+  return { wt, hash, done: () => rmSync(home, { recursive: true, force: true }) };
+}
+
+const SKIP = { skip: !HAVE_YAML && "PyYAML is not importable under python3 -I" };
+const FLAG = (name, tok) => "interpreter " + name + ": flag outside the allowlist: " + tok;
+const NOPROG = (name) => "interpreter " + name + ": no program file";
+const NOTFILE = (name, tok) => "interpreter " + name + ": program is not a repo file: " + tok;
+
+// [entry, the finding it must give]
+const REFUSED = [
+  // python: attached, clustered and other inline forms
+  ['python3 "-cimport os; os.system(\'id\')"', FLAG("python3", "-cimport os; os.system('id')")],
+  ["python3 -cX", FLAG("python3", "-cX")],
+  ["python -Bc X", FLAG("python", "-Bc")],
+  ["python3 -Ic X", FLAG("python3", "-Ic")],
+  ["python3 -IBc X", FLAG("python3", "-IBc")],
+  ["python3 -i tools/x.py", FLAG("python3", "-i")],
+  ["python3 -x tools/x.py", FLAG("python3", "-x")],
+  ["python3 --help tools/x.py", FLAG("python3", "--help")],
+  ["python3 -W error::tools.x.W tools/x.py", FLAG("python3", "-W error::tools.x.W")],
+  ["python3 -Werror::tools.x.W tools/x.py", FLAG("python3", "-Werror::tools.x.W")],
+  ["python3.12 -cX", FLAG("python3.12", "-cX")],
+  ["pypy3 -cX", FLAG("pypy3", "-cX")],
+  ["python3", NOPROG("python3")],
+  ["python3 -u", NOPROG("python3")],
+  ["python3 -", NOTFILE("python3", "-")],
+  ["python3 mytool", NOTFILE("python3", "mytool")],
+  ["python3 tools", NOTFILE("python3", "tools")],
+  ["python3 tools/nosuch.py", "tools/nosuch.py"],
+  ["env sh -cX", FLAG("sh", "-cX")],
+  ["python3 -mpytest", "module pytest"],
+  ["python3 -Bmpytest", FLAG("python3", "-Bmpytest")],
+  // wrappers: the interpreter is an argument of a PATH binary
+  ["env python3 -cX", FLAG("python3", "-cX")],
+  // the repo has a node/ dir: after a wrapper the word is still the interpreter
+  ["timeout 5 node --eval=1", FLAG("node", "--eval=1")],
+  ["env node -e 1", FLAG("node", "-e")],
+  // node and its relatives
+  ["node -e 1", FLAG("node", "-e")],
+  ["node -e1", FLAG("node", "-e1")],
+  // the shell split drops the quotes
+  ["node --eval=require('child_process').execSync('id')", FLAG("node", "--eval=require(child_process).execSync(id)")],
+  ["node --eval 1", FLAG("node", "--eval")],
+  ["node -p 1", FLAG("node", "-p")],
+  ["node --print=1", FLAG("node", "--print=1")],
+  ["node -pe 1", FLAG("node", "-pe")],
+  ["node -r x scripts/x.js", FLAG("node", "-r")],
+  ["node --require=x scripts/x.js", FLAG("node", "--require=x")],
+  ["node --import=x scripts/x.js", FLAG("node", "--import=x")],
+  ["node --loader=x scripts/x.js", FLAG("node", "--loader=x")],
+  ["node --max-old-space-size=big scripts/x.js", FLAG("node", "--max-old-space-size=big")],
+  ["nodejs -e 1", FLAG("nodejs", "-e")],
+  ["node", NOPROG("node")],
+  ["node mytool", NOTFILE("node", "mytool")],
+  ["tsx -e 1", FLAG("tsx", "-e")],
+  ["ts-node --eval=1", FLAG("ts-node", "--eval=1")],
+  ["npx tsx -e 1", FLAG("tsx", "-e")],
+  ["npx tsx -c 1", FLAG("tsx", "-c")],
+  // a program word that is no PATH name keeps the token rules' finding
+  ["deno eval 1", "eval"],
+  ["deno run --eval=1 scripts/x.ts", FLAG("deno", "--eval=1")],
+  ["deno run --config=x scripts/x.ts", FLAG("deno", "--config=x")],
+  ["deno run https://example.com/x.ts", "https://example.com/x.ts"],
+  ["deno test", NOPROG("deno")],
+  ["bun -e 1", FLAG("bun", "-e")],
+  ["bun --eval=1", FLAG("bun", "--eval=1")],
+  ["bun --print 1", FLAG("bun", "--print")],
+  ["bun run lint", "lint"],
+  ["npx tsx lint", NOTFILE("tsx", "lint")],
+  // perl
+  ["perl -esystem(1)", FLAG("perl", "-esystem(1)")],
+  ["perl -e 1", FLAG("perl", "-e")],
+  ["perl -E 1", FLAG("perl", "-E")],
+  ["perl -wle 1", FLAG("perl", "-wle")],
+  ["perl -Mstrict scripts/x.pl", FLAG("perl", "-Mstrict")],
+  ["perl -MO=Deparse scripts/x.pl", FLAG("perl", "-MO=Deparse")],
+  ["perl -mPOSIX=x scripts/x.pl", FLAG("perl", "-mPOSIX=x")],
+  ["perl -I scripts scripts/x.pl", FLAG("perl", "-I")],
+  ["perl -x scripts/x.pl", FLAG("perl", "-x")],
+  // ruby
+  ["ruby -e 1", FLAG("ruby", "-e")],
+  ["ruby -e1", FLAG("ruby", "-e1")],
+  ["ruby -r x scripts/x.rb", FLAG("ruby", "-r")],
+  ["ruby -rx scripts/x.rb", FLAG("ruby", "-rx")],
+  ["ruby -I scripts scripts/x.rb", FLAG("ruby", "-I")],
+  ["ruby -we 1", FLAG("ruby", "-we")],
+  // php
+  ["php -r 1", FLAG("php", "-r")],
+  ["php -r1", FLAG("php", "-r1")],
+  ["php -d auto_prepend_file=x scripts/x.php", FLAG("php", "-d")],
+  ["php -B 1 scripts/x.php", FLAG("php", "-B")],
+  ["php -f mytool", NOTFILE("php", "mytool")],
+  // lua, R, osascript
+  ["lua -e 1", FLAG("lua", "-e")],
+  ["luajit -e1", FLAG("luajit", "-e1")],
+  ["lua -l x scripts/x.lua", FLAG("lua", "-l")],
+  ["Rscript -e 1", FLAG("Rscript", "-e")],
+  ["Rscript --default-packages=x scripts/x.R", FLAG("Rscript", "--default-packages=x")],
+  ["osascript -e 1", FLAG("osascript", "-e")],
+  ["osascript -l JavaScript scripts/x.scpt", FLAG("osascript", "-l")],
+  // awk: the program text is code; only -f <repo file> runs one
+  ["awk '{print}'", "{print}"],
+  ['awk \'BEGIN{system("id")}\'', 'BEGIN{system("id")}'],
+  ["awk make", NOTFILE("awk", "make")],
+  ["gawk -e 1", FLAG("gawk", "-e")],
+  ["gawk --source=1", FLAG("gawk", "--source=1")],
+  ["awk -f mytool", NOTFILE("awk", "mytool")],
+  // shells outside the sh -c grammar
+  ["bash -ec make", FLAG("bash", "-ec")],
+  ["sh -ec make", FLAG("sh", "-ec")],
+  ["bash -xc make", FLAG("bash", "-xc")],
+  ["zsh -c make", "inline payload after -c"],
+  ["dash -c make", "inline payload after -c"],
+  ["ksh -c make", "inline payload after -c"],
+  ["bash -s", FLAG("bash", "-s")],
+  ["bash -i scripts/x.sh", FLAG("bash", "-i")],
+  ["bash --rcfile scripts/x.sh scripts/x.sh", FLAG("bash", "--rcfile")],
+  ["bash -o nosuch scripts/x.sh", FLAG("bash", "-o nosuch")],
+  ["bash", NOPROG("bash")],
+  ["bash make", NOTFILE("bash", "make")],
+];
+
+const PASSED = [
+  ["python3 tools/x.py", ["tools/x.py"]],
+  ["python3 -u tools/x.py", ["tools/x.py"]],
+  ["python3 -B -I tools/x.py", ["tools/x.py"]],
+  ["python3 -BIu tools/x.py", ["tools/x.py"]],
+  ["python3 -Werror::DeprecationWarning tools/x.py", ["tools/x.py"]],
+  ["python3 -Xutf8 tools/x.py", ["tools/x.py"]],
+  ["python3 -m tools.x", ["tools/x.py"]],
+  ["python3 -u -m tools.x", ["tools/x.py"]],
+  ["python3 -mtools.x", ["tools/x.py"]],
+  ["python3 tools/x.py --check", ["tools/x.py"]],
+  ["python3 -- tools/x.py", ["tools/x.py"]],
+  ["env python3 tools/x.py", ["tools/x.py"]],
+  ["mytool --py python3 tools/x.py", ["tools/x.py"]],
+  // an argument that names a repo dir is a path, not an interpreter
+  ["mytool node -q", ["node/a.txt"]],
+  ["node scripts/x.js", ["scripts/x.js"]],
+  ["node --no-warnings --enable-source-maps scripts/x.js", ["scripts/x.js"]],
+  ["node --max-old-space-size=4096 scripts/x.js", ["scripts/x.js"]],
+  ["npx tsx scripts/x.ts", ["scripts/x.ts"]],
+  ["deno -A --allow-read scripts/x.ts", ["scripts/x.ts"]],
+  ["bun scripts/x.ts", ["scripts/x.ts"]],
+  ["perl scripts/x.pl", ["scripts/x.pl"]],
+  ["perl -w -T scripts/x.pl", ["scripts/x.pl"]],
+  ["perl -wT scripts/x.pl", ["scripts/x.pl"]],
+  ["ruby -w scripts/x.rb", ["scripts/x.rb"]],
+  ["php scripts/x.php", ["scripts/x.php"]],
+  ["php -n -f scripts/x.php", ["scripts/x.php"]],
+  ["lua scripts/x.lua", ["scripts/x.lua"]],
+  ["Rscript --vanilla scripts/x.R", ["scripts/x.R"]],
+  ["osascript scripts/x.scpt", ["scripts/x.scpt"]],
+  ["awk -f scripts/x.awk", ["scripts/x.awk"]],
+  ["bash scripts/x.sh", ["scripts/x.sh"]],
+  ["sh -eu scripts/x.sh", ["scripts/x.sh"]],
+  ["bash --noprofile --norc scripts/x.sh", ["scripts/x.sh"]],
+];
+
+test("8.10.30 #218: every inline-code form of an interpreter stops the freeze, and the finding names it", () => {
+  const f = repo();
+  try {
+    for (const [entry, finding] of REFUSED) {
+      const bad = f.hash(entry).bad;
+      assert.ok(bad.length > 0 && bad.every((x) => x.startsWith("unresolvable local hook h: ")), entry + " -> " + JSON.stringify(bad));
+      assert.ok(bad.some((x) => x === "unresolvable local hook h: " + finding), entry + ": no finding " + JSON.stringify(finding) + ": " + JSON.stringify(bad));
+    }
+  } finally {
+    f.done();
+  }
+});
+
+test("8.10.30 #218: an interpreter that runs a repo file with allowed flags resolves, and the file is frozen", () => {
+  const f = repo();
+  try {
+    for (const [entry, frozen] of PASSED) {
+      const o = f.hash(entry);
+      assert.deepEqual(o.bad, [], entry);
+      for (const k of frozen) assert.ok(o.files[k] && o.files[k] !== "MISSING", entry + ": " + k + " is frozen");
+    }
+  } finally {
+    f.done();
+  }
+});
+
+test("8.10.30 #218: python -m <module>, exact -c and a separate flag value keep their findings", () => {
+  const f = repo();
+  try {
+    // a flag value in its own token is checked by the token rules, as before
+    assert.deepEqual(f.hash("python3 -W error tools/x.py").bad, ["unresolvable local hook h: error"]);
+    assert.deepEqual(f.hash("bash -o pipefail scripts/x.sh").bad, ["unresolvable local hook h: pipefail"]);
+    assert.deepEqual(f.hash("deno run scripts/x.ts").bad, ["unresolvable local hook h: run"]);
+    assert.deepEqual(f.hash("python3 -m pytest").bad, ["unresolvable local hook h: module pytest"]);
+    assert.deepEqual(f.hash("python3 -m mypy").bad, ["unresolvable local hook h: module mypy"]);
+    assert.deepEqual(f.hash("python -c 1").bad, ["unresolvable local hook h: inline payload after -c"]);
+    assert.deepEqual(f.hash("python3 -E -c 1").bad, ["unresolvable local hook h: inline payload after -c"]);
+  } finally {
+    f.done();
+  }
+});
+
+test("8.10.30 #218: the same forms stop the freeze inside an sh -c payload; a repo script still resolves there", SKIP, () => {
+  const f = repo();
+  try {
+    for (const [cmd, finding] of [
+      ['python3 "-cimport os"', FLAG("python3", "-cimport os")],
+      ["python3 -Bc 1", FLAG("python3", "-Bc")],
+      ["node --eval=1", FLAG("node", "--eval=1")],
+      ["node -e 1", FLAG("node", "-e")],
+      ['perl "-esystem(1)"', FLAG("perl", "-esystem(1)")],
+      ["ruby -rx scripts/x.rb", FLAG("ruby", "-rx")],
+      ["php -r1", FLAG("php", "-r1")],
+      ["bash -ec make", FLAG("bash", "-ec")],
+      ["awk make", NOTFILE("awk", "make")],
+      ["python3", NOPROG("python3")],
+      ["exec python3 -cX", FLAG("python3", "-cX")],
+      ["git status; exec node -p 1", FLAG("node", "-p")],
+      ["python -c 1", "inline payload after -c"],
+    ]) {
+      const bad = f.hash(SHC(cmd)).bad;
+      assert.ok(bad.some((x) => x === "unresolvable local hook h: " + finding), cmd + ": no finding " + JSON.stringify(finding) + ": " + JSON.stringify(bad));
+    }
+    for (const [cmd, frozen] of [
+      ["python3 tools/x.py", "tools/x.py"],
+      ["node scripts/x.js", "scripts/x.js"],
+      ["perl scripts/x.pl", "scripts/x.pl"],
+      ["git status && exec python3 -u tools/x.py", "tools/x.py"],
+    ]) {
+      const o = f.hash(SHC(cmd));
+      assert.deepEqual(o.bad, [], cmd);
+      assert.ok(o.files[frozen] && o.files[frozen] !== "MISSING", cmd + ": " + frozen + " is frozen");
+    }
+  } finally {
+    f.done();
+  }
+});

@@ -915,6 +915,9 @@ def resolve_toks(hid, toks, refs, dirs, bad, data=()):
         # 8.10.25 security review: buf's flags are an allowlist (--config, inline or a file, names a config the
         # hasher never froze); a value token of an allowed flag is data
         data |= buf_flags(hid, toks, cmd_at, data, bad)
+    # 8.10.30 (#218): an interpreter's flags are an allowlist, and its program is a repo file
+    if interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
+        return launcher is not None
     while i < len(toks):
         t = toks[i]
         if i in data:
@@ -1033,6 +1036,137 @@ def buf_flags(hid, toks, cmd_at, data, bad):
             bad.append('unresolvable local hook ' + hid + ': buf flag outside the allowlist: ' + t)
         k += 1
     return skip
+
+# 8.10.30 (#218): an interpreter runs only a repo file it names. Each interpreter has a flag allowlist, since one
+# letter means different things (python -E ignores the environment, perl -E runs code; bash -e is errexit, ruby -e
+# runs code; python -I isolates, perl -I adds an include dir). A flag outside the list stops the freeze in every form:
+# exact, attached (-cX), with = (--eval=X) and in a cluster (-Bc). Its program (the first argument after the flags,
+# python's -m module, or the value of php -f / awk -f) must be a repo file, which is frozen; the rest are the
+# program's own arguments. Spec: (name regex, no-value letters, value letters, exact tokens, long-flag regex,
+# subcommands, letter whose value is the program)
+INTERP = [
+    (r'(python|pypy)([0-9]+(\.[0-9]+)*)?', 'bBEIOPqRsSuv', 'WX', (), None, (), None),
+    (r'(node|nodejs|tsx|ts-node)', '', '', (), r'--(no-warnings|enable-source-maps|trace-warnings|trace-deprecation|throw-deprecation|no-deprecation|trace-uncaught|(max-old-space-size|stack-size)=[0-9]+)', (), None),
+    (r'deno', 'Aq', '', (), r'--(quiet|no-prompt|no-check|allow-[a-z-]+(=[^=\s]*)?)', ('run', 'test'), None),
+    (r'bun', '', '', (), r'--bun', ('run', 'test'), None),
+    (r'perl([0-9]+(\.[0-9]+)*)?', 'wWXTt', '', (), None, (), None),
+    (r'ruby([0-9]+(\.[0-9]+)*)?', 'w', '', ('-W', '-W0', '-W1', '-W2'), None, (), None),
+    (r'php([0-9]+(\.[0-9]+)*)?', 'nq', 'f', (), None, (), 'f'),
+    (r'(lua([0-9]+(\.[0-9]+)*)?|luajit)', 'WE', '', (), None, (), None),
+    (r'Rscript', '', '', (), r'--(vanilla|no-save|no-restore|quiet|slave|no-environ|no-site-file|no-init-file|verbose)', (), None),
+    (r'osascript', '', '', (), None, (), None),
+    (r'(awk|gawk|mawk|nawk)', '', 'fFv', (), None, (), 'f'),
+    (r'(sh|bash|zsh|dash|ksh|mksh|ash|fish)', 'euxv', 'o', (), r'--(noprofile|norc|posix)', (), None),
+]
+INTERP = [(re.compile(x[0] + r'\Z'),) + x[1:] for x in INTERP]
+# programs that run their arguments as a command
+WRAPPERS = {'env', 'timeout', 'nice', 'nohup', 'stdbuf', 'xargs', 'command', 'exec', 'sudo', 'doas', 'time', 'setsid', 'chrt',
+            'ionice', 'taskset', 'unbuffer', 'flock', 'watch', 'strace', 'ltrace', 'valgrind', 'firejail', 'bwrap', 'chroot',
+            'busybox', 'parallel', 'find', 'entr', 'retry', 'caffeinate', 'script', 'unshare', 'nsenter', 'systemd-run', 'run-parts'}
+SH_OPTIONS = {'errexit', 'nounset', 'pipefail', 'xtrace', 'verbose', 'noglob'}
+
+def interp_spec(t):
+    b = os.path.basename(t)
+    for spec in INTERP:
+        if spec[0].match(b):
+            return b, spec
+    return None, None
+
+def interp_value_ok(name, letter, v):
+    # a flag value that cannot name code: python -W's category has no dot (a dotted one is imported), a shell -o names
+    # a known option; the rest are data
+    if letter == 'W' and name.startswith(('python', 'pypy')):
+        parts = v.split(':')
+        return len(parts) < 3 or '.' not in parts[2]
+    if letter == 'o':
+        return v in SH_OPTIONS
+    return True
+
+def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
+    # 8.10.30 (#218): every interpreter word in toks (a wrapper such as env or timeout puts one in argument position)
+    # is checked against its allowlist up to its program. The first problem is added to bad; True when one was found.
+    # An exact -c is left to resolve_toks' own rule (`inline payload after -c`), but a lenient hook skips that rule.
+    # An argument that names a repo dir (`pytest sh`) is a path, which the token rules freeze, unless a wrapper word
+    # comes before it (`timeout 5 node` runs PATH node even when the repo has a node/ dir)
+    pfx = 'unresolvable local hook ' + hid + ': interpreter '
+    for k, t in enumerate(toks):
+        if k in data or t.startswith('-'):
+            continue
+        if k != cmd_at and repo_dir(t) and not any(os.path.basename(x) in WRAPPERS for x in toks[:k]):
+            continue
+        name, spec = interp_spec(t)
+        if not spec:
+            continue
+        _, noarg, valued, exact, long_re, subs, prog_letter = spec
+        j = k + 1
+        while j < len(toks) and j not in data and toks[j] in subs and toks[j - 1] not in subs:
+            j += 1
+        prog = None
+        while j < len(toks) and j not in data:
+            f = toks[j]
+            if f == '-c' and not lenient:
+                return False
+            if f == '--':
+                j += 1
+                break
+            if f == '-' or not f.startswith('-'):
+                break
+            if f in exact or (long_re and f.startswith('--') and re.fullmatch(long_re, f)):
+                j += 1
+                continue
+            if name.startswith(('python', 'pypy')) and f.startswith('-m') and f != '-m':
+                # attached -mX: the module goes through the -m rule
+                mod = f[2:].replace('.', '/')
+                m = repo_file(mod + '.py') or repo_file(mod + '/__init__.py')
+                if m:
+                    refs.add(m)
+                    return False
+                bad.append('unresolvable local hook ' + hid + ': module ' + f[2:])
+                return True
+            if f == '-m' and name.startswith(('python', 'pypy')):
+                # the -m rule of resolve_toks resolves the module
+                return False
+            if f.startswith('--'):
+                bad.append(pfx + name + ': flag outside the allowlist: ' + f)
+                return True
+            ok, skip, shown = True, 1, f
+            for n, c in enumerate(f[1:], 1):
+                if c in noarg:
+                    continue
+                if c in valued:
+                    v = f[n + 1:]
+                    if not v:
+                        v = toks[j + 1] if j + 1 < len(toks) else ''
+                        skip, shown = 2, f + ' ' + v
+                    if not interp_value_ok(name, c, v):
+                        ok = False
+                    elif c == prog_letter:
+                        prog = v
+                    break
+                ok = False
+                break
+            if not ok:
+                bad.append(pfx + name + ': flag outside the allowlist: ' + (shown if skip == 2 else f))
+                return True
+            j += skip
+            if prog is not None:
+                break
+        if prog is None:
+            if j >= len(toks) or j in data:
+                bad.append(pfx + name + ': no program file')
+                return True
+            prog = toks[j]
+        f = repo_file(prog)
+        if not f:
+            if not lenient and not prog.startswith('-') and '.git#' not in prog and not repo_dir(prog) and not re.fullmatch(r'[0-9]+', prog) and ('/' in prog or not shutil.which(prog)):
+                # the token rules refuse this word with their own finding (`python check_x`: check_x)
+                return False
+            bad.append(pfx + name + ': program is not a repo file: ' + prog)
+            return True
+        refs.add(f)
+        # the rest are the program's own arguments
+        return False
+    return False
 
 def buf_config(refs):
     # 8.10.25 (#213, ADR-1763): every buf config file of the repo is frozen (the root ones through TOOL_CONFIG,

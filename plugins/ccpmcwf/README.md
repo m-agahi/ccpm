@@ -1919,13 +1919,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.34 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.30 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.34/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.34/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.30/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.30/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
@@ -2678,7 +2678,21 @@ The hasher freezes every criterion test file, plus:
   (MISSING when absent) and refuses a buf config with `plugins` or `policies`; a hook that runs
   `git describe` or reads `.git#tag=` freezes every tag (`git:tagref:refs/tags/<name>`). The
   commit step runs these hooks, and G2 checked the hook ids at the plan commit, so the coder may
-  not change them;
+  not change them. 8.10.30 (yaadgaar #218): an interpreter word anywhere in a command (`python*`,
+  `pypy*`, `node`, `nodejs`, `tsx`, `ts-node`, `deno`, `bun`, `perl`, `ruby`, `php`, `lua*`,
+  `luajit`, `Rscript`, `osascript`, `awk`, `gawk`, `mawk`, `nawk` and the shells `sh`, `bash`,
+  `zsh`, `dash`, `ksh`, `mksh`, `ash`, `fish`; behind a wrapper such as `env` too; an argument
+  that names a repo dir counts only after a wrapper word) runs only a repo file it names. Its flags up to that program are an allowlist per interpreter (python
+  `-bBEIOPqRsSuv`, `-W<category without a dot>`, `-X`, `-m`; node `--no-warnings`,
+  `--enable-source-maps` and a few trace and size flags; perl `-wWXTt`; ruby `-w`, `-W[012]`; php
+  `-n`, `-q`, `-f <program>`; lua `-W`, `-E`; Rscript `--vanilla` and the other `--no-*` start
+  flags; awk `-f <program>`, `-F`, `-v`; the shells `-euxv`, `-o <errexit|nounset|pipefail|xtrace|verbose|noglob>`,
+  `--noprofile`, `--norc`, `--posix`). Any other flag stops the run in every form: exact (`-e`),
+  attached (`-cX`, `-eX`), with `=` (`--eval=X`) and in a cluster (`-Bc`); module and include flags
+  (perl `-M`/`-m`, ruby `-r`/`-I`, node `-r`/`--require`/`--import`) among them. The program (the
+  first word after the flags, python's `-m` module, attached `-mX` too, or php/awk `-f <file>`)
+  must be a repo file and is frozen; a bare interpreter, `-` (stdin) and a program text such as
+  awk's `'{...}'` stop the run. The words after the program are its own arguments;
 - git config exec vectors: `git config --local --list` (sorted, with values; `branch.*` is left
   out because the workflow's own push sets it, and the transport settings `remote.*`, `url.*`,
   `credential.*`, `http.*` and `core.sshCommand` because a human may fix them before a resumed
