@@ -155,8 +155,9 @@ test("8.9.30: an undecidable string state fails closed", { skip: !HAVE_PY }, () 
     ["js nested template", "a.js", "const s = `a ${`b`} c\nhello\n`;\n"],
     // a Swift raw string
     ["swift raw", "a.swift", 'let s = #"""\nhello\n"""#\n'],
-    // a JSX apostrophe in a .js file: an unclosed ' on its line
-    ["jsx apostrophe in .js", "a.js", "const e = <p>it's</p>;\nconst f = 1;\nhello\n"],
+    // a JSX apostrophe in a .js file: an unclosed ' on its line (8.10.9, yaadgaar #166.3: such a file
+    // is read as JSX, v8109_changed_defs.test.mjs; here a plain string is then left open too)
+    ["jsx apostrophe in .js", "a.js", "const e = <p>it's</p>;\nconst f = 'a\nhello\n"],
   ]) {
     const o = defsOf(path, base, base.replace("hello\n", "hello\nfunction zz() {}\n"));
     assert.ok(o.unattributed.length > 0, k + " " + JSON.stringify(o));
@@ -234,12 +235,17 @@ test("8.9.30: JSX: a < the scan cannot tell apart fails closed", { skip: !HAVE_P
   assert.ok(defsOf("a.tsx", I, I + "\nexport const Z = 1;\n").unattributed.length > 0);
 });
 
-test("8.9.30: C# and PHP have no scan: a definition line there is unattributed", { skip: !HAVE_PY }, () => {
+// 8.10.9 (yaadgaar #166.1): C# and PHP are scanned (cs_counts, php_counts); 8.9.30 failed them closed
+test("8.9.30: C# and PHP: a definition line in a literal or past an undecidable one fails closed", { skip: !HAVE_PY }, () => {
   const CS = 'class A {\n    string Q = @"\nhello\nworld\n";\n}\n';
-  assert.ok(defsOf("a.cs", CS, CS + "\nclass Z {}\n").unattributed.length > 0);
+  assert.deepEqual(defsOf("a.cs", CS, CS + "\nclass Z {}\n"), PURE, "8.10.9: read");
+  const CU = 'class A {\n    string Q = $@"{\nx}";\n}\n';
+  assert.ok(defsOf("a.cs", CU, CU + "\nclass Z {}\n").unattributed.length > 0, "a hole that spans lines");
   const PH = '<?php\nfunction a() {\n  return "\nhello\n";\n}\n';
-  assert.ok(defsOf("a.php", PH, inStr(PH, "function zz() {}\n")).unattributed.length > 0);
-  assert.ok(defsOf("a.php", PH, PH + "\nfunction zz() {}\n").unattributed.length > 0);
+  assert.ok(defsOf("a.php", PH, inStr(PH, "function zz() {}\n")).unattributed.length > 0, "in a string");
+  assert.deepEqual(defsOf("a.php", PH, PH + "\nfunction zz() {}\n"), PURE, "8.10.9: read");
+  const PU = '<?php\nfunction a() {\n  return <<<EOT x\nhello\nEOT;\n}\n';
+  assert.ok(defsOf("a.php", PU, PU + "\nfunction zz() {}\n").unattributed.length > 0, "text after a heredoc label");
 });
 
 test("8.9.30: C and C++ raw strings and continued strings are tracked", { skip: !HAVE_PY }, () => {

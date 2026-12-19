@@ -422,13 +422,28 @@ template nested in a JS `${...}`, and a comment, regex or division there, is rea
 holes, `/>`, `</Tag>`), JSX text (where quotes and backticks are text) and fragments. A `<` after
 an operand is a comparison or type arguments, after an operator it opens JSX or (in `.tsx`) a
 generic `<T,>`, `<T = X>` or `<T extends X>`; after `)` or `}`, or `<T>(` in `.tsx`, both
-readings of the rest of the line must agree, else undecidable. C# and PHP have multi-line
-literals (verbatim and raw strings, heredocs) and no scan: there every such definition line is
-unproven (fail closed). After every hunk in these languages the NEW-file state at the line
+readings of the rest of the line must agree, else undecidable. A `.js` file (not `.mjs` or
+`.cjs`) whose plain JS scan is undecidable on either side is read with the `.jsx` scan when that scan
+gives the same state on every line the plain scan decided, on both sides (8.10.9, yaadgaar
+`#166`: JSX text with an apostrophe made a React `.js` file undecidable). C# and PHP (8.10.9,
+yaadgaar `#166`; 8.9.30 to 8.10.8 had no scan and failed every such line closed) are scanned by
+their per-line counters (`cs_counts`, `php_counts`, below): C# verbatim strings (`@"..."`, `""` a
+quote), interpolated verbatim strings (`$@"..."`, `@$"..."`, holes of code, `{{` and `}}` text)
+and raw strings (`"""..."""`, the closer as long as the opener; `$$"""` holes open with as many
+braces as there are `$`); PHP heredocs and nowdocs (`<<<EOT`, `<<<"EOT"`, `<<<'EOT'`, closed by the
+label after spaces or tabs and no label character, as PHP 7.3 does, the rest of that line code),
+multi-line `'...'`, `"..."` and `` `...` `` strings, `#`, `//` and `/* */` comments, `?>` HTML
+mode and `{$...}` / `${...}` holes. Undecidable (fail closed from that line on): a hole that does
+not close on its line, a heredoc opener with no label or with text after it, a raw string opener
+with text after it or a closer with text before it, a run of quotes longer than the closer, two
+`$` before `@`, a C# preprocessor line inside a literal or comment (a disabled region may hold
+its opener), `__halt_compiler`, a short open tag. A changed close-only line in C# or PHP that
+closes a block the hunk did not open is a changed line of its owner, as in 8.10.8 (the scan alone
+would skip it, and the sweep showed the owner dropped). Known limit (as JS templates): the indent
+walk stops at a column-0 literal line, so a later line in that body may be unproven. After every hunk in these languages the NEW-file state at the line
 after the hunk must equal the base state at the matching base line (the hunk-end check, like the
 Rust lexer check); a mismatch or an undecidable state on either side makes the hunk
-unproven, and so does a rename between C#/PHP and a scanned kind (C# and PHP have no scan and
-fail closed as above). This catches a hunk that opens or closes a template, string or comment
+unproven, and so does a rename between C# or PHP and another kind. This catches a hunk that opens or closes a template, string or comment
 around unchanged base code, and a scan misread inside the added lines. Undecidable as well: a
 bare CR, U+2028 or U+2029 (JS), and a Java `\u` escape that decodes to a line end (other Java
 `\u` escapes are decoded first). In JS, TS, JSX and TSX every rule that picks a reading (regex or
@@ -495,8 +510,16 @@ unproven). Since 8.9.33 the same holds for the header of any block (`if`, `for`,
 mapped; a new column-0 assignment records only an import of its name. A star import, or a base
 that does not parse and holds the name as a word (or a star import): the hunk is unproven (fail
 closed).
-Known limits: a new definition that shadows a builtin (`def open(...)`) records nothing, and a
-name bound only by `globals()[...]`, `exec` or a `del` is not seen.
+A new column-0 `def` or `class` that shadows a builtin the module names as a word (8.10.9,
+yaadgaar `#172`: `def open(...)` in a module that calls `open`; the builtin names of Python 3.14
+are fixed in the program) records that name at the new line; when the name has more `git grep -w`
+hits in the tree than the callers gate can read for one symbol (200), the line is module-level
+(`unattributed`) instead: the callers that change are in that file. An added or removed blank
+line inside a Python string names the string's owner (module-level: `unattributed`).
+Known limits: a builtin shadowed for the modules that star-import this one is not seen, and a
+name bound only by `globals()[...]`, `exec` or a `del` is not seen. The star-import stop above is
+a false-stop source (18 of 300 stdlib files stop on a new column-0 def, 14 of them for a star
+import); narrowing it would accept what 8.10.8 refuses, so it waits for Max's ruling.
 Decorator stack (8.9.34, yaadgaar `#175`): a decorator belongs to the next statement, so a member
 added between a base decorator and its definition takes the decorator, and a member deleted there
 gives its decorator to the next definition. After each hunk the first base definition (decorator
@@ -555,8 +578,8 @@ no block in the owner search, and a form feed in the indent is unproven. Rust: a
 (no lexer): the column-0 line the indent walk stops at must be proven top-level (the code line
 before it is none, or at column 0 and opening nothing, or indented while the column-0 line starts
 with a closer such as `} catch {`, then the same proof one block up), and a changed column-0 line
-must not be followed by a column-0 closer; C# and PHP (no scan): and the file holds no `@"`,
-`"""` or `<<<`. Since 8.10.1 (yaadgaar `#178`) that column-0 line must also be at bracket depth 0
+must not be followed by a column-0 closer (8.10.8 also refused any C# or PHP file with `@"`,
+`"""` or `<<<`; 8.10.9 scans them, so their depth counts literal lines too). Since 8.10.1 (yaadgaar `#178`) that column-0 line must also be at bracket depth 0
 counted from the file start (an uncountable line before it: unproven; in C, C++ and C# a `#else`
 or `#elif`, or a preprocessor line that changes the depth or ends in `\`, makes every later depth
 uncountable), so a run of column-0 statements, a preprocessor line or the column-0 text of a
@@ -586,8 +609,9 @@ far, must be zero after each hunk. Else the base code lines up to the next hunk 
 block (a function left open swallows the next ones; a moved closer takes a statement into or out
 of a block): a definition line names itself, an indented line names its owner, any other line is
 unproven. A depth that cannot be counted is unproven too: a line with two literal delimiters, a
-JSX or interpolation edge, an undecidable scan, a PHP line that opens, closes or is inside a
-heredoc or nowdoc or holds `?>`, a C# line inside or touching a verbatim or raw string
+JSX or interpolation edge, an undecidable scan, a PHP line that holds `?>`, a C# or PHP line
+after an undecidable one (8.10.9: heredoc, nowdoc, verbatim and raw string lines are counted;
+their text counts nothing)
 (brackets inside a string, template or comment count nothing; an opener or closer line counts
 its code part). A JS `/` is read as the scan reads it (a division after a call or group `)`, a
 name, a number, a property or a `]`; a regex at an expression start); an undecided `/` is counted
@@ -599,9 +623,11 @@ with their own nested strings and braces (`php_str`, `cs_istr`); a hole left ope
 cannot be counted. PHP `?>` (in code, or ending a `//` or `#` comment) returns to HTML, whose
 text counts no bracket, until `<?php` or `<?=`; a file starts in HTML; another `<?` (a short
 open tag) makes that line and the rest uncountable. For C# and PHP the lexer state at each hunk
-end (PHP code or HTML, a string, a comment, a heredoc; C# a comment or a verbatim string) must be
-the same in the base and the NEW file, else the depth cannot be counted. A test checks
-`php_counts` against PHP's own tokenizer (`token_get_all`) when `php` is installed.
+end (PHP code or HTML, a string, a comment, a heredoc; C# a comment, a verbatim or a raw string)
+must be the same in the base and the NEW file, else the depth cannot be counted. A test checks
+`php_counts` against PHP's own tokenizer (`token_get_all`) when `php` is installed. 8.10.9 was
+checked against PHP's tokenizer (line-start state, 7,021 files) and Roslyn (line-start state and
+bracket counts, a synthetic corpus of every C# literal form): no line read as code that is not.
 Ruby, Perl, Lua and shell are unchanged (yaadgaar `#168`: a `}` plus a new `sub` or shell
 function inserted mid-body still names nothing in Perl and shell). Any added line at indent > 0, a nested
 definition and its decorators included, names the innermost base definition above it with a
@@ -1831,13 +1857,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.8 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.9 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.8/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.8/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.9/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.9/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can

@@ -83,8 +83,9 @@ test("8.9.33 (#174): each fail-closed escape writes its line to unproven, never 
   assert.deepEqual(defsOf("a.rs", "fn x() {}\n", "fn x() {}\nfn y() {} fn z() {}\n"), up([], "a.rs:1"), "RS_COLUMN0");
   // the languages with no lexer: a column-0 definition line in a body; C# (no scan)
   assert.deepEqual(defsOf("a.js", JSF, JSF.replace("  let v = 1;\n", "  let v = 1;\nlet w = v + 100;\n")), up([], "a.js:2"), "BRACE_COLUMN0");
-  const CS = 'class A {\n    string Q = @"\nhello\nworld\n";\n}\n';
-  assert.deepEqual(defsOf("a.cs", CS, CS + "\nclass Z {}\n"), up([], "a.cs:6"), "CSHARP_NONE");
+  // C#: an undecidable scan (8.10.9: a hole that spans lines; 8.9.33: any multi-line literal)
+  const CS = 'class A {\n    string Q = $@"{\nx}";\n}\n';
+  assert.deepEqual(defsOf("a.cs", CS, CS + "\nclass Z {}\n"), up([], "a.cs:4"), "CSHARP_NONE");
   // an indented definition line inside a multi-line string (ml_open)
   const K = 'class A {\n    val s = """\n        hello\n        world\n    """.trimIndent()\n    fun b() {}\n}\n';
   assert.deepEqual(defsOf("a.kt", K, K.replace("        world\n", "        world\n    fun zz() {}\n")), up([], "a.kt:4"), "ML_OPEN_INDENTED");
@@ -105,8 +106,9 @@ test("8.9.33 (#174): a line with no enclosing definition is module-level only wi
   const GB = "package a\n\nfunc a() {\nx()\ny()\n}\n";
   assert.deepEqual(defsOf("a.go", GB, GB.replace("y()", "z()")), up([], "a.go:5"), "GO_NEXT_CLOSER");
   assert.deepEqual(defsOf("a.go", GB, GB.replace("x()", "w()")), up([], "a.go:4"), "GO_PREV_OPENER");
+  // 8.10.9 (yaadgaar #166.1): C# is scanned: a line of a verbatim string names its statement's owner
   const CL = 'class A {\n    string Q = @"\nhello\nworld\n";\n}\n';
-  assert.deepEqual(defsOf("a.cs", CL, CL.replace("world", "earth")), up([], "a.cs:4", "a.cs:5"), "CSHARP_LITERAL"); // a.cs:5: a C# depth with @" cannot be counted
+  assert.deepEqual(defsOf("a.cs", CL, CL.replace("world", "earth")), up(["A@a.cs:1"]), "CSHARP_LITERAL");
   // an added } closes a early, and a column-0 line the patterns do not read as a definition
   // (`void` is no name) takes over a's tail (REV143 C1)
   const C1 = "void setup(void) {}\n\nvoid a(void) {\n    setup();\n    commit();\n}\n";
@@ -276,9 +278,11 @@ test("8.9.33 (#174): PHP and C# depth is counted per line; an honest one-line ed
   // a PHP method left open swallows the next one: that one is named
   const PN = P.replace("        return $x;\n    }\n", "        return $x;\n    }\n    public function k() {\n        if ($x) {\n");
   assert.ok(defsOf("a.php", P, PN.replace(/}\n$/, "}\n}\n}\n")).defs.includes("g@a.php:8"), "PHP_OPEN");
-  // a heredoc line in the hunk: uncountable
+  // a heredoc line in the hunk: 8.10.9 (yaadgaar #166.1) counts it (the text counts nothing); a hole
+  // that spans lines is still uncountable
   const H = "<?php\nfunction f() {\n    $a = 1;\n}\nfunction g() {\n    return 2;\n}\n";
-  assert.ok(defsOf("a.php", H, H.replace("    $a = 1;\n", "    $a = <<<EOT\n  x {\nEOT;\n")).unproven.length > 0, "PHP_HEREDOC");
+  assert.deepEqual(defsOf("a.php", H, H.replace("    $a = 1;\n", "    $a = <<<EOT\n  x {\nEOT;\n")), { defs: ["f@a.php:2"], unattributed: [], unproven: [] }, "PHP_HEREDOC");
+  assert.ok(defsOf("a.php", H, H.replace("    $a = 1;\n", "    $a = <<<EOT\n  x {$a[\n1]}\nEOT;\n")).unproven.length > 0, "PHP_HEREDOC_HOLE");
   // C#: a verbatim string elsewhere in the file makes only its own lines uncountable (1223a26:
   // the whole file, so B was named and its string line unproven)
   const C = 'class A {\n    void F() {\n        x();\n    }\n}\nclass B {\n    string Q = @"\nhello";\n}\n';
