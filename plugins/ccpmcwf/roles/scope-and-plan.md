@@ -110,7 +110,7 @@ If `brief.plan_path` is given, update that file. Otherwise write `docs/plans/<sl
 
 - a "Repo obligations" section that lists each obligation as a coder step, and the `test_cmd`;
 - a **"Non-goals"** section: what this plan deliberately does not do, so a reviewer can tell an omission from a decision;
-- an "Open decisions" section for the user. A boundary example that makes a gate accept an input the shipped gate refuses must be an Open decision. Cite the brief line that asks for it there; plan-audit refuses such a widening that no Open decision cites.
+- an "Open decisions" section for the user, ALWAYS, as the ATX heading `## Open decisions` (a `#` line, never setext, bold, a list item or HTML), with one list item per decision, or the single line "None." when there is no open decision. A plan with no such heading makes the workflow ask the user under every confirm mode. A boundary example that makes a gate accept an input the shipped gate refuses must be an Open decision. Cite the brief line that asks for it there; plan-audit refuses such a widening that no Open decision cites.
 - **Narrowing:** Any narrowing of the brief goes in Open decisions with the brief line, never in Non-goals alone. A Non-goal covers a brief requirement only when the brief itself puts it out of scope, or an Open decision cites the brief line.
 
 Do NOT implement.

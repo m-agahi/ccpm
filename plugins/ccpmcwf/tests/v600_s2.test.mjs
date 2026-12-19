@@ -331,7 +331,7 @@ test("6.0.0 2042a (security review): roles read the plan from the sealed plan co
   const out = await run(happy(), ARGS);
   assert.equal(out.result.status, "ok", out.result.reason);
   const vp = call(out, "infra:verify-plan").prompt;
-  assert.ok(vp.includes("/plan_hash.py' '/r/.claude/worktrees/fleet-y42-add-thing/main' '" + PC + "' 'docs/plans/x.md'\n"), vp);
+  assert.ok(vp.includes("/plan_hash.py' '/r/.claude/worktrees/fleet-y42-add-thing/main' '" + PC + "' 'docs/plans/x.md' 'sections'\n"), vp);
   assert.ok(vp.includes("/verify_since.py' '/r/.claude/worktrees/fleet-y42-add-thing/main' '" + PB + "' 'docs/plans/x.md'"));
   assert.doesNotMatch(vp, /plan_hash_head|'HEAD' 'docs\/plans|plan_file/);
   for (const l of ["role:fleet-test-writer:AC1:r1", "role:fleet-test-judge:r1", "role:fleet-coder:r1", "role:fleet-code-judge:r1", "role:fleet-pr-opener"]) {

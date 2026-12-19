@@ -1,5 +1,77 @@
 # Changelog
 
+## [8.10.21] - 2026-12-19
+
+ccpmcwf 8.10.21 (yaadgaar `#207`, `#211`; ADR-1761, ADR-1762): the plan's Open decisions and
+Non-goals reach the user at the Build question. A non-empty Open decisions section, or a plan with
+no Open decisions heading the workflow can read, forces that question under every confirm mode
+that could build without asking. This tightens the flow; it loosens no gate.
+
+### Added
+
+- `plan_hash.py` takes an optional 4th argument `sections`. With it, the program also prints
+  `open_decisions_count`, `open_decisions_unknown`, `open_decisions`, `non_goals` and `truncated`,
+  all in its digest (PROGRAM_KEYS `plan_hash:sections`; typed in PROGRAM_OUT). Without it the
+  output is unchanged.
+  - Before any match, each line loses its invisible characters (Unicode category Cf) and is put
+    in NFKC form (ADR-1762).
+  - Heading rule: an ATX heading of any level, outside a code fence, whose title (a leading
+    section number such as `6.` or `8.1` and `*`, `_`, backtick emphasis removed; case folded)
+    starts with "open decisions" or "non-goals" / "non goals". A suffix ("for the user") or a
+    trailing colon is allowed. The section ends at the next heading of the same or a higher
+    level. Two matching headings are joined.
+  - Tri-state result (ADR-1762): a count N, or unknown (`open_decisions_count: null`) with a
+    reason in `open_decisions_unknown`. No matching heading is unknown, never 0:
+    `unparsed_mention` when a line outside a code fence names "open decisions" (a setext,
+    blockquote, HTML, link, list-item or bold heading, "Risks + open decisions"), else
+    `missing_heading`.
+  - Placeholder rule: a section is empty (count 0) when every non-blank line, with a leading list
+    marker and emphasis removed, case-folds to "none" or "none.".
+  - Count: the top-level list items (the least indented marker lines outside a fence), at least 1
+    for a non-empty section.
+  - Each text is capped at 4000 characters (`truncated: true`); the count reads the whole section.
+- Every `awaiting_confirmation` result, and the `needs_human` of an auto-confirm stop, carries
+  `open_decisions_count`, `open_decisions_unknown`, `open_decisions`, `non_goals` and
+  `sections_truncated`.
+
+### Changed
+
+- `infra:stage-plan`, `infra:verify-plan-commit` and build mode's `infra:verify-plan` run
+  `plan_hash.py ... sections`. In plan mode the sealed commit's result decides; a result that
+  differs from the staged doc's stops the run (`failed`, a new stop-classes row, as is a relay
+  with untyped section fields).
+- Under confirm `default`, `auto` and unattended runs, an unknown count or a count above 0 returns
+  `awaiting_confirmation` with `ask_reason: "open_decisions"` and a `confirm_reason` that names
+  the count or the unknown reason; the auto gates do not run. Unattended never decides it.
+  Confirm `ask` is unchanged. An unattended `plan_wrong` re-plan asks too. The agent count sealed
+  in the plan ref leaves out the gate agents a forced ask skips.
+- Review of PR #178: build mode with `confirm: "auto"` (the repeat after a ruling) reads the
+  sections at `infra:verify-plan` and asks the same way before any gate. The user's "Build"
+  (build mode with no `confirm`) builds the plan ref. That build runs no auto gate, as in confirm `ask`:
+  Max's explicit confirmation stands in for them. Under attended `auto`, a relaxed re-plan or
+  an unreadable parked prior no longer returns its auto-confirm stop before the open-decisions
+  check: the run asks, and `confirm_reason` names both.
+- The nested digest-retry check reads a `plan_hash` relay with the `plan_hash:sections` keys when
+  its 4th argument is `sections` (`slotKeyId`); else every build's `infra:verify-plan` would be
+  dispatched twice (the v5010 call count caught it).
+- Roles (ADR-1762): `scope-and-plan` always writes the ATX heading `## Open decisions`, with "None."
+  when there is no open decision; `plan-audit` gives a finding for a plan with no such heading.
+- build-task skill: step 7 shows `open_decisions` and `non_goals` verbatim ("none" when null or
+  empty) and an unknown count with its reason, on any result that carries the sections; step 6
+  sends an `auto` result with `ask_reason: "open_decisions"` to step 7, not to the re-plan stop;
+  step 8 does the same for a confirm `auto` build, then builds on "Build" with no `confirm`; step
+  8's re-plan ask shows both sections. The skill reads the sections from the result, so it runs
+  no new command.
+
+### Tests
+
+- `v81021_open_decisions`: the heading, tri-state, placeholder, count and cap rules on the real
+  program, with 13 other heading forms (each counts right or is unknown, never a silent 0); the
+  program's digest equals the engine's `plan_hash:sections` digest on non-ASCII text, a tab and
+  CRLF line ends; a relayed count the digest does not cover stops the run; default, auto,
+  unattended, ask, a missing heading, a confirm auto build, the attended relaxed and parked
+  stops, and the unattended `plan_wrong` re-plan.
+
 ## [8.10.20] - 2026-12-19
 
 ccpmcwf 8.10.20 (yaadgaar #193): each workflow file has its own `meta.phases`, so a build run's
