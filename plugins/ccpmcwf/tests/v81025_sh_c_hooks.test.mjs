@@ -571,3 +571,37 @@ test("8.10.25 #213 review 7: expansion fuzz: every accepted payload, run under r
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+// fifth security review: git describe prints an annotated tag's internal `tag` header, not its ref name
+test("8.10.25 #213 review 8: an annotated tag whose internal name differs from its ref name (or is outside the charset, nested too) stops; a normal annotated tag resolves", SKIP, () => {
+  const f = repo();
+  try {
+    f.commitCfg(PROTO_CFG);
+    sh(f.wt, "git", "tag", "-a", "v3.0.0", "-m", "normal");
+    assert.deepEqual(f.hashNow().bad, [], "a normal annotated tag resolves");
+    const head = spawnSync(GIT, ["-C", f.wt, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
+    const mktag = (object, type, name) =>
+      spawnSync(GIT, ["-C", f.wt, "mktag"], { encoding: "utf8", input: "object " + object + "\ntype " + type + "\ntag " + name + "\ntagger t <t@example.com> 0 +0000\n\nm\n" }).stdout.trim();
+    // the header says v1,subdir=nope; the ref is refs/tags/v4.0.0
+    const evil = mktag(head, "commit", "v1,subdir=nope");
+    assert.match(evil, /^[0-9a-f]{40}/);
+    sh(f.wt, "git", "update-ref", "refs/tags/v4.0.0", evil);
+    let bad = f.hashNow().bad;
+    assert.ok(bad.some((x) => x.includes("v4.0.0") && x.includes("v1,subdir=nope")), JSON.stringify(bad));
+    sh(f.wt, "git", "update-ref", "-d", "refs/tags/v4.0.0");
+    // a header in the charset but another name
+    sh(f.wt, "git", "update-ref", "refs/tags/v4.0.0", mktag(head, "commit", "v9.9.9"));
+    bad = f.hashNow().bad;
+    assert.ok(bad.some((x) => x.includes("v4.0.0") && x.includes("v9.9.9")), JSON.stringify(bad));
+    sh(f.wt, "git", "update-ref", "-d", "refs/tags/v4.0.0");
+    // nested: the outer header matches the ref, the inner one does not
+    const inner = mktag(head, "commit", "v1,subdir=nope");
+    sh(f.wt, "git", "update-ref", "refs/tags/v5.0.0", mktag(inner, "tag", "v5.0.0"));
+    bad = f.hashNow().bad;
+    assert.ok(bad.some((x) => x.includes("v5.0.0") && x.includes("v1,subdir=nope")), JSON.stringify(bad));
+    sh(f.wt, "git", "update-ref", "-d", "refs/tags/v5.0.0");
+    assert.deepEqual(f.hashNow().bad, []);
+  } finally {
+    f.done();
+  }
+});

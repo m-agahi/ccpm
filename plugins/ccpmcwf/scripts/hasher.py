@@ -1259,6 +1259,21 @@ if TAGS_READ[0]:
             tn = name[len('refs/tags/'):]
             if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._/-]*', tn) or '..' in tn:
                 SUSPICIOUS.append('unresolvable local hook *: tag name outside [A-Za-z0-9._/-]: ' + tn)
+                continue
+            # fifth security review: git describe prints an annotated tag's internal `tag` header, not the ref
+            # name; every header on the chain (a tag of a tag too) must equal the ref name
+            o, depth = obj, 0
+            while True:
+                r = subprocess.run(GIT + ['cat-file', '-t', o], capture_output=True)
+                if r.returncode != 0 or r.stdout.strip() != b'tag':
+                    break
+                depth += 1
+                body = subprocess.run(GIT + ['cat-file', 'tag', o], capture_output=True).stdout.decode('utf-8', 'replace')
+                head = dict(l.split(' ', 1) for l in body.split('\n\n', 1)[0].split('\n') if ' ' in l)
+                if head.get('tag') != tn or depth > 8 or not head.get('object'):
+                    SUSPICIOUS.append('unresolvable local hook *: annotated tag ' + tn + ' names itself ' + repr(head.get('tag')) + (' (nested)' if depth > 1 else ''))
+                    break
+                o = head['object']
 if hook_launcher:
     sections.update(launcher_tables())
 SUSPICIOUS.extend(hook_bad)

@@ -43,7 +43,9 @@ hook now stops the run before the test writers.
   file test (`-e`, `-f`, `-d`, ...; an empty directory is not even listed by git) are refused.
   `git describe` (in a payload or a plain hook) takes only the flags above: `--all`, `--contains`,
   `--dirty` and a commit-ish read refs no map freezes. A tag-reading hook stops on a tag name
-  outside `[A-Za-z0-9._/-]` (`v1,subdir=x` would add a buf selector option).
+  outside `[A-Za-z0-9._/-]` (`v1,subdir=x` would add a buf selector option). Fifth review:
+  `git describe` prints an annotated tag's internal `tag` header, not its ref name, so every
+  header on the chain (a tag of a tag too) must equal the ref name, or the run stops.
 - Table: `git describe`; `buf breaking|lint`. A buf pass freezes `buf.yaml`, `buf.work.yaml`,
   `buf.lock` and `buf.gen.yaml` (MISSING when absent; one below the root by its path only), and
   refuses a `buf.yaml` or `buf.work.yaml` that does not parse or names `plugins` or `policies`
