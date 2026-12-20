@@ -1248,6 +1248,17 @@ const READS = {
     "x object": "prog:test_db_decl:ci_db.images[]",
     "x[k] string": "prog:test_db_decl:ci_db.images[].file",
   },
+  // 8.10.36 (yaadgaar #199): the relayed CI test steps (typed by the program schema; this check is the refusal)
+  ciTestsShapeOk: {
+    "c object": "prog:test_db_decl:ci_tests",
+    "c array": "!prog:test_db_decl:ci_tests",
+    "c.files array": "prog:test_db_decl:ci_tests.files",
+    "x string": "prog:test_db_decl:ci_tests.files[]",
+    "a array": "prog:test_db_decl:ci_tests.runs",
+    "x object": "prog:test_db_decl:ci_tests.runs[]",
+    "x[k] string": "prog:test_db_decl:ci_tests.runs[].cmd",
+    "c.truncated boolean": "prog:test_db_decl:ci_tests.truncated",
+  },
   dbUsersOk: { "users object": "prog:db_up:users", "users array": "!prog:db_up:users", "users[d] string": "prog:db_up:users.*" },
   testDbStep: {
     "t object": "infra:test_db",
@@ -1571,7 +1582,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.35\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.35\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.36\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.36\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);

@@ -1919,13 +1919,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.35 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.36 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.35/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.35/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.36/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.36/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
@@ -2016,6 +2016,37 @@ any role:
   compose files and Dockerfiles (#212). In most real CI files the result is "unknown (advisory)": a
   clean match needs a CI file with no env-var lines that name the engine (`MARIADB_ROOT_PASSWORD:`),
   no DB client commands and no templated (`$`, `${{ }}`) `image:`/`container:`/`name:` values.
+
+CI test check (8.10.36, yaadgaar #199): `test_db_decl.py` also prints `ci_tests` from the same CI
+files, with or without a `.fleet-test-db.json`. It lists the command segments of GitHub `run:`
+steps (inline, or a `|` or `>` block) and GitLab `script:`, `before_script:` and `after_script:`
+values, split on `&&`, `||`, `;`, `|` and `&`, that hold a test word (`pytest`, `jest`, `vitest`,
+`tox`, `nox`, `gotestsum`, `nextest`, `test` or `test:<name>`, quotes stripped) or whose command
+word is a variable (`$X`, `${{ }}`), at most 64 (more sets `truncated`). Reusable workflows, local actions
+(`uses: ./...` outside the workflows dir) and GitLab `include:` are calls, never followed. After the
+plan, the engine classifies each segment with the test_cmd's own runner table, at any word of the
+segment (so `poetry run python -m pytest` is `pytest`):
+
+- **Match.** A segment of the test_cmd's runner kind gives one log line and nothing else:
+  `test_cmd vs CI: <kind> runs in <file> (<segment>)`.
+- **Advisory open decision.** A clean read (CI files, no call, no skipped file, not cut) with no
+  such segment: the plan's test_cmd runs only inside the fleet. The Build question asks under
+  `default`, `auto` and unattended, as a non-empty Open decisions section does (ADR-1761): it is
+  never auto-decided, and the auto gates do not run. The result carries `ci_test_advisory` and
+  `ask_reason: "open_decisions"`; `confirm_reason` holds the text (under `ask` too). It is never a
+  stop. Build mode with `confirm: "auto"` reads CI again at `infra:verify-plan` and asks the same
+  way; an unattended in-build re-plan asks too.
+- **Unknown.** No CI files, a call, a skipped file, a cut list, a test segment whose runner the
+  table does not read (`pnpm run test`, `tox`, `hatch test`, a variable, `bash -c "pytest"`), or a
+  `make` or `npm` test step (`make test`, `npm run test:unit`: a target or a script the check does
+  not follow). The `npm` and `jest` kinds count as one: `npx jest` in CI matches `npm test`.
+  Each gives one log line (`test_cmd vs CI: unknown (...); advisory: ...`) and no ask, as for the database
+  check above. With no `.fleet-test-db.json`, a CI file git cannot list or read is a skipped row
+  (unknown), never an error; with one, it is the database check's error, as before.
+- So the check asks only when CI was read cleanly and every test segment has a known runner kind,
+  none of them the test_cmd's. A script with no test word in its name (`./ci/check.sh`) is not
+  seen; rule on such an ask with the Build answer. CI file names, commands and calls reach the log
+  and the advisory through `capPath` (control characters as `?`), for `ci_db` too.
 
 ### Run lock (8.0.1, yaadgaar #76)
 

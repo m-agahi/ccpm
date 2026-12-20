@@ -106,7 +106,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.10.35";
+const FLEET_VERSION="8.10.36";
 const PLUGIN_NAME="ccpmcwf";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -1531,7 +1531,7 @@ const PROGRAM_SHA256 = {
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
 "state_write": "9247cdb68906452a003122a043f432b0a1a3b8a3de79155d43e33d6da3e5d268",
-"test_db_decl": "131d60396b37942968eac3d28547e56164b94bf8bc713e04455ea864e96a8933",
+"test_db_decl": "a2e9e87d71a13626643b95306ae89b643f4e8fb46c5d40a39f380b9ac587ed15",
 "tf_gate": "99c838f6117073d7bb135db85ac7fccd86435d247d15f222ee5c664fa232b439",
 "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
 "verify_since": "7d28637ccc15a921de957f3743e11761c1661ad1135e5fe5f63075a6807eb801",
@@ -1667,7 +1667,7 @@ const PROGRAM_KEYS={
 "hasher":["fingerprint","hashes","scripts","rc_none"],
 "hasher:base":["fingerprint","hashes","changed","added","scripts","rc_none"],
 "branch_scan":["head","commits","refs","plan_tip_time"],
-"test_db_decl":["decl","error","args","ci_db"],
+"test_db_decl":["decl","error","args","ci_db","ci_tests"],
 "runtime_docs":["docs","error","args"],
 "parked:read":["parked","args"],
 "parked:part":["part","chunks","args"],
@@ -1792,6 +1792,16 @@ images:{type:"array",items:{type:"object",properties:{file:STR,image:STR,engine:
 calls:{type:"array",items:{type:"object",properties:{file:STR,uses:STR}}},
 skipped:{type:"array",items:{type:"object",properties:{file:STR,why:STR}}},
 unparsed:STRS,
+},
+},
+ci_tests:{
+type:"object",
+properties:{
+files:STRS,
+runs:{type:"array",items:{type:"object",properties:{file:STR,cmd:STR}}},
+calls:{type:"array",items:{type:"object",properties:{file:STR,uses:STR}}},
+skipped:{type:"array",items:{type:"object",properties:{file:STR,why:STR}}},
+truncated:BOOL,
 },
 },
 digest:STR,
@@ -5268,6 +5278,7 @@ const augOf=(f)=>testable.find((c)=>Array.from({length:MAX_CODE_ROUNDS},(_,r)=>a
 const writerDbs=shortPath?["w_short"]:testable.map((c)=>"w_"+c.id);
 const runtimeDocs=runtimeDocsSealed(pf.runtime_docs,runtimeDocsStep(v.runtime_docs,"infra:verify-plan",mainWt,defaultBranch),ref.plan_ref,defaultBranch);
 await testDbStep(v.test_db,"infra:verify-plan",mainWt,defaultBranch,"Verify",writerDbs.concat(["plan","audit","tjudge","coder","cjudge","review","hooks","hrun","gates"]),names.taskId);
+ciTestsStep(v.test_db,"infra:verify-plan");
 const frozenFiles=[];
 for(const c of testable)for(const f of c.test_files)frozenFiles.push(f);
 const hashedFiles=frozenFiles;
@@ -5362,8 +5373,9 @@ gate("frozen resume: "+(hz.fingerprint.tree===refTree?"worktree is the freeze tr
 let intent=resume?resume.intent||null:opt.intent;
 if(opt.rerunGates&&!resume){
 phase("Auto-confirm");
-if(odForces(sections)){
-const why=openDecisionsText(sections);
+const ciAdv=ciTestAdvice(state.ciTests,planFacts.test_cmd,defaultBranch);
+if(odForces(sections)||ciAdv){
+const why=(odForces(sections)?[openDecisionsText(sections)]:[]).concat(ciAdv?[ciAdv]:[]).join("; ");
 gate("confirm auto: asking Max ("+why+")");
 const cum=Object.assign({},ref.history);
 delete cum.preflight;
@@ -5377,7 +5389,7 @@ plan_ref:tiny,
 cumulative:cum,
 ask_reason:"open_decisions",
 confirm_reason:why,
-},sectionsFields(sections));
+},ciAdv?{ci_test_advisory:ciAdv}:{},sectionsFields(sections));
 }
 if(!Array.isArray(ref.plan_diff))halt("s","needs_human",LEGACY_REF);
 if(planFacts.change_kind===null||planFacts.new_behaviour===null)
@@ -7583,24 +7595,69 @@ halt(
 "s",
 "needs_human",
 DB_DECL_FILE+" at origin/"+defaultBranch+" declares "+decl.engine+" "+decl.major+", but CI "+
-bad.slice(0,5).map((x)=>x.file+" runs "+x.image+" ("+x.engine+" "+x.major+")").join("; ")+
+bad.slice(0,5).map((x)=>capPath(x.file)+" runs "+capPath(x.image)+" ("+capPath(x.engine)+" "+x.major+")").join("; ")+
 ": the fleet's tests would pass on a database version CI does not run. Make them one version: change \"major\" in "+DB_DECL_FILE+
 " (known: "+Object.keys(DB_IMAGES).join(", ")+") or the CI image, on "+defaultBranch+", then run again",
 "db"
 );
 const nulls=c.images.filter((x)=>x.major===null);
 if(known.length&&!nulls.length&&!c.skipped.length&&!c.unparsed.length&&!c.calls.length){
-gate("test database vs CI: "+decl.engine+" "+decl.major+" matches "+known.slice(0,5).map((x)=>x.file+" ("+x.image+")").join(", ")+(known.length>5?" (+"+(known.length-5)+" more)":""));
+gate("test database vs CI: "+decl.engine+" "+decl.major+" matches "+known.slice(0,5).map((x)=>capPath(x.file)+" ("+capPath(x.image)+")").join(", ")+(known.length>5?" (+"+(known.length-5)+" more)":""));
 return;
 }
 const why=[];
-if(known.length)why.push(decl.engine+" "+decl.major+" matches "+known.slice(0,5).map((x)=>x.file+" ("+x.image+")").join(", ")+", but not every CI database reference could be read");
-if(nulls.length)why.push("no readable major in "+nulls.slice(0,5).map((x)=>x.file+": "+x.image).join(", "));
-if(!c.images.length&&!c.unparsed.length)why.push("no MariaDB or MySQL service image in the CI files"+(c.files.length?" ("+c.files.slice(0,5).join(", ")+")":" (none read)"));
-for(const x of c.unparsed.slice(0,5))why.push("unparsed reference in "+x);
-for(const x of c.calls.slice(0,5))why.push(x.file+" calls "+x.uses+" (not read)");
-for(const x of c.skipped.slice(0,5))why.push(x.file+" skipped: "+x.why);
+if(known.length)why.push(decl.engine+" "+decl.major+" matches "+known.slice(0,5).map((x)=>capPath(x.file)+" ("+capPath(x.image)+")").join(", ")+", but not every CI database reference could be read");
+if(nulls.length)why.push("no readable major in "+nulls.slice(0,5).map((x)=>capPath(x.file)+": "+capPath(x.image)).join(", "));
+if(!c.images.length&&!c.unparsed.length)why.push("no MariaDB or MySQL service image in the CI files"+(c.files.length?" ("+c.files.slice(0,5).map(capPath).join(", ")+")":" (none read)"));
+for(const x of c.unparsed.slice(0,5))why.push("unparsed reference in "+capPath(x));
+for(const x of c.calls.slice(0,5))why.push(capPath(x.file)+" calls "+capPath(x.uses)+" (not read)");
+for(const x of c.skipped.slice(0,5))why.push(capPath(x.file)+" skipped: "+capPath(x.why));
 gate("test database vs CI: unknown ("+why.join("; ")+"); advisory: the run goes on with "+decl.engine+" "+decl.major+" as "+DB_DECL_FILE+" declares, so check that CI runs the same major");
+}
+function ciTestsShapeOk(c){
+if(!c||typeof c!=="object"||Array.isArray(c))return false;
+const rows=(a,keys)=>Array.isArray(a)&&a.length<=64&&a.every((x)=>x&&typeof x==="object"&&keys.every((k)=>typeof x[k]==="string"));
+return Array.isArray(c.files)&&c.files.every((x)=>typeof x==="string")&&rows(c.runs,["file","cmd"])&&rows(c.calls,["file","uses"])&&rows(c.skipped,["file","why"])&&typeof c.truncated==="boolean";
+}
+function ciTestsStep(t,label){
+if(!ciTestsShapeOk(t.ci_tests))halt("s","failed",label+": the relayed "+DB_DECL_FILE+" read has no usable ci_tests (the CI test steps)","db");
+state.ciTests=t.ci_tests;
+}
+function ciTestAdvice(c,testCmd,defaultBranch){
+const words=(x)=>String(x).trim().split(/\s+/).filter(Boolean);
+const kindAt=(w)=>{
+for(let i=0;i<w.length;i++){
+const r=testRunnerPrefix(w.slice(i));
+if(r)return r.kind;
+}
+return null;
+};
+const r0=testRunnerPrefix(words(testCmd&&testCmd.command));
+if(!r0||!c)return null;
+const NODE=["npm","jest"];
+const same=(k)=>k===r0.kind||(NODE.indexOf(r0.kind)>=0&&NODE.indexOf(k)>=0);
+const runs=c.runs.map((x)=>({file:capPath(x.file),cmd:capPath(x.cmd).slice(0,80),kind:kindAt(words(x.cmd))}));
+const hits=runs.filter((x)=>same(x.kind));
+if(hits.length){
+gate("test_cmd vs CI: "+r0.kind+" runs in "+hits.slice(0,3).map((x)=>x.file+" ("+x.cmd+")").join(", ")+(hits.length>3?" (+"+(hits.length-3)+" more)":""));
+return null;
+}
+const why=[];
+for(const x of runs.filter((y)=>y.kind===null).slice(0,5))why.push(x.file+" runs "+x.cmd+" (runner not read)");
+for(const x of runs.filter((y)=>y.kind==="make"||y.kind==="npm").slice(0,5))why.push(x.file+" runs "+x.cmd+" (not followed)");
+if(!c.files.length)why.push("no CI files at origin/"+defaultBranch+" (.github/workflows/*.yml|*.yaml, .gitlab-ci.yml)");
+for(const x of c.calls.slice(0,5))why.push(capPath(x.file)+" calls "+capPath(x.uses)+" (not read)");
+for(const x of c.skipped.slice(0,5))why.push(capPath(x.file)+" skipped: "+capPath(x.why));
+if(c.truncated)why.push("more than 64 CI test segments (the list is cut)");
+if(why.length){
+gate("test_cmd vs CI: unknown ("+why.join("; ")+"); advisory: no CI run step of "+r0.kind+" was found, check that CI runs the fleet's tests");
+return null;
+}
+const adv=
+"CI never runs the plan's test_cmd runner "+r0.kind+": no run step in "+c.files.slice(0,5).map(capPath).join(", ")+(c.files.length>5?" (+"+(c.files.length-5)+" more)":"")+
+" at origin/"+defaultBranch+" starts it, so the fleet's tests would hold only inside the fleet (advisory open decision, yaadgaar #199: decide whether CI should run them)";
+gate("test_cmd vs CI: "+adv);
+return adv;
 }
 async function testDbStep(t,label,wt,defaultBranch,phaseName,consumers,taskId){
 if(!t||typeof t!=="object")halt("s","failed",label+": no test_db relay (the "+DB_DECL_FILE+" read)","db");
@@ -7666,7 +7723,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "0f5ce15fec01ed7a4870ba1b75594ab4024fd585257c21ace999cdd672a73916";
+const RUN_SHA256 = "43291ef40b3d7e8356f360513ce3d033844b2c0661bba0ccb96b90dea0b7a010";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

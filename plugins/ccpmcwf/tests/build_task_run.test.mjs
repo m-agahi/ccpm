@@ -212,7 +212,7 @@ test("5.0.0 R1 (was preflight unreachable yadgar): a missing roles dir stops in 
   s.preflight = { scripts_probe: scriptsProbe({ hits: [{ hit: SCRIPTS_DIR, roles_real: "" }] }), scripts_dir: SCRIPTS_DIR };
   const out = await run(s, ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /roles dir .* resolves to "".*install ccpmcwf 8\.10\.35 from the marketplace/);
+  assert.match(out.result.reason, /roles dir .* resolves to "".*install ccpmcwf 8\.10\.36 from the marketplace/);
   assert.deepEqual(out.labels, ["preflight"]);
 });
 
@@ -5798,6 +5798,8 @@ const ARRAY_SITES = {
   // 8.10.23 (yaadgaar #196): test_db_decl's digest-checked ci_db (PROGRAM_OUT types it)
   "c.files @ ciDbShapeOk": "parsed: a test_db_decl program output ci_db (PROGRAM_OUT types it), digest-checked with it",
   "c.unparsed @ ciDbShapeOk": "parsed: a test_db_decl program output ci_db (PROGRAM_OUT types it), digest-checked with it",
+  // 8.10.36 (yaadgaar #199): test_db_decl's digest-checked ci_tests (PROGRAM_OUT types it)
+  "c.files @ ciTestsShapeOk": "parsed: a test_db_decl program output ci_tests (PROGRAM_OUT types it), digest-checked with it",
   "r.source @ prConvention": "parsed: a pr_convention program output (PROGRAM_OUT types it), digest-checked with it",
   "r.unreadable @ prConvention": "parsed: a pr_convention program output (PROGRAM_OUT types it), digest-checked with it",
   "pc.tools @ pathRelayProblem": "parsed: preflight path_check (digest-checked, keys and shapes checked)",
@@ -6372,7 +6374,7 @@ test("5.0.0 R1 (was 2.1.5 contract mismatch reload hint): an unusable scripts or
   const out = await runOne(s, ARGS);
   assert.equal(out.result.status, "needs_human");
   assert.match(out.result.reason, /roles dir .* resolves to ""/);
-  assert.match(out.result.reason, /this workflow is ccpmcwf 8\.10\.35; if the plugin was updated after this session started, run \/reload-plugins or start a new session/);
+  assert.match(out.result.reason, /this workflow is ccpmcwf 8\.10\.36; if the plugin was updated after this session started, run \/reload-plugins or start a new session/);
 });
 
 // 2.1.4 trial bug #7: a criterion about NBSP was written with a raw or
@@ -7084,7 +7086,7 @@ test("2.1.6 review: a symbol over the cap stays flagged; narrower symbols only i
 test("5.0.0 R1 (was 2.1.6 page below pin): a role file off its pin names the file, the hashes and the install", async () => {
   const out = await runOne(offPin(happy(), "scope-and-plan"), ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /the shipped fleet role files were changed: \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.35\/roles\/scope-and-plan\.md hashes 1{64}, not [0-9a-f]{64}; install ccpmcwf 8\.10\.35 from the marketplace/);
+  assert.match(out.result.reason, /the shipped fleet role files were changed: \/home\/u\/\.claude\/plugins\/cache\/mkt\/ccpmcwf\/8\.10\.36\/roles\/scope-and-plan\.md hashes 1{64}, not [0-9a-f]{64}; install ccpmcwf 8\.10\.36 from the marketplace/);
 });
 
 test("2.1.6 review: a ref sealed before 2.1.6 still builds, and the run says it has no caller coverage", async () => {
@@ -8798,7 +8800,7 @@ test("5.0.0 R1 (was 4.0.0 pins): ROLE_SHA256 holds the sha256 of every shipped r
 test("5.0.0 R1 (was 4.0.0 pins deploy order): a role file off its pin names the install, not a deploy order", async () => {
   const out = await runOne(offPin(happy(), "fleet-code-judge"), ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /fleet-code-judge\.md hashes .*install ccpmcwf 8\.10\.35/);
+  assert.match(out.result.reason, /fleet-code-judge\.md hashes .*install ccpmcwf 8\.10\.36/);
   assert.doesNotMatch(out.result.reason, /deploy order|agent_prompt_get/);
 });
 

@@ -1,5 +1,34 @@
 # Changelog
 
+## [8.10.36] - 2026-12-20
+
+ccpmcwf 8.10.36 (yaadgaar `#199`): a plan test_cmd that the repo's CI never runs is an advisory open
+decision. The Build question asks; the run never stops on it.
+
+### Added
+
+- `test_db_decl.py` prints `ci_tests`: the test-step command segments of the repo's CI files at
+  `origin/<default>` (GitHub `run:` steps, inline or block; GitLab script lists), the calls it does
+  not follow and the skipped files. It reads the CI files once, before the `.fleet-test-db.json`
+  read, so `ci_tests` is there with or without a declaration; `ci_db` is unchanged. Text is split
+  on LF only.
+- After the plan, the engine checks the test_cmd's runner kind against those segments with
+  `testRunnerPrefix`. A clean read with no segment of that kind adds an open decision: the Build
+  question asks under `default`, `auto` and unattended (never auto-decided, no auto gates), and the
+  result carries `ci_test_advisory`. Build mode with `confirm: "auto"` (read again at
+  `infra:verify-plan`) and an unattended in-build re-plan ask the same way (its result carries the
+  advisory too). No CI files, a call, a skipped file, a cut list or a `make` or `npm` test step of
+  another kind (a target or script the check does not follow) is "unknown": one log line, no ask
+  (the #196 precedent). So is a test segment whose runner the table does not read (`pnpm run test`,
+  `tox`, `hatch test`, a variable command, a quoted `sh -c`): the check asks only when every test
+  segment has a known kind and none matches. The `npm` and `jest` kinds count as one. With no
+  declaration, a CI file git cannot read is a skipped row, never an error; with one, it is the
+  #196 error, as before.
+- CI file names, commands, calls and image values reach the log, the stop reasons and the advisory
+  through `capPath` (control characters as `?`), for `ci_tests` and the #196 `ci_db` lines.
+- A relay with no usable `ci_tests` stops the run (`failed`, `stop_gate: "db"`), as one with no
+  `ci_db` does.
+
 ## [8.10.35] - 2026-12-20
 
 ccpmcwf 8.10.35 (yaadgaar `#218`, `#224`): an interpreter in a local hook runs only a repo file it
