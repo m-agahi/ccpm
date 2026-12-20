@@ -1,5 +1,24 @@
 # Changelog
 
+## [8.10.33] - 2026-12-20
+
+ccpmcwf 8.10.33 (yaadgaar `#216`): a tracked file name can no longer turn a red default formatter
+into a NO_STAGE skip (ADR-1495).
+
+### Fixed
+
+- A tracked file name can hold the whole line ``No hook with id `<id>` in stage `pre-commit` ``.
+  A name-listing formatter (`gofmt -l`, `--list-different`) prints that name on a line of its
+  own, and the anchored NO_STAGE match in `format_files.py` read it as pre-commit's own line, so
+  the build skipped a red default formatter. pre-commit writes hook output and its own NO_STAGE
+  line to the same stdout, so the streams cannot be told apart. The shape can: pre-commit returns
+  with that line before it installs or runs any hook. Now the skip needs exit code 1 and a stdout
+  (split on LF) that holds that one exact line for the id (stage `pre-commit`, or `commit` before
+  pre-commit 3.2) and pre-commit log lines (`[INFO] `, `[WARNING] `, `[ERROR] `) only. A run
+  with a hook's status line, a `- hook id:` line, a file name, a second NO_STAGE line, a CR, or
+  another exit code is red, not a skip. stderr is not read for the skip: a hook can write to it
+  directly. A genuine NO_STAGE is still skipped as before.
+
 ## [8.10.32] - 2026-12-20
 
 ccpmcwf 8.10.32 (yaadgaar `#215`): a plan whose Open decisions section says "None." but that names open decisions

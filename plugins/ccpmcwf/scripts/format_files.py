@@ -607,6 +607,22 @@ try:
     TIMING[0] = '; the fixer runs took %d s, so the check phase had %d s%s' % (
         int(t_fix - STARTED), max(0, int(check_end - t_fix)), ' (cut by the %d s step ceiling)' % STEP_CEILING if check_end < full else '')
     cenv = dict(env, PATH=clean_path([wt, scratch_root]), PRE_COMMIT_COLOR='never')
+    def no_stage(rc, out, hid):
+        # 8.10.33 (yaadgaar #216, ADR-1495): pre-commit's early return (commands/run.py: the id is in no hook of
+        # that stage) exits 1 and writes the NO_STAGE line to stdout before it installs or runs any hook, so only
+        # its own log lines can come before it. Hook output also goes to pre-commit's stdout, and a name-listing
+        # formatter (gofmt -l, --list-different) prints a tracked file name that can hold the whole line; a hook
+        # that ran always leaves its status line and `- hook id:` there. So the skip needs exit 1, stdout split on
+        # LF that is the one exact line for this id plus [INFO]/[WARNING]/[ERROR] lines, and nothing else.
+        # stderr is never read: pre-commit relays hook output on stdout, and a hook can write to stderr itself.
+        if rc != 1:
+            return False
+        want = (b'No hook with id `' + hid.encode() + b'` in stage `pre-commit`', b'No hook with id `' + hid.encode() + b'` in stage `commit`')
+        lines = out.split(b'\n')
+        if lines and lines[-1] == b'':
+            lines.pop()
+        hits = [x for x in lines if x in want]
+        return len(hits) == 1 and all(x in want or x.startswith((b'[INFO] ', b'[WARNING] ', b'[ERROR] ')) for x in lines)
     def check(hid, cwd, paths):
         # (returncode, output), or None on a timeout
         rest = check_end - time.monotonic()
@@ -616,7 +632,7 @@ try:
             pr = subprocess.run(['pre-commit', 'run', hid] + (['--files'] + paths if paths is not None else ['--all-files']), cwd=cwd, capture_output=True, timeout=min(tmo, rest), env=cenv, preexec_fn=lift)
         except subprocess.TimeoutExpired:
             return None
-        return pr.returncode, pr.stdout + pr.stderr
+        return pr.returncode, pr.stdout + pr.stderr, pr.stdout
     def isolated(hid, f):
         # 6.3.0 (low 1): no isolated checkout once the check budget is spent
         if check_end - time.monotonic() < 1:
@@ -631,7 +647,7 @@ try:
                 return check(hid, iso, None)
             dst = os.path.join(iso, f)
             if not os.path.realpath(dst).startswith(os.path.realpath(iso) + os.sep):
-                return 1, b''
+                return 1, b'', b''
             os.makedirs(os.path.dirname(dst) or iso, exist_ok=True)
             shutil.copy2(os.path.join(scratch, f), dst)
             return check(hid, iso, [f])
@@ -674,8 +690,7 @@ try:
             continue
         if res[0] == 0:
             continue
-        # PR #139 review S1: only pre-commit's own bare line for this id (commands/run.py), never text in a hook's output
-        if re.search(rb'(?m)^No hook with id `' + re.escape(hid.encode()) + rb'` in stage', res[1]):
+        if no_stage(res[0], res[2], hid):
             # 8.9.23 (#151, N1): a default id the repo cannot run is skipped (ADR-1488); a policy id cannot run
             if hid in DEFAULT_USED:
                 SKIPPED.append(hid)
