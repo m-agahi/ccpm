@@ -1919,13 +1919,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.37 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.38 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.37/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.37/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.38/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.38/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
@@ -2738,7 +2738,36 @@ The hasher freezes every criterion test file, plus:
 exec`, and only when that exact version is declared in `package.json` (an exact value, not a
   range) or `package-lock.json`; both files are then frozen. An `@npm:` alias, any other suffix and
   a version on a `uvx` tool word stop the run. The tool must be declared at every such position,
-  `dlx` needs a declared exact version, and an archive, file, git or URL spec stops the run;
+  `dlx` needs a declared exact version, and an archive, file, git or URL spec stops the run.
+  8.10.38 (yaadgaar #223): every interpreter word of a command is checked, also after another
+  interpreter's program. sed is an interpreter whose program text is code (its `e` command runs a
+  shell command): only `-f <repo file>` or `--file=<repo file>` runs a sed program (`-nErsuz`,
+  `-i`, `-l` and a few long flags pass), and an inline script (`-e`, `--expression`, the first
+  operand) stops the run. sed, gdb, ghc and R read options after their operands too, so every
+  later flag word is checked: up to `--` for sed and gdb, up to `--args` for R, and to the end
+  for ghc and ghci. An interpreter's program word is no command-position script, behind a
+  wrapper too. A program word that a name rule judges (`bin/python`)
+  stays judged by it. These
+  allow no flag and need a repo file as their program: ipython, pwsh, powershell, tclsh, wish,
+  julia, elixir, erl, guile, racket, expect, ghc, ghci, runghc, runhaskell, gdb, qjs,
+  micropython, xonsh, nu, csh and tcsh; jruby and truffleruby take ruby's flags, R takes
+  Rscript's and `-f <program>`, and yash joins the POSIX shells. `make --eval`, `-E` (in a cluster
+  too) and the prefixes `--ev` and `--eva` stop the run. nix-shell, runuser and sg stop the run;
+  xvfb-run (`-a`) and fakeroot (`-u`) are wrappers with an allowlist. Python's `-m` module is
+  resolved and frozen in a lenient hook too. A repo text file is judged by what runs it: a
+  script whose shebang (after env, and env -S split) names a known non-shell interpreter
+  directly is checked as that argv, so `#!/usr/bin/env -S node --require=x` stops the run; a
+  relative interpreter path stops the run, and so does a backslash, a `$` or whitespace other
+  than space and tab when env's own first word is exactly `-S...` (other env -S forms are not
+  judged yet). Any
+  other script at a command position (a shell, a wrapper or launcher runner, an unknown runner,
+  no shebang) stops the run when it gets any argument: a hook config word after it, or the
+  staged file names (`pass_filenames` not false). Its text is never read for what it forwards.
+  The root names that start with `-` (index, and untracked files git does not ignore) are a git
+  map key when there are any. A repo executable binary (ELF, Mach-O or PE) at a command position stops the run unless
+  its name is an interpreter's, a wrapper's or a launcher's (then that name judges it). A shim's
+  name takes a wider version suffix (`python3.12t`, `node-20`), and wrapper and launcher names
+  are casefolded (`bin/Env`);
 - git config exec vectors: `git config --local --list` (sorted, with values; `branch.*` is left
   out because the workflow's own push sets it, and the transport settings `remote.*`, `url.*`,
   `credential.*`, `http.*` and `core.sshCommand` because a human may fix them before a resumed
