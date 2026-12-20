@@ -3,7 +3,7 @@
 // behaviour the scenario harness can see, or it names each change.
 //
 //   node plugins/max/tests/diff_harness.mjs --a <tree> --b <tree> [--files f1.test.mjs,f2.test.mjs]
-//        [--masks masks.json] [--json report.json] [--jobs N] [--repo dir] [--keep]
+//        [--masks masks.json] [--json report.json] [--jobs N] [--repo dir] [--keep] [--no-align]
 //
 // A tree is a directory (a repo root with plugins/max) or a git revision of --repo (default: the cwd's repo).
 // The tool copies each tree to a scratch dir (a git work tree: its tracked and untracked, not ignored, files;
@@ -12,12 +12,17 @@
 // name) and runOne index. A pair is compared field by field: args; each agent call's label, prompt, phase,
 // agent type and child workflow; logs; phase titles; unscripted labels; the result or the thrown error.
 //
+// When the trees carry different FLEET_VERSIONs, the copy of A is first moved to B's version (alignVersion;
+// --no-align turns it off), because a version is hashed into relayed data where no token can stand for it.
 // Before the compare, each tree's own values are replaced by named tokens (normalizations): the tree root,
-// FLEET_VERSION, every pin of PROGRAM_SHA256, ROLE_SHA256 and SHARED_SHA256, RUN_SHA256, PINS_DIGEST, and the
-// temp paths. A declared mask (a JSON file: {"masks": [{"name", "reason", "pattern", "flags"}]}) then drops
-// each matching line: an array element that matches (a log line, a gate_log entry) is removed, a line of a
-// longer text that matches is removed. The report lists every normalization and every mask with its hits per
-// tree, so nothing is dropped silently.
+// FLEET_VERSION, every pin of PROGRAM_SHA256, ROLE_SHA256 and SHARED_SHA256, RUN_SHA256, the PINS_DIGEST prefixes
+// of the seam texts, and the
+// temp paths. A declared mask then drops each matching line: an array element that matches (a log line, a
+// gate_log entry) is removed, and a line of a text of several lines (a prompt) is removed. A one-line text
+// outside a list is never masked. A mask file is {"masks": [{"name", "reason", "pattern", "flags", "file",
+// "scenario"}]}; file (a test file name) and scenario (a regex of the scenario name) are optional and narrow
+// the mask. The report lists every normalization and every mask with its hits per tree, so nothing is dropped
+// silently. tests/diff_masks.json holds the masks a compare of two trees of master needs; pass it with --masks.
 //
 // Exit 0: 0 differences. Exit 1: differences (each one is listed by test file, scenario, run index, field and
 // call index). Exit 2: the tool could not run. A test that fails in a tree is counted, not fatal: the compare
@@ -26,7 +31,6 @@
 // Limit: a tree must hold the recorder (harness.mjs reads MAX_DIFF_RECORD), so a tree before 9.0.1 is refused.
 
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -35,7 +39,6 @@ import { fileURLToPath } from "node:url";
 export const TESTS_REL = join("plugins", "max", "tests");
 export const SRC_REL = join("plugins", "max", "src", "build-engine.js");
 export const SELF_TEST = "v901_diff_harness.test.mjs";
-const sha256 = (s) => createHash("sha256").update(s).digest("hex");
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // ---- trees ----
@@ -69,6 +72,13 @@ export function prepareTree(spec, dest, repo = process.cwd()) {
     if (a.status !== 0) throw new Error(JSON.stringify(spec) + " is no directory and no git revision of " + repo + ": " + String(a.stderr).trim());
     const x = spawnSync("tar", ["-x", "-C", dest], { input: a.stdout });
     if (x.status !== 0) throw new Error("tar failed: " + String(x.stderr));
+  }
+  // a git index, so a test that lists the repo's tracked paths (git ls-files) runs in the copy too; no commit
+  if (!existsSync(join(dest, ".git"))) {
+    for (const a of [["init", "-q"], ["add", "-A"]]) {
+      const r = spawnSync("git", ["-C", dest].concat(a), { encoding: "utf8" });
+      if (r.status !== 0) throw new Error("git " + a.join(" ") + " failed in " + dest + ": " + r.stderr);
+    }
   }
   const h = join(dest, TESTS_REL, "harness.mjs");
   if (!existsSync(h) || !readFileSync(h, "utf8").includes("MAX_DIFF_RECORD"))
@@ -128,6 +138,47 @@ export function loadRecords(dir) {
   return runs;
 }
 
+// ---- version alignment ----
+
+// A version string is hashed into relayed data (plan chunks, ref digests), where no token can replace it. So
+// when the two trees carry different FLEET_VERSIONs, the copy of tree A is moved to B's version first, as the
+// 8.10.0 run moved master's pins: every text file of plugins/max/{src,workflows,tests}, the root README and the
+// marketplace file, in its plain and its regex-escaped form. The pinned files (scripts, roles) are left as they
+// are, so their pins still hold. Returns {from, to, files, replacements}, or null when equal.
+export const ALIGN_EXT = /\.(?:m?js|py|md|json|txt|toml|ya?ml)$/;
+export function versionRe(v) {
+  return new RegExp("(?<![0-9A-Za-z.@-])" + reEsc(v) + "(?![0-9A-Za-z-]|\\.[0-9])", "g");
+}
+export function alignVersion(rootA, rootB) {
+  const from = readPins(rootA).ver;
+  const to = readPins(rootB).ver;
+  if (!from || !to || from === to) return null;
+  const plain = versionRe(from);
+  const esc = new RegExp("(?<![0-9])" + reEsc(reEsc(from)) + "(?![0-9])", "g");
+  let files = 0;
+  let replacements = 0;
+  const walk = (d) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile() && ALIGN_EXT.test(e.name)) one(p);
+    }
+  };
+  const one = (p) => {
+    const t = readFileSync(p, "utf8");
+    let n = 0;
+    const u = t.replace(plain, () => (n++, to)).replace(esc, () => (n++, reEsc(to)));
+    if (n) {
+      writeFileSync(p, u);
+      files++;
+      replacements += n;
+    }
+  };
+  for (const d of ["src", "workflows", "tests"]) if (existsSync(join(rootA, "plugins", "max", d))) walk(join(rootA, "plugins", "max", d));
+  for (const f of ["README.md", join(".claude-plugin", "marketplace.json")]) if (existsSync(join(rootA, f))) one(join(rootA, f));
+  return { from, to, files, replacements };
+}
+
 // ---- normalizations ----
 
 function readPins(root) {
@@ -139,10 +190,7 @@ function readPins(root) {
     if (m) tables[name] = JSON.parse(m[1].replace(/,(\s*\})$/, "$1"));
   }
   const run = (/\nconst RUN_SHA256 = "([0-9a-f]{64})";/.exec(src) || [])[1];
-  const pins = run && tables.PROGRAM_SHA256 && tables.ROLE_SHA256 && tables.SHARED_SHA256
-    ? sha256(JSON.stringify([tables.PROGRAM_SHA256, tables.ROLE_SHA256, tables.SHARED_SHA256, run]))
-    : null;
-  return { ver, tables, run, pins };
+  return { ver, tables, run };
 }
 
 // The normalizations of one tree, in the order they apply: [{name, re, to}].
@@ -150,13 +198,15 @@ export function treeNorms(root) {
   const out = [];
   const roots = [...new Set([root, realpathSync(root)])].sort((a, b) => b.length - a.length);
   for (const r of roots) out.push({ name: "tree root", re: new RegExp(reEsc(r), "g"), to: "<TREE>" });
-  const { ver, tables, run, pins } = readPins(root);
+  const { ver, tables, run } = readPins(root);
   for (const [t, o] of Object.entries(tables))
     for (const [k, v] of Object.entries(o)) out.push({ name: "pin " + t, re: new RegExp(v, "g"), to: "<PIN:" + t + "." + k + ">" });
   if (run) out.push({ name: "pin RUN_SHA256", re: new RegExp(run + "|" + run.slice(0, 16), "g"), to: "<PIN:RUN_SHA256>" });
-  if (pins) out.push({ name: "pin PINS_DIGEST", re: new RegExp(pins + "|" + pins.slice(0, 16), "g"), to: "<PIN:PINS_DIGEST>" });
+  // PINS_DIGEST hashes the tables as a scenario runs them (a scenario can swap the role table), so it is not read
+  // from the source: the seam texts print it as a 16-hex prefix, and each prefix in those texts is a token
+  out.push({ name: "seam pin digest", re: /(?<=\(digest |\) are not this (?:child|file)'s \(|with pin digest |this file is \S+ with )[0-9a-f]{16}\b/g, to: "<PIN:PINS_DIGEST16>" });
   if (ver) {
-    out.push({ name: "FLEET_VERSION", re: new RegExp("(?<![0-9A-Za-z.@-])" + reEsc(ver) + "(?![0-9A-Za-z-]|\\.[0-9])", "g"), to: "<FLEET_VERSION>" });
+    out.push({ name: "FLEET_VERSION", re: versionRe(ver), to: "<FLEET_VERSION>" });
     out.push({ name: "FLEET_VERSION (regex form)", re: new RegExp("(?<![0-9])" + reEsc(reEsc(ver)) + "(?![0-9])", "g"), to: "<FLEET_VERSION>" });
   }
   const temps = [...new Set(["/tmp", "/var/tmp", "/dev/shm", tmpdir()].flatMap((t) => (existsSync(t) ? [t, realpathSync(t)] : [t])))];
@@ -173,13 +223,25 @@ export function loadMasks(path) {
   return list.map((m, i) => {
     for (const k of ["name", "reason", "pattern"])
       if (typeof m[k] !== "string" || !m[k]) throw new Error("mask " + i + " of " + path + ": no " + k);
-    return { name: m.name, reason: m.reason, pattern: m.pattern, flags: m.flags || "", re: new RegExp(m.pattern, (m.flags || "").replace(/g/g, "")) };
+    for (const k of ["file", "scenario"])
+      if (k in m && (typeof m[k] !== "string" || !m[k])) throw new Error("mask " + i + " of " + path + ": " + k + " is not a non-empty string");
+    return {
+      name: m.name,
+      reason: m.reason,
+      pattern: m.pattern,
+      flags: m.flags || "",
+      re: new RegExp(m.pattern, (m.flags || "").replace(/g/g, "")),
+      file: m.file || null,
+      scenario: m.scenario || null,
+    };
   });
 }
 
 // ---- normalize and mask one run ----
 
-function prepareRun(run, norms, masks, stats) {
+function prepareRun(run, norms, allMasks, stats) {
+  // a mask with a file (a test file name) or a scenario (a regex of the scenario name) applies only there
+  const masks = allMasks.filter((m) => (!m.file || m.file === run.file) && (!m.scenario || new RegExp(m.scenario).test(run.scenario)));
   const hit = (key, field) => {
     stats[key] = stats[key] || {};
     stats[key][field] = (stats[key][field] || 0) + 1;
@@ -346,7 +408,7 @@ export function compareRecords(runsA, runsB, { normsA = [], normsB = [], masks =
   return {
     runs: { A: A.size, B: B.size, paired, identical, different: paired - identical, onlyA: onlyA.length, onlyB: onlyB.length },
     differences,
-    masks: masks.map((m) => ({ name: m.name, reason: m.reason, pattern: m.pattern, flags: m.flags, hits: { A: stats.A["mask:" + m.name] || {}, B: stats.B["mask:" + m.name] || {} } })),
+    masks: masks.map((m) => ({ name: m.name, reason: m.reason, pattern: m.pattern, flags: m.flags, file: m.file || null, scenario: m.scenario || null, hits: { A: stats.A["mask:" + m.name] || {}, B: stats.B["mask:" + m.name] || {} } })),
     normalizations: [...new Set(normsA.concat(normsB).map((n) => n.name))].map((name) => ({ name, hits: { A: stats.A["norm:" + name] || {}, B: stats.B["norm:" + name] || {} } })),
   };
 }
@@ -362,11 +424,13 @@ export function formatReport(rep) {
       L.push("  tests " + s + ": " + t.files + " files, " + t.tests + " tests, " + t.pass + " pass, " + t.fail + " fail");
     }
   if (rep.files) L.push("  files: " + rep.files.run + " run" + (rep.files.onlyA.length ? "; only in A: " + rep.files.onlyA.join(", ") : "") + (rep.files.onlyB.length ? "; only in B: " + rep.files.onlyB.join(", ") : ""));
+  if (rep.aligned) L.push("version alignment: A moved from " + rep.aligned.from + " to " + rep.aligned.to + " (" + rep.aligned.replacements + " replacements in " + rep.aligned.files + " files)");
+  else if (rep.aligned === null) L.push("version alignment: none (same FLEET_VERSION)");
   L.push("normalizations (hits A / B):");
   for (const n of rep.normalizations) L.push("  " + n.name + ": " + sumHits(n.hits.A) + " / " + sumHits(n.hits.B));
   L.push("masks (hits A / B):" + (rep.masks.length ? "" : " none declared"));
   for (const m of rep.masks)
-    L.push("  " + m.name + " /" + m.pattern + "/" + m.flags + ": " + sumHits(m.hits.A) + " / " + sumHits(m.hits.B) + " (A " + JSON.stringify(m.hits.A) + ", B " + JSON.stringify(m.hits.B) + "); reason: " + m.reason);
+    L.push("  " + m.name + " /" + m.pattern + "/" + m.flags + (m.file ? " in " + m.file : "") + (m.scenario ? " scenario /" + m.scenario + "/" : "") + ": " + sumHits(m.hits.A) + " / " + sumHits(m.hits.B) + " (A " + JSON.stringify(m.hits.A) + ", B " + JSON.stringify(m.hits.B) + "); reason: " + m.reason);
   const r = rep.runs;
   L.push("runs: A " + r.A + ", B " + r.B + "; paired " + r.paired + ", identical " + r.identical + ", different " + r.different + "; only in A " + r.onlyA + ", only in B " + r.onlyB);
   rep.differences.forEach((x, i) => {
@@ -379,11 +443,12 @@ export function formatReport(rep) {
 
 // ---- the whole tool ----
 
-export function diffTrees({ a, b, files = null, masks = [], repo = process.cwd(), jobs = null, keep = false, scratch = null }) {
+export function diffTrees({ a, b, files = null, masks = [], repo = process.cwd(), jobs = null, keep = false, scratch = null, align = true }) {
   const dir = scratch || mkdtempSync(join(tmpdir(), "max-diff-"));
   try {
     const ra = prepareTree(a, join(dir, "a"), repo);
     const rb = prepareTree(b, join(dir, "b"), repo);
+    const aligned = align ? alignVersion(ra, rb) : null;
     const fa = testFiles(ra);
     const fb = testFiles(rb);
     const want = files ? files : [...new Set(fa.concat(fb))].sort();
@@ -396,6 +461,7 @@ export function diffTrees({ a, b, files = null, masks = [], repo = process.cwd()
     rep.a = a;
     rep.b = b;
     rep.tests = { A: ta, B: tb };
+    rep.aligned = aligned;
     rep.files = { run: run.length, onlyA: want.filter((f) => sa.has(f) && !sb.has(f)), onlyB: want.filter((f) => sb.has(f) && !sa.has(f)) };
     if (keep) rep.scratch = dir;
     return rep;
@@ -409,6 +475,7 @@ export function main(argv) {
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     if (k === "--keep") opt.keep = true;
+    else if (k === "--no-align") opt.noAlign = true;
     else if (["--a", "--b", "--files", "--masks", "--json", "--jobs", "--repo"].includes(k) && i + 1 < argv.length) opt[k.slice(2)] = argv[++i];
     else {
       process.stderr.write("unknown or incomplete argument " + JSON.stringify(k) + "\n");
@@ -416,7 +483,7 @@ export function main(argv) {
     }
   }
   if (!opt.a || !opt.b) {
-    process.stderr.write("usage: diff_harness.mjs --a <tree> --b <tree> [--files f,...] [--masks file] [--json out] [--jobs N] [--repo dir] [--keep]\n");
+    process.stderr.write("usage: diff_harness.mjs --a <tree> --b <tree> [--files f,...] [--masks file] [--json out] [--jobs N] [--repo dir] [--keep] [--no-align]\n");
     return 2;
   }
   let rep;
@@ -429,6 +496,7 @@ export function main(argv) {
       repo: opt.repo || process.cwd(),
       jobs: opt.jobs ? Number(opt.jobs) : null,
       keep: !!opt.keep,
+      align: !opt.noAlign,
     });
   } catch (e) {
     process.stderr.write("diff_harness: " + e.message + "\n");

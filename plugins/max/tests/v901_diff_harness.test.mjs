@@ -4,11 +4,11 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HERE } from "./harness.mjs";
-import { compareRecords, diffTrees, formatReport, loadMasks, prepareTree, SELF_TEST, testFiles } from "./diff_harness.mjs";
+import { alignVersion, compareRecords, treeNorms, diffTrees, formatReport, loadMasks, prepareTree, SELF_TEST, testFiles } from "./diff_harness.mjs";
 
 const ROOT = join(HERE, "..", "..", "..");
 const FILE = "v8925_run_labels.test.mjs";
@@ -144,4 +144,55 @@ test("9.0.1 #126 car 2: the tool never runs its own test file, and the recorder 
   const h = readFileSync(join(HERE, "harness.mjs"), "utf8");
   assert.match(h, /^const DIFF = process\.env\.MAX_DIFF_RECORD \? await diffRecorder\(process\.env\.MAX_DIFF_RECORD\) : null;$/m);
   assert.match(h, /^  if \(!DIFF\) return runOneCore\(script, args0, null\);$/m);
+});
+
+test("9.0.1 #126 car 2: a mask with a file and a scenario applies only there; the shipped mask file loads", () => {
+  const masks = [{ name: "m", reason: "r", pattern: "^edge ", flags: "", re: /^edge /, file: "f.test.mjs", scenario: "^s$" }];
+  const edge = (o) => R(Object.assign({ logs: ["start", "edge x", "done"] }, o));
+  assert.deepEqual(compareRecords([R()], [edge()], { masks }).differences, []);
+  for (const o of [{ file: "g.test.mjs" }, { scenario: "s2" }])
+    assert.deepEqual(compareRecords([R(o)], [edge(o)], { masks }).differences.map((d) => d.field), ["logs"], JSON.stringify(o));
+  const shipped = loadMasks(join(HERE, "diff_masks.json"));
+  assert.ok(shipped.length >= 1);
+  for (const m of shipped) assert.ok(m.reason.length > 20, m.name);
+  const dir = mkdtempSync(join(tmpdir(), "c2-mask-"));
+  try {
+    writeFileSync(join(dir, "m.json"), JSON.stringify({ masks: [{ name: "x", pattern: "y" }] }));
+    assert.throws(() => loadMasks(join(dir, "m.json")), /no reason/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("9.0.1 #126 car 2: a version bump is aligned in tree A's src, workflows and tests, never in its pinned programs", () => {
+  const dir = mkdtempSync(join(tmpdir(), "c2-align-"));
+  try {
+    const mk = (root, ver) => {
+      for (const d of ["src", "workflows", "tests", "scripts"]) mkdirSync(join(root, "plugins", "max", d), { recursive: true });
+      writeFileSync(join(root, "plugins", "max", "src", "build-engine.js"), 'x\nconst FLEET_VERSION = "' + ver + '";\n');
+      return root;
+    };
+    const a = mk(join(dir, "a"), "9.0.1");
+    const b = mk(join(dir, "b"), "9.0.2");
+    writeFileSync(join(a, "plugins", "max", "workflows", "build-engine.js"), 'const FLEET_VERSION="9.0.1";\n');
+    writeFileSync(join(a, "plugins", "max", "tests", "t.test.mjs"), "max/9.0.1/scripts /max\\/9\\.0\\.1\\/ eslint@99.0.1 9.0.12\n");
+    writeFileSync(join(a, "plugins", "max", "scripts", "p.py"), "# 9.0.1\n");
+    assert.deepEqual(alignVersion(a, b), { from: "9.0.1", to: "9.0.2", files: 3, replacements: 4 });
+    assert.equal(readFileSync(join(a, "plugins", "max", "tests", "t.test.mjs"), "utf8"), "max/9.0.2/scripts /max\\/9\\.0\\.2\\/ eslint@99.0.1 9.0.12\n");
+    assert.equal(readFileSync(join(a, "plugins", "max", "scripts", "p.py"), "utf8"), "# 9.0.1\n");
+    assert.equal(alignVersion(a, b), null, "now equal");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("9.0.1 #126 car 2: the PINS_DIGEST prefixes of the seam texts become a token, other hex stays", () => {
+  const norms = treeNorms(ROOT);
+  const one = (t) => norms.reduce((x, n) => x.replace(n.re, n.to), t);
+  assert.equal(
+    one("the parent's pin tables (with the child code digest) (digest 3a9ea217868623a1) are not this child's (87d278e46a7e8db1); no repair"),
+    "the parent's pin tables (with the child code digest) (digest <PIN:PINS_DIGEST16>) are not this child's (<PIN:PINS_DIGEST16>); no repair",
+  );
+  assert.equal(one("probe: the child is fleet \"0.0.1\" with pin digest 0123456789abcdef; this file is 0.0.2 with fedcba9876543210"), "probe: the child is fleet \"0.0.1\" with pin digest <PIN:PINS_DIGEST16>; this file is 0.0.2 with <PIN:PINS_DIGEST16>");
+  assert.equal(one("plan sealed locally at abc1234def0 (digest 0123456789abcdef0)"), "plan sealed locally at abc1234def0 (digest 0123456789abcdef0)");
 });

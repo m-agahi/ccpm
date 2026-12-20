@@ -12,18 +12,28 @@ changes no shipped behaviour: the dists differ from 9.0.0 only in `FLEET_VERSION
   It compares the args, each agent call (label, prompt, phase, agent type, child workflow), the
   logs, the phase titles, the unscripted labels and the result or the thrown error. Each difference
   is named by test file, scenario, run and call index. Exit 0 means 0 differences.
-- Each tree's own `FLEET_VERSION`, pins (`PROGRAM_SHA256`, `ROLE_SHA256`, `SHARED_SHA256`,
-  `RUN_SHA256`, `PINS_DIGEST`), root and temp paths become named tokens before the compare, so a
-  version bump alone gives 0 differences. A declared mask (`--masks file.json`, each with a name, a
-  reason and a pattern) drops matching log lines, `gate_log` entries and prompt lines. The report
-  lists every normalization and every mask with its hits per tree.
+- When the two trees carry different versions, the copy of tree A is moved to B's version first
+  (its `src`, `workflows` and `tests`, never its pinned programs), because a version is hashed into
+  relayed data such as plan chunks. `--no-align` turns this off. Each tree's own `FLEET_VERSION`,
+  pins (`PROGRAM_SHA256`, `ROLE_SHA256`, `SHARED_SHA256`, `RUN_SHA256`, and the `PINS_DIGEST`
+  prefixes of the seam texts), root and temp paths then become named tokens before the compare.
+- A declared mask (`--masks file.json`: a name, a reason and a pattern, optionally narrowed to a
+  test file and a scenario regex) drops matching log lines, `gate_log` entries and prompt lines.
+  The report lists every normalization and every mask with its hits per tree.
+  `tests/diff_masks.json` holds the one mask two runs of the same tree need: the `v506_build_env`
+  Rust scenario hashes real cargo output, so its hash-diff map hashes differ from run to run.
+- Each tree copy gets a git index (`git init`, `git add -A`, no commit), so the tests that list the
+  repo's tracked paths run there too.
 - `tests/diff_record.mjs` and `harness.mjs`: with `MAX_DIFF_RECORD` set to a dir, `runOne` writes
   one JSON line per run, a crashed or faulted run too. Unset, `runOne` runs as before. A tree from
   before 9.0.1 has no recorder, and the tool refuses it.
 - `tests/v901_diff_harness.test.mjs`: the tree against itself gives 0 differences; a seeded one-line
   prompt change is reported at call 0 of every run of the scenario file and nowhere else; a declared
   mask hides it and is listed; car 3's `edge ...` gate lines pass only through a declared mask, in
-  the logs and in `result.gate_log`.
+  the logs and in `result.gate_log`; a scoped mask applies only to its file and scenario; a version
+  is aligned in `src`, `workflows` and `tests` and never in a pinned program.
+- Evidence (PR body): the whole suite on this tree against itself, and master (9.0.0, with the
+  recorder added in a scratch copy) against this tree (9.0.1), each with `tests/diff_masks.json`.
 
 ## [9.0.0] - 2026-12-20
 

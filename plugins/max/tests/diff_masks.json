@@ -1,0 +1,11 @@
+{
+  "masks": [
+    {
+      "name": "v506-cargo-ignored-map",
+      "reason": "the ignored-map hashes of this scenario cover real cargo build output, so they differ between two runs of one tree (8.10.0 saw it too); only the two lines of a hash-diff prompt that carry the two short map hashes (Inputs and the command) are dropped",
+      "file": "v506_build_env.test.mjs",
+      "scenario": "^5\\.0\\.6 2019: Rust, prefix dropped: ",
+      "pattern": "^Inputs: \\{\"args\":\\[.*\"ignored\",\"[0-9a-f]{12}\",\"[0-9a-f]{12}\"\\]\\}$|/hash_diff\\.py' .* 'ignored' '[0-9a-f]{12}' '[0-9a-f]{12}'$"
+    }
+  ]
+}
