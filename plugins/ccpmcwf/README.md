@@ -710,7 +710,16 @@ comment the line starts in, is read too (8.10.24, yaadgaar #205), in every brace
 Ruby, Perl and Lua: the owner walk and a changed base line name it, and the earlier reading stays.
 When the first closer is `;`, or a comment follows a closer, code that is no readable header is
 unproven (an ASI guard such as `;(function () {` stops); any other such line with no readable
-header (`} else {`, `});`) keeps the earlier reading. A Rust block comment nests. Known
+header (`} else {`, `});`) keeps the earlier reading. A Rust block comment nests. Leading
+annotations and attributes are stepped over (8.10.30, yaadgaar #217): `@Name(...)` in Java, Kotlin,
+Scala, Swift and JS/TS, `#[...]` in Rust and PHP, `[...]` in C# (`} @Override public void f() {`).
+The code after each `{` and each top-level `;` is read too when the line leaves two `{` open, or
+holds code after such a `;` (`} else if (a) { function f() {`, `} const t = 1; function f() {`):
+a keyword-led header there is named, and a header shape there that is not read is unproven when the
+first closer is `}` or `;`. A call, an expression or a control-keyword statement there keeps the
+earlier reading, and so does a `;` after a top-level `if`, `for` or `switch` (a Go init statement).
+A line that leaves at most one `{` open and has nothing after a top-level `;` (`} else if (x) {`,
+`}).then(() => {`, `}: { a: T }) => {`) keeps the earlier reading. Known
 limit (ADR-0645 exception, Max 2026-11-26): a Rust raw string (`r#"…"#`) or normal string that
 already holds fn-shaped lines on both sides of an insertion. A rename onto an excluded path (a
 criterion test, the plan doc) is checked as a deletion of the old file. JS
@@ -1906,13 +1915,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.29 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.30 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.29/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.29/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.30/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.30/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can

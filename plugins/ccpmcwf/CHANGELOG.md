@@ -1,5 +1,46 @@
 # Changelog
 
+## [8.10.30] - 2026-12-20
+
+ccpmcwf 8.10.30 (yaadgaar `#217`): `changed_defs.py` reads more of a line led by `}` or another
+leading closer. Before, two header forms on such a line were a fail-open (a follow-up of `#205`).
+
+### Fixed
+
+- A header after leading annotations or attributes was not read: `} @Override public void f() {`
+  (Java), `} #[inline] fn f() {` (Rust), `} [Obsolete] public void F()` (C#),
+  `} #[Pure] public function f() {` (PHP). An edit in that definition, or a change to its
+  signature, named only the outer owner (a class or an outer function), so its callers were never
+  checked. A top-level Rust or JS line of this kind was already unproven. Now `strip_ann` steps
+  over the annotations before the header is read. The forms are per language: `@Name`,
+  `@a.b.Name` and `@Name(...)` (balanced, quote-aware, several in a row) in Java, Kotlin, Scala,
+  Swift and JS/TS; `#[...]` and `#![...]` in Rust and PHP; `[...]` in C#. Ruby `@ivar`, Perl
+  `@arr`, PHP `@f()` and a JS `[a] =` are not stripped.
+- A header after a second block opener (`} else if (a > 1) { function f() {`) or after code that
+  follows a `;` on no open bracket (`} const t = "}"; function f() {`, which named `t` only) was
+  not read. Now `lead_tail` reads the code after each `{` and each such `;` when the line leaves two
+  `{` open at its end, or holds code after such a `;`. Only a keyword-led header there is named
+  (`seg_names`: a definition keyword, a JS `const f = () =>`, a C-family typed method, a Rust impl),
+  never a call shape. A header shape there that is not read (`fun <T> T.f() {`) makes the line
+  unproven when the first closer is `}` or `;`, or a comment follows a closer (a tightening). A
+  call or an expression statement there (`k(function () {`, `it("x", () => {`) keeps the 8.10.24
+  reading: no name and nothing unproven. So does a segment that starts with a control keyword
+  (`if`, `for`, `while`, `switch`, `else`, `try`, `do`, `catch`, `finally`, `loop`, `match`,
+  `select`): `} else { if (y) {`, `} else { for (;;) {`.
+- A line that leaves at most one `{` open and holds no code after a top-level `;` keeps the 8.10.24
+  reading: `} else {`, `} else if (x) {`, `} catch (e) {`, `} finally {`, `} while (x);`, `});`,
+  `}, {`, `}).then(() => {`, `}, function () {`, `} else { return x; }`. A `{` that closes on the
+  line opens no block (a TS type literal: `}: { a: string }) => {`). A `;` after a `)` or `]` that
+  closes a bracket of a line above is not top-level (a Go if header: `}, d); err != nil {`). The
+  sweep found both forms. A `;` after a top-level `if`, `for` or `switch` is an init statement,
+  not a boundary (Go: `} else if err := s.g(); err != nil {`, `} else if v, ok := m[k]; ok {`).
+- `lead_tail` cuts the text after each boundary only when the line triggers, each up to the next
+  boundary, so a long minified line costs linear time (a 284 KB line: 2.0 s, 40 MB, as at 8.10.24).
+- `strip_ann` matches its compiled pattern at an offset, so a long run of annotations costs
+  linear time (300k `@a() ` on one line: 4 s, against 23 s for the first cut).
+- The names add to the 8.10.24 reading, so no name is dropped. Sweep (ADR-0645) against 8.10.24
+  (5a6b98f): no name dropped and no stop removed. The PR body has the counts.
+
 ## [8.10.29] - 2026-12-19
 
 ccpmcwf 8.10.29 (yaadgaar `#221`): `sandbox.py` no longer reads `<worktree>/.git` a second time. This only
