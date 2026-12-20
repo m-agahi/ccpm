@@ -166,7 +166,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.10.32";
+const FLEET_VERSION = "8.10.33";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 // ONLY_ENGINE_BEGIN
@@ -1944,7 +1944,7 @@ const PROGRAM_SHA256 = {
   "exclude_add": "77f29df10785700e08ce5e9e43559692d5ad78dd8da3122e65fc00e5312f1964",
   "fleet_branch": "a9392280579db55c5cdb771344493c29b2d99901bb520c638bee72f078dd495c",
   "fleet_scan": "2e45f5793950094ca35db69b5fb44f7cc456dbe8b2e32a1da552002c36f0f936",
-  "format_files": "197fd7bcef6181f049e551fcd4d0a4a68f40d08c545251851efa78737f3cbf99",
+  "format_files": "12bed5e5951c4cc949df5e8b7fa9e9ead71886ddbb86d2e65602708e15d327ea",
   "gate_tools": "3f492577b49ecbebe80130029573b66faa9f137f717a0e933f0f26a71ee4cee6",
   "gh_identity": "76bd8c02e9d514abfa605585923e7b294405e71f9062cfe4d841b9c4562ffd7a",
   "hash_diff": "c2316c9d945dfdde8f085458f814fc3c7731f39db7e9df9d5b88d84b71702859",
@@ -11604,7 +11604,7 @@ const RUN_WORKFLOW = "ccpmcwf:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows ccpmcwf:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "51171cf35235061e143cd87c957bfa78ccb69be90c7a443b0eb9b1d64d2b5866";
+const RUN_SHA256 = "7b91cc68d0e174c5b857f9e0764080ea787e12a2dd4fde2c4496113b87d3d61a";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

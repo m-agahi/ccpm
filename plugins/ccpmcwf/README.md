@@ -348,7 +348,10 @@ that fail alone; when no file fails alone, the failure needs the files together 
 whole-tree failure (file `""`). A default id that pre-commit reports as
 `No hook with id ... in stage` is skipped, and `check_notes` names it in the gate log (8.9.23, yaadgaar #151); a listed
 id reported the same way stops. Only pre-commit's own bare line for that id counts, never the
-same text inside the hook's output. When every file fails a whole-tree default id
+same text inside the hook's output: the run must exit 1, and its stdout must hold that one exact
+line and pre-commit log lines (`[INFO]`, `[WARNING]`, `[ERROR]`) only, the shape of pre-commit's
+return before it runs any hook. A run with any other line, such as a hook's status line or a
+tracked file name that a name-listing formatter prints, is no skip (8.10.33, yaadgaar #216). When every file fails a whole-tree default id
 (`pass_filenames: false` in the config) alone, the hook runs once at HEAD alone (`--all-files`,
 inside the check budget): red there too is `base_red`, a gate log warning, and no file is blamed
 for that hook. A file-scoped default never gets this base check. The program reports `hook_failures` (`[file, id]` pairs), the first
@@ -1916,13 +1919,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.32 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.33 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.32/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.32/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.33/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.33/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
