@@ -71,6 +71,26 @@ test("8.3.0 #90: a body with the old \"Built with ccpm fleet\" prefix is found a
   }
 });
 
+// 9.0.0 (yaadgaar #126 car 1, review of #197): a re-plan of an 8.x task reuses its open PR, whose body holds a
+// block that 8.x wrote ("Built with ccpmcwf"); it is replaced, never duplicated, also next to a new block
+test("9.0.0 #126: a body with the 8.x \"Built with ccpmcwf\" block gets it replaced, not duplicated", () => {
+  const old = "<details><summary>Built with ccpmcwf 8.10.38</summary>\nold\n</details>\n<!-- ccpm-fleet-stats -->";
+  const cur = "<details><summary>Built with max 9.0.0</summary>\nnew\n</details>\n<!-- ccpm-fleet-stats -->";
+  for (const mid of [old, old + "\n\n" + cur]) {
+    const dir = fakeGh("## Summary\n\n" + mid + "\n\n## Notes\n\ntail\n");
+    try {
+      const o = bodyBlock(dir, TPL, "-", []);
+      assert.equal(o.error, null, mid);
+      assert.equal(o.replaced, true, mid);
+      const body = readFileSync(join(dir, "body.md"), "utf8");
+      assert.ok(!body.includes("Built with ccpmcwf"), body);
+      assert.equal(body.split("<!-- ccpm-fleet-stats -->").length - 1, 1, body);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
 test("6.0.0 2044: pr_body_block.py replaces only the block; the rest of the body stays byte-identical", () => {
   const old = "<details><summary>Built with ccpm fleet 5.9.9</summary>\nold\n</details>\n<!-- ccpm-fleet-stats -->";
   const before = "## Summary\n\nx\n\n" + old + "\n\n## Notes\n\ntail text\n";

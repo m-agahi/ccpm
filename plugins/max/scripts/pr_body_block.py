@@ -77,8 +77,9 @@ def dur(s):
 wall = None if t0 == '-' else int(time.time()) - int(t0)
 block = tpl.replace(WALL, dur(wall))
 out = {'replaced': None, 'wall_s': wall, 'block_sha256': hashlib.sha256(block.encode('utf-8')).hexdigest(), 'body_sha256_before': None, 'body_sha256_after': None, 'headers_missing': [], 'error': None}
-# 8.3.0 (#90): a block from before the rename starts 'Built with ccpm fleet'
-REGION = re.compile(r'(?:' + re.escape(START) + '|' + re.escape('<details><summary>Built with ccpm fleet') + r').*?' + re.escape(END), re.S)
+# 8.3.0 (#90): a block from before the rename starts 'Built with ccpm fleet'; 9.0.0 (#126): one that 8.x wrote
+# starts 'Built with ccpmcwf'
+REGION = re.compile(r'(?:' + re.escape(START) + '|' + re.escape('<details><summary>Built with ccpm fleet') + '|' + re.escape('<details><summary>Built with ccpmcwf') + r').*?' + re.escape(END), re.S)
 HEAD = re.compile(r'^#{1,6}[ \t]+\S.*$', re.M)
 
 

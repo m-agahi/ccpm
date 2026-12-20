@@ -13,8 +13,9 @@ with no behaviour change. The other 9.0.0 work follows in later PRs.
   `max:builder`, `max:infra-writer` and `max:yaadgaar-writer`.
 - The preflight looks for the scripts in `.claude/plugins/cache/*/max/9.0.0/scripts`.
 - A user or project workflow file whose `meta.name` starts `max:` is a shadow (was `ccpmcwf:`).
-- The PR stats block reads "Built with max". `pr_state.py` and `pr_test_block.py` still match a
-  block that 8.x wrote ("Built with ccpmcwf").
+- The PR stats block reads "Built with max". `pr_body_block.py`, `pr_state.py` and
+  `pr_test_block.py` still match a block that 8.x wrote ("Built with ccpmcwf"). So a re-plan of an
+  8.x task that reuses its open PR replaces the old block and does not add a second one.
 - A plan ref sealed by another fleet version (8.x included) is refused as before. The reason now
   says "sealed by fleet <version>" and "re-run plan with /max:build-task <task>".
 - A parked plan checkpoint of another version logs "parked by fleet <version>" and falls back to a

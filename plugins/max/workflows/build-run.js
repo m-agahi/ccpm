@@ -1511,7 +1511,7 @@ const PROGRAM_SHA256 = {
 "plan_ref": "b6ad6a9261ec5aab23ec8ca6f9a1d5a512c0754139a1ad9bc8b2d98b58d4ff7f",
 "plan_ref_write": "60d8101f7a0d2da42822c2a18a6735f70343c0bd030e6a5f8cbc98a2fa4bda1d",
 "policy": "cc6e2915dfb969338e46d0dc114c870739727db275e513d63b2c0e71c49dae43",
-"pr_body_block": "90ff2eb3992aee62a648e12499c4864bfd1e0f7130e5b0db2b827833c1319993",
+"pr_body_block": "f1825b370fb62f6c630a505f22c7b4f799e8b5fb697fd57326eb4f9069cbdd93",
 "pr_convention": "45e8df7b25854f6f0dc92edad9128572d6c056fb4a2761a91478109b6824d600",
 "pr_state": "39f850300122c3afcaed25b2031477a34c24126c6f062fdecb9243a0505ab3a3",
 "pr_test_block": "f730c6c6eb3daaafcae5e245d2d11d244b17ce743a2d31698a6965503c94ba81",
@@ -7723,7 +7723,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "7874f9060fc0caf4370907e423c1048f4e3fbc63b67db9018c0dc21740889497";
+const RUN_SHA256 = "78fd236796a1067e4ee41d107d815840db6ed41ecb6a353858c35ae2e5331ab2";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
