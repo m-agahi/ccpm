@@ -1487,8 +1487,8 @@ def judge_interp(hid, toks, k, data, lenient, refs, bad, depth, nojudge):
         bad.append(pfx + name + ': program is not a repo file: ' + prog)
         return True
     refs.add(f)
-    # 8.10.38 (#223 item 12): a shell's program file is judged by its exec lines (`bash bin/run -cX`)
-    if SH_FAMILY.match(name.casefold()) and j not in nojudge and judge_file(hid, toks, j, data, refs, bad, depth, False):
+    # 8.10.38 (#223 item 12): a shell's program file is judged by how it reads the hook's words (`bash bin/run -cX`)
+    if (SH_FAMILY.match(name.casefold()) or OTHER_SHELL.match(name.casefold())) and j not in nojudge and judge_file(hid, toks, j, data, refs, bad, depth, name):
         return True
     # the rest are the program's own arguments, which are scanned for interpreter words too
     return j + 1
@@ -1499,21 +1499,47 @@ MAKE_EVAL = {'--ev', '--eva', '--eval'}
 # 8.10.38 (#223 item 12): a repo script is read up to SCRIPT_CAP bytes, and exec chains are followed SCRIPT_DEPTH deep
 SCRIPT_CAP = 262144
 SCRIPT_DEPTH = 4
-# a word of an exec line that forwards the hook's words ("$@", "$*", "${@}") or one of them ("$1", "${2}")
+# security review of 8.10.38: a positional parameter reference in a POSIX shell script ("$@", "$*", "$1", "${N}",
+# "${@...}", "$#", bash's BASH_ARGV), and in any other shell or unknown runner (fish and csh $argv too)
+POS_SH = re.compile(r'\$([1-9@*#]|\{[#!]?[1-9@*#])|\bBASH_ARG[VC]\b')
+POS_ANY = re.compile(r'\$(argv|[1-9@*#]|\{[#!]?[1-9@*#])|\bBASH_ARG[VC]\b')
+# the shells that are not POSIX: their scripts are never judged, so a positional use stops the run
+OTHER_SHELL = re.compile(r'(fish|csh|tcsh)([0-9._-][a-z0-9._-]*)?\Z')
+# words that move or rewrite the positionals, or run code the hasher cannot read
+SH_SHAPE_WORDS = re.compile(r'\b(shift|getopts|eval|source|BASH_ARGV|BASH_ARGC)\b')
+SH_DOT = re.compile(r'(^|[;&|(]|\bthen\b|\bdo\b|\belse\b)\s*\.\s')
+SH_SET = re.compile(r'(^|[;&|(]|\bthen\b|\bdo\b|\belse\b)\s*set\b([^;&|\n]*)')
+# a word of the exec line that forwards the hook's words, or one of them
 FWD_ALL = re.compile(r'\$(@|\*|\{[@*]\})\Z')
 FWD_ONE = re.compile(r'\$([1-9]|\{[1-9]\})\Z')
-FWD_ANY = re.compile(r'\$\{?[1-9@*]')
-REDIR_OP = re.compile(r'([0-9]*|&)(<|>|>>|<<|<>|>&|<&|>\|)\Z')
-REDIR = re.compile(r'([0-9]*|&)[<>]')
+
+def set_ok(args):
+    # `set` with options only (-eu, -o pipefail, +x): no operand replaces the positionals
+    w = args.split()
+    n = 0
+    while n < len(w):
+        if not re.fullmatch(r'[-+][a-zA-Z]+', w[n]):
+            return False
+        if w[n].endswith('o'):
+            if n + 1 >= len(w) or not re.fullmatch(r'[a-z]+', w[n + 1]):
+                return False
+            n += 1
+        n += 1
+    return True
 
 def judge_file(hid, toks, k, data, refs, bad, depth, direct):
-    # 8.10.38 (#223 item 12): toks[k] is a repo text file. direct: it runs as a command, so the kernel reads its shebang;
-    # else a shell runs it as its program. The shebang's runner and flags are judged as if they stood in the hook,
-    # before the file and the hook's words after it (`#!/usr/bin/env -S node --require=x` loads unfrozen code). When a
-    # shell runs the file (a shell shebang, or none), every `exec` line that forwards the hook's words ("$@", "$*",
-    # "$1") is judged with those words in place: `exec python "$@"` makes the hook's `-cX` python's. A dynamic word of
-    # such a line is data (an interpreter's flags or program cannot be one), and a dynamic command word stops the run.
-    # Lines are split on LF only. True when a problem was added to bad
+    # 8.10.38 (#223 item 12): toks[k] is a repo text file. direct True: it runs as a command, so the kernel reads its
+    # shebang; else direct is the name of the shell that runs it as its program. The shebang's runner and flags are
+    # judged as if they stood in the hook, before the file and the hook's words after it (`#!/usr/bin/env -S node
+    # --require=x` loads unfrozen code). Security review of 8.10.38: the shell is not modelled further. A script that
+    # reads none of the hook's words (no positional parameter) is a frozen program. A POSIX shell script (a sh-family
+    # runner, or no shebang) that reads them is judged only in one shape: exactly one line refers to the positionals,
+    # that line is an `exec` line with no redirection, substitution or compound command, and the script has no shift,
+    # set with operands, getopts, eval, source or `.`. Then the exec line is judged with the hook's words in place:
+    # `exec python "$@"` makes the hook's `-cX` python's. A dynamic word there is data (an interpreter's flag or
+    # program cannot be one), and a dynamic command word stops the run. Any other shape, and any positional use in a
+    # fish, csh, tcsh or unknown-runner script, stops the run. Lines are split on LF only. True when a problem was
+    # added to bad
     t = toks[k]
     pfx = 'unresolvable local hook ' + hid + ': repo script ' + t + ': '
     if depth > SCRIPT_DEPTH:
@@ -1527,89 +1553,106 @@ def judge_file(hid, toks, k, data, refs, bad, depth, direct):
         return True
     rest = toks[k + 1:]
     rest_data = {j - k - 1 for j in data if j > k}
-    shell = not direct
-    if direct:
-        shell = True
-        if raw.startswith(b'#!'):
-            parts = raw.split(b'\n', 1)[0][2:].decode('utf-8', 'replace').split(None, 1)
-            if parts:
-                arg = parts[1].strip() if len(parts) > 1 else ''
-                words = arg.split()
-                runner = parts[0]
-                if os.path.basename(parts[0]).casefold() == 'env':
-                    if arg.startswith('-S'):
-                        try:
-                            words = shlex.split(arg[2:])
-                        except ValueError:
-                            bad.append(pfx + 'its shebang does not shell-split')
-                            return True
-                    runner = next((w for w in words if not w.startswith('-') and '=' not in w), '')
-                at = len(words) + 1
-                virtual = [parts[0]] + words + [t] + rest
-                vdata = {at + 1 + j for j in rest_data}
-                if interp_flags(hid, virtual, vdata, True, 0, refs, bad, depth + 1, {at}):
-                    return True
-                shell = bool(SH_FAMILY.match(os.path.basename(runner).casefold()))
-    if not shell:
+    runner = 'sh' if direct is True else direct
+    if direct is True and raw.startswith(b'#!'):
+        parts = raw.split(b'\n', 1)[0][2:].decode('utf-8', 'replace').split(None, 1)
+        if parts:
+            arg = parts[1].strip() if len(parts) > 1 else ''
+            words = arg.split()
+            runner = parts[0]
+            if os.path.basename(parts[0]).casefold() == 'env':
+                if arg.startswith('-S'):
+                    try:
+                        words = shlex.split(arg[2:])
+                    except ValueError:
+                        bad.append(pfx + 'its shebang does not shell-split')
+                        return True
+                runner = next((w for w in words if not w.startswith('-') and '=' not in w), '')
+            at = len(words) + 1
+            virtual = [parts[0]] + words + [t] + rest
+            vdata = {at + 1 + j for j in rest_data}
+            if interp_flags(hid, virtual, vdata, True, 0, refs, bad, depth + 1, {at}):
+                return True
+    rname = os.path.basename(runner).casefold()
+    posix = bool(SH_FAMILY.match(rname))
+    if not posix and not OTHER_SHELL.match(rname) and (interp_spec(rname)[1] or rname in WRAPPERS or rname in LAUNCHERS):
+        # a known interpreter (python, node, ...) runs the file: its program text is frozen, and its flags were judged
         return False
     if len(raw) > SCRIPT_CAP:
-        bad.append(pfx + 'too large to judge its exec lines')
+        bad.append(pfx + 'too large to judge how it reads the hook\'s arguments')
         return True
-    for line in raw.decode('utf-8', 'replace').split('\n'):
-        s = line.strip()
-        if not re.match(r'exec\s', s):
-            continue
-        try:
-            w = shlex.split(s, comments=True)[1:]
-        except ValueError:
-            bad.append(pfx + 'an exec line does not shell-split')
+    lines = raw.decode('utf-8', 'replace').split('\n')
+    if not posix:
+        if any(POS_ANY.search(x) for x in lines):
+            bad.append(pfx + 'a ' + (rname or '?') + " script that reads the hook's arguments cannot be judged")
             return True
-        # exec's own options: -a NAME, -c, -l
-        while w and w[0].startswith('-') and w[0] != '-':
-            if w[0] == '--':
-                w = w[1:]
-                break
-            if w[0] == '-a':
-                w = w[2:]
-            elif re.fullmatch(r'-[cl]+', w[0]):
-                w = w[1:]
-            else:
-                bad.append(pfx + 'exec option outside the allowlist: ' + w[0])
+        return False
+    pos = [x for x in lines if POS_SH.search(x)]
+    if not pos:
+        return False
+    shape = pfx + "it reads the hook's arguments outside the one exec line the hasher judges: "
+    text = '\n'.join(lines)
+    m = SH_SHAPE_WORDS.search(text)
+    if m:
+        bad.append(shape + m.group(1) if m.group(1) not in ('source',) else shape + 'source or .')
+        return True
+    if any(SH_DOT.search(x) for x in lines):
+        bad.append(shape + 'source or .')
+        return True
+    if any(not set_ok(m.group(2)) for x in lines for m in SH_SET.finditer(x)):
+        bad.append(shape + 'set with operands')
+        return True
+    if len(pos) > 1:
+        bad.append(shape + 'positional parameters on more than one line')
+        return True
+    line = pos[0].strip()
+    if not re.match(r'exec\s', line):
+        bad.append(shape + 'positional parameters outside an exec line')
+        return True
+    # the raw line, before any unquoting: no redirection, substitution, pipe, list, subshell, group or continuation
+    if re.search(r'[<>;&|()`\\]', line) or re.search(r'[{}]', re.sub(r'\$\{[^{}]*\}', '', line)):
+        bad.append(shape + 'a redirection or a compound command on the exec line')
+        return True
+    try:
+        w = shlex.split(line, comments=True)[1:]
+    except ValueError:
+        bad.append(pfx + 'its exec line does not shell-split')
+        return True
+    # exec's own options: -a NAME, -c, -l
+    while w and w[0].startswith('-') and w[0] != '-':
+        if w[0] == '--':
+            w = w[1:]
+            break
+        if w[0] == '-a':
+            w = w[2:]
+        elif re.fullmatch(r'-[cl]+', w[0]):
+            w = w[1:]
+        else:
+            bad.append(pfx + 'exec option outside the allowlist: ' + w[0])
+            return True
+    virtual, vdata = [], set()
+    for x in w:
+        if FWD_ALL.match(x):
+            for j, r in enumerate(rest):
+                if j in rest_data:
+                    vdata.add(len(virtual))
+                virtual.append(r)
+        elif FWD_ONE.match(x):
+            j = int(x.strip('${}')) - 1
+            if j < len(rest):
+                if j in rest_data:
+                    vdata.add(len(virtual))
+                virtual.append(rest[j])
+        elif '$' in x:
+            if not virtual:
+                bad.append(pfx + "an exec line gives the hook's arguments to a command the hasher cannot tell")
                 return True
-        words, n = [], 0
-        while n < len(w):
-            if REDIR_OP.match(w[n]):
-                n += 2
-                continue
-            if not REDIR.match(w[n]):
-                words.append(w[n])
-            n += 1
-        if not any(FWD_ANY.search(x) for x in words):
-            # redirections only, or a command that gets none of the hook's words
-            continue
-        virtual, vdata = [], set()
-        for x in words:
-            if FWD_ALL.match(x):
-                for j, r in enumerate(rest):
-                    if j in rest_data:
-                        vdata.add(len(virtual))
-                    virtual.append(r)
-            elif FWD_ONE.match(x):
-                j = int(x.strip('${}')) - 1
-                if j < len(rest):
-                    if j in rest_data:
-                        vdata.add(len(virtual))
-                    virtual.append(rest[j])
-            elif '$' in x or '`' in x:
-                if not virtual:
-                    bad.append(pfx + "an exec line gives the hook's arguments to a command the hasher cannot tell")
-                    return True
-                vdata.add(len(virtual))
-                virtual.append('')
-            else:
-                virtual.append(x)
-        if virtual and interp_flags(hid, virtual, vdata, True, 0, refs, bad, depth + 1):
-            return True
+            vdata.add(len(virtual))
+            virtual.append('')
+        else:
+            virtual.append(x)
+    if virtual and interp_flags(hid, virtual, vdata, True, 0, refs, bad, depth + 1):
+        return True
     return False
 
 def buf_config(refs):

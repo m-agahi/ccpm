@@ -6,8 +6,10 @@
 // - python -m resolves and freezes its module in a lenient hook too.
 // - More interpreters (ipython, pwsh, tclsh, R, jruby, julia, ...), the shells csh, tcsh and yash, `make --eval`/`-E`
 //   and the wrappers nix-shell, runuser, sg, xvfb-run and fakeroot.
-// - A repo text file is judged by what it runs: its shebang (env -S too) and an `exec` line that forwards the hook's
-//   arguments. A repo executable binary at a command position stops the freeze unless its name is an interpreter's,
+// - A repo text file is judged by what it runs: its shebang (env -S too), and for a POSIX shell script the one
+//   `exec` line that forwards the hook's arguments. Any other use of the positional parameters (a second line, a
+//   non-exec line, shift, set with operands, getopts, eval, source, a redirection on the exec line) stops the
+//   freeze, and so does any positional use in a fish, csh, tcsh or unknown-runner script. A repo executable binary at a command position stops the freeze unless its name is an interpreter's,
 //   a wrapper's or a launcher's (then it is judged by that name).
 // - INTERP_SHIM takes a wider suffix (python3.12t, node-20); a shim's name is casefolded (bin/Env, bin/Npx).
 //
@@ -60,6 +62,24 @@ function repo() {
     "bin/redir": '#!/bin/sh\nexec >/dev/null 2>&1\npython3 tools/x.py\n',
     "bin/envrun": '#!/usr/bin/env bash\n  exec env python3 "$@"\n',
     "bin/timed": '#!/bin/sh\nexec timeout 5 node "$@"\n',
+    "bin/sete": '#!/bin/sh\nset -eu\nset -o pipefail\nexec python3 "$@"\n',
+    // the security review of 8.10.38: shapes the hasher cannot model
+    "bin/shift": '#!/bin/sh\nshift\nexec python3 "$@"\n',
+    "bin/setargs": '#!/bin/sh\nset -- -c\nexec python3 "$@"\n',
+    "bin/getopts": '#!/bin/sh\nwhile getopts x o; do :; done\nexec python3 "$@"\n',
+    "bin/eval": '#!/bin/sh\neval exec python3 "$@"\n',
+    "bin/source": '#!/bin/sh\n. ./lib.sh\nexec python3 "$@"\n',
+    "bin/twolines": '#!/bin/sh\n[ -n "$1" ] || exit 1\nexec python3 "$@"\n',
+    "bin/noexec": '#!/bin/sh\npython3 "$@"\n',
+    "bin/redirfwd": '#!/bin/sh\nexec python3 tools/x.py <"$1"\n',
+    "bin/redirexec": '#!/bin/sh\nexec python3 "$@" 2>/dev/null\n',
+    "bin/subst": '#!/bin/sh\nexec python3 "$@" $(cat x)\n',
+    "bin/bashargv": '#!/bin/bash\nexec python3 "${BASH_ARGV[@]}"\n',
+    "bin/fish": "#!/usr/bin/env fish\nexec python3 $argv\n",
+    "bin/csh": "#!/bin/csh\nexec python3 $argv:q\n",
+    "bin/unknown": "#!/usr/bin/env mytool\nrun $*\n",
+    "bin/fishplain": "#!/usr/bin/env fish\necho hi\n",
+    "bin/noshebang": 'exec python3 "$@"\n',
     "scripts/py.py": "#!/usr/bin/env python3\nx = 1\n",
     "scripts/envs.py": "#!/usr/bin/env -S python3 -u\nx = 1\n",
     "scripts/req.js": "#!/usr/bin/env -S node --require=/tmp/x.js\n1\n",
@@ -104,6 +124,8 @@ const SHELLWRAP = (name) => "wrapper " + name + ": runs its command through a sh
 const MAKE = (tok) => "make: --eval or -E runs inline make code: " + tok;
 const BINARY = (tok) => "repo executable binary as a command word: " + tok;
 const DYN = (f) => "repo script " + f + ": an exec line gives the hook's arguments to a command the hasher cannot tell";
+const SHAPE = (f, why) => "repo script " + f + ": it reads the hook's arguments outside the one exec line the hasher judges: " + why;
+const OTHER = (f, r) => "repo script " + f + ": a " + r + " script that reads the hook's arguments cannot be judged";
 
 // [entry, the finding it must give]; on 8.10.37 every entry passes but `xvfb-run -a python3 -cX` (a guard)
 const REFUSED = [
@@ -178,6 +200,23 @@ const REFUSED = [
   ["scripts/req.js", FLAG("node", "--require=/tmp/x.js")],
   ["mytool scripts/req.js", FLAG("node", "--require=/tmp/x.js")],
   ["scripts/pyc.py", FLAG("python3", "-c")],
+  ["bin/noshebang -cX", FLAG("python3", "-cX")],
+  // the security review of 8.10.38: only one shape is judged; every other positional use stops the freeze
+  ["bin/shift tools/x.py", SHAPE("bin/shift", "shift")],
+  ["bin/setargs tools/x.py", SHAPE("bin/setargs", "set with operands")],
+  ["bin/getopts tools/x.py", SHAPE("bin/getopts", "getopts")],
+  ["bin/eval tools/x.py", SHAPE("bin/eval", "eval")],
+  ["bin/source tools/x.py", SHAPE("bin/source", "source or .")],
+  ["bin/twolines tools/x.py", SHAPE("bin/twolines", "positional parameters on more than one line")],
+  ["bin/noexec tools/x.py", SHAPE("bin/noexec", "positional parameters outside an exec line")],
+  ["bin/redirfwd tools/x.py", SHAPE("bin/redirfwd", "a redirection or a compound command on the exec line")],
+  ["bin/redirexec tools/x.py", SHAPE("bin/redirexec", "a redirection or a compound command on the exec line")],
+  ["bin/subst tools/x.py", SHAPE("bin/subst", "a redirection or a compound command on the exec line")],
+  ["bin/bashargv tools/x.py", SHAPE("bin/bashargv", "BASH_ARGV")],
+  ["bin/fish tools/x.py", OTHER("bin/fish", "fish")],
+  ["bin/csh tools/x.py", OTHER("bin/csh", "csh")],
+  ["bin/unknown tools/x.py", OTHER("bin/unknown", "mytool")],
+  ["csh bin/csh", OTHER("bin/csh", "csh")],
   // item 12: a repo executable binary under a name that is no interpreter's
   ["bin/x -cX", BINARY("bin/x")],
   ["./bin/x tools/x.py", BINARY("./bin/x")],
@@ -216,6 +255,9 @@ const PASSED = [
   ["bin/run -u tools/x.py", ["bin/run", "tools/x.py"]],
   ["bin/lit --check", ["bin/lit", "tools/x.py"]],
   ["bin/redir", ["bin/redir"]],
+  ["bin/sete tools/x.py", ["bin/sete", "tools/x.py"]],
+  ["bin/fishplain tools/x.py", ["bin/fishplain"]],
+  ["bin/noshebang tools/x.py", ["bin/noshebang", "tools/x.py"]],
   ["bin/fwd python3 tools/x.py", ["bin/fwd", "tools/x.py"]],
   ["bin/timed scripts/x.sh", ["bin/timed", "scripts/x.sh"]],
   ["bash scripts/x.sh", ["scripts/x.sh"]],

@@ -2749,12 +2749,16 @@ exec`, and only when that exact version is declared in `package.json` (an exact 
   Rscript's and `-f <program>`, and yash joins the POSIX shells. `make --eval`, `-E` (in a cluster
   too) and the prefixes `--ev` and `--eva` stop the run. nix-shell, runuser and sg stop the run;
   xvfb-run (`-a`) and fakeroot (`-u`) are wrappers with an allowlist. Python's `-m` module is
-  resolved and frozen in a lenient hook too. A repo text file is judged by what it runs: its shebang (with `env -S` split) is checked as
-  if it stood in the hook, and when a shell runs the file, each `exec` line that forwards the
-  hook's words (`"$@"`, `"$*"`, `"$1"`) is checked with those words in place, so `bin/run -cX`
-  with `exec python3 "$@"` stops the run. Such an exec line whose command word is dynamic stops
-  the run; exec chains are followed 4 deep, and a script over 256 KiB run by a shell stops the
-  run. A repo executable binary (ELF, Mach-O or PE) at a command position stops the run unless
+  resolved and frozen in a lenient hook too. A repo text file is judged by what it runs: its
+  shebang (with `env -S` split) is checked as if it stood in the hook. A POSIX shell script that
+  reads the hook's words (`"$@"`, `"$*"`, `"$1"`, `$#`) is judged only in one shape: exactly one
+  line refers to the positional parameters, it is an `exec` line with no redirection,
+  substitution or compound command, and the script has no shift, set with operands, getopts,
+  eval, source or `.`. That exec line is checked with the hook's words in place, so `bin/run -cX`
+  with `exec python3 "$@"` stops the run, and so does a dynamic command word there. Any other
+  shape, and any positional use in a fish, csh, tcsh or unknown-runner script, stops the run; a
+  script that reads no positional parameter is a frozen program. Exec chains are followed 4
+  deep, and a script over 256 KiB run by a shell stops the run. A repo executable binary (ELF, Mach-O or PE) at a command position stops the run unless
   its name is an interpreter's, a wrapper's or a launcher's (then that name judges it). A shim's
   name takes a wider version suffix (`python3.12t`, `node-20`), and wrapper and launcher names
   are casefolded (`bin/Env`);

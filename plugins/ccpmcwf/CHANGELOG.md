@@ -21,9 +21,14 @@ froze.
   wish, R, jruby, truffleruby, julia, elixir, erl, guile, racket, expect, ghc, ghci, runghc,
   runhaskell, gdb, qjs, micropython, xonsh, nu, csh, tcsh and yash; `make --eval`/`-E`; the
   wrappers nix-shell, runuser and sg (refused), xvfb-run and fakeroot (allowlisted).
-- Item 12: a repo text file is judged by what it runs, not by its name only: its shebang (with
-  `env -S` split) is checked as if it stood in the hook, and when a shell runs it, each `exec`
-  line that forwards the hook's words is checked with those words in place. A repo executable
+- Item 12: a repo text file is judged by what it runs, not by its name only. Its shebang (with
+  `env -S` split) is checked as if it stood in the hook. Security review: the shell is not
+  modelled further. A POSIX shell script that reads the hook's words is judged only when exactly
+  one line refers to the positional parameters, that line is an `exec` line with no redirection,
+  substitution or compound command, and the script has no shift, set with operands, getopts,
+  eval, source or `.`; that exec line is then checked with the hook's words in place. Any other
+  shape, and any positional use in a fish, csh, tcsh or unknown-runner script, stops the run. A
+  script that reads no positional parameter stays a frozen program. A repo executable
   binary at a command position stops the run unless its name is an interpreter's, a wrapper's or
   a launcher's (choice: the "frozen and not interpreter-like" exception would leave a renamed
   python, `bin/x -cX`, passing).
@@ -32,7 +37,9 @@ froze.
 
 ADR-0645 sweep against 8.10.37 over 612,263 entries (13,239 of them
 `sh -c`): 0 refuse->pass. False-stop replay over 78 local configs (180 local
-hooks, 139 of them run a repo script with a shebang): no verdict changed.
+hooks, 139 hook words are repo scripts with a shebang): 5 hooks in 1 config are newly refused by
+the one-exec-line rule (4 read the positionals outside an exec line, 1 on more than one line);
+no other verdict changed.
 
 ## [8.10.37] - 2026-12-20
 
