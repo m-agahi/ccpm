@@ -1,5 +1,42 @@
 # Changelog
 
+## [8.10.37] - 2026-12-20
+
+ccpmcwf 8.10.37 (yaadgaar `#220`, `#229`): the hasher freezes every submodule git dir, and a
+launcher's tool word carries a version only when the repo declares that exact version.
+
+### Fixed
+
+- `#220`: a local hook that runs `git status` or `git diff` makes git run each submodule's
+  `core.fsmonitor` from the submodule's own git dir, which was not frozen. The git map now holds,
+  for each gitlink and every `.git` below the root, the pointer's bytes (MISSING when absent, DIR
+  for a dir) and the git dir it names; and every git dir under `<common>/modules` and under the
+  worktree's own modules dir (they differ in a linked worktree), nested ones too. Per git dir:
+  `config`, `config.worktree`, their include targets, `commondir` (and the dir it names),
+  `info/exclude`, `info/attributes` and every file under `hooks/`. `.gitmodules` is frozen too.
+  Keys name a git dir below the worktree's own git dir or the common dir, not by absolute path.
+  Writer reach (observed): `sandbox.py` ro-binds the common git dir, but only for the program runs
+  it wraps. The builder agent (planner, test writers, coder) keeps Write, Edit and Bash, and the
+  plugin's only hook (`census_allow.py`) allows one exact census command and gates no file write.
+  The gitlink's `.git` file is inside the writable worktree. So the priority stays.
+- `#229`: `declared_tool` stripped `@<version>` and `@npm:<alias>`, so `npx eslint@npm:evil` and
+  `npx eslint@99.0.0` passed. The tool word of `npx`, `bunx`, `pnpx`, `uvx`, `pnpm dlx`, `yarn dlx`
+  and `npm`/`pnpm`/`yarn exec` must be a package name. An `@npm:` alias, a range or tag, any other
+  suffix, a version on a `uvx` tool word and a version that the repo does not declare stop the run
+  with a specific finding. `@<version>` can pass only after `npx` and `pnpm exec`, and only when
+  that exact version is declared in `package.json` or `package-lock.json` (both then frozen,
+  MISSING when absent); the earlier rules still refuse any `@` tool word after the other
+  launchers. A launcher word is checked wherever it stands: after a non-wrapper word, a repo
+  script or another tool's words (`mytool npx --package=x eslint`).
+- Tighten only. ADR-0645 sweep of 8.10.35 (`hasher.py` is byte-identical at 8.10.36) against
+  8.10.37 over 51,040 generated hook entries (10 prefixes, 22 launcher forms, 29 tool words, 8
+  tails) and 7,292 of them inside `sh -c`: 0 refuse to pass. Pass to refuse: 7,638
+  (launcher tool word and launcher flag findings, and interpreter findings where a launcher's tool
+  word is now a command position, such as `scripts/x.sh uvx node`). The #220 map keys change no hook
+  verdict; the map-change tests prove them. False-stop replay over the 78 local hook configs that
+  load (19 more fail the gitdir check by design): no verdict changed; none of them has a gitlink.
+  Tests: `tests/v81037_submodule_npx.test.mjs`.
+
 ## [8.10.36] - 2026-12-20
 
 ccpmcwf 8.10.36 (yaadgaar `#199`): a plan test_cmd that the repo's CI never runs is an advisory open
