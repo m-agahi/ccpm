@@ -2741,8 +2741,11 @@ exec`, and only when that exact version is declared in `package.json` (an exact 
   `dlx` needs a declared exact version, and an archive, file, git or URL spec stops the run.
   8.10.38 (yaadgaar #223): every interpreter word of a command is checked, also after another
   interpreter's program. sed is an interpreter whose program text is code (its `e` command runs a
-  shell command): only `-f <repo file>` runs a sed program (`-nErsuz`, `-i`, `-l` and a few long
-  flags pass), and an inline script (`-e`, `--expression`, the first operand) stops the run. These
+  shell command): only `-f <repo file>` or `--file=<repo file>` runs a sed program (`-nErsuz`,
+  `-i`, `-l` and a few long flags pass), and an inline script (`-e`, `--expression`, the first
+  operand) stops the run. sed, gdb, ghc and R read options after their operands too, so every
+  later flag word is checked, up to `--`. A program word that a name rule judges (`bin/python`)
+  stays judged by it. These
   allow no flag and need a repo file as their program: ipython, pwsh, powershell, tclsh, wish,
   julia, elixir, erl, guile, racket, expect, ghc, ghci, runghc, runhaskell, gdb, qjs,
   micropython, xonsh, nu, csh and tcsh; jruby and truffleruby take ruby's flags, R takes
@@ -2751,11 +2754,14 @@ exec`, and only when that exact version is declared in `package.json` (an exact 
   xvfb-run (`-a`) and fakeroot (`-u`) are wrappers with an allowlist. Python's `-m` module is
   resolved and frozen in a lenient hook too. A repo text file is judged by what runs it: a
   script whose shebang (after env, and env -S split) names a known non-shell interpreter
-  directly is checked as that argv, so `#!/usr/bin/env -S node --require=x` stops the run. Any
+  directly is checked as that argv, so `#!/usr/bin/env -S node --require=x` stops the run; a
+  relative interpreter path, and an `env -S` string with a backslash, a `$` or whitespace other
+  than space and tab, stop the run too. Any
   other script at a command position (a shell, a wrapper or launcher runner, an unknown runner,
   no shebang) stops the run when it gets any argument: a hook config word after it, or the
   staged file names (`pass_filenames` not false). Its text is never read for what it forwards.
-  The root names that start with `-` (index and worktree) are a git map key when there are any. A repo executable binary (ELF, Mach-O or PE) at a command position stops the run unless
+  The root names that start with `-` (index, and untracked files git does not ignore) are a git
+  map key when there are any. A repo executable binary (ELF, Mach-O or PE) at a command position stops the run unless
   its name is an interpreter's, a wrapper's or a launcher's (then that name judges it). A shim's
   name takes a wider version suffix (`python3.12t`, `node-20`), and wrapper and launcher names
   are casefolded (`bin/Env`);

@@ -89,6 +89,16 @@ function repo() {
     "bin/unknown": "#!/usr/bin/env mytool\nrun $*\n",
     "bin/fishplain": "#!/usr/bin/env fish\necho hi\n",
     "bin/noshebang": 'exec python3 "$@"\n',
+    // review of #196: shims named like an interpreter, as another interpreter's program
+    "bin/python": "#!/bin/sh\n# shim\n",
+    "bin/fish": "#!/bin/sh\n# shim\n",
+    // review of #196: env -S escapes and relative shebang interpreters
+    "scripts/esc.py": "#!/usr/bin/env -S python3\\_-m\\_evil\nx = 1\n",
+    "scripts/var.py": "#!/usr/bin/env -S python3 ${X}\nx = 1\n",
+    "scripts/vt.py": "#!/usr/bin/env -S python3\x0b-c1\nx = 1\n",
+    "bin/rel": "#!bin/runner\n",
+    "bin/relenv": "#!/usr/bin/env -S bin/runner\n",
+    "bin/relenv2": "#!/usr/bin/env bin/runner\n",
     "scripts/py.py": "#!/usr/bin/env python3\nx = 1\n",
     "scripts/envs.py": "#!/usr/bin/env -S python3 -u\nx = 1\n",
     "scripts/req.js": "#!/usr/bin/env -S node --require=/tmp/x.js\n1\n",
@@ -133,6 +143,8 @@ const SHELLWRAP = (name) => "wrapper " + name + ": runs its command through a sh
 const MAKE = (tok) => "make: --eval or -E runs inline make code: " + tok;
 const BINARY = (tok) => "repo executable binary as a command word: " + tok;
 const DASH = (f, tok) => "repo script " + f + ": not run directly by a known non-shell interpreter, and the hook config gives it an argument: " + tok;
+const ESC = (f) => "repo script " + f + ": its env -S string holds a backslash, a $ or whitespace other than space and tab";
+const REL = (f) => "repo script " + f + ": its shebang names a relative interpreter path";
 const NAMES = (f) => "repo script " + f + ": not run directly by a known non-shell interpreter, and the hook passes it the staged file names (pass_filenames is not false)";
 
 // [entry, the finding it must give]; on 8.10.37 every entry passes but `xvfb-run -a python3 -cX` (a guard)
@@ -233,6 +245,31 @@ const REFUSED = [
   ["bin/noshebang tools/x.py", DASH("bin/noshebang", "tools/x.py")],
   ["bin/fwd python3 tools/x.py", DASH("bin/fwd", "python3")],
   ["bash bin/run tools/x.py", DASH("bin/run", "tools/x.py")],
+  // review of #196 (1): a shim, an interpreter-named binary or a bare interpreter name as another interpreter's
+  // program is still judged by its name (8.10.37 refused these)
+  ["tclsh bin/python -cX", FLAG("python", "-cX")],
+  ["guile bin/fish --expression=1eid", FLAG("fish", "--expression=1eid")],
+  ["gdb bin/python --eval-command=!id", FLAG("gdb", "--eval-command=!id")],
+  ["R bin/python --file=/tmp/x", FLAG("R", "--file=/tmp/x")],
+  ["tclsh .venv/bin/python -cX", FLAG("python", "-cX")],
+  ["python3 bin/node-20 -e 1", FLAG("node-20", "-e")],
+  ["julia bin/python3.12t -cX", FLAG("python3.12t", "-cX")],
+  ["awk -f bin/python -cX", FLAG("awk", "-cX")],
+  // review of #196 (2): sed, gdb, ghc and R read options after their operands
+  ["sed -f scripts/x.sed tools/x.py -e1eid", FLAG("sed", "-e1eid")],
+  ["sed -f scripts/x.sed tools/x.py --expression=1eid", FLAG("sed", "--expression=1eid")],
+  ["sed -f scripts/x.sed tools/x.py -ne", FLAG("sed", "-ne")],
+  ["sed -f scripts/x.sed tools/x.py -f /tmp/x", NOTFILE("sed", "/tmp/x")],
+  ["gdb tools/x.py -ex=!id", FLAG("gdb", "-ex=!id")],
+  ["ghc tools/x.py -emain", FLAG("ghc", "-emain")],
+  ["R tools/x.py -e1", FLAG("R", "-e1")],
+  // review of #196 (3, 4): env -S escapes, and a relative shebang interpreter (not frozen)
+  ["scripts/esc.py", ESC("scripts/esc.py")],
+  ["scripts/var.py", ESC("scripts/var.py")],
+  ["scripts/vt.py", ESC("scripts/vt.py")],
+  ["bin/rel", REL("bin/rel")],
+  ["bin/relenv", REL("bin/relenv")],
+  ["bin/relenv2", REL("bin/relenv2")],
   // item 12: a repo executable binary under a name that is no interpreter's
   ["bin/x -cX", BINARY("bin/x")],
   ["./bin/x tools/x.py", BINARY("./bin/x")],
@@ -270,6 +307,11 @@ const PASSED = [
   ["scripts/py.py -v --check", ["scripts/py.py"]],
   ["scripts/envs.py --check", ["scripts/envs.py"]],
   ["mytool bin/run --check", ["bin/run"]],
+  ["sed --file=scripts/x.sed tools/x.py", ["scripts/x.sed", "tools/x.py"]],
+  ["sed -f scripts/x.sed tools/x.py -n", ["scripts/x.sed", "tools/x.py"]],
+  ["sed -f scripts/x.sed tools/x.py -- -e1", ["scripts/x.sed", "tools/x.py"]],
+  ["R tools/x.py --vanilla", ["tools/x.py"]],
+  ["gdb tools/x.py", ["tools/x.py"]],
   ["bin/run", ["bin/run"]],
   ["bin/sete", ["bin/sete"]],
   ["bin/fishplain", ["bin/fishplain"]],
@@ -382,7 +424,13 @@ test("8.10.38 #223 third review: the root names that start with - are in the git
     // a second one is a change
     mkdirSync(join(f.wt, "-x"));
     writeFileSync(join(f.wt, "-x", "a"), "a\n");
-    assert.notEqual(gitMap(f)["root-dash-names"], a);
+    const b = gitMap(f)["root-dash-names"];
+    assert.notEqual(b, a);
+    // review of #196: a gitignored name is never staged, so it is no change
+    writeFileSync(join(f.wt, ".gitignore"), "/-ign\n");
+    sh(f.wt, "git", "add", ".gitignore");
+    writeFileSync(join(f.wt, "-ign"), "x\n");
+    assert.equal(gitMap(f)["root-dash-names"], b);
   } finally {
     f.done();
   }

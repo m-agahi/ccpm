@@ -1414,10 +1414,37 @@ def module_file(mod):
     m = mod.replace('.', '/')
     return (repo_file(m + '.py') or repo_file(m + '/__init__.py')) if m else None
 
+def interp_flag(name, spec, toks, j):
+    # the flag word toks[j] of interpreter name: (ok, words it takes, the word shown, program file it names or None)
+    _, noarg, valued, exact, long_re, subs, prog_letter, text_first = spec
+    f = toks[j]
+    if f in exact or (long_re and f.startswith('--') and re.fullmatch(long_re, f)):
+        return True, 1, f, None
+    if f.startswith('--'):
+        # review of #196: sed --file=<file> is -f <file>
+        if SED_NAME.match(name.casefold()) and f.startswith('--file=') and len(f) > 7:
+            return True, 1, f, f[7:]
+        return False, 1, f, None
+    for n, c in enumerate(f[1:], 1):
+        if c in noarg:
+            continue
+        if c in valued:
+            v = f[n + 1:]
+            skip, shown = 1, f
+            if not v:
+                v = toks[j + 1] if j + 1 < len(toks) else ''
+                skip, shown = 2, f + ' ' + v
+            if not interp_value_ok(name, c, v):
+                return False, skip, shown, None
+            return True, skip, shown, (v if c == prog_letter else None)
+        return False, 1, f, None
+    return True, 1, f, None
+
 def judge_interp(hid, toks, k, data, lenient, refs, bad, depth, nojudge):
     # the interpreter word at toks[k] (8.10.35, #218), checked against its allowlist up to its program: True when a
-    # problem was added to bad, else the index where the scan goes on (8.10.38, #223 item 6: after the program, its
-    # arguments are scanned too)
+    # problem was added to bad, else the index where the scan goes on. 8.10.38 (#223 item 6): the scan goes on at the
+    # program word itself, so a program that a name rule judges (bin/python, .venv/bin/python, a bare interpreter
+    # name) is still judged by it (review of #196: `tclsh bin/python -cX`), then over the program's arguments
     pfx = 'unresolvable local hook ' + hid + ': interpreter '
     name, spec = interp_spec(toks[k])
     if not spec:
@@ -1429,7 +1456,7 @@ def judge_interp(hid, toks, k, data, lenient, refs, bad, depth, nojudge):
         j += 1
     # review of #188: awk and php go on parsing their options after -f <program>, so every -f value is a
     # program and every option up to the first operand is checked
-    progs = []
+    progs, prog_at = [], []
     while j < len(toks) and j not in data:
         f = toks[j]
         if f == '-c' and not lenient:
@@ -1440,9 +1467,6 @@ def judge_interp(hid, toks, k, data, lenient, refs, bad, depth, nojudge):
             break
         if f == '-' or not f.startswith('-'):
             break
-        if f in exact or (long_re and f.startswith('--') and re.fullmatch(long_re, f)):
-            j += 1
-            continue
         if py and f.startswith('-m') and f != '-m':
             # attached -mX: the module goes through the -m rule
             m = module_file(f[2:])
@@ -1460,28 +1484,14 @@ def judge_interp(hid, toks, k, data, lenient, refs, bad, depth, nojudge):
                 return j + 2
             bad.append('unresolvable local hook ' + hid + ': module ' + (mod or '?'))
             return True
-        if f.startswith('--'):
-            bad.append(pfx + name + ': flag outside the allowlist: ' + f)
-            return True
-        ok, skip, shown = True, 1, f
-        for n, c in enumerate(f[1:], 1):
-            if c in noarg:
-                continue
-            if c in valued:
-                v = f[n + 1:]
-                if not v:
-                    v = toks[j + 1] if j + 1 < len(toks) else ''
-                    skip, shown = 2, f + ' ' + v
-                if not interp_value_ok(name, c, v):
-                    ok = False
-                elif c == prog_letter:
-                    progs.append(v)
-                break
-            ok = False
-            break
+        ok, skip, shown, prog = interp_flag(name, spec, toks, j)
         if not ok:
-            bad.append(pfx + name + ': flag outside the allowlist: ' + (shown if skip == 2 else f))
+            bad.append(pfx + name + ': flag outside the allowlist: ' + shown)
             return True
+        if prog is not None:
+            progs.append(prog)
+            if skip == 2:
+                prog_at.append(j + 1)
         j += skip
     if progs:
         for prog in progs:
@@ -1490,7 +1500,9 @@ def judge_interp(hid, toks, k, data, lenient, refs, bad, depth, nojudge):
                 bad.append(pfx + name + ': program is not a repo file: ' + prog)
                 return True
             refs.add(f)
-        return j
+        if permute_flags(hid, name, spec, toks, j, data, refs, bad):
+            return True
+        return min(prog_at + [j])
     if j >= len(toks) or j in data:
         bad.append(pfx + name + ': no program file')
         return True
@@ -1510,8 +1522,39 @@ def judge_interp(hid, toks, k, data, lenient, refs, bad, depth, nojudge):
     # 8.10.38 (#223 item 12): a shell's program file gets no flag from the hook config (`bash bin/run -cX`)
     if (SH_FAMILY.match(name.casefold()) or OTHER_SHELL.match(name.casefold())) and j not in nojudge and judge_file(hid, toks, j, data, refs, bad, depth, name, True):
         return True
-    # the rest are the program's own arguments, which are scanned for interpreter words too
-    return j + 1
+    if permute_flags(hid, name, spec, toks, j + 1, data, refs, bad):
+        return True
+    # the program word and its arguments are scanned next (the name rules, then interpreter words)
+    return j
+
+# review of #196: GNU sed, gdb, ghc and R read options after their operands too (getopt permutes), up to `--`
+PERMUTE_INTERP = re.compile(r'(sed|gsed|gdb|ghc|ghci|r)([0-9._-][a-z0-9._-]*)?\Z')
+SED_NAME = re.compile(r'(sed|gsed)([0-9._-][a-z0-9._-]*)?\Z')
+
+def permute_flags(hid, name, spec, toks, x, data, refs, bad):
+    # every flag word from toks[x] on, for an interpreter that permutes: True when one is refused
+    if not PERMUTE_INTERP.match(name.casefold()):
+        return False
+    pfx = 'unresolvable local hook ' + hid + ': interpreter ' + name + ': '
+    while x < len(toks):
+        w = toks[x]
+        if x in data or not w.startswith('-') or w == '-':
+            x += 1
+            continue
+        if w == '--':
+            return False
+        ok, skip, shown, prog = interp_flag(name, spec, toks, x)
+        if not ok:
+            bad.append(pfx + 'flag outside the allowlist: ' + shown)
+            return True
+        if prog is not None:
+            f = repo_file(prog)
+            if not f:
+                bad.append(pfx + 'program is not a repo file: ' + prog)
+                return True
+            refs.add(f)
+        x += skip
+    return False
 
 # 8.10.38 (#223): make reads a string as make code from --eval and -E (getopt_long takes the prefixes --ev and --eva)
 MAKE_NAMES = {'make', 'gmake'}
@@ -1555,14 +1598,25 @@ def judge_file(hid, toks, k, data, refs, bad, depth, direct, cmd):
             arg = parts[1].strip() if len(parts) > 1 else ''
             words = arg.split()
             interp = parts[0]
+            # review of #196: a relative interpreter path runs a file from the cwd that nothing froze
+            if not parts[0].startswith('/'):
+                bad.append(pfx + 'its shebang names a relative interpreter path')
+                return True
             if os.path.basename(parts[0]).casefold() == 'env':
                 if arg.startswith('-S'):
+                    # review of #196: env -S reads escapes (\_ is a word break) and ${VAR}; shlex does not
+                    if re.search(r'[\\$]|[^\S \t]', arg[2:]):
+                        bad.append(pfx + 'its env -S string holds a backslash, a $ or whitespace other than space and tab')
+                        return True
                     try:
                         words = shlex.split(arg[2:])
                     except ValueError:
                         bad.append(pfx + 'its shebang does not shell-split')
                         return True
                 interp = words[0] if words else ''
+                if '/' in interp and not interp.startswith('/'):
+                    bad.append(pfx + 'its shebang names a relative interpreter path')
+                    return True
             iname = os.path.basename(interp).casefold()
             if interp_spec(interp)[1] and not SH_FAMILY.match(iname) and not OTHER_SHELL.match(iname):
                 at = len(words) + 1
@@ -2010,9 +2064,10 @@ if not gpath:
 gitmap['core.excludesFile'] = abs_hash(gpath)
 # 8.10.38 (#223, third review): pre-commit appends the staged file names after a hook's args, so a root path that
 # starts with `-` is a flag-shaped word for every hook that gets them. The sorted set of such root names, from the
-# index (tracked and staged) and the worktree, is a git map key when not empty, so a new one breaks the freeze
-_dash = set(x.decode('utf-8', 'surrogateescape').split('/')[0] for x in (git('ls-files', '-z') + b'\x00' + git('diff', '--cached', '--name-only', '-z')).split(b'\x00') if x.startswith(b'-'))
-_dash |= set(x for x in os.listdir(wt) if x.startswith('-'))
+# index (tracked and staged) and the untracked files git does not ignore, is a git map key when not empty, so a new
+# one breaks the freeze
+# review of #196: the worktree names come from git (untracked and not ignored), so an ignored name is no change
+_dash = set(x.decode('utf-8', 'surrogateescape').split('/')[0] for x in (git('ls-files', '-z', '--cached', '--others', '--exclude-standard') + b'\x00' + git('diff', '--cached', '--name-only', '-z')).split(b'\x00') if x.startswith(b'-'))
 if _dash:
     gitmap['root-dash-names'] = sha('\n'.join(sorted(_dash)).encode('utf-8', 'surrogateescape'))
 hook_files(gitmap)

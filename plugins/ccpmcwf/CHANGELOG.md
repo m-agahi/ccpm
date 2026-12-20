@@ -9,12 +9,15 @@ froze.
 
 - `#223` item 1: sed's `e` command and the `e` flag of `s` run a shell command, and the token rules
   passed `sed -e1eid` and `sed --expression=1eid`. sed is now an interpreter: only `-f <repo file>`
-  runs a sed program, and every inline script stops the run.
+  (or `--file=<repo file>`) runs a sed program, and every inline script stops the run. GNU sed,
+  gdb, ghc and R read options after their operands too, so every later flag word is checked, up
+  to `--` (review of #196).
 - Item 5 (`npx tsx -e 1` with a `tsx/` dir) was already closed by 8.10.37: the word a launcher
   runs is a command position. The words after it stay the tool's arguments (`npm run lint -- sh`,
   5.0.5). A casefolded launcher shim now starts a tool word too (`bin/Npx tsx -e 1`).
-- Item 6: only the first interpreter of a command was checked. The scan now goes on over the
-  program's arguments (`mytool python3 tools/x.py ruby -e1`).
+- Item 6: only the first interpreter of a command was checked. The scan now goes on at the
+  program word and over its arguments (`mytool python3 tools/x.py ruby -e1`); review of #196: so
+  a program that a name rule judges stays judged by it (`tclsh bin/python -cX`).
 - Item 7: python's `-m` returned early in a lenient hook (`npm run lint -- python3 -m evil`). The
   module is resolved and frozen there too.
 - Items 8, 10c and 11c (the minimum list, not default deny): ipython, pwsh, powershell, tclsh,
@@ -24,14 +27,16 @@ froze.
 - Item 12: a repo text file is judged by what runs it, not by its name only. A script whose
   shebang (after env, and env -S split) names a known non-shell interpreter directly, with no
   wrapper or launcher between, is checked as that argv (`#!/usr/bin/env -S node --require=x`
-  stops the run). Security reviews: a scan of the script text for what it forwards is a denylist
+  stops the run). Review of #196: a relative interpreter path in a shebang, and an `env -S` string
+  with a backslash, a `$` or whitespace other than space and tab, stop the run. Security reviews: a scan of the script text for what it forwards is a denylist
   and lost 7 times (shift, set --, a redirection on the exec line, a non-exec line, zsh
   `$argv`/`ARGC`, a line continuation or `${!#}`, a wrapper shebang). So the text is never read
   for that: any other script at a command position (a shell, a wrapper or launcher runner, an
   unknown runner, no shebang) stops the run when it gets any argument: a hook config word after
   it, or the staged file names (`pass_filenames` not false), since `exec python3 "$@"` runs
   python3 on a staged file. The sorted set of root names that start with `-` (from the index
-  and the worktree) is a git map key when not empty, so a new one breaks the freeze. A repo executable
+  and the untracked files git does not ignore) is a git map key when not empty, so a new one
+  breaks the freeze. A repo executable
   binary at a command position stops the run unless its name is an interpreter's, a wrapper's or
   a launcher's (choice: the "frozen and not interpreter-like" exception would leave a renamed
   python, `bin/x -cX`, passing).
