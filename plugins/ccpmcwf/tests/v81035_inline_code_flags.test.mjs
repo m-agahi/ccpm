@@ -1,4 +1,4 @@
-// ccpmcwf 8.10.34 (yaadgaar #218): an interpreter in a local hook runs only a repo file it names.
+// ccpmcwf 8.10.35 (yaadgaar #218): an interpreter in a local hook runs only a repo file it names.
 // - hasher.py gives each interpreter (python, node, deno, bun, perl, ruby, php, lua, Rscript, osascript, awk and the
 //   shells) a flag allowlist. A flag outside it stops the freeze in every form: exact (-e), attached (-cX, -eX),
 //   with = (--eval=X) and in a cluster (-Bc). Module and include flags (perl -M, ruby -r, node --require) are refused.
@@ -367,7 +367,7 @@ const PASSED = [
   ["bash --noprofile --norc scripts/x.sh", ["scripts/x.sh"]],
 ];
 
-test("8.10.34 #218: every inline-code form of an interpreter stops the freeze, and the finding names it", () => {
+test("8.10.35 #218: every inline-code form of an interpreter stops the freeze, and the finding names it", () => {
   const f = repo();
   try {
     for (const [entry, finding] of REFUSED) {
@@ -380,7 +380,7 @@ test("8.10.34 #218: every inline-code form of an interpreter stops the freeze, a
   }
 });
 
-test("8.10.34 #218: an interpreter that runs a repo file with allowed flags resolves, and the file is frozen", () => {
+test("8.10.35 #218: an interpreter that runs a repo file with allowed flags resolves, and the file is frozen", () => {
   const f = repo();
   try {
     for (const [entry, frozen] of PASSED) {
@@ -393,7 +393,7 @@ test("8.10.34 #218: an interpreter that runs a repo file with allowed flags reso
   }
 });
 
-test("8.10.34 #218: python -m <module>, exact -c and a separate flag value keep their findings", () => {
+test("8.10.35 #218: python -m <module>, exact -c and a separate flag value keep their findings", () => {
   const f = repo();
   try {
     // a flag value in its own token is checked by the token rules, as before
@@ -409,7 +409,7 @@ test("8.10.34 #218: python -m <module>, exact -c and a separate flag value keep 
   }
 });
 
-test("8.10.34 #218: the same forms stop the freeze inside an sh -c payload; a repo script still resolves there", SKIP, () => {
+test("8.10.35 #218: the same forms stop the freeze inside an sh -c payload; a repo script still resolves there", SKIP, () => {
   const f = repo();
   try {
     for (const [cmd, finding] of [
@@ -456,7 +456,7 @@ test("8.10.34 #218: the same forms stop the freeze inside an sh -c payload; a re
 
 // yaadgaar #224: buf reads its config from the filesystem, so the hasher finds buf.yaml, buf.work.yaml, buf.lock and
 // buf.gen.yaml by walking the worktree (only .git is skipped), git-ignored and untracked files included
-test("8.10.34 #224: a git-ignored buf config is frozen and checked; one with plugins or one that does not parse stops the run", SKIP, () => {
+test("8.10.35 #224: a git-ignored buf config is frozen and checked; one with plugins or one that does not parse stops the run", SKIP, () => {
   const f = repo();
   try {
     mkdirSync(join(f.wt, "sub"), { recursive: true });
@@ -492,7 +492,7 @@ test("8.10.34 #224: a git-ignored buf config is frozen and checked; one with plu
   }
 });
 
-test("8.10.34 #218 third delta review: ./python, a shim at the repo root, is judged as python", () => {
+test("8.10.35 #218 third delta review: ./python, a shim at the repo root, is judged as python", () => {
   const f = repo();
   try {
     writeFileSync(join(f.wt, "python"), '#!/bin/sh\nexec python3 "$@"\n', { mode: 0o755 });
@@ -503,7 +503,7 @@ test("8.10.34 #218 third delta review: ./python, a shim at the repo root, is jud
   }
 });
 
-test("8.10.34 #218 delta review: a bare word that is both a repo file and a PATH interpreter is still the interpreter after a wrapper", () => {
+test("8.10.35 #218 delta review: a bare word that is both a repo file and a PATH interpreter is still the interpreter after a wrapper", () => {
   const f = repo();
   try {
     writeFileSync(join(f.wt, "python3"), "x\n");

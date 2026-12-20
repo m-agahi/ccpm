@@ -1,8 +1,8 @@
 # Changelog
 
-## [8.10.34] - 2026-12-20
+## [8.10.35] - 2026-12-20
 
-ccpmcwf 8.10.34 (yaadgaar `#218`, `#224`): an interpreter in a local hook runs only a repo file it
+ccpmcwf 8.10.35 (yaadgaar `#218`, `#224`): an interpreter in a local hook runs only a repo file it
 names; inline code attached to a flag stops the run. A git-ignored buf config is frozen and checked.
 
 ### Fixed
@@ -77,7 +77,7 @@ names; inline code attached to a flag stops the run. A git-ignored buf config is
   interpreter or a wrapper, so the words after it are still checked; a bare word goes through
   PATH even when a repo file has its name. The launcher check runs on every launcher word at a
   command position (`timeout 60 npx --package=x ...`), and `bunx` and `pnpx` are launchers.
-- Tighten only. ADR-0645 sweep of 8.10.33 against 8.10.34 (`hasher.py` is unchanged since 8.10.28)
+- Tighten only. ADR-0645 sweep of 8.10.34 against 8.10.35 (`hasher.py` is unchanged since 8.10.28)
   over 309,448 generated hook entries (52 command words with interpreter and wrapper shims, about
   240 flag forms, 8 program forms, 30 wrapper, launcher and stem-named repo-script forms) and 2,507
   of them inside `sh -c`: 0 refuse to pass. Pass to refuse: 203,198 plain and 1,608 in `sh -c`: an

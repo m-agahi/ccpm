@@ -1919,13 +1919,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.34 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.35 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.34/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.34/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.35/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.35/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
@@ -2675,10 +2675,10 @@ The hasher freezes every criterion test file, plus:
   substitutions, pipes, other redirections, loops, functions, subshells, globs and backticks stop
   the run. `git describe` and `buf breaking|lint` are table
   subcommands: a buf pass freezes `buf.yaml`, `buf.work.yaml`, `buf.lock` and `buf.gen.yaml`
-  (MISSING when absent; from 8.10.34, #224, found by a walk of the worktree, git-ignored ones too) and refuses a buf config with `plugins` or `policies`; a hook that runs
+  (MISSING when absent; from 8.10.35, #224, found by a walk of the worktree, git-ignored ones too) and refuses a buf config with `plugins` or `policies`; a hook that runs
   `git describe` or reads `.git#tag=` freezes every tag (`git:tagref:refs/tags/<name>`). The
   commit step runs these hooks, and G2 checked the hook ids at the plan commit, so the coder may
-  not change them. 8.10.34 (yaadgaar #218): an interpreter word anywhere in a command (`python*`,
+  not change them. 8.10.35 (yaadgaar #218): an interpreter word anywhere in a command (`python*`,
   `pypy*`, `node`, `nodejs`, `tsx`, `ts-node`, `deno`, `bun`, `perl`, `ruby`, `php`, `lua*`,
   `luajit`, `Rscript`, `osascript`, `awk`, `gawk`, `mawk`, `nawk` and the shells `sh`, `bash`,
   `zsh`, `dash`, `ksh`, `mksh`, `ash`, `fish`, in any case and with a version-like suffix such as
