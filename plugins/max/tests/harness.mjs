@@ -21,6 +21,7 @@ import { tmpdir, homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { realpathSync } from "node:fs";
+import { diffRecorder } from "./diff_record.mjs";
 
 export const HERE = dirname(fileURLToPath(import.meta.url));
 // 8.4.0 (#25): the agent types the engine may dispatch under
@@ -455,7 +456,24 @@ export function makeWorkflow({ children, runChild, faults = [] }) {
   };
 }
 
+// 9.0.1 (yaadgaar #126 car 2): the differential recorder (diff_record.mjs). Only with MAX_DIFF_RECORD set does
+// runOne record each run, a crashed or faulted run too; unset, runOne is runOneCore.
+const DIFF = process.env.MAX_DIFF_RECORD ? await diffRecorder(process.env.MAX_DIFF_RECORD) : null;
 export async function runOne(script, args0) {
+  if (!DIFF) return runOneCore(script, args0, null);
+  const sink = {};
+  let out;
+  try {
+    out = await runOneCore(script, args0, sink);
+  } catch (e) {
+    DIFF.record(args0, sink, { error: e });
+    throw e;
+  }
+  DIFF.record(args0, sink, { result: out.result });
+  return out;
+}
+
+async function runOneCore(script, args0, sink) {
   const args = withNonce(args0);
   // 6.3.4 (2176): each run starts with no chunk files written
   CHUNK_STORE.clear();
@@ -473,6 +491,7 @@ export async function runOne(script, args0) {
   const parentPhases = [];
   const childPhases = [];
   const inChild = { name: null };
+  if (sink) Object.assign(sink, { calls, logs, phases, childPhases, unscripted });
   const counters = {};
   // before the freeze, the worktree holds what the first freeze will hash
   const f1 = script["hasher:freeze:f1"];
@@ -1467,7 +1486,7 @@ export function verifyStub(store) {
 // script's own check (its PROGRAM_SHA256 table entry, 4.0.1) meets the file's. A stub that
 // names a program, or a __raw stub, is left alone.
 export const SCRIPTS_SRC = join(HERE, "..", "scripts");
-export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/max/9.0.0/scripts";
+export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/max/9.0.1/scripts";
 const GEN = await import(join(SCRIPTS_SRC, "gen.mjs"));
 // [[program name, sha256 the workflow's PROGRAM_SHA256 table holds]] (4.0.1)
 export const PROGRAMS = Object.entries(GEN.programs(SOURCE));

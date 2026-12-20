@@ -1,5 +1,30 @@
 # Changelog
 
+## [9.0.1] - 2026-12-20
+
+max 9.0.1 (yaadgaar `#126` car 2): the differential harness of 8.10.0 is a committed test tool. It
+changes no shipped behaviour: the dists differ from 9.0.0 only in `FLEET_VERSION` and `RUN_SHA256`.
+
+### Added
+
+- `tests/diff_harness.mjs`: runs the scenario test files of two trees (a directory, or a git
+  revision) and pairs every `runOne` by test file, scenario (the test's full name) and run index.
+  It compares the args, each agent call (label, prompt, phase, agent type, child workflow), the
+  logs, the phase titles, the unscripted labels and the result or the thrown error. Each difference
+  is named by test file, scenario, run and call index. Exit 0 means 0 differences.
+- Each tree's own `FLEET_VERSION`, pins (`PROGRAM_SHA256`, `ROLE_SHA256`, `SHARED_SHA256`,
+  `RUN_SHA256`, `PINS_DIGEST`), root and temp paths become named tokens before the compare, so a
+  version bump alone gives 0 differences. A declared mask (`--masks file.json`, each with a name, a
+  reason and a pattern) drops matching log lines, `gate_log` entries and prompt lines. The report
+  lists every normalization and every mask with its hits per tree.
+- `tests/diff_record.mjs` and `harness.mjs`: with `MAX_DIFF_RECORD` set to a dir, `runOne` writes
+  one JSON line per run, a crashed or faulted run too. Unset, `runOne` runs as before. A tree from
+  before 9.0.1 has no recorder, and the tool refuses it.
+- `tests/v901_diff_harness.test.mjs`: the tree against itself gives 0 differences; a seeded one-line
+  prompt change is reported at call 0 of every run of the scenario file and nowhere else; a declared
+  mask hides it and is listed; car 3's `edge ...` gate lines pass only through a declared mask, in
+  the logs and in `result.gate_log`.
+
 ## [9.0.0] - 2026-12-20
 
 max 9.0.0 (yaadgaar `#126` car 1, ADR-1754): the plugin `ccpmcwf` is renamed `max`. A pure rename,
