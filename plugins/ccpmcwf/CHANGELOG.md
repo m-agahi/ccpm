@@ -1,5 +1,104 @@
 # Changelog
 
+## [8.10.35] - 2026-12-20
+
+ccpmcwf 8.10.35 (yaadgaar `#218`, `#224`): an interpreter in a local hook runs only a repo file it
+names; inline code attached to a flag stops the run. A git-ignored buf config is frozen and checked.
+
+### Fixed
+
+- `resolve_toks` in `hasher.py` skipped every token that starts with `-`, and the `-c` refusal
+  matched only the exact token `-c`. So `python3 "-cimport os; ..."`, `node --eval=...` and
+  `perl -esystem(1)` passed, as plain hooks and (since 8.10.26) inside `sh -c` payloads. The
+  inline code ran logic the hasher never froze. The hole is older than 8.10.26.
+- `hasher.py` now gives each interpreter a flag allowlist (`INTERP`, `interp_flags`): python,
+  pypy, node, nodejs, tsx, ts-node, deno, bun, perl, ruby, php, lua, luajit, Rscript, osascript,
+  awk, gawk, mawk, nawk and the shells sh, bash, zsh, dash, ksh, mksh, ash, fish. An allowlist,
+  not a list of code flags, because one letter means different things per interpreter (python
+  `-E` and perl `-E`, bash `-e` and ruby `-e`, python `-I` and perl `-I`). A flag outside the
+  list stops the run in every form: exact, attached (`-cX`), with `=` (`--eval=X`) and in a
+  cluster (`-Bc`, `-Ic`). Module and include flags (perl `-M`/`-m`, ruby `-r`/`-I`, node
+  `-r`/`--require`/`--import`/`--loader`, php `-d`) are refused, never resolved.
+- The interpreter's program (the first word after its flags, python's `-m` module, or php/awk
+  `-f <file>`) must be a repo file, which is frozen. A bare interpreter (pre-commit would run the
+  first staged file), `-` (stdin), a PATH name (`python3 mytool`) and awk's program text stop the
+  run. Python's attached `-mX` now goes through the `-m` rule (before, it was skipped as a flag).
+- The check runs on every word of a command, so an interpreter behind a wrapper
+  (`env python3 -cX`, `timeout 5 node --eval=1`) is caught, and on each simple command of an
+  `sh -c` payload. An exact `-c` keeps its finding (`inline payload after -c`); a lenient hook (`npx tsx -c`),
+  which skipped that rule, now stops too.
+- An argument that names a repo dir (`pytest sh -q` with a `sh/` dir) stays a path unless a wrapper
+  word (`env`, `timeout`, `nice`, `xargs`, `exec`, ... the `WRAPPERS` set) comes before it. A
+  program word that is no PATH name (`python check_x`) keeps the token rules' finding.
+- Review of #188: awk and php go on parsing their options after `-f <program>`, so each `-f`
+  value must be a repo file and each later option is checked (`gawk -f x.awk "-eBEGIN{...}"`,
+  `php -f x.php -dauto_prepend_file=...`). awk's first operand is program text even when it names
+  a repo file. Python `-X` takes only options that load no code from outside the freeze (`dev`,
+  `utf8`, `importtime`, `tracemalloc`, `faulthandler`, `frozen_modules`, ...; not
+  `pycache_prefix`).
+- Second review of #188: a wrapper's flags are an allowlist too, deny by default
+  (`WRAPPER_SPEC`). A flag can carry a command string (env `-S`, script/flock/su `-c`, sudo `-s`)
+  or move the cwd (env `-C`, sudo `-D`, nsenter and unshare `--wd`, systemd-run `--same-dir`,
+  bwrap `--chdir`), so every flag outside the list stops the run. Only env (`-i`, `-0`, `-u NAME`,
+  `--unset NAME`), timeout (`-v`, `-s`, `-k`, `--preserve-status`, `--foreground`) and nice
+  (`-n N`) have one. Long names match exactly, so getopt_long's prefixes (`env --split`,
+  `--spl=...`) are refused. A value option takes the next word, so `env -u NAME -S ...` is seen.
+  script, flock, su, find, parallel and run-parts take options after their operands, so every
+  later flag counts.
+- Third review of #188: env's `NAME=VALUE` operands stop the run (PYTHONPATH, NODE_OPTIONS,
+  LD_PRELOAD, BASH_ENV and the like load code). A wrapper that runs its command through a shell
+  (watch, script, su, parallel, firejail) or in another root or cwd (chroot, systemd-run) stops the
+  run in every form. The word a launcher (npx, uv, pnpm, ...) starts is a command position, so
+  `npx tsx -e ...` stops even when the repo has a `tsx/` dir. A launcher's own flags
+  (`uv run --with=<pkg>`, `poetry run -C`) stop the run.
+- Fourth review of #188: env's `-` and `--` end no assignment, so a `NAME=VALUE` after either one
+  (`env -- PYTHONPATH=x ...`, `env - LD_PRELOAD=x ...`) stops the run with the env finding.
+- Review of #188: an interpreter name is casefolded and matches its stem with a version-like
+  suffix that starts with a digit or `.`, `_`, `-` (`python3.13t`, `pypy3.10`, `nodejs20`,
+  `python-dbg`, `php-cgi`, `Python3`, `NODE`, and `pythonw`). So `shellcheck`, `phpcs` or
+  `perltidy` is no interpreter; the few PATH tools whose names do match (`ruby-lsp`,
+  `bash-language-server`, `node-gyp`, `php-cs-fixer`) are listed as no interpreter. A path to a
+  repo text file (`scripts/node-run.sh`) is a frozen program, never an interpreter or a wrapper,
+  so the words after it are still checked. A repo binary (an interpreter that a venv made with
+  `--copies` put in the repo) is judged by its name, and so is a shim: a repo text file named
+  exactly like an interpreter with no suffix or a version only (`bin/python`, `./python`,
+  `bin/python3.12`, `bin/node`), or like a wrapper or launcher (`bin/env`, `bin/timeout`). A bare word goes through PATH even when a
+  repo file has its name. The launcher check runs at every command position (the first word,
+  every word after a wrapper word, and every tool word a launcher starts, until no new one is
+  found) and matches the launcher by its basename (`/usr/bin/npx`); `bunx` and `pnpx` are
+  launchers.
+- Fourth review of #188: env's `-` and `--` end no assignment, so a `NAME=VALUE` after either one
+  (`env -- PYTHONPATH=x ...`, `env - LD_PRELOAD=x ...`) stops the run with the env finding.
+- Review of #188: an interpreter name is casefolded and matches its stem with a version-like
+  suffix (`python3.13t`, `python3.12d`, `pypy3.10`, `nodejs20`, `node20`, `node-20`, `Python3`,
+  `NODE`, and `pythonw`). The suffix starts with a digit or a dot, or with `-` or `_` and a digit,
+  so `shellcheck`, `phpcs`, `perltidy`, `luacheck`, `ruby-lsp` or `bash-language-server` is no
+  interpreter. A path to a repo file (`scripts/node-run.sh`) is a frozen program, never an
+  interpreter or a wrapper, so the words after it are still checked; a bare word goes through
+  PATH even when a repo file has its name. The launcher check runs on every launcher word at a
+  command position (`timeout 60 npx --package=x ...`), and `bunx` and `pnpx` are launchers.
+- Tighten only. ADR-0645 sweep of 8.10.34 against 8.10.35 (`hasher.py` is unchanged since 8.10.28)
+  over 309,448 generated hook entries (52 command words with interpreter and wrapper shims, about
+  240 flag forms, 8 program forms, 30 wrapper, launcher and stem-named repo-script forms) and 2,507
+  of them inside `sh -c`: 0 refuse to pass. Pass to refuse: 203,198 plain and 1,608 in `sh -c`: an
+  interpreter flag outside the allowlist (155,883 / 1,250), a wrapper that runs a shell or moves
+  the root or cwd (13,020 / 118), a launcher flag (13,020 / 52), a wrapper flag outside the
+  allowlist (12,915 / 114), a program that is a PATH name or a repo dir (4,628 / 38), no program
+  file (2,689 / 28), awk program text (643 / 3) and an attached `-mX` with no repo module (400 /
+  5). No `shellcheck`, `phpcs` or `ruby-lsp` entry changed. A false-stop replay over the local
+  hooks of 102 real pre-commit configs (264 local hooks) changed no verdict.
+- `python -m <module>` keeps its rule (a module outside the repo, such as `pytest`, stays
+  refused), and a flag value in its own token (`-W error`, `-o pipefail`) stays refused by the
+  token rules as before. The 5.0.5 test that a bare `sh -e` passes now expects the new finding
+  (a bare shell names no program file).
+- yaadgaar `#224` (from 8.10.26): `buf_config` found buf configs with
+  `git ls-files --cached --others --exclude-standard`, so a git-ignored `sub/buf.yaml` or `buf.work.yaml` that buf reads
+  was neither frozen nor checked for `plugins` or `policies`. It now walks the worktree (only
+  `.git` is skipped; ignored and untracked files count): each `buf.yaml`, `buf.work.yaml`,
+  `buf.lock` and `buf.gen.yaml` found is frozen and the two config files are checked. Chosen over
+  refusing ignored buf files, so a repo that ignores one keeps working and an edit to it is still
+  a hash change.
+
 ## [8.10.34] - 2026-12-20
 
 ccpmcwf 8.10.34 (yaadgaar `#227`): the lock check of the uv cache warm applies the ADR-1433 root

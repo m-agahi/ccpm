@@ -323,7 +323,7 @@ def norm(rel):
         rel = rel[2:]
     return rel.rstrip('/')
 
-LAUNCHERS = {'uv', 'uvx', 'poetry', 'pipx', 'npx', 'pnpm', 'yarn', 'npm', 'hatch', 'pdm'}
+LAUNCHERS = {'uv', 'uvx', 'poetry', 'pipx', 'npx', 'pnpm', 'yarn', 'npm', 'hatch', 'pdm', 'bunx', 'pnpx'}
 LAUNCHER_WORDS = {'run', 'exec', '--'}
 # 7.4.0 (#20, Max ruling Q1 (a)): the subcommands a non-lenient hook may name right after its
 # PATH command; any other plain token stays an unresolvable path. Read-only subcommands only
@@ -915,6 +915,9 @@ def resolve_toks(hid, toks, refs, dirs, bad, data=()):
         # 8.10.25 security review: buf's flags are an allowlist (--config, inline or a file, names a config the
         # hasher never froze); a value token of an allowed flag is data
         data |= buf_flags(hid, toks, cmd_at, data, bad)
+    # 8.10.35 (#218): an interpreter's flags are an allowlist, and its program is a repo file
+    if interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
+        return launcher is not None
     while i < len(toks):
         t = toks[i]
         if i in data:
@@ -1034,18 +1037,310 @@ def buf_flags(hid, toks, cmd_at, data, bad):
         k += 1
     return skip
 
+# 8.10.35 (#218): an interpreter runs only a repo file it names. Each interpreter has a flag allowlist, since one
+# letter means different things (python -E ignores the environment, perl -E runs code; bash -e is errexit, ruby -e
+# runs code; python -I isolates, perl -I adds an include dir). A flag outside the list stops the freeze in every form:
+# exact, attached (-cX), with = (--eval=X) and in a cluster (-Bc). Its program (the first argument after the flags,
+# python's -m module, or the value of php -f / awk -f) must be a repo file, which is frozen; the rest are the
+# program's own arguments. Spec: (name regex, no-value letters, value letters, exact tokens, long-flag regex,
+# subcommands, letter whose value is the program)
+INTERP = [
+    (r'(python|pythonw|pypy)', 'bBEIOPqRsSuv', 'WX', (), None, (), None),
+    (r'(node|nodejs|tsx|ts-node)', '', '', (), r'--(no-warnings|enable-source-maps|trace-warnings|trace-deprecation|throw-deprecation|no-deprecation|trace-uncaught|(max-old-space-size|stack-size)=[0-9]+)', (), None),
+    (r'deno', 'Aq', '', (), r'--(quiet|no-prompt|no-check|allow-[a-z-]+(=[^=\s]*)?)', ('run', 'test'), None),
+    (r'bun', '', '', (), r'--bun', ('run', 'test'), None),
+    (r'perl', 'wWXTt', '', (), None, (), None),
+    (r'ruby', 'w', '', ('-W', '-W0', '-W1', '-W2'), None, (), None),
+    (r'php', 'nq', 'f', (), None, (), 'f'),
+    (r'(lua|luajit)', 'WE', '', (), None, (), None),
+    (r'rscript', '', '', (), r'--(vanilla|no-save|no-restore|quiet|slave|no-environ|no-site-file|no-init-file|verbose)', (), None),
+    (r'osascript', '', '', (), None, (), None),
+    (r'(awk|gawk|mawk|nawk)', '', 'fFv', (), None, (), 'f'),
+    (r'(sh|bash|zsh|dash|ksh|mksh|ash|fish)', 'euxv', 'o', (), r'--(noprofile|norc|posix)', (), None),
+]
+# review of #188: a stem matches with a version-like suffix (python3.13t, pypy3.10, node20, python-dbg, php-cgi), and the
+# name is casefolded (Python3, NODE). The suffix starts with a digit or . _ -, so shellcheck, phpcs or perltidy is no
+# interpreter; the few PATH tools whose names do match are listed in NOT_INTERP. A repo file is judged by interp_flags
+# third delta review of #188: a repo text file named exactly like an interpreter, with no suffix or a version only
+# (bin/python, ./python, bin/python3.12, bin/node20) is a shim that execs it, so it is judged as that interpreter
+INTERP_SHIM = [re.compile(x[0] + r'[0-9.]*\Z') for x in INTERP]
+INTERP = [(re.compile(x[0] + r'([0-9._-][a-z0-9._-]*)?\Z'),) + x[1:] for x in INTERP]
+NOT_INTERP = {'ruby-lsp', 'bash-language-server', 'node-gyp', 'php-cs-fixer'}
+# programs that run their arguments as a command
+WRAPPERS = {'env', 'timeout', 'nice', 'nohup', 'stdbuf', 'xargs', 'command', 'exec', 'sudo', 'doas', 'time', 'setsid', 'chrt',
+            'ionice', 'taskset', 'unbuffer', 'flock', 'watch', 'strace', 'ltrace', 'valgrind', 'firejail', 'bwrap', 'chroot',
+            'busybox', 'parallel', 'find', 'entr', 'retry', 'caffeinate', 'script', 'unshare', 'nsenter', 'systemd-run', 'run-parts',
+            'su'}
+# second review of #188: a wrapper's flags are an allowlist too (deny by default): a flag can carry a command string
+# (env -S, script/flock/su -c, sudo -s) or move the cwd (env -C, sudo -D, nsenter --wd, unshare --wd, systemd-run
+# --same-dir, bwrap --chdir), so the hook would run code or a file the hasher never froze. Spec: (no-value letters,
+# value letters, long names without a value, long names with a value, operands before the command). Long names match
+# exactly (getopt_long's unambiguous prefixes are refused). A wrapper missing here allows no flag at all
+WRAPPER_SPEC = {
+    'env': ('i0', 'u', ('--ignore-environment', '--null'), ('--unset',), 'NAME=VALUE'),
+    'timeout': ('v', 'sk', ('--preserve-status', '--foreground', '--verbose'), ('--signal', '--kill-after'), 1),
+    'nice': ('0123456789', 'n', (), ('--adjustment',), 0),
+}
+# wrappers whose options may follow their operands (GNU getopt permutes): every later flag is theirs until `--`
+# third review of #188: wrappers that run their command through a shell (watch, script, su, parallel, firejail) or in
+# another root or cwd (chroot, systemd-run) stop the run in every form
+WRAPPER_REFUSED = {'watch', 'script', 'su', 'parallel', 'firejail', 'chroot', 'systemd-run'}
+WRAPPER_PERMUTE = {'script', 'flock', 'su', 'find', 'parallel', 'run-parts'}
+# review of #188: python -X only with options that load no code from outside the freeze (not pycache_prefix)
+PY_X_OK = re.compile(r'(dev|utf8(=[01])?|importtime|tracemalloc(=[0-9]+)?|faulthandler|warn_default_encoding|'
+                     r'int_max_str_digits=[0-9]+|frozen_modules=(on|off)|no_debug_ranges|showrefcount)\Z')
+SH_OPTIONS = {'errexit', 'nounset', 'pipefail', 'xtrace', 'verbose', 'noglob'}
+
+def interp_spec(t):
+    b = os.path.basename(t)
+    if b.casefold() in NOT_INTERP:
+        return None, None
+    for spec in INTERP:
+        if spec[0].match(b.casefold()):
+            return b, spec
+    return None, None
+
+def interp_value_ok(name, letter, v):
+    # a flag value that cannot name code: python -W's category has no dot (a dotted one is imported), a shell -o names
+    # a known option; the rest are data
+    if letter == 'W' and name.casefold().startswith(('python', 'pypy')):
+        parts = v.split(':')
+        return len(parts) < 3 or '.' not in parts[2]
+    if letter == 'X' and name.casefold().startswith(('python', 'pypy')):
+        return bool(PY_X_OK.match(v))
+    if letter == 'o':
+        return v in SH_OPTIONS
+    return True
+
+def wrapper_flags(hid, toks, k, data, lenient, bad):
+    # second review of #188: the flags of the wrapper word at toks[k], up to its command word (every later flag for a
+    # permuting wrapper); True when one is refused. A value option takes the next word, so `env -u NAME -S ...` is seen
+    name = os.path.basename(toks[k])
+    if name in WRAPPER_REFUSED:
+        bad.append('unresolvable local hook ' + hid + ': wrapper ' + name + ': runs its command through a shell, or in another root or cwd')
+        return True
+    noarg, valued, long_noarg, long_valued, operands = WRAPPER_SPEC.get(name, ('', '', (), (), 0))
+    permute = name in WRAPPER_PERMUTE
+    j = k + 1
+    opts_done = False
+    while j < len(toks):
+        f = toks[j]
+        if j in data:
+            j += 1
+            continue
+        if name == 'env' and f in ('-', '--'):
+            # fourth review of #188: env's `-` (an empty environment) and `--` end no assignment: a NAME=VALUE after
+            # either one is still env's and stops the run
+            opts_done = opts_done or f == '--'
+            j += 1
+            continue
+        if opts_done and not re.match(r'[^=]+=', f):
+            return False
+        if f == '--':
+            return False
+        if f == '-' or not f.startswith('-'):
+            if permute:
+                j += 1
+                continue
+            if operands == 'NAME=VALUE' and re.match(r'[^=]+=', f):
+                # third review of #188: a variable can load code (PYTHONPATH, NODE_OPTIONS, LD_PRELOAD, BASH_ENV, ...)
+                bad.append('unresolvable local hook ' + hid + ': wrapper env: variable assignment: ' + f)
+                return True
+            if isinstance(operands, int) and operands > 0:
+                operands -= 1
+                j += 1
+                continue
+            # the command word: the interpreter and token rules check it and what follows
+            return False
+        if f == '-c' and not lenient:
+            # resolve_toks' own rule (`inline payload after -c`)
+            j += 1
+            continue
+        ok, skip = True, 1
+        if f.startswith('--'):
+            key, eq, _ = f.partition('=')
+            if key in long_noarg and not eq:
+                pass
+            elif key in long_valued:
+                skip = 1 if eq else 2
+            else:
+                ok = False
+        else:
+            for n, c in enumerate(f[1:], 1):
+                if c in noarg:
+                    continue
+                if c in valued:
+                    if n + 1 == len(f):
+                        skip = 2
+                    break
+                ok = False
+                break
+        if not ok:
+            bad.append('unresolvable local hook ' + hid + ': wrapper ' + name + ': flag outside the allowlist: ' + f)
+            return True
+        j += skip
+    return False
+
+def shim_name(t):
+    # third delta review of #188: a basename that a shim of an interpreter, a wrapper or a launcher carries
+    b = os.path.basename(t)
+    return b in WRAPPERS or b in LAUNCHERS or any(r.match(b.casefold()) for r in INTERP_SHIM)
+
+def repo_binary(rel):
+    # second delta review of #188: an executable format (ELF, Mach-O, PE), not a text script
+    try:
+        with open(os.path.join(wt, rel), 'rb') as fh:
+            head = fh.read(4)
+    except OSError:
+        return True
+    return head[:4] in (b'\x7fELF', b'\xfe\xed\xfa\xce', b'\xfe\xed\xfa\xcf', b'\xce\xfa\xed\xfe', b'\xcf\xfa\xed\xfe',
+                        b'\xca\xfe\xba\xbe') or head[:2] == b'MZ'
+
+def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
+    # 8.10.35 (#218): every interpreter word in toks (a wrapper such as env or timeout puts one in argument position)
+    # is checked against its allowlist up to its program. The first problem is added to bad; True when one was found.
+    # An exact -c is left to resolve_toks' own rule (`inline payload after -c`), but a lenient hook skips that rule.
+    # An argument that names a repo dir (`pytest sh`) is a path, which the token rules freeze, unless a wrapper word
+    # comes before it (`timeout 5 node` runs PATH node even when the repo has a node/ dir)
+    pfx = 'unresolvable local hook ' + hid + ': interpreter '
+    # third review of #188: a launcher's own flags (uv run --with=<pkg> installs and runs a package, -C moves the
+    # project) stop the run: between the launcher and its tool word only its subcommand words may stand. Delta review:
+    # every launcher word at a command position (the first word, or one after a wrapper word: `timeout 60 npx ...`)
+    # second delta review: every command position (the first word, every word after a wrapper word, and every tool
+    # word a launcher starts), repeated until no new one is found; a launcher matches by its basename (/usr/bin/npx)
+    first_wrapper = next((k for k, x in enumerate(toks) if k not in data and os.path.basename(x) in WRAPPERS), len(toks))
+    positions = {0} | set(range(first_wrapper + 1, len(toks)))
+    tool_ats, done = set(), set()
+    while positions - done:
+        k = min(positions - done)
+        done.add(k)
+        if k >= len(toks) or k in data or os.path.basename(toks[k]) not in LAUNCHERS:
+            continue
+        j = k + 1
+        while j < len(toks) and (j in data or toks[j] in LAUNCHER_WORDS):
+            j += 1
+        if j < len(toks) and toks[j].startswith('-'):
+            bad.append('unresolvable local hook ' + hid + ': launcher ' + os.path.basename(toks[k]) + ': flag outside the allowlist: ' + toks[j])
+            return True
+        tool_ats.add(j)
+        positions.add(j)
+    for k, t in enumerate(toks):
+        if k in data or t.startswith('-'):
+            continue
+        # third review of #188: the word a launcher (npx, uvx, pnpm exec, ...) starts is a command position too; the words
+        # after it (`npm run lint -- sh`) stay its arguments
+        if k != cmd_at and k not in tool_ats and repo_dir(t) and not any(os.path.basename(x) in WRAPPERS for x in toks[:k]):
+            continue
+        if '/' in t and repo_file(t) and not repo_binary(repo_file(t)) and not shim_name(t):
+            # delta review of #188: a path to a repo text file is a frozen program (scripts/node-run.sh), not a PATH
+            # interpreter or wrapper; the words after it are still checked. A binary (an interpreter copied in by a
+            # venv made with --copies) and a shim (bin/python, ./node, bin/env: a text script named like an interpreter
+            # with no suffix or a version only, or like a wrapper or launcher) are judged by their names. A bare word
+            # goes through PATH even when a repo file has its name
+            continue
+        if os.path.basename(t) in WRAPPERS and wrapper_flags(hid, toks, k, data, lenient, bad):
+            return True
+        name, spec = interp_spec(t)
+        if not spec:
+            continue
+        _, noarg, valued, exact, long_re, subs, prog_letter = spec
+        j = k + 1
+        while j < len(toks) and j not in data and toks[j] in subs and toks[j - 1] not in subs:
+            j += 1
+        # review of #188: awk and php go on parsing their options after -f <program>, so every -f value is a
+        # program and every option up to the first operand is checked
+        progs = []
+        while j < len(toks) and j not in data:
+            f = toks[j]
+            if f == '-c' and not lenient:
+                return False
+            if f == '--':
+                j += 1
+                break
+            if f == '-' or not f.startswith('-'):
+                break
+            if f in exact or (long_re and f.startswith('--') and re.fullmatch(long_re, f)):
+                j += 1
+                continue
+            if name.casefold().startswith(('python', 'pypy')) and f.startswith('-m') and f != '-m':
+                # attached -mX: the module goes through the -m rule
+                mod = f[2:].replace('.', '/')
+                m = repo_file(mod + '.py') or repo_file(mod + '/__init__.py')
+                if m:
+                    refs.add(m)
+                    return False
+                bad.append('unresolvable local hook ' + hid + ': module ' + f[2:])
+                return True
+            if f == '-m' and name.casefold().startswith(('python', 'pypy')):
+                # the -m rule of resolve_toks resolves the module
+                return False
+            if f.startswith('--'):
+                bad.append(pfx + name + ': flag outside the allowlist: ' + f)
+                return True
+            ok, skip, shown = True, 1, f
+            for n, c in enumerate(f[1:], 1):
+                if c in noarg:
+                    continue
+                if c in valued:
+                    v = f[n + 1:]
+                    if not v:
+                        v = toks[j + 1] if j + 1 < len(toks) else ''
+                        skip, shown = 2, f + ' ' + v
+                    if not interp_value_ok(name, c, v):
+                        ok = False
+                    elif c == prog_letter:
+                        progs.append(v)
+                    break
+                ok = False
+                break
+            if not ok:
+                bad.append(pfx + name + ': flag outside the allowlist: ' + (shown if skip == 2 else f))
+                return True
+            j += skip
+        if progs:
+            for prog in progs:
+                f = repo_file(prog)
+                if not f:
+                    bad.append(pfx + name + ': program is not a repo file: ' + prog)
+                    return True
+                refs.add(f)
+            return False
+        if j >= len(toks) or j in data:
+            bad.append(pfx + name + ': no program file')
+            return True
+        prog = toks[j]
+        if prog_letter == 'f' and 'v' in valued:
+            # review of #188: awk's first operand is program text, even when it names a repo file
+            bad.append(pfx + name + ': program text, not -f <file>: ' + prog)
+            return True
+        f = repo_file(prog)
+        if not f:
+            if not lenient and not prog.startswith('-') and '.git#' not in prog and not repo_dir(prog) and not re.fullmatch(r'[0-9]+', prog) and ('/' in prog or not shutil.which(prog)):
+                # the token rules refuse this word with their own finding (`python check_x`: check_x)
+                return False
+            bad.append(pfx + name + ': program is not a repo file: ' + prog)
+            return True
+        refs.add(f)
+        # the rest are the program's own arguments
+        return False
+    return False
+
 def buf_config(refs):
     # 8.10.25 (#213, ADR-1763): every buf config file of the repo is frozen (the root ones through TOOL_CONFIG,
     # MISSING when absent; one below the root by its path only, not its dir tree). A buf.yaml or buf.work.yaml
     # that does not parse, or names plugins or policies (programs buf runs, which the hasher does not freeze),
     # is a problem
+    # 8.10.35 (#224): buf reads its config from the filesystem, so the files are found by a walk of the worktree
+    # (only .git is skipped; git-ignored and untracked files count), not by git ls-files, which skips ignored ones
     found = set(n for n in BUF_NAMES if os.path.isfile(os.path.join(wt, n)))
-    for x in git('ls-files', '-z', '--cached', '--others', '--exclude-standard').split(b'\x00'):
-        rel = x.decode()
-        if x and os.path.basename(rel) in BUF_NAMES:
-            found.add(rel)
-            if '/' in rel:
-                EXTRA_FROZEN.add(rel)
+    for d, subdirs, names in os.walk(wt):
+        subdirs[:] = sorted(x for x in subdirs if x != '.git')
+        for n in names:
+            if n in BUF_NAMES:
+                rel = os.path.relpath(os.path.join(d, n), wt).replace(os.sep, '/')
+                found.add(rel)
+                if '/' in rel:
+                    EXTRA_FROZEN.add(rel)
     for rel in sorted(found):
         if os.path.basename(rel) not in ('buf.yaml', 'buf.work.yaml'):
             continue

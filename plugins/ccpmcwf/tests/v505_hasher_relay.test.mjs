@@ -589,7 +589,11 @@ test("5.0.5 2018: a non-lenient argument naming a repo dir is frozen even when i
   try {
     assert.ok(f.keys("pytest sh -q").includes("sh/y.txt"), "argument sh/ frozen");
     assert.ok(f.keys("uv run pytest tests/unit").includes("tests/unit/test_u.py"), "uv run pytest tests/unit frozen");
-    assert.ok(!f.keys("sh -e").some((k) => k.startsWith("sh/")), "command sh is the binary");
+    // 8.10.35 (#218): a bare shell names no program file, so it stops; the command sh is still the binary, not sh/
+    writeFileSync(join(f.wt, ".pre-commit-config.yaml"), HOOK("sh -e"));
+    const o = hasherRun(f.wt, f.scratch).out;
+    assert.deepEqual(o.hashes.suspicious, ["unresolvable local hook pytest-scripts: interpreter sh: no program file"]);
+    assert.ok(!Object.keys(o.hashes.files).some((k) => k.startsWith("sh/")), "command sh is the binary");
   } finally {
     f.done();
   }
