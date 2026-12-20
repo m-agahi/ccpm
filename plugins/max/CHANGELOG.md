@@ -11,7 +11,8 @@ lets loop.
 
 - `STATES` (19 states, `INTAKE` to `STOP`) and `EDGES` (17 loop-back edges, each
   `[from, to, round cap]`) in `src/build-engine.js`. `enter(state)` marks where a state starts and
-  sets `state.at`.
+  sets `state.at`. In `buildFromRef`, `enter("LOAD")` comes after the `state.mode` line, because the
+  seam tests anchor their fixtures on the function's first line.
 - `edge(id, round)`, called by every loop-back site before it loops back. Its checks, in order:
   1. A pending safety stop: when `state.stopLog` holds a safety stop that a catch swallowed,
      `edge()` throws it again before any other check (design risk R5, ADR-1406). `stop()` records

@@ -8553,8 +8553,8 @@ function partReader(o) {
 }
 // ONLY_RUN_BEGIN
 async function buildFromRef(input, date, tiny, lay, ws, opt) {
-  enter("LOAD");
   state.mode = "build";
+  enter("LOAD");
   state.buildRef = tiny;
   state.pendingReplanRef = null;
   // 8.9.2 (#116 a): the relaxed list sealed in this ref (null until it loads, and for a ref sealed before 8.9.2)
@@ -11860,7 +11860,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "bc9869b7f805021bf13d6f10d85147ec9b935cdf8ad7c7b4ac89154576ffdd3a";
+const RUN_SHA256 = "62fcee78b37776de83d44fa1ab1ae2add2198f264af84b08e629666d6f4aeabd";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));
