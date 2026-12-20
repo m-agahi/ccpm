@@ -26,7 +26,7 @@ const SKIP = { skip: !HAVE_YAML && "PyYAML is not importable under python3 -I" }
 
 const BIN = mkdtempSync(join(tmpdir(), "fleet-81037-bin-"));
 symlinkSync(GIT, join(BIN, "git"));
-for (const t of ["npx", "bunx", "pnpx", "uvx", "pnpm", "yarn", "npm", "eslint", "mytool", "timeout", "env", "sh"])
+for (const t of ["npx", "bunx", "pnpx", "uvx", "pnpm", "yarn", "npm", "eslint", "mytool", "timeout", "env", "sh", "undeclared", "x.tgz"])
   writeFileSync(join(BIN, t), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 const ENV = { PATH: BIN, HOME: BIN, GIT_CONFIG_NOSYSTEM: "1" };
 const ID = ["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", "-c", "protocol.file.allow=always"];
@@ -124,6 +124,43 @@ test("8.10.37 #229: a launcher tool word with an @ suffix other than the declare
       if (!bad.includes("unresolvable local hook h: " + want)) miss.push(entry + " -> " + JSON.stringify(bad));
     }
     assert.deepEqual(miss, []);
+  } finally {
+    f.done();
+  }
+});
+
+const NOTDECLTOOL = (l, w) => L(l, "tool is not declared", w);
+const DLXPIN = (l, w) => L(l, "dlx fetches from the registry: the tool needs a declared exact version", w);
+const ARCHIVE = (l, w) => L(l, "tool word is a file, archive, git or URL spec", w);
+
+test("8.10.37 #229 review: a package launcher's tool must be declared, dlx needs a declared exact version, and file specs stop the freeze", SKIP, () => {
+  const f = npmRepo();
+  try {
+    const pj = JSON.parse(readFileSync(join(f.wt, "package.json"), "utf8"));
+    writeFileSync(join(f.wt, "package.json"), JSON.stringify({ ...pj, scripts: { dlx: "x" } }));
+    const miss = [];
+    for (const [e, want] of [
+      ["timeout 5 npx undeclared", NOTDECLTOOL("npx", "undeclared")],
+      ["bunx undeclared", NOTDECLTOOL("bunx", "undeclared")],
+      ["mytool pnpx undeclared", NOTDECLTOOL("pnpx", "undeclared")],
+      ["yarn dlx eslint", DLXPIN("yarn", "eslint")],
+      ["yarn dlx undeclared", NOTDECLTOOL("yarn", "undeclared")],
+      ["timeout 5 npx x.tgz", ARCHIVE("npx", "x.tgz")],
+      ["npx x.tar.gz", ARCHIVE("npx", "x.tar.gz")],
+      ["npx x.tar", ARCHIVE("npx", "x.tar")],
+      ["npx git+https", NOTNAME("npx", "git+https")],
+      ["npx file:x", NOTNAME("npx", "file:x")],
+      ["npx https://x/y.tgz", ARCHIVE("npx", "https://x/y.tgz")],
+      ["npx github:a/b", NOTNAME("npx", "github:a/b")],
+      ["npx ./x", NOTNAME("npx", "./x")],
+      ["npx a/b", NOTNAME("npx", "a/b")],
+    ]) {
+      const bad = f.hash(e).bad;
+      if (!bad.includes("unresolvable local hook h: " + want)) miss.push(e + " -> " + JSON.stringify(bad));
+    }
+    assert.deepEqual(miss, []);
+    // a declared tool still passes after npx (local bin or declared dependency)
+    assert.deepEqual(f.hash("timeout 5 npx eslint").bad, []);
   } finally {
     f.done();
   }
@@ -249,10 +286,59 @@ test("8.10.37 #220: a submodule's config, hooks, info files and include targets 
     mkdirSync(join(md, "info"), { recursive: true });
     assert.ok(changes(f, () => appendFileSync(join(md, "info", "exclude"), "x\n")), "info/exclude");
     assert.ok(changes(f, () => writeFileSync(join(md, "info", "attributes"), "* diff=x\n")), "info/attributes");
-    git(f.wt, "config", "-f", join(md, "config"), "include.path", "../inc.cfg");
-    writeFileSync(join(f.wt, ".git", "modules", "inc.cfg"), "[core]\n");
-    assert.ok(changes(f, () => writeFileSync(join(f.wt, ".git", "modules", "inc.cfg"), "[core]\n\tfsmonitor = /bin/true\n")), "include target");
+    // an include chain inside the git dir: every target is frozen
+    git(f.wt, "config", "-f", join(md, "config"), "include.path", "inc1.cfg");
+    writeFileSync(join(md, "inc1.cfg"), "[include]\n\tpath = inc2.cfg\n");
+    writeFileSync(join(md, "inc2.cfg"), "[core]\n");
+    assert.deepEqual(f.hash().bad, []);
+    assert.ok(changes(f, () => writeFileSync(join(md, "inc1.cfg"), "[include]\n\tpath = inc2.cfg\n[core]\n")), "include target");
+    assert.ok(changes(f, () => writeFileSync(join(md, "inc2.cfg"), "[core]\n\tfsmonitor = /bin/true\n")), "nested include target");
     assert.ok(changes(f, () => appendFileSync(join(f.wt, ".gitmodules"), "\tignore = all\n")), ".gitmodules");
+  } finally {
+    f.done();
+  }
+});
+
+const SUBBAD = (why) => "unresolvable submodule git dir: " + why;
+
+test("8.10.37 #220 review: a symlink in a submodule git dir stops the freeze", () => {
+  for (const [what, make] of [
+    ["config", (md, home) => { writeFileSync(join(home, "c"), readFileSync(join(md, "config"))); rmSync(join(md, "config")); symlinkSync(join(home, "c"), join(md, "config")); }],
+    ["hooks", (md, home) => { rmSync(join(md, "hooks"), { recursive: true }); mkdirSync(join(home, "h")); symlinkSync(join(home, "h"), join(md, "hooks")); }],
+    ["info", (md, home) => { rmSync(join(md, "info"), { recursive: true, force: true }); mkdirSync(join(home, "i")); writeFileSync(join(home, "i", "exclude"), "x\n"); symlinkSync(join(home, "i"), join(md, "info")); }],
+    ["pointer target", (md, home) => { symlinkSync(md, join(home, "lnk")); writeFileSync(join(home, "sup", "sub", ".git"), "gitdir: " + join(home, "lnk") + "\n"); }],
+    ["hook file", (md, home) => { writeFileSync(join(home, "hk"), "x\n"); symlinkSync(join(home, "hk"), join(md, "hooks", "pre-x")); }],
+    ["include target", (md, home) => { writeFileSync(join(home, "inc"), "[core]\n"); symlinkSync(join(home, "inc"), join(md, "inc.cfg")); git(home, "config", "-f", join(md, "config"), "include.path", "inc.cfg"); }],
+  ]) {
+    const f = subRepo();
+    try {
+      make(join(f.wt, ".git", "modules", "sub"), f.home);
+      const bad = f.hash().bad;
+      assert.ok(bad.some((b) => b.startsWith(SUBBAD("symlink: "))), what + " " + JSON.stringify(bad));
+    } finally {
+      f.done();
+    }
+  }
+});
+
+test("8.10.37 #220 review: an include target outside the git dir, missing, or past the depth cap stops the freeze", () => {
+  const f = subRepo();
+  try {
+    const md = join(f.wt, ".git", "modules", "sub");
+    const cfg = readFileSync(join(md, "config"));
+    const OUT = SUBBAD("include target outside the git dir or not a regular file: ");
+    writeFileSync(join(f.wt, ".git", "modules", "out.cfg"), "[core]\n");
+    git(f.wt, "config", "-f", join(md, "config"), "include.path", "../out.cfg");
+    assert.ok(f.hash().bad.some((b) => b.startsWith(OUT)), "outside");
+    writeFileSync(join(md, "config"), cfg);
+    git(f.wt, "config", "-f", join(md, "config"), "includeIf.gitdir:/.path", "nosuch.cfg");
+    assert.ok(f.hash().bad.some((b) => b.startsWith(OUT)), "missing");
+    writeFileSync(join(md, "config"), cfg);
+    git(f.wt, "config", "-f", join(md, "config"), "include.path", "loop.cfg");
+    writeFileSync(join(md, "loop.cfg"), "[include]\n\tpath = loop.cfg\n");
+    // git itself refuses the chain past its own depth (the hasher's git add exits non-zero), or the hasher's cap stops it
+    const r = spawnSync(PY, ["-I", HASHER, f.wt, "[]", "", f.scratch], { encoding: "utf8", env: ENV });
+    assert.ok(r.status !== 0 || JSON.parse(r.stdout).hashes.suspicious.some((b) => b.startsWith(SUBBAD("include chain deeper than"))), "loop");
   } finally {
     f.done();
   }

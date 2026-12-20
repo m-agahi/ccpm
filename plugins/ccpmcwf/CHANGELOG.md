@@ -15,6 +15,9 @@ launcher's tool word carries a version only when the repo declares that exact ve
   `config`, `config.worktree`, their include targets, `commondir` (and the dir it names),
   `info/exclude`, `info/attributes` and every file under `hooks/`. `.gitmodules` is frozen too.
   Keys name a git dir below the worktree's own git dir or the common dir, not by absolute path.
+  Security review: a symlink on a frozen submodule git path (the pointer, its target, config,
+  `info/`, `hooks/` or an include target) stops the run, and include chains are followed (cap 10);
+  each target must be a regular file inside the git dir, or the run stops.
   Writer reach (observed): `sandbox.py` ro-binds the common git dir, but only for the program runs
   it wraps. The builder agent (planner, test writers, coder) keeps Write, Edit and Bash, and the
   plugin's only hook (`census_allow.py`) allows one exact census command and gates no file write.
@@ -27,11 +30,15 @@ launcher's tool word carries a version only when the repo declares that exact ve
   that exact version is declared in `package.json` or `package-lock.json` (both then frozen,
   MISSING when absent); the earlier rules still refuse any `@` tool word after the other
   launchers. A launcher word is checked wherever it stands: after a non-wrapper word, a repo
-  script or another tool's words (`mytool npx --package=x eslint`).
+  script or another tool's words (`mytool npx --package=x eslint`). Security review: at every
+  package launcher position the tool must be declared (a repo-local bin or a declared dependency);
+  `dlx` needs a declared exact version, since it always fetches from the registry; a tool word
+  with an archive suffix (`.tgz`, `.tar`, `.tar.gz`, `.zip`, `.whl`) stops the run, as do `/`
+  and `:` specs other than `@scope/name`.
 - Tighten only. ADR-0645 sweep of 8.10.35 (`hasher.py` is byte-identical at 8.10.36) against
-  8.10.37 over 51,040 generated hook entries (10 prefixes, 22 launcher forms, 29 tool words, 8
-  tails) and 7,292 of them inside `sh -c`: 0 refuse to pass. Pass to refuse: 7,638
-  (launcher tool word and launcher flag findings, and interpreter findings where a launcher's tool
+  8.10.37 over 58,080 generated hook entries (10 prefixes, 22 launcher forms, 33 tool words, 8
+  tails) and 8,298 of them inside `sh -c`: 0 refuse to pass. Pass to refuse: 10,062
+  (launcher tool word, undeclared tool and launcher flag findings, and interpreter findings where a launcher's tool
   word is now a command position, such as `scripts/x.sh uvx node`). The #220 map keys change no hook
   verdict; the map-change tests prove them. False-stop replay over the 78 local hook configs that
   load (19 more fail the gitdir check by design): no verdict changed; none of them has a gitlink.

@@ -468,6 +468,9 @@ def tool_word_bad(launcher, w):
     name, ver = (w, None) if at < 0 else (w[:at], w[at + 1:])
     if ver is not None and ver.startswith('npm:'):
         return 'npm: alias on the tool word'
+    # security review: npm-package-arg reads a name with an archive suffix as a file or tarball spec
+    if re.search(r'\.(tgz|tar|tar\.gz|tar\.bz2|tar\.xz|zip|whl)\Z', name, re.I):
+        return 'tool word is a file, archive, git or URL spec'
     if not PKG_NAME.match(name):
         return 'tool word is not a package name'
     if ver is None:
@@ -1283,6 +1286,16 @@ def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
         runs_pkg = dlx or lname in PKG_LAUNCHERS or (lname in ('npm', 'pnpm', 'yarn') and 'exec' in toks[k + 1:j])
         if runs_pkg and j < len(toks) and j not in data:
             why = tool_word_bad(lname, toks[j])
+            at = toks[j].find('@', 1)
+            name = toks[j] if at < 0 else toks[j][:at]
+            # security review: the tool is declared at every package launcher position (npx and uvx at the first word
+            # were checked so before); dlx always fetches from the registry, so it needs a declared exact version
+            if not why and not REPO_NAMES:
+                REPO_NAMES.append(repo_names())
+            if not why and not declared_tool(name, REPO_NAMES[0][2]):
+                why = 'tool is not declared'
+            if not why and dlx and at < 0:
+                why = 'dlx fetches from the registry: the tool needs a declared exact version'
             if why:
                 bad.append('unresolvable local hook ' + hid + ': launcher ' + lname + ': ' + why + ': ' + toks[j])
                 return True
@@ -1607,9 +1620,20 @@ def module_freeze(gitmap, walked):
             if base and (r == base or r.startswith(base.rstrip('/') + '/')):
                 return tag + os.path.relpath(r, base)
         return 'abs:' + r
-    def put(key, path):
-        if os.path.islink(path):
-            gitmap[key] = 'symlink:' + os.readlink(path)
+    def put(key, path, base=None):
+        # security review: a symlink at the path, or on any component below base (the git dir), stops the freeze
+        link = os.path.islink(path)
+        if base and not link:
+            rel = os.path.relpath(path, base)
+            cur = base
+            for part in rel.split('/')[:-1] if not rel.startswith('..') else []:
+                cur = os.path.join(cur, part)
+                if os.path.islink(cur):
+                    link = True
+                    break
+        if link:
+            SUSPICIOUS.append('unresolvable submodule git dir: symlink: ' + key)
+            gitmap[key] = 'symlink:' + (os.readlink(path) if os.path.islink(path) else 'component')
         elif os.path.isdir(path):
             gitmap[key] = 'DIR'
         else:
@@ -1621,20 +1645,35 @@ def module_freeze(gitmap, walked):
         seen.add(r)
         pre = 'module:' + label(r) + '/'
         for n in ('config', 'config.worktree', 'commondir', 'info/exclude', 'info/attributes'):
-            put(pre + n, os.path.join(r, n))
-        for n in ('config', 'config.worktree'):
-            c = os.path.join(r, n)
-            if os.path.islink(c) or not os.path.isfile(c):
-                continue
+            put(pre + n, os.path.join(r, n), r)
+        def includes(c, key, depth):
+            # security review: include chains are followed (git's own cap is 10); every target must be a regular
+            # file inside the git dir, with no symlink on its path, and is frozen
+            if depth > 10:
+                SUSPICIOUS.append('unresolvable submodule git dir: include chain deeper than 10: ' + key)
+                return
             res = subprocess.run(GIT + ['config', '--file', c, '--no-includes', '--list', '-z'], capture_output=True)
             if res.returncode != 0:
-                gitmap[pre + n + ':parse'] = 'UNPARSEABLE'
-                continue
+                gitmap[key + ':parse'] = 'UNPARSEABLE'
+                return
             for e in res.stdout.split(b'\x00'):
                 k, _, v = e.decode('utf-8', 'surrogateescape').partition('\n')
                 if k == 'include.path' or (k.startswith('includeif.') and k.endswith('.path')):
                     path = os.path.expanduser(v)
-                    put(pre + n + ':include:' + v, path if os.path.isabs(path) else os.path.join(r, path))
+                    path = os.path.normpath(path if os.path.isabs(path) else os.path.join(os.path.dirname(c), path))
+                    ik = key + ':include:' + v
+                    put(ik, path, r)
+                    if os.path.islink(path) or gitmap.get(ik, '').startswith('symlink:'):
+                        continue
+                    if not (path.startswith(r.rstrip('/') + '/') and os.path.isfile(path)):
+                        SUSPICIOUS.append('unresolvable submodule git dir: include target outside the git dir or not a regular file: ' + ik)
+                        continue
+                    includes(path, ik, depth + 1)
+        for n in ('config', 'config.worktree'):
+            c = os.path.join(r, n)
+            if os.path.islink(c) or not os.path.isfile(c):
+                continue
+            includes(c, pre + n, 1)
         hd = os.path.join(r, 'hooks')
         if os.path.islink(hd):
             put(pre + 'hooks', hd)
@@ -1642,7 +1681,7 @@ def module_freeze(gitmap, walked):
             dns.sort()
             for f in sorted(fns) + [x for x in dns if os.path.islink(os.path.join(dp, x))]:
                 full = os.path.join(dp, f)
-                put(pre + 'hooks/' + os.path.relpath(full, hd), full)
+                put(pre + 'hooks/' + os.path.relpath(full, hd), full, r)
         cd = os.path.join(r, 'commondir')
         if os.path.isfile(cd) and not os.path.islink(cd):
             with open(cd, 'rb') as fh:
@@ -1681,7 +1720,9 @@ def module_freeze(gitmap, walked):
             return
         if t.startswith('gitdir:'):
             target = os.path.join(os.path.dirname(p), t[7:].strip())
-            if os.path.isdir(target):
+            if os.path.islink(target.rstrip('/')):
+                SUSPICIOUS.append('unresolvable submodule git dir: symlink: ' + 'submodule:' + rel + ' names ' + t[7:].strip())
+            elif os.path.isdir(target):
                 git_dir(target)
     gitmap['submodule:.gitmodules'] = file_hash('.gitmodules')
     rels = set()
