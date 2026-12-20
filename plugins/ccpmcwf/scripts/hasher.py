@@ -1345,6 +1345,9 @@ def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad, depth=0, nojudge=(
         positions.add(j)
     cmdpos = positions | tool_ats | ({cmd_at} if cmd_at >= 0 else set())
     next_k = 0
+    # a script's content finding waits until every name rule has run, which keeps their findings first (bin/Npx tsx
+    # -e 1 names tsx; scripts/node-run.sh tools/x.py python3 -cX names python3)
+    late = []
     for k, t in enumerate(toks):
         if k < next_k or k in data or t.startswith('-'):
             continue
@@ -1366,27 +1369,26 @@ def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad, depth=0, nojudge=(
         # when a repo file has its name. 8.10.38 (#223 item 12): a repo text file is judged by what it runs too (a shim's
         # name first), and a binary under another name at a command position stops the run (bin/x, a renamed python)
         rel = repo_file(t) if '/' in t else None
-        late = []
         if rel and repo_binary(rel):
             if k in cmdpos and not interp_spec(t)[1] and not wrapperish(t):
                 bad.append('unresolvable local hook ' + hid + ': repo executable binary as a command word: ' + t)
                 return True
         elif rel:
             if not shim_name(t):
-                if k not in nojudge and judge_file(hid, toks, k, data, refs, bad, depth, True):
-                    return True
+                if k not in nojudge:
+                    judge_file(hid, toks, k, data, refs, late, depth, True, k in cmdpos)
                 continue
             if k not in nojudge:
-                judge_file(hid, toks, k, data, refs, late, depth, True)
+                judge_file(hid, toks, k, data, refs, late, depth, True, k in cmdpos)
         if os.path.basename(t).casefold() in WRAPPERS and wrapper_flags(hid, toks, k, data, lenient, bad):
             return True
         r = judge_interp(hid, toks, k, data, lenient, refs, bad, depth, nojudge)
         if r is True:
             return True
-        if late:
-            bad.extend(late[:1])
-            return True
         next_k = r
+    if late:
+        bad.append(late[0])
+        return True
     return False
 
 def module_file(mod):
@@ -1487,8 +1489,8 @@ def judge_interp(hid, toks, k, data, lenient, refs, bad, depth, nojudge):
         bad.append(pfx + name + ': program is not a repo file: ' + prog)
         return True
     refs.add(f)
-    # 8.10.38 (#223 item 12): a shell's program file is judged by how it reads the hook's words (`bash bin/run -cX`)
-    if (SH_FAMILY.match(name.casefold()) or OTHER_SHELL.match(name.casefold())) and j not in nojudge and judge_file(hid, toks, j, data, refs, bad, depth, name):
+    # 8.10.38 (#223 item 12): a shell's program file gets no flag from the hook config (`bash bin/run -cX`)
+    if (SH_FAMILY.match(name.casefold()) or OTHER_SHELL.match(name.casefold())) and j not in nojudge and judge_file(hid, toks, j, data, refs, bad, depth, name, True):
         return True
     # the rest are the program's own arguments, which are scanned for interpreter words too
     return j + 1
@@ -1496,50 +1498,26 @@ def judge_interp(hid, toks, k, data, lenient, refs, bad, depth, nojudge):
 # 8.10.38 (#223): make reads a string as make code from --eval and -E (getopt_long takes the prefixes --ev and --eva)
 MAKE_NAMES = {'make', 'gmake'}
 MAKE_EVAL = {'--ev', '--eva', '--eval'}
-# 8.10.38 (#223 item 12): a repo script is read up to SCRIPT_CAP bytes, and exec chains are followed SCRIPT_DEPTH deep
-SCRIPT_CAP = 262144
+# 8.10.38 (#223 item 12): a script's shebang is read from its first SHEBANG_CAP bytes, and a shebang that names a
+# repo file is followed SCRIPT_DEPTH deep
+SHEBANG_CAP = 4096
 SCRIPT_DEPTH = 4
-# security review of 8.10.38: a positional parameter reference in a POSIX shell script ("$@", "$*", "$1", "${N}",
-# "${@...}", "$#", bash's BASH_ARGV), and in any other shell or unknown runner (fish and csh $argv too)
-POS_SH = re.compile(r'\$([1-9@*#]|\{[#!]?[1-9@*#])|\bBASH_ARG[VC]\b')
-POS_ANY = re.compile(r'\$(argv|[1-9@*#]|\{[#!]?[1-9@*#])|\bBASH_ARG[VC]\b')
-# the shells that are not POSIX: their scripts are never judged, so a positional use stops the run
+# the shells that are not in SH_FAMILY (they are in INTERP, but a script they run is no direct interpreter's)
 OTHER_SHELL = re.compile(r'(fish|csh|tcsh)([0-9._-][a-z0-9._-]*)?\Z')
-# words that move or rewrite the positionals, or run code the hasher cannot read
-SH_SHAPE_WORDS = re.compile(r'\b(shift|getopts|eval|source|BASH_ARGV|BASH_ARGC)\b')
-SH_DOT = re.compile(r'(^|[;&|(]|\bthen\b|\bdo\b|\belse\b)\s*\.\s')
-SH_SET = re.compile(r'(^|[;&|(]|\bthen\b|\bdo\b|\belse\b)\s*set\b([^;&|\n]*)')
-# a word of the exec line that forwards the hook's words, or one of them
-FWD_ALL = re.compile(r'\$(@|\*|\{[@*]\})\Z')
-FWD_ONE = re.compile(r'\$([1-9]|\{[1-9]\})\Z')
 
-def set_ok(args):
-    # `set` with options only (-eu, -o pipefail, +x): no operand replaces the positionals
-    w = args.split()
-    n = 0
-    while n < len(w):
-        if not re.fullmatch(r'[-+][a-zA-Z]+', w[n]):
-            return False
-        if w[n].endswith('o'):
-            if n + 1 >= len(w) or not re.fullmatch(r'[a-z]+', w[n + 1]):
-                return False
-            n += 1
-        n += 1
-    return True
-
-def judge_file(hid, toks, k, data, refs, bad, depth, direct):
+def judge_file(hid, toks, k, data, refs, bad, depth, direct, cmd):
     # 8.10.38 (#223 item 12): toks[k] is a repo text file. direct True: it runs as a command, so the kernel reads its
-    # shebang; else direct is the name of the shell that runs it as its program. The shebang's runner and flags are
-    # judged as if they stood in the hook, before the file and the hook's words after it (`#!/usr/bin/env -S node
-    # --require=x` loads unfrozen code). Security review of 8.10.38: the shell is not modelled further. A script that
-    # reads none of the hook's words (no positional parameter) is a frozen program. A POSIX shell script (a sh-family
-    # runner, or no shebang) that reads them is judged only in one shape: exactly one line refers to the positionals,
-    # that line is an `exec` line with no redirection, substitution or compound command, and the script has no shift,
-    # set with operands, getopts, eval, source or `.`. Then the exec line is judged with the hook's words in place:
-    # `exec python "$@"` makes the hook's `-cX` python's. A dynamic word there is data (an interpreter's flag or
-    # program cannot be one), and a dynamic command word stops the run. Any other shape, and any positional use in a
-    # fish, csh, tcsh or unknown-runner script, stops the run. Lines are split on LF only. True when a problem was
-    # added to bad
+    # shebang; else direct is the name of the shell that runs it as its program. cmd: toks[k] stands at a command
+    # position (the hook runs it). Second security review: a script's text is never read for what it forwards (a scan
+    # for positional parameters is a denylist, and it lost to zsh's $argv, line continuations, ${!#} and more); the
+    # rule keys on the frozen hook config instead.
+    # - A script whose shebang names a known non-shell interpreter directly (after env, and env -S split; no wrapper
+    #   or launcher between) is judged as that argv: [runner, shebang words, file, hook words]. So `#!/usr/bin/env -S
+    #   node --require=x` stops the run, and the hook's words after the file are the program's own arguments.
+    # - Any other script at a command position (a shell, a wrapper or launcher runner, an unknown runner, no shebang)
+    #   stops the run when a hook word after it starts with `-`, or when a root path starts with `-`: pre-commit
+    #   appends the staged file names after the args, so a root file or dir named -cX would be a flag there.
+    # True when a problem was added to bad
     t = toks[k]
     pfx = 'unresolvable local hook ' + hid + ': repo script ' + t + ': '
     if depth > SCRIPT_DEPTH:
@@ -1547,19 +1525,18 @@ def judge_file(hid, toks, k, data, refs, bad, depth, direct):
         return True
     try:
         with open(os.path.join(wt, repo_file(t)), 'rb') as fh:
-            raw = fh.read(SCRIPT_CAP + 1)
+            raw = fh.read(SHEBANG_CAP)
     except (OSError, TypeError):
         bad.append(pfx + 'cannot be read')
         return True
     rest = toks[k + 1:]
     rest_data = {j - k - 1 for j in data if j > k}
-    runner = 'sh' if direct is True else direct
     if direct is True and raw.startswith(b'#!'):
         parts = raw.split(b'\n', 1)[0][2:].decode('utf-8', 'replace').split(None, 1)
         if parts:
             arg = parts[1].strip() if len(parts) > 1 else ''
             words = arg.split()
-            runner = parts[0]
+            interp = parts[0]
             if os.path.basename(parts[0]).casefold() == 'env':
                 if arg.startswith('-S'):
                     try:
@@ -1567,91 +1544,26 @@ def judge_file(hid, toks, k, data, refs, bad, depth, direct):
                     except ValueError:
                         bad.append(pfx + 'its shebang does not shell-split')
                         return True
-                runner = next((w for w in words if not w.startswith('-') and '=' not in w), '')
-            at = len(words) + 1
-            virtual = [parts[0]] + words + [t] + rest
-            vdata = {at + 1 + j for j in rest_data}
-            if interp_flags(hid, virtual, vdata, True, 0, refs, bad, depth + 1, {at}):
-                return True
-    rname = os.path.basename(runner).casefold()
-    posix = bool(SH_FAMILY.match(rname))
-    if not posix and not OTHER_SHELL.match(rname) and (interp_spec(rname)[1] or rname in WRAPPERS or rname in LAUNCHERS):
-        # a known interpreter (python, node, ...) runs the file: its program text is frozen, and its flags were judged
+                interp = words[0] if words else ''
+            iname = os.path.basename(interp).casefold()
+            if interp_spec(interp)[1] and not SH_FAMILY.match(iname) and not OTHER_SHELL.match(iname):
+                at = len(words) + 1
+                virtual = [parts[0]] + words + [t] + rest
+                vdata = {at + 1 + j for j in rest_data}
+                return bool(interp_flags(hid, virtual, vdata, True, 0, refs, bad, depth + 1, {at}))
+    if not cmd:
         return False
-    if len(raw) > SCRIPT_CAP:
-        bad.append(pfx + 'too large to judge how it reads the hook\'s arguments')
-        return True
-    lines = raw.decode('utf-8', 'replace').split('\n')
-    if not posix:
-        if any(POS_ANY.search(x) for x in lines):
-            bad.append(pfx + 'a ' + (rname or '?') + " script that reads the hook's arguments cannot be judged")
-            return True
-        return False
-    pos = [x for x in lines if POS_SH.search(x)]
-    if not pos:
-        return False
-    shape = pfx + "it reads the hook's arguments outside the one exec line the hasher judges: "
-    text = '\n'.join(lines)
-    m = SH_SHAPE_WORDS.search(text)
-    if m:
-        bad.append(shape + m.group(1) if m.group(1) not in ('source',) else shape + 'source or .')
-        return True
-    if any(SH_DOT.search(x) for x in lines):
-        bad.append(shape + 'source or .')
-        return True
-    if any(not set_ok(m.group(2)) for x in lines for m in SH_SET.finditer(x)):
-        bad.append(shape + 'set with operands')
-        return True
-    if len(pos) > 1:
-        bad.append(shape + 'positional parameters on more than one line')
-        return True
-    line = pos[0].strip()
-    if not re.match(r'exec\s', line):
-        bad.append(shape + 'positional parameters outside an exec line')
-        return True
-    # the raw line, before any unquoting: no redirection, substitution, pipe, list, subshell, group or continuation
-    if re.search(r'[<>;&|()`\\]', line) or re.search(r'[{}]', re.sub(r'\$\{[^{}]*\}', '', line)):
-        bad.append(shape + 'a redirection or a compound command on the exec line')
+    pfx += 'not run directly by a known non-shell interpreter, and '
+    dash = next((x for j, x in enumerate(rest) if j not in rest_data and x.startswith('-')), None)
+    if dash is not None:
+        bad.append(pfx + 'the hook config gives it a flag: ' + dash)
         return True
     try:
-        w = shlex.split(line, comments=True)[1:]
-    except ValueError:
-        bad.append(pfx + 'its exec line does not shell-split')
-        return True
-    # exec's own options: -a NAME, -c, -l
-    while w and w[0].startswith('-') and w[0] != '-':
-        if w[0] == '--':
-            w = w[1:]
-            break
-        if w[0] == '-a':
-            w = w[2:]
-        elif re.fullmatch(r'-[cl]+', w[0]):
-            w = w[1:]
-        else:
-            bad.append(pfx + 'exec option outside the allowlist: ' + w[0])
-            return True
-    virtual, vdata = [], set()
-    for x in w:
-        if FWD_ALL.match(x):
-            for j, r in enumerate(rest):
-                if j in rest_data:
-                    vdata.add(len(virtual))
-                virtual.append(r)
-        elif FWD_ONE.match(x):
-            j = int(x.strip('${}')) - 1
-            if j < len(rest):
-                if j in rest_data:
-                    vdata.add(len(virtual))
-                virtual.append(rest[j])
-        elif '$' in x:
-            if not virtual:
-                bad.append(pfx + "an exec line gives the hook's arguments to a command the hasher cannot tell")
-                return True
-            vdata.add(len(virtual))
-            virtual.append('')
-        else:
-            virtual.append(x)
-    if virtual and interp_flags(hid, virtual, vdata, True, 0, refs, bad, depth + 1):
+        roots = sorted(x for x in os.listdir(wt) if x.startswith('-'))
+    except OSError:
+        roots = ['?']
+    if roots:
+        bad.append(pfx + 'a root path starts with - (a staged file name would be a flag): ' + roots[0])
         return True
     return False
 

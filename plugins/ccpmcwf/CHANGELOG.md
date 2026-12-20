@@ -21,14 +21,16 @@ froze.
   wish, R, jruby, truffleruby, julia, elixir, erl, guile, racket, expect, ghc, ghci, runghc,
   runhaskell, gdb, qjs, micropython, xonsh, nu, csh, tcsh and yash; `make --eval`/`-E`; the
   wrappers nix-shell, runuser and sg (refused), xvfb-run and fakeroot (allowlisted).
-- Item 12: a repo text file is judged by what it runs, not by its name only. Its shebang (with
-  `env -S` split) is checked as if it stood in the hook. Security review: the shell is not
-  modelled further. A POSIX shell script that reads the hook's words is judged only when exactly
-  one line refers to the positional parameters, that line is an `exec` line with no redirection,
-  substitution or compound command, and the script has no shift, set with operands, getopts,
-  eval, source or `.`; that exec line is then checked with the hook's words in place. Any other
-  shape, and any positional use in a fish, csh, tcsh or unknown-runner script, stops the run. A
-  script that reads no positional parameter stays a frozen program. A repo executable
+- Item 12: a repo text file is judged by what runs it, not by its name only. A script whose
+  shebang (after env, and env -S split) names a known non-shell interpreter directly, with no
+  wrapper or launcher between, is checked as that argv (`#!/usr/bin/env -S node --require=x`
+  stops the run). Security reviews: a scan of the script text for what it forwards is a denylist
+  and lost 7 times (shift, set --, a redirection on the exec line, a non-exec line, zsh
+  `$argv`/`ARGC`, a line continuation or `${!#}`, a wrapper shebang). So the text is never read
+  for that: any other script at a command position (a shell, a wrapper or launcher runner, an
+  unknown runner, no shebang) stops the run when a hook word after it starts with `-`, or when
+  a root path starts with `-` (pre-commit appends the staged file names, so a root file named
+  `-cX` would be a flag; every hasher point sees a new one). A repo executable
   binary at a command position stops the run unless its name is an interpreter's, a wrapper's or
   a launcher's (choice: the "frozen and not interpreter-like" exception would leave a renamed
   python, `bin/x -cX`, passing).
@@ -37,9 +39,9 @@ froze.
 
 ADR-0645 sweep against 8.10.37 over 612,263 entries (13,239 of them
 `sh -c`): 0 refuse->pass. False-stop replay over 78 local configs (180 local
-hooks, 139 hook words are repo scripts with a shebang): 5 hooks in 1 config are newly refused by
-the one-exec-line rule (4 read the positionals outside an exec line, 1 on more than one line);
-no other verdict changed.
+hooks, 139 hook words are repo scripts with a shebang): no verdict changed. No hook gives a
+`-` word to a repo script that no direct interpreter runs, and no repo has a root path that
+starts with `-`.
 
 ## [8.10.37] - 2026-12-20
 

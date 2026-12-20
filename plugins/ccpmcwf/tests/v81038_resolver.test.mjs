@@ -6,10 +6,11 @@
 // - python -m resolves and freezes its module in a lenient hook too.
 // - More interpreters (ipython, pwsh, tclsh, R, jruby, julia, ...), the shells csh, tcsh and yash, `make --eval`/`-E`
 //   and the wrappers nix-shell, runuser, sg, xvfb-run and fakeroot.
-// - A repo text file is judged by what it runs: its shebang (env -S too), and for a POSIX shell script the one
-//   `exec` line that forwards the hook's arguments. Any other use of the positional parameters (a second line, a
-//   non-exec line, shift, set with operands, getopts, eval, source, a redirection on the exec line) stops the
-//   freeze, and so does any positional use in a fish, csh, tcsh or unknown-runner script. A repo executable binary at a command position stops the freeze unless its name is an interpreter's,
+// - A repo text file is judged by what runs it. A script whose shebang (after env and -S) names a known non-shell
+//   interpreter directly is judged with that interpreter's flag rules. Any other script (a shell, a wrapper or a
+//   launcher runner, an unknown runner, no shebang) stops the freeze when the hook config gives it a flag-shaped
+//   word, or when a root path starts with `-` (a staged file name would be a flag). Its text is never read for
+//   what it forwards. A repo executable binary at a command position stops the freeze unless its name is an interpreter's,
 //   a wrapper's or a launcher's (then it is judged by that name).
 // - INTERP_SHIM takes a wider suffix (python3.12t, node-20); a shim's name is casefolded (bin/Env, bin/Npx).
 //
@@ -75,8 +76,16 @@ function repo() {
     "bin/redirexec": '#!/bin/sh\nexec python3 "$@" 2>/dev/null\n',
     "bin/subst": '#!/bin/sh\nexec python3 "$@" $(cat x)\n',
     "bin/bashargv": '#!/bin/bash\nexec python3 "${BASH_ARGV[@]}"\n',
-    "bin/fish": "#!/usr/bin/env fish\nexec python3 $argv\n",
-    "bin/csh": "#!/bin/csh\nexec python3 $argv:q\n",
+    "bin/fishargv": "#!/usr/bin/env fish\nexec python3 $argv\n",
+    "bin/cshargv": "#!/bin/csh\nexec python3 $argv:q\n",
+    // the second security review of 8.10.38
+    "bin/zshargv": "#!/bin/zsh\nexec python3 $argv\n",
+    "bin/argc": "#!/bin/zsh\n(( ARGC )) && exec python3 $argv[1,-1]\n",
+    "bin/cont": '#!/bin/sh\nexec python3 \\\n  "$@"\n',
+    "bin/indirect": '#!/bin/bash\nexec python3 "${!#}"\n',
+    "bin/nicesh": '#!/usr/bin/env -S nice sh\nexec python3 "$@"\n',
+    "scripts/nicepy.py": "#!/usr/bin/env -S nice python3\nx = 1\n",
+    "scripts/uvpy.py": "#!/usr/bin/env -S uv run --script\nx = 1\n",
     "bin/unknown": "#!/usr/bin/env mytool\nrun $*\n",
     "bin/fishplain": "#!/usr/bin/env fish\necho hi\n",
     "bin/noshebang": 'exec python3 "$@"\n',
@@ -123,9 +132,8 @@ const WRAP = (name, tok) => "wrapper " + name + ": flag outside the allowlist: "
 const SHELLWRAP = (name) => "wrapper " + name + ": runs its command through a shell, or in another root or cwd";
 const MAKE = (tok) => "make: --eval or -E runs inline make code: " + tok;
 const BINARY = (tok) => "repo executable binary as a command word: " + tok;
-const DYN = (f) => "repo script " + f + ": an exec line gives the hook's arguments to a command the hasher cannot tell";
-const SHAPE = (f, why) => "repo script " + f + ": it reads the hook's arguments outside the one exec line the hasher judges: " + why;
-const OTHER = (f, r) => "repo script " + f + ": a " + r + " script that reads the hook's arguments cannot be judged";
+const DASH = (f, tok) => "repo script " + f + ": not run directly by a known non-shell interpreter, and the hook config gives it a flag: " + tok;
+const ROOT = (f, name) => "repo script " + f + ": not run directly by a known non-shell interpreter, and a root path starts with - (a staged file name would be a flag): " + name;
 
 // [entry, the finding it must give]; on 8.10.37 every entry passes but `xvfb-run -a python3 -cX` (a guard)
 const REFUSED = [
@@ -189,34 +197,35 @@ const REFUSED = [
   ["fakeroot -l mytool python3 tools/x.py", WRAP("fakeroot", "-l")],
   ["xvfb-run -a python3 -cX", FLAG("python3", "-cX")],
   // item 12: a repo text file is judged by what it runs
-  ["bin/run -cX", FLAG("python3", "-cX")],
-  ["./bin/run -m evil", "module evil"],
-  ["timeout 5 bin/run -cX", FLAG("python3", "-cX")],
-  ["bash bin/run -cX", FLAG("python3", "-cX")],
-  ["bin/fwd node -e 1", FLAG("node", "-e")],
-  ["bin/dyn tools/x.py", DYN("bin/dyn")],
-  ["bin/envrun -cX", FLAG("python3", "-cX")],
-  ["bin/timed --eval=1", FLAG("node", "--eval=1")],
+  ["bin/run -cX", DASH("bin/run", "-cX")],
+  ["./bin/run -m evil", DASH("./bin/run", "-m")],
+  ["timeout 5 bin/run -cX", DASH("bin/run", "-cX")],
+  ["bash bin/run -cX", DASH("bin/run", "-cX")],
+  ["bin/fwd node -e 1", DASH("bin/fwd", "-e")],
+  ["bin/envrun -cX", DASH("bin/envrun", "-cX")],
+  ["bin/timed --eval=1", DASH("bin/timed", "--eval=1")],
   ["scripts/req.js", FLAG("node", "--require=/tmp/x.js")],
   ["mytool scripts/req.js", FLAG("node", "--require=/tmp/x.js")],
   ["scripts/pyc.py", FLAG("python3", "-c")],
-  ["bin/noshebang -cX", FLAG("python3", "-cX")],
-  // the security review of 8.10.38: only one shape is judged; every other positional use stops the freeze
-  ["bin/shift tools/x.py", SHAPE("bin/shift", "shift")],
-  ["bin/setargs tools/x.py", SHAPE("bin/setargs", "set with operands")],
-  ["bin/getopts tools/x.py", SHAPE("bin/getopts", "getopts")],
-  ["bin/eval tools/x.py", SHAPE("bin/eval", "eval")],
-  ["bin/source tools/x.py", SHAPE("bin/source", "source or .")],
-  ["bin/twolines tools/x.py", SHAPE("bin/twolines", "positional parameters on more than one line")],
-  ["bin/noexec tools/x.py", SHAPE("bin/noexec", "positional parameters outside an exec line")],
-  ["bin/redirfwd tools/x.py", SHAPE("bin/redirfwd", "a redirection or a compound command on the exec line")],
-  ["bin/redirexec tools/x.py", SHAPE("bin/redirexec", "a redirection or a compound command on the exec line")],
-  ["bin/subst tools/x.py", SHAPE("bin/subst", "a redirection or a compound command on the exec line")],
-  ["bin/bashargv tools/x.py", SHAPE("bin/bashargv", "BASH_ARGV")],
-  ["bin/fish tools/x.py", OTHER("bin/fish", "fish")],
-  ["bin/csh tools/x.py", OTHER("bin/csh", "csh")],
-  ["bin/unknown tools/x.py", OTHER("bin/unknown", "mytool")],
-  ["csh bin/csh", OTHER("bin/csh", "csh")],
+  ["bin/noshebang -cX", DASH("bin/noshebang", "-cX")],
+  ["bin/lit --check", DASH("bin/lit", "--check")],
+  // the 7 bypasses the two security reviews of 8.10.38 found in the exec-line model, all refused by the flag rule
+  ["bin/shift tools/x.py -cX", DASH("bin/shift", "-cX")],
+  ["bin/setargs -cX", DASH("bin/setargs", "-cX")],
+  ["bin/redirexec -cX", DASH("bin/redirexec", "-cX")],
+  ["bin/noexec -cX", DASH("bin/noexec", "-cX")],
+  ["bin/zshargv -cX", DASH("bin/zshargv", "-cX")],
+  ["bin/argc -cX", DASH("bin/argc", "-cX")],
+  ["bin/cont -cX", DASH("bin/cont", "-cX")],
+  ["bin/indirect -cX", DASH("bin/indirect", "-cX")],
+  ["bin/nicesh -cX", DASH("bin/nicesh", "-cX")],
+  // a wrapper or launcher between env and the interpreter is no direct interpreter
+  ["scripts/nicepy.py -cX", DASH("scripts/nicepy.py", "-cX")],
+  ["scripts/uvpy.py --x", DASH("scripts/uvpy.py", "--x")],
+  ["bin/fishargv -cX", DASH("bin/fishargv", "-cX")],
+  ["bin/cshargv -cX", DASH("bin/cshargv", "-cX")],
+  ["bin/unknown -cX", DASH("bin/unknown", "-cX")],
+  ["csh bin/cshargv -cX", DASH("bin/cshargv", "-cX")],
   // item 12: a repo executable binary under a name that is no interpreter's
   ["bin/x -cX", BINARY("bin/x")],
   ["./bin/x tools/x.py", BINARY("./bin/x")],
@@ -252,8 +261,11 @@ const PASSED = [
   ["scripts/exec_word.py", ["scripts/exec_word.py"]],
   ["mytool scripts/py.py tools/x.py", ["scripts/py.py", "tools/x.py"]],
   ["bin/run tools/x.py", ["bin/run", "tools/x.py"]],
-  ["bin/run -u tools/x.py", ["bin/run", "tools/x.py"]],
-  ["bin/lit --check", ["bin/lit", "tools/x.py"]],
+  ["bin/lit tools/x.py", ["bin/lit", "tools/x.py"]],
+  ["bin/dyn tools/x.py", ["bin/dyn", "tools/x.py"]],
+  ["scripts/py.py -v --check", ["scripts/py.py"]],
+  ["scripts/envs.py --check", ["scripts/envs.py"]],
+  ["mytool bin/run --check", ["bin/run"]],
   ["bin/redir", ["bin/redir"]],
   ["bin/sete tools/x.py", ["bin/sete", "tools/x.py"]],
   ["bin/fishplain tools/x.py", ["bin/fishplain"]],
@@ -304,7 +316,7 @@ test("8.10.38 #223: the same forms stop the freeze inside an sh -c payload", SKI
       ["sed -e1eid tools/x.py", FLAG("sed", "-e1eid")],
       ["git status; exec python3 tools/x.py perl -e1", FLAG("perl", "-e1")],
       ["make -E mytool", MAKE("-E")],
-      ["exec bin/run -cX", FLAG("python3", "-cX")],
+      ["exec bin/run -cX", DASH("bin/run", "-cX")],
       ["exec bin/x tools/x.py", BINARY("bin/x")],
       ["ipython -cX", FLAG("ipython", "-cX")],
     ]) {
@@ -319,18 +331,20 @@ test("8.10.38 #223: the same forms stop the freeze inside an sh -c payload", SKI
   }
 });
 
-test("8.10.38 #223: a repo script's exec chain is followed to a fixed depth", () => {
+test("8.10.38 #223 security review: a root path that starts with - stops a script that no direct interpreter runs", () => {
   const f = repo();
   try {
-    for (let n = 0; n < 6; n++) writeFileSync(join(f.wt, "bin", "c" + n), "#!/bin/sh\nexec bin/c" + (n + 1) + ' "$@"\n', { mode: 0o755 });
-    writeFileSync(join(f.wt, "bin", "c6"), '#!/bin/sh\nexec python3 "$@"\n', { mode: 0o755 });
-    writeFileSync(join(f.wt, "bin", "loop"), '#!/bin/sh\nexec bin/loop "$@"\n', { mode: 0o755 });
-    const deep = f.hash("bin/c0 tools/x.py").bad;
-    assert.ok(deep.some((x) => x.startsWith("unresolvable local hook h: repo script ") && x.endsWith(": nested too deep")), JSON.stringify(deep));
-    const loop = f.hash("bin/loop tools/x.py").bad;
-    assert.ok(loop.length > 0, "a self-exec loop stops the freeze");
-    assert.deepEqual(f.hash("bin/c4 tools/x.py").bad, []);
-    assert.ok(f.hash("bin/c4 -cX").bad.includes("unresolvable local hook h: " + FLAG("python3", "-cX")));
+    // pre-commit appends the staged file names after the hook's args: a root file or dir named -cX is a flag there
+    writeFileSync(join(f.wt, "-cX"), "x\n");
+    assert.ok(f.hash("bin/run tools/x.py").bad.includes("unresolvable local hook h: " + ROOT("bin/run", "-cX")));
+    assert.ok(f.hash("bash bin/run").bad.includes("unresolvable local hook h: " + ROOT("bin/run", "-cX")));
+    // a direct python script gets the name in sys.argv only, and a hook with no repo script is unchanged
+    assert.deepEqual(f.hash("scripts/py.py").bad, []);
+    assert.deepEqual(f.hash("python3 tools/x.py").bad, []);
+    rmSync(join(f.wt, "-cX"));
+    mkdirSync(join(f.wt, "-x"));
+    writeFileSync(join(f.wt, "-x", "a"), "a\n");
+    assert.ok(f.hash("bin/run").bad.includes("unresolvable local hook h: " + ROOT("bin/run", "-x")));
   } finally {
     f.done();
   }
