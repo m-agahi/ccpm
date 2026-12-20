@@ -166,7 +166,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.10.35";
+const FLEET_VERSION = "8.10.36";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 // ONLY_ENGINE_BEGIN
@@ -1981,7 +1981,7 @@ const PROGRAM_SHA256 = {
   "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
   "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
   "state_write": "9247cdb68906452a003122a043f432b0a1a3b8a3de79155d43e33d6da3e5d268",
-  "test_db_decl": "131d60396b37942968eac3d28547e56164b94bf8bc713e04455ea864e96a8933",
+  "test_db_decl": "a2e9e87d71a13626643b95306ae89b643f4e8fb46c5d40a39f380b9ac587ed15",
   "tf_gate": "99c838f6117073d7bb135db85ac7fccd86435d247d15f222ee5c664fa232b439",
   "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
   "verify_since": "7d28637ccc15a921de957f3743e11761c1661ad1135e5fe5f63075a6807eb801",
@@ -2163,7 +2163,8 @@ const PROGRAM_KEYS = {
   "hasher": ["fingerprint", "hashes", "scripts", "rc_none"],
   "hasher:base": ["fingerprint", "hashes", "changed", "added", "scripts", "rc_none"],
   "branch_scan": ["head", "commits", "refs", "plan_tip_time"],
-  "test_db_decl": ["decl", "error", "args", "ci_db"],
+  // 8.10.36 (yaadgaar #199): ci_tests, the CI test steps (always read)
+  "test_db_decl": ["decl", "error", "args", "ci_db", "ci_tests"],
   // 8.9.14 (yaadgaar #119)
   "runtime_docs": ["docs", "error", "args"],
   "parked:read": ["parked", "args"],
@@ -2309,6 +2310,17 @@ const PROGRAM_OUT = {
         skipped: { type: "array", items: { type: "object", properties: { file: STR, why: STR } } },
         // review of #179: files that name mariadb or mysql with no image parsed
         unparsed: STRS,
+      },
+    },
+    // 8.10.36 (yaadgaar #199): the CI test-step segments, with or without a declaration
+    ci_tests: {
+      type: "object",
+      properties: {
+        files: STRS,
+        runs: { type: "array", items: { type: "object", properties: { file: STR, cmd: STR } } },
+        calls: { type: "array", items: { type: "object", properties: { file: STR, uses: STR } } },
+        skipped: { type: "array", items: { type: "object", properties: { file: STR, why: STR } } },
+        truncated: BOOL,
       },
     },
     digest: STR,
@@ -7786,6 +7798,8 @@ async function planMode(input, date) {
   // 8.9.14 review of 3d945e5 (3): a bad runtime-doc list halts before the test database starts
   const runtimeDocs = runtimeDocsStep(scan.runtime_docs, "infra:branch-scan", lay.mainWt, ws.defaultBranch);
   await testDbStep(scan.test_db, "infra:branch-scan", lay.mainWt, ws.defaultBranch, "Workspace", ["plan", "audit"], names.taskId);
+  // 8.10.36 (yaadgaar #199): the CI test steps, for the test_cmd check after the plan
+  ciTestsStep(scan.test_db, "infra:branch-scan");
 
   phase("Plan");
   let draft = null;
@@ -7852,6 +7866,7 @@ async function planMode(input, date) {
   const ua = un && auto;
   const one = new Set((it.tried || []).filter((t) => t && t.error === null).map((t) => t.ledger)).size === 1;
   let p, pc, blockers, runGates, decided;
+  let ciAdv = null;
   try {
     p = await planAndAudit({
       common, brief, date, baseRef: ws.baseRef, remoteSlug: ws.remoteSlug, remoteUrl: ws.remoteUrl, runtimeDocs, onPlanPath: (x) => (draft = x),
@@ -7862,6 +7877,8 @@ async function planMode(input, date) {
       lastFp: carry ? carry.fp : null,
     });
     budgetStop("the plan commit");
+    // 8.10.36 (yaadgaar #199): a test_cmd runner the repo's CI never runs is an advisory open decision
+    ciAdv = ciTestAdvice(state.ciTests, p.planFacts.test_cmd, ws.defaultBranch);
     // decided before the seal (the gate agents count into it)
     blockers = confirm === "default" || ua ? defaultBlockers(p, input, raw) : [];
     if (parkedBad && (confirm === "default" || ua)) blockers.push(PARKED_UNREADABLE);
@@ -7869,6 +7886,8 @@ async function planMode(input, date) {
     decided = ua ? blockers.filter((b) => !/^plan touches IaC path/.test(b) && !(/^task id /.test(b) && !one)) : [];
     if (ua) blockers = blockers.filter((b) => decided.indexOf(b) < 0);
     runGates = ua ? !blockers.length : auto ? !p.relaxed.length && !parkedBad : confirm === "default" && !blockers.length;
+    // 8.10.36 (yaadgaar #199): the CI advisory asks, as an open decision does, so the seal leaves out the gate agents
+    if (ciAdv && confirm !== "ask") runGates = false;
     pc = await commitPlanAndRef({
       worktree: lay.mainWt,
       branch: lay.branch,
@@ -7911,16 +7930,19 @@ async function planMode(input, date) {
   // 8.10.21 (ADR-1761): a non-empty Open decisions section in the sealed plan asks under every confirm mode
   // that could build without asking; it is never decided, unattended included
   // 8.10.21 (ADR-1762): an unknown count (no Open decisions heading) asks too
-  const od = odForces(pc.sections) && confirm !== "ask";
+  // 8.10.36 (yaadgaar #199): the CI advisory (ciAdv) is one more open decision: it asks the same way, never decided
+  const odWhy = (odForces(pc.sections) ? [openDecisionsText(pc.sections)] : []).concat(ciAdv ? [ciAdv] : []);
+  const od = !!odWhy.length && confirm !== "ask";
+  const ciX = ciAdv ? { ci_test_advisory: ciAdv } : {};
   if (od) {
-    if (confirm === "default" || ua) blockers.push(openDecisionsText(pc.sections));
+    if (confirm === "default" || ua) blockers.push(...odWhy);
     runGates = false;
   }
   if (ua && confirm !== confirm0) autoDecide("confirm", "auto", "the Build confirmation (confirm " + confirm0 + (input.brief_marker ? "; the fleet-brief marker is treated as a ruling" : "") + ")");
   for (const b of decided) autoDecide("default-blocker", "decided", b + (/^re-plan relaxed/.test(b) ? "; the intent judge rules on it" : b === PARKED_UNREADABLE ? ": " + parked.unreadable + "; plan-audit passed; the auto gates run" : /^task id /.test(b) && ls ? "; ledger_source " + ls.ledger + " " + ls.ref : ""));
   if (ua && blockers.length) {
     gate("unattended: asking Max (" + blockers.join("; ") + ")");
-    return awaiting("plan ready: confirm, then run mode build with plan_ref" + ledgerSourceText(ls), p, pc, Object.assign(od ? { ask_reason: "open_decisions" } : {}, { ledger_source: ls, confirm_reason: blockers.concat(p.relaxed.length && !blockers.some((b) => /^re-plan relaxed/.test(b)) ? ["re-plan relaxed: " + p.relaxed.join("; ")] : []).join("; ") }));
+    return awaiting("plan ready: confirm, then run mode build with plan_ref" + ledgerSourceText(ls), p, pc, Object.assign(od ? { ask_reason: "open_decisions" } : {}, ciX, { ledger_source: ls, confirm_reason: blockers.concat(p.relaxed.length && !blockers.some((b) => /^re-plan relaxed/.test(b)) ? ["re-plan relaxed: " + p.relaxed.join("; ")] : []).join("; ") }));
   }
   // a relaxed re-plan never reaches the auto gates (unattended: the intent judge rules on it); 8.10.21 (review of
   // #178): open decisions ask first, so the user sees them with the other reasons
@@ -7929,15 +7951,18 @@ async function planMode(input, date) {
   if (auto && !ua && parkedBad && !od)
     return autoFailResult({ failedCheck: "intent", reasons: [PARKED_UNREADABLE + ": " + parked.unreadable], intent: null }, p.planPath, pc.tiny, pc.sections);
   if (!runGates) {
-    const extra = { ledger_source: ls };
+    const extra = Object.assign({ ledger_source: ls }, ciX);
     if (od) extra.ask_reason = "open_decisions";
     if (confirm === "default") {
       extra.confirm_reason = blockers.join("; ");
       gate("confirm default: asking Max (" + extra.confirm_reason + ")");
     } else if (od) {
-      extra.confirm_reason = [openDecisionsText(pc.sections)].concat(p.relaxed.length ? ["re-plan relaxed: " + p.relaxed.join("; ")] : [], parkedBad ? [PARKED_UNREADABLE + ": " + parked.unreadable] : []).join("; ");
+      extra.confirm_reason = odWhy.concat(p.relaxed.length ? ["re-plan relaxed: " + p.relaxed.join("; ")] : [], parkedBad ? [PARKED_UNREADABLE + ": " + parked.unreadable] : []).join("; ");
       gate("confirm auto: asking Max (" + extra.confirm_reason + ")");
     } else if (p.relaxed.length) extra.confirm_reason = "re-plan relaxed: " + p.relaxed.join("; ");
+    // 8.10.36 (yaadgaar #199): confirm ask shows the CI advisory too
+    if (ciAdv && !extra.confirm_reason) extra.confirm_reason = ciAdv;
+    else if (ciAdv && extra.confirm_reason.indexOf(ciAdv) < 0) extra.confirm_reason += "; " + ciAdv;
     return awaiting("plan ready: confirm, then run mode build with plan_ref" + ledgerSourceText(ls), p, pc, extra);
   }
   if (confirm === "default") gate("confirm default: eligible (bug_fix, new_behaviour false, no IaC path, no relaxed re-plan, no unreadable parked prior); running the auto gates");
@@ -8638,6 +8663,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   // Review of 3d945e5: it keeps every glob the plan sealed, and it halts before the test database starts
   const runtimeDocs = runtimeDocsSealed(pf.runtime_docs, runtimeDocsStep(v.runtime_docs, "infra:verify-plan", mainWt, defaultBranch), ref.plan_ref, defaultBranch);
   await testDbStep(v.test_db, "infra:verify-plan", mainWt, defaultBranch, "Verify", writerDbs.concat(["plan", "audit", "tjudge", "coder", "cjudge", "review", "hooks", "hrun", "gates"]), names.taskId);
+  // 8.10.36 (yaadgaar #199): the CI test steps at origin, read again for this build
+  ciTestsStep(v.test_db, "infra:verify-plan");
   const frozenFiles = [];
   for (const c of testable) for (const f of c.test_files) frozenFiles.push(f);
   const hashedFiles = frozenFiles;
@@ -8756,8 +8783,10 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     phase("Auto-confirm");
     // 8.10.21 (review of #178, ADR-1761, ADR-1762): open decisions (or an unknown section) ask before any gate; the
     // user's Build (build mode with no confirm "auto") builds this plan ref
-    if (odForces(sections)) {
-      const why = openDecisionsText(sections);
+    // 8.10.36 (yaadgaar #199): and a test_cmd runner the repo's CI never runs (read again at verify-plan)
+    const ciAdv = ciTestAdvice(state.ciTests, planFacts.test_cmd, defaultBranch);
+    if (odForces(sections) || ciAdv) {
+      const why = (odForces(sections) ? [openDecisionsText(sections)] : []).concat(ciAdv ? [ciAdv] : []).join("; ");
       gate("confirm auto: asking Max (" + why + ")");
       const cum = Object.assign({}, ref.history);
       delete cum.preflight;
@@ -8772,7 +8801,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         cumulative: cum,
         ask_reason: "open_decisions",
         confirm_reason: why,
-      }, sectionsFields(sections));
+      }, ciAdv ? { ci_test_advisory: ciAdv } : {}, sectionsFields(sections));
     }
     if (!Array.isArray(ref.plan_diff)) halt("s", "needs_human", LEGACY_REF);
     if (planFacts.change_kind === null || planFacts.new_behaviour === null)
@@ -11056,6 +11085,8 @@ async function replan(ctx) {
   const prHead = state.pr ? ctx.expectedHead : null;
   // 7.4.0 (#61): a re-plan that touches an IaC path asks, as the first plan does
   const iac = Array.from(new Set(planScopePaths(p.planFacts, p.criteria).map((q) => normPath(String(q))))).filter(isIacPath);
+  // 8.10.36 (yaadgaar #199): the re-plan's test_cmd against the CI read at verify-plan (an ask carries it)
+  const ciAdv = ciTestAdvice(state.ciTests, p.planFacts.test_cmd, common.default_branch);
   // 7.4.0 review A-M4: the untrusted coder never forces a re-plan build; Max's Q4 covers review and sweep findings
   if (state.unattended && ctx.testConflict) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": the plan_wrong started from a coder test conflict");
   else if (state.unattended && state.autoReplanned) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": the run already built one re-plan");
@@ -11063,6 +11094,8 @@ async function replan(ctx) {
   else if (state.unattended && iac.length) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": plan touches IaC path " + logPath(iac.join(", ")));
   // 8.10.21 (ADR-1761)
   else if (state.unattended && odForces(pc.sections)) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": " + openDecisionsText(pc.sections, false));
+  // 8.10.36 (yaadgaar #199): a re-plan whose test_cmd runner the repo's CI never runs asks too
+  else if (state.unattended && ciAdv) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": the CI test_cmd advisory (yaadgaar #199)");
   else if (state.unattended) {
     state.autoReplanned = true;
     autoDecide("plan_wrong", "build", who + " re-plan " + n + ": the auto gates, then the build in this run" + (prHead ? "; the PR is open: the new commits go on its head " + prHead + ", never force-pushed" : ""));
@@ -11073,13 +11106,13 @@ async function replan(ctx) {
     Object.assign(state, { rounds: { tests: 0, code: 0 }, freezeDigest: null, gatesNotRun: null, advisories: null, gates: {}, review: null });
     return buildFromRef(ctx.input, date, pc.tiny, lay, ctx.ws, { rerunGates: false, intent: g.intent, agentsBase: state.agents, full: pc.full, prHead });
   }
-  return awaiting(who + " plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref", p, pc, {
+  return awaiting(who + " plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref", p, pc, Object.assign({
     proposed_plan_change: proposed,
     plan_findings: ctx.findings,
     superseded_ref: superseded,
     superseded_tree_ref: supersededTree,
     superseded_head: ctx.expectedHead,
-  });
+  }, ciAdv ? { ci_test_advisory: ciAdv } : {}));
 }
 // ONLY_ENGINE_END
 // ONLY_RUN_BEGIN
@@ -11456,7 +11489,7 @@ function testDbCiCheck(decl, c, label, defaultBranch) {
       "s",
       "needs_human",
       DB_DECL_FILE + " at origin/" + defaultBranch + " declares " + decl.engine + " " + decl.major + ", but CI " +
-        bad.slice(0, 5).map((x) => x.file + " runs " + x.image + " (" + x.engine + " " + x.major + ")").join("; ") +
+        bad.slice(0, 5).map((x) => capPath(x.file) + " runs " + capPath(x.image) + " (" + capPath(x.engine) + " " + x.major + ")").join("; ") +
         ": the fleet's tests would pass on a database version CI does not run. Make them one version: change \"major\" in " + DB_DECL_FILE +
         " (known: " + Object.keys(DB_IMAGES).join(", ") + ") or the CI image, on " + defaultBranch + ", then run again",
       "db"
@@ -11466,17 +11499,76 @@ function testDbCiCheck(decl, c, label, defaultBranch) {
   // major); anything else that is not a mismatch is unknown
   const nulls = c.images.filter((x) => x.major === null);
   if (known.length && !nulls.length && !c.skipped.length && !c.unparsed.length && !c.calls.length) {
-    gate("test database vs CI: " + decl.engine + " " + decl.major + " matches " + known.slice(0, 5).map((x) => x.file + " (" + x.image + ")").join(", ") + (known.length > 5 ? " (+" + (known.length - 5) + " more)" : ""));
+    gate("test database vs CI: " + decl.engine + " " + decl.major + " matches " + known.slice(0, 5).map((x) => capPath(x.file) + " (" + capPath(x.image) + ")").join(", ") + (known.length > 5 ? " (+" + (known.length - 5) + " more)" : ""));
     return;
   }
   const why = [];
-  if (known.length) why.push(decl.engine + " " + decl.major + " matches " + known.slice(0, 5).map((x) => x.file + " (" + x.image + ")").join(", ") + ", but not every CI database reference could be read");
-  if (nulls.length) why.push("no readable major in " + nulls.slice(0, 5).map((x) => x.file + ": " + x.image).join(", "));
-  if (!c.images.length && !c.unparsed.length) why.push("no MariaDB or MySQL service image in the CI files" + (c.files.length ? " (" + c.files.slice(0, 5).join(", ") + ")" : " (none read)"));
-  for (const x of c.unparsed.slice(0, 5)) why.push("unparsed reference in " + x);
-  for (const x of c.calls.slice(0, 5)) why.push(x.file + " calls " + x.uses + " (not read)");
-  for (const x of c.skipped.slice(0, 5)) why.push(x.file + " skipped: " + x.why);
+  // review of #194 (7.4.0 #13 rule): every CI-file value in a line goes through capPath (no control character)
+  if (known.length) why.push(decl.engine + " " + decl.major + " matches " + known.slice(0, 5).map((x) => capPath(x.file) + " (" + capPath(x.image) + ")").join(", ") + ", but not every CI database reference could be read");
+  if (nulls.length) why.push("no readable major in " + nulls.slice(0, 5).map((x) => capPath(x.file) + ": " + capPath(x.image)).join(", "));
+  if (!c.images.length && !c.unparsed.length) why.push("no MariaDB or MySQL service image in the CI files" + (c.files.length ? " (" + c.files.slice(0, 5).map(capPath).join(", ") + ")" : " (none read)"));
+  for (const x of c.unparsed.slice(0, 5)) why.push("unparsed reference in " + capPath(x));
+  for (const x of c.calls.slice(0, 5)) why.push(capPath(x.file) + " calls " + capPath(x.uses) + " (not read)");
+  for (const x of c.skipped.slice(0, 5)) why.push(capPath(x.file) + " skipped: " + capPath(x.why));
   gate("test database vs CI: unknown (" + why.join("; ") + "); advisory: the run goes on with " + decl.engine + " " + decl.major + " as " + DB_DECL_FILE + " declares, so check that CI runs the same major");
+}
+// 8.10.36 (yaadgaar #199): test_db_decl.py's ci_tests, the test-step segments of the repo's CI files at
+// origin/<default> (read with or without a declaration). Read after testDbStep (which checked the relay's digest
+// and arguments); kept in state.ciTests for the checks of this run. A relay with no usable ci_tests halts.
+function ciTestsShapeOk(c) {
+  if (!c || typeof c !== "object" || Array.isArray(c)) return false;
+  const rows = (a, keys) => Array.isArray(a) && a.length <= 64 && a.every((x) => x && typeof x === "object" && keys.every((k) => typeof x[k] === "string"));
+  return Array.isArray(c.files) && c.files.every((x) => typeof x === "string") && rows(c.runs, ["file", "cmd"]) && rows(c.calls, ["file", "uses"]) && rows(c.skipped, ["file", "why"]) && typeof c.truncated === "boolean";
+}
+function ciTestsStep(t, label) {
+  if (!ciTestsShapeOk(t.ci_tests)) halt("s", "failed", label + ": the relayed " + DB_DECL_FILE + " read has no usable ci_tests (the CI test steps)", "db");
+  state.ciTests = t.ci_tests;
+}
+// 8.10.36 (yaadgaar #199): does the repo's CI run the test_cmd's runner? A segment of a CI test step runs it when
+// testRunnerPrefix, at any word of the segment, gives the test_cmd's runner kind (a wrapper such as "poetry run"
+// is skipped over). A clean read (CI files, nothing called, skipped or cut) with no such segment returns the
+// advisory text: an open decision that asks under every confirm mode that could build without asking, never a
+// stop. No CI files, a call, a skipped file, a cut list or a make or npm test step (a target or script it does not
+// follow) is unknown: a gate line only (the #196 precedent).
+function ciTestAdvice(c, testCmd, defaultBranch) {
+  const words = (x) => String(x).trim().split(/\s+/).filter(Boolean);
+  const kindAt = (w) => {
+    for (let i = 0; i < w.length; i++) {
+      const r = testRunnerPrefix(w.slice(i));
+      if (r) return r.kind;
+    }
+    return null;
+  };
+  const r0 = testRunnerPrefix(words(testCmd && testCmd.command));
+  if (!r0 || !c) return null;
+  // review of #194: the npm and jest kinds are related (an npm test script often runs jest, and npx jest is what it runs)
+  const NODE = ["npm", "jest"];
+  const same = (k) => k === r0.kind || (NODE.indexOf(r0.kind) >= 0 && NODE.indexOf(k) >= 0);
+  const runs = c.runs.map((x) => ({ file: capPath(x.file), cmd: capPath(x.cmd).slice(0, 80), kind: kindAt(words(x.cmd)) }));
+  const hits = runs.filter((x) => same(x.kind));
+  if (hits.length) {
+    gate("test_cmd vs CI: " + r0.kind + " runs in " + hits.slice(0, 3).map((x) => x.file + " (" + x.cmd + ")").join(", ") + (hits.length > 3 ? " (+" + (hits.length - 3) + " more)" : ""));
+    return null;
+  }
+  const why = [];
+  // review of #194: a test segment whose runner the table does not read (pnpm run test, tox, a variable, sh -c "...")
+  // may run the test_cmd's runner: unknown, never absent. Only every segment of a known other kind can ask
+  for (const x of runs.filter((y) => y.kind === null).slice(0, 5)) why.push(x.file + " runs " + x.cmd + " (runner not read)");
+  // review of #199: make test and npm test run a target or a script this check does not follow (unknown, not absent)
+  for (const x of runs.filter((y) => y.kind === "make" || y.kind === "npm").slice(0, 5)) why.push(x.file + " runs " + x.cmd + " (not followed)");
+  if (!c.files.length) why.push("no CI files at origin/" + defaultBranch + " (.github/workflows/*.yml|*.yaml, .gitlab-ci.yml)");
+  for (const x of c.calls.slice(0, 5)) why.push(capPath(x.file) + " calls " + capPath(x.uses) + " (not read)");
+  for (const x of c.skipped.slice(0, 5)) why.push(capPath(x.file) + " skipped: " + capPath(x.why));
+  if (c.truncated) why.push("more than 64 CI test segments (the list is cut)");
+  if (why.length) {
+    gate("test_cmd vs CI: unknown (" + why.join("; ") + "); advisory: no CI run step of " + r0.kind + " was found, check that CI runs the fleet's tests");
+    return null;
+  }
+  const adv =
+    "CI never runs the plan's test_cmd runner " + r0.kind + ": no run step in " + c.files.slice(0, 5).map(capPath).join(", ") + (c.files.length > 5 ? " (+" + (c.files.length - 5) + " more)" : "") +
+    " at origin/" + defaultBranch + " starts it, so the fleet's tests would hold only inside the fleet (advisory open decision, yaadgaar #199: decide whether CI should run them)";
+  gate("test_cmd vs CI: " + adv);
+  return adv;
 }
 async function testDbStep(t, label, wt, defaultBranch, phaseName, consumers, taskId) {
   if (!t || typeof t !== "object") halt("s", "failed", label + ": no test_db relay (the " + DB_DECL_FILE + " read)", "db");
@@ -11608,7 +11700,7 @@ const RUN_WORKFLOW = "ccpmcwf:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows ccpmcwf:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "0f5ce15fec01ed7a4870ba1b75594ab4024fd585257c21ace999cdd672a73916";
+const RUN_SHA256 = "43291ef40b3d7e8356f360513ce3d033844b2c0661bba0ccb96b90dea0b7a010";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

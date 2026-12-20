@@ -1467,7 +1467,7 @@ export function verifyStub(store) {
 // script's own check (its PROGRAM_SHA256 table entry, 4.0.1) meets the file's. A stub that
 // names a program, or a __raw stub, is left alone.
 export const SCRIPTS_SRC = join(HERE, "..", "scripts");
-export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.10.35/scripts";
+export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.10.36/scripts";
 const GEN = await import(join(SCRIPTS_SRC, "gen.mjs"));
 // [[program name, sha256 the workflow's PROGRAM_SHA256 table holds]] (4.0.1)
 export const PROGRAMS = Object.entries(GEN.programs(SOURCE));
@@ -1827,6 +1827,9 @@ export function fillPrograms(label, r, prompt) {
   // 8.10.23 (#196): a test_db stub with no ci_db read no CI files: null with no declaration, else an empty read (unknown)
   if (/^infra:(branch-scan|verify-plan)$/.test(label) && r.test_db && typeof r.test_db === "object" && !("ci_db" in r.test_db))
     r.test_db.ci_db = r.test_db.decl ? { files: [], images: [], calls: [], skipped: [], unparsed: [] } : null;
+  // 8.10.36 (#199): a test_db stub with no ci_tests read no CI files (unknown: no ask)
+  if (/^infra:(branch-scan|verify-plan)$/.test(label) && r.test_db && typeof r.test_db === "object" && !("ci_tests" in r.test_db))
+    r.test_db.ci_tests = { files: [], runs: [], calls: [], skipped: [], truncated: false };
   const hit = PROGRAM_LABELS.find(([re]) => re.test(label));
   if (!hit) return r;
   for (const [slot, name, keys0] of hit[1]) fillSlot(slot ? r[slot] : r, name, keys0, label, prompt);

@@ -109,7 +109,7 @@ os.environ['GIT_CONFIG_NOSYSTEM'] = '1'
 # origin/<default branch> (never the worktree: a role cannot declare it)
 wt, branch = sys.argv[1], sys.argv[2]
 fleet_gitdir(wt)
-out = {'decl': None, 'error': None, 'args': [wt, branch], 'ci_db': None}
+out = {'decl': None, 'error': None, 'args': [wt, branch], 'ci_db': None, 'ci_tests': None}
 def done():
     out['program'] = _PROG
     out['digest'] = hashlib.sha256(json.dumps(out, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
@@ -167,6 +167,149 @@ ls = subprocess.run(G + ['ls-tree', '-z', '--full-tree', base, '--', '.fleet-tes
 if ls.returncode != 0:
     out['error'] = 'git cannot list the tree of origin/' + branch
     done()
+# 8.10.23 (yaadgaar #196): the repo's CI files at the same commit: .github/workflows/*.yml|*.yaml and
+# .gitlab-ci.yml, at most CI_MAX_FILES files of at most CI_MAX_BYTES bytes each
+CI_DIR = '.github/workflows'
+CI_MAX_FILES, CI_MAX_BYTES, CI_MAX_ROWS = 64, 1 << 18, 64
+# 8.10.36 review: a git failure on the CI files is a 'fail' row (with the #196 error text), not an error here:
+# with a declaration it is still the #196 error (below); with none, ci_tests lists it as skipped (unknown)
+ci_read = []
+def ls_tree(path):
+    r = subprocess.run(G + ['ls-tree', '-z', '--full-tree', base, '--', path], capture_output=True)
+    if r.returncode != 0:
+        ci_read.append(('fail', path, 'git cannot list', 'git cannot list ' + path + ' at origin/' + branch))
+        return []
+    rows = []
+    for e in r.stdout.split(b'\0'):
+        if not e:
+            continue
+        m, name = e.split(b'\t', 1)
+        rows.append((m.split(b' '), name.decode('utf-8', 'replace')))
+    return rows
+cands = []
+for meta, name in ls_tree(CI_DIR + '/'):
+    if re.search(r'\.ya?ml$', name):
+        cands.append((meta, name))
+for meta, name in ls_tree('.gitlab-ci.yml'):
+    cands.append((meta, name))
+# 8.10.36 (yaadgaar #199): the CI files are read once, before the declaration: ci_db (with a declaration) and
+# ci_tests (always) scan the same texts. ci_read keeps the order: ('text', name, text), ('skip', name, why) or
+# ('fail', name, why, error)
+for meta, name in cands[:CI_MAX_FILES]:
+    if len(meta) != 3 or meta[1] != b'blob' or meta[0] not in (b'100644', b'100755'):
+        ci_read.append(('skip', name, 'not a file'))
+        continue
+    b = subprocess.run(G + ['cat-file', 'blob', meta[2].decode('ascii', 'replace')], capture_output=True)
+    if b.returncode != 0:
+        ci_read.append(('fail', name, 'git cannot read', 'git cannot read ' + name + ' at origin/' + branch))
+        continue
+    if len(b.stdout) > CI_MAX_BYTES:
+        ci_read.append(('skip', name, 'larger than %d bytes' % CI_MAX_BYTES))
+        continue
+    try:
+        ci_read.append(('text', name, b.stdout.decode('utf-8')))
+    except UnicodeDecodeError:
+        ci_read.append(('skip', name, 'not UTF-8'))
+for meta, name in cands[CI_MAX_FILES:]:
+    ci_read.append(('skip', name, 'more than %d CI files' % CI_MAX_FILES))
+def skipped_rows():
+    # at most CI_MAX_ROWS rows: the last one counts the rest
+    rows = [{'file': r[1], 'why': r[2]} for r in ci_read if r[0] in ('skip', 'fail')]
+    if len(rows) > CI_MAX_ROWS:
+        n = len(rows) - (CI_MAX_ROWS - 1)
+        rows = rows[:CI_MAX_ROWS - 1] + [{'file': '(%d more)' % n, 'why': 'not listed'}]
+    return rows
+# review of 3643727: a "#" inside a quoted string is not a comment ('db #1'); one left-to-right scan (linear)
+COMMENT_SCAN = re.compile(r'"[^"]*"|\'[^\']*\'|(?:(?<=\s)|^)#')
+def strip_comment(line):
+    if '#' not in line:
+        return line
+    for m in COMMENT_SCAN.finditer(line):
+        if m.group(0) == '#':
+            return line[:m.start()]
+    return line
+USES = re.compile(r'^\s*(?:-\s+)?uses\s*:\s*["\']?([^"\'\s#]+)')
+# 8.10.36 (yaadgaar #199): ci_tests, the test-step commands of the same CI files, with or without a declaration.
+# A line scan (no YAML parser): GitHub run: values (inline, or a | or > block: the lines indented past the key)
+# and GitLab script, before_script and after_script values (inline, or the list under the key). Each command is
+# split into segments on && || ; | & and a segment is kept (spaces collapsed, at most 300 characters) when one of
+# its words (quotes stripped) is a test word: pytest, jest, vitest, tox, nox, gotestsum, nextest, test or
+# test:<name>, or when its command word (after env and NAME=value words) is a variable ($X, ${{ }}): the review of
+# #194 makes the engine read such a segment as unknown, never as absent. The engine decides the runner; this
+# program only reports. A reusable workflow, a local action (uses: ./ outside the workflows dir) and a GitLab
+# include: are calls, never followed. At most CI_MAX_ROWS segments: more sets truncated.
+RUN_KEY = re.compile(r'^(\s*)(?:-\s+)?run\s*:(?:\s+(\S.*))?$')
+SCRIPT_KEY = re.compile(r'^(\s*)(?:-\s+)?(?:script|before_script|after_script)\s*:(?:\s+(\S.*))?$')
+BLOCK_HEAD = re.compile(r'[|>][-+0-9]{0,2}')
+SEG = re.compile(r'&&|\|\||[;|&]')
+TEST_WORD = re.compile(r'pytest|jest|vitest|tox|nox|gotestsum|nextest|test(?::[A-Za-z0-9_.-]+)?')
+ENV_WORD = re.compile(r'env|[A-Za-z_][A-Za-z0-9_]*=.*')
+def test_like(words):
+    if any(TEST_WORD.fullmatch(w.strip('"\'')) for w in words):
+        return True
+    i = 0
+    while i < len(words) and ENV_WORD.fullmatch(words[i]):
+        i += 1
+    return i < len(words) and words[i].startswith('$')
+def unquote(v):
+    v = v.strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in '"\'':
+        v = v[1:-1]
+    return v
+tests = {'files': [], 'runs': [], 'calls': [], 'skipped': skipped_rows(), 'truncated': False}
+def test_cmd_line(name, cmd):
+    for seg in SEG.split(cmd):
+        words = seg.split()
+        if not test_like(words):
+            continue
+        if len(tests['runs']) >= CI_MAX_ROWS:
+            tests['truncated'] = True
+            return
+        tests['runs'].append({'file': name, 'cmd': ' '.join(words)[:300]})
+def test_call(name, uses):
+    if len(tests['calls']) < CI_MAX_ROWS:
+        tests['calls'].append({'file': name, 'uses': uses[:300]})
+for row in ci_read:
+    if row[0] != 'text':
+        continue
+    name, text = row[1], row[2]
+    tests['files'].append(name)
+    # block: (indent of the key, gitlab list) while inside a run: block or a script list
+    block = None
+    for line in text.split('\n'):
+        line = strip_comment(line).rstrip()
+        if block is not None:
+            ind = len(line) - len(line.lstrip())
+            if not line or ind > block[0] or (block[1] and ind == block[0] and line.lstrip().startswith('- ')):
+                v = line.strip()
+                if block[1] and v.startswith('- '):
+                    v = v[2:]
+                if v:
+                    test_cmd_line(name, unquote(v))
+                continue
+            block = None
+        u = USES.match(line)
+        if u:
+            v = u.group(1)
+            if ('/.github/workflows/' in v and not v.startswith('./')) or (v.startswith('./') and not v.startswith('./.github/workflows/')):
+                test_call(name, v)
+        if re.match(r'^include\s*:', line):
+            test_call(name, 'include')
+        m = RUN_KEY.match(line) or SCRIPT_KEY.match(line)
+        if not m:
+            continue
+        gl = m.re is SCRIPT_KEY
+        v = m.group(2)
+        if v is None or BLOCK_HEAD.fullmatch(v):
+            block = (len(m.group(1)), gl)
+        else:
+            v = unquote(v)
+            if gl and v.startswith('[') and v.endswith(']'):
+                for x in v[1:-1].split(','):
+                    test_cmd_line(name, unquote(x))
+            else:
+                test_cmd_line(name, v)
+out['ci_tests'] = tests
 if not ls.stdout:
     done()
 meta = ls.stdout.split(b'\t', 1)[0].split(b' ')
@@ -191,32 +334,17 @@ if p:
     out['error'] = p
     done()
 out['decl'] = d
+# 8.10.36 review: with a declaration, a CI file git could not list or read is the #196 error, as before
+for row in ci_read:
+    if row[0] == 'fail':
+        out['decl'] = None
+        out['error'] = row[3]
+        done()
 # 8.10.23 (yaadgaar #196, option d): the MariaDB/MySQL service images of the repo's CI files at the same
 # commit. A line scan (no YAML parser): image:, name:, container: values and GitLab list items whose image
 # name is mariadb or mysql. The engine compares each parseable major with the declared one; this program
 # only reports. A reusable workflow (uses:) or a GitLab include: is recorded, never followed.
-CI_DIR = '.github/workflows'
-CI_MAX_FILES, CI_MAX_BYTES, CI_MAX_ROWS = 64, 1 << 18, 64
-ci = {'files': [], 'images': [], 'calls': [], 'skipped': [], 'unparsed': []}
-def ls_tree(path):
-    r = subprocess.run(G + ['ls-tree', '-z', '--full-tree', base, '--', path], capture_output=True)
-    if r.returncode != 0:
-        out['decl'] = None
-        out['error'] = 'git cannot list ' + path + ' at origin/' + branch
-        done()
-    rows = []
-    for e in r.stdout.split(b'\0'):
-        if not e:
-            continue
-        m, name = e.split(b'\t', 1)
-        rows.append((m.split(b' '), name.decode('utf-8', 'replace')))
-    return rows
-cands = []
-for meta, name in ls_tree(CI_DIR + '/'):
-    if re.search(r'\.ya?ml$', name):
-        cands.append((meta, name))
-for meta, name in ls_tree('.gitlab-ci.yml'):
-    cands.append((meta, name))
+ci = {'files': [], 'images': [], 'calls': [], 'skipped': skipped_rows(), 'unparsed': []}
 # review of #179: every pattern runs on an rstripped line and ends in (\S.*)$, so a long line is linear
 KEYED = re.compile(r'^\s*(?:-\s+)?(?:image|name|container)\s*:\s*(\S.*)$')
 LISTED = re.compile(r'^\s*-\s+(\S.*)$')
@@ -235,17 +363,7 @@ COMPOSE = re.compile(r'(?:^|[\s;&|(`"\'])(?:docker[ \t]+compose|docker-compose|p
 BUILD = re.compile(r'(?:^|[\s;&|(`"\'])(?:docker[ \t]+(?:buildx[ \t]+)?build|docker[ \t]+buildx|podman[ \t]+build|buildah)\b|^\s*-?\s*build\s*:')
 # a bare service key (mariadb: / - mysql:) names no image
 BARE_KEY = re.compile(r'^\s*-?\s*(?:mariadb|mysql)\s*:\s*$', re.I)
-USES = re.compile(r'^\s*(?:-\s+)?uses\s*:\s*["\']?([^"\'\s#]+)')
 MAJOR = re.compile(r'([0-9]{1,3})\.([0-9]{1,3})(?:[.+_-].*)?')
-# review of 3643727: a "#" inside a quoted string is not a comment ('db #1'); one left-to-right scan (linear)
-COMMENT_SCAN = re.compile(r'"[^"]*"|\'[^\']*\'|(?:(?<=\s)|^)#')
-def strip_comment(line):
-    if '#' not in line:
-        return line
-    for m in COMMENT_SCAN.finditer(line):
-        if m.group(0) == '#':
-            return line[:m.start()]
-    return line
 def run_refs(line):
     # every mariadb/mysql reference on the line: {image, engine, major (None: not readable)}
     refs = []
@@ -293,26 +411,13 @@ def db_image(v):
         return None
     m = MAJOR.fullmatch(tag) if tag else None
     return {'image': v, 'engine': nm, 'major': (m.group(1) + '.' + m.group(2)) if m else None}
-for meta, name in cands[:CI_MAX_FILES]:
-    if len(meta) != 3 or meta[1] != b'blob' or meta[0] not in (b'100644', b'100755'):
-        ci['skipped'].append({'file': name, 'why': 'not a file'})
+for row in ci_read:
+    if row[0] != 'text':
         continue
-    b = subprocess.run(G + ['cat-file', 'blob', meta[2].decode('ascii', 'replace')], capture_output=True)
-    if b.returncode != 0:
-        out['decl'] = None
-        out['error'] = 'git cannot read ' + name + ' at origin/' + branch
-        done()
-    if len(b.stdout) > CI_MAX_BYTES:
-        ci['skipped'].append({'file': name, 'why': 'larger than %d bytes' % CI_MAX_BYTES})
-        continue
-    try:
-        text = b.stdout.decode('utf-8')
-    except UnicodeDecodeError:
-        ci['skipped'].append({'file': name, 'why': 'not UTF-8'})
-        continue
+    name, text = row[1], row[2]
     ci['files'].append(name)
     unparsed = False
-    for line in text.splitlines():
+    for line in text.split('\n'):
         line = strip_comment(line).rstrip()
         u = USES.match(line)
         if u and '/.github/workflows/' in u.group(1) and not u.group(1).startswith('./') and len(ci['calls']) < CI_MAX_ROWS:
@@ -350,11 +455,5 @@ for meta, name in cands[:CI_MAX_FILES]:
                 unparsed = True
     if unparsed and len(ci['unparsed']) < CI_MAX_ROWS:
         ci['unparsed'].append(name)
-for meta, name in cands[CI_MAX_FILES:]:
-    ci['skipped'].append({'file': name, 'why': 'more than %d CI files' % CI_MAX_FILES})
-# at most CI_MAX_ROWS rows: the last one counts the rest
-if len(ci['skipped']) > CI_MAX_ROWS:
-    n = len(ci['skipped']) - (CI_MAX_ROWS - 1)
-    ci['skipped'] = ci['skipped'][:CI_MAX_ROWS - 1] + [{'file': '(%d more)' % n, 'why': 'not listed'}]
 out['ci_db'] = ci
 done()

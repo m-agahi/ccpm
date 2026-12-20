@@ -211,7 +211,9 @@ calls in the same run: its agents show in one group, `▸ ccpmcwf:build-run`. Ne
    - `confirm: "auto"` and the result is `awaiting_confirmation` with
      `ask_reason: "open_decisions"` (8.10.21, ADR-1761, ADR-1762): the sealed plan has open
      decisions, or an Open decisions section the workflow cannot read (no heading, an empty
-     section, or a mention outside the recognised sections), so the workflow asks even under `"auto"`. Show
+     section, or a mention outside the recognised sections), or (8.10.36, yaadgaar #199) the result
+     carries `ci_test_advisory` (the repo's CI never runs the plan's test runner; then
+     `open_decisions_count` can be 0), so the workflow asks even under `"auto"`. Show
      `confirm_reason`, then go on with step 7. No gate ran, and the Build answer relaunches with
      no confirm, so the auto gates will not run.
    - `confirm: "auto"` and any other `awaiting_confirmation` (the code judge found the plan
@@ -233,6 +235,9 @@ calls in the same run: its agents show in one group, `▸ ccpmcwf:build-run`. Ne
      builds before they confirm.
    - `confirm_reason`, when present (`confirm: "default"`, or `"auto"` with open decisions): why
      the workflow asks.
+   - `ci_test_advisory`, when present (8.10.36, yaadgaar #199), verbatim under the heading "CI
+     advisory": the repo's CI runs no step of the plan's test runner, so the fleet's tests would
+     hold only inside the fleet. It is an open decision: the user rules on it with the Build answer.
    - **Open decisions and Non-goals (8.10.21, ADR-1761).** Show `open_decisions` under the heading
      "Open decisions", then `non_goals` under the heading "Non-goals", each verbatim (never
      paraphrased, shortened or summarised). A field that is `null` or empty shows "none". When
@@ -282,7 +287,8 @@ calls in the same run: its agents show in one group, `▸ ccpmcwf:build-run`. Ne
    `confirm: "auto"`: the workflow re-reads the task and runs its gates again before it builds. On `needs_human` with `needs_max_section`,
    show it verbatim and stop. On `awaiting_confirmation` with `ask_reason: "open_decisions"`
    (8.10.21, ADR-1761, ADR-1762), the sealed plan has open decisions, or an unknown section (no
-   heading, an empty section, or a mention outside the recognised sections), and no gate ran: go to step 7 with
+   heading, an empty section, or a mention outside the recognised sections), or the result carries
+   `ci_test_advisory` (8.10.36; `open_decisions_count` can be 0), and no gate ran: go to step 7 with
    this result and ask. On "Build", repeat step 8 with the same `plan_ref` and no `confirm`; the
    auto gates will not run.
 

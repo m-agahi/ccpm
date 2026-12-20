@@ -165,10 +165,11 @@ const SCENARIOS = {
 // 8.10.10 (yaadgaar #192): each agent's opts.phase drops the 8.9.25 run tag (it is the plain meta.phases title again; prompts and labels unchanged); same call counts: all four pins move. Checked: on master 860cec0 (8.10.9), with only that tag stripped from opts.phase in a scratch copy of this test, every pin is the new one
 // 8.10.21 (yaadgaar #207, ADR-1761): infra:stage-plan and infra:verify-plan-commit run plan_hash.py with "sections" and name the digested keys of plan_hash:sections (open_decisions_count, open_decisions, non_goals, truncated); the plan_hash program-output schema types them; same call counts: the three plan/build pins move, probe unchanged. Review of #178 and ADR-1762: build mode's infra:verify-plan runs it with "sections" too, the keys gain open_decisions_unknown, and the scope-and-plan and plan-audit role shas move (masked). Checked in a scratch copy: with only the three prompt edits and the schema property reverted (the engine logic, the roles, the new plan_hash.py and version 8.10.21 kept), every scenario gives the 8.10.17 pins
 // 8.10.23 (yaadgaar #196): test_db_decl gains the digested key ci_db (the branch-scan and verify-plan prompts name it, the program-output schema types it, with unparsed since the review of #179); same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with that key removed from PROGRAM_KEYS and PROGRAM_OUT and from the harness stub (its ci_db: null default and the ci_db fill), then build-workflow.mjs run (the tests run the built files), every pin is 8.10.21's
+// 8.10.36 (yaadgaar #199): test_db_decl gains the digested key ci_tests (the branch-scan and verify-plan prompts name it, the program-output schema types it); same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with that key removed from PROGRAM_KEYS and PROGRAM_OUT (and its shape check skipped), then build-workflow.mjs run, every pin is 8.10.35's
 const PINS = {
-  "plan then build (confirm ask)": { calls: 93, sha256: "a609d820c659ddc8146a2e280d4ba9ee9793eb95afcc03f5ad3fac5967b2eb8d" },
-  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "d45e506f2ce0771bdba50f7f1a3341ffdb2dbee6de1ed8bf0131398fe0a20c7c" },
-  "short path (one test writer)": { calls: 92, sha256: "4aa76205749ddda29754920909adf59aeca21e83121e1e76af2dde306479f114" },
+  "plan then build (confirm ask)": { calls: 93, sha256: "9a0e3902576cb3d8b9ec4d89156c876594a5eeebe3a4da5e545377e1c63227eb" },
+  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "a1f537d90a63e455cfc919c9c246933e71cdd5fcf6698cb1c88ec1f6f897d110" },
+  "short path (one test writer)": { calls: 92, sha256: "9f696feedc37a7c49ec1e0637e7532202b33505be8e079ea3dc48013676d2b71" },
   "probe": { calls: 3, sha256: "9a97d10c12fc9a610e35184f087d2c2363ac288cb464468f147b8984f289bdc6" },
 };
 
