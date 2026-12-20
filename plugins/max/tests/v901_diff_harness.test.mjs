@@ -5,8 +5,9 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HERE } from "./harness.mjs";
@@ -16,14 +17,19 @@ import {
   diffTrees,
   exitCode,
   formatReport,
+  harnessDrift,
   loadMasks,
+  loadSites,
   MASKS_REL,
   pinDiffs,
+  rebuildDists,
+  recorderHook,
   prepareTree,
   seedTree,
   SELF_TEST,
   testFiles,
   treeNorms,
+  VERSION_SITES_REL,
 } from "./diff_harness.mjs";
 
 const ROOT = join(HERE, "..", "..", "..");
@@ -203,8 +209,8 @@ function fakeTree(root, ver, tables = {}, run = "0".repeat(64)) {
 
 test("9.0.1 #126 car 2: pin values that differ between the trees are reported per key; RUN_SHA256 is exempt", () => {
   scratch("c2-pins-", (dir) => {
-    const a = fakeTree(join(dir, "a"), "9.0.1", { PROGRAM_SHA256: { hasher: "a".repeat(64), push: "b".repeat(64) }, ROLE_SHA256: { coder: "c".repeat(64) } }, "1".repeat(64));
-    const b = fakeTree(join(dir, "b"), "9.0.1", { PROGRAM_SHA256: { hasher: "d".repeat(64), push: "b".repeat(64) }, ROLE_SHA256: { coder: "c".repeat(64), judge: "e".repeat(64) } }, "2".repeat(64));
+    const a = fakeTree(join(dir, "a"), "1.2.3", { PROGRAM_SHA256: { hasher: "a".repeat(64), push: "b".repeat(64) }, ROLE_SHA256: { coder: "c".repeat(64) } }, "1".repeat(64));
+    const b = fakeTree(join(dir, "b"), "1.2.3", { PROGRAM_SHA256: { hasher: "d".repeat(64), push: "b".repeat(64) }, ROLE_SHA256: { coder: "c".repeat(64), judge: "e".repeat(64) } }, "2".repeat(64));
     assert.deepEqual(pinDiffs(a, b), [
       { table: "PROGRAM_SHA256", key: "hasher", a: "a".repeat(64), b: "d".repeat(64) },
       { table: "ROLE_SHA256", key: "judge", a: null, b: "e".repeat(64) },
@@ -215,17 +221,17 @@ test("9.0.1 #126 car 2: pin values that differ between the trees are reported pe
 
 test("9.0.1 #126 car 2: alignVersion rewrites only the version sites, lists each line, and leaves a fixture that only looks like a version", () => {
   scratch("c2-align-", (dir) => {
-    const a = fakeTree(join(dir, "a"), "9.0.1");
-    const b = fakeTree(join(dir, "b"), "9.0.2");
+    const a = fakeTree(join(dir, "a"), "1.2.3");
+    const b = fakeTree(join(dir, "b"), "1.2.4");
     const t = join(a, TESTS);
-    writeFileSync(join(t, "t.test.mjs"), 'const D = "/home/u/x/max/9.0.1/scripts";\nconst R = /max\\/9\\.0\\.1\\/roles/;\nconst P = { devDependencies: { eslint: "9.0.1" } };\nconst E = "eslint@99.0.1 9.0.12";\n');
-    writeFileSync(join(a, "plugins", "max", "scripts", "p.py"), "# max/9.0.1/x\n");
-    writeFileSync(join(a, "README.md"), "x\n### max (v9.0.1)\n");
+    writeFileSync(join(t, "t.test.mjs"), 'const D = "/home/u/x/max/1.2.3/scripts";\nconst R = /max\\/1\\.2\\.3\\/roles/;\nconst P = { devDependencies: { eslint: "1.2.3" } };\nconst E = "eslint@11.2.3 1.2.35";\n');
+    writeFileSync(join(a, "plugins", "max", "scripts", "p.py"), "# max/1.2.3/x\n");
+    writeFileSync(join(a, "README.md"), "x\n### max (v1.2.3)\n");
     mkdirSync(join(a, ".claude-plugin"));
-    writeFileSync(join(a, ".claude-plugin", "marketplace.json"), JSON.stringify({ plugins: [{ name: "other", version: "9.0.1" }, { name: "max", version: "9.0.1" }] }, null, 2) + "\n");
+    writeFileSync(join(a, ".claude-plugin", "marketplace.json"), JSON.stringify({ plugins: [{ name: "other", version: "1.2.3" }, { name: "max", version: "1.2.3" }] }, null, 2) + "\n");
     const r = alignVersion(a, b, { rebuild: false });
-    assert.equal(r.from, "9.0.1");
-    assert.equal(r.to, "9.0.2");
+    assert.equal(r.from, "1.2.3");
+    assert.equal(r.to, "1.2.4");
     assert.deepEqual(
       r.edits.map((e) => [e.file, e.line]),
       [
@@ -238,21 +244,55 @@ test("9.0.1 #126 car 2: alignVersion rewrites only the version sites, lists each
     );
     assert.equal(
       readFileSync(join(t, "t.test.mjs"), "utf8"),
-      'const D = "/home/u/x/max/9.0.2/scripts";\nconst R = /max\\/9\\.0\\.2\\/roles/;\nconst P = { devDependencies: { eslint: "9.0.1" } };\nconst E = "eslint@99.0.1 9.0.12";\n',
+      'const D = "/home/u/x/max/1.2.4/scripts";\nconst R = /max\\/1\\.2\\.4\\/roles/;\nconst P = { devDependencies: { eslint: "1.2.3" } };\nconst E = "eslint@11.2.3 1.2.35";\n',
     );
-    assert.match(readFileSync(join(a, "plugins", "max", "src", "build-engine.js"), "utf8"), /^\/\/ 9\.0\.0 \(history\)\nconst FLEET_VERSION = "9\.0\.2";$/m);
-    assert.equal(readFileSync(join(a, "plugins", "max", "scripts", "p.py"), "utf8"), "# max/9.0.1/x\n");
-    assert.match(readFileSync(join(a, ".claude-plugin", "marketplace.json"), "utf8"), /"name": "other",\n\s+"version": "9\.0\.1"/);
+    assert.match(readFileSync(join(a, "plugins", "max", "src", "build-engine.js"), "utf8"), /^\/\/ 9\.0\.0 \(history\)\nconst FLEET_VERSION = "1\.2\.4";$/m);
+    assert.equal(readFileSync(join(a, "plugins", "max", "scripts", "p.py"), "utf8"), "# max/1.2.3/x\n");
+    assert.match(readFileSync(join(a, ".claude-plugin", "marketplace.json"), "utf8"), /"name": "other",\n\s+"version": "1\.2\.3"/);
     assert.equal(alignVersion(a, b, { rebuild: false }), null, "now equal");
   });
 });
 
+test("9.0.1 #126 car 2: the committed version sites are rewritten in A and listed; a site that matches nothing is a problem", () => {
+  scratch("c2-sites-", (dir) => {
+    const a = fakeTree(join(dir, "a"), "1.2.3");
+    const b = fakeTree(join(dir, "b"), "1.2.4");
+    const t = join(a, TESTS);
+    writeFileSync(join(t, "v.test.mjs"), 'const VERSION = "1.2.3";\nconst J = join(h, "max", "1.2.3");\nassert.match(r, /install max 1\\.2\\.3 from/);\nconst P = { eslint: "1.2.3" };\n');
+    const sites = [
+      { file: "plugins/max/tests/v.test.mjs", pattern: '^const VERSION = "{V}";$', reason: "the version a test seals" },
+      { file: "plugins/max/tests/v.test.mjs", pattern: '"max", "{V}"', reason: "a plugin cache dir" },
+      { file: "plugins/max/tests/v.test.mjs", pattern: "install max {VE} from", reason: "a stop text" },
+      { file: "plugins/max/tests/v.test.mjs", pattern: "Built with max {V}", reason: "gone from this file" },
+    ];
+    writeFileSync(join(a, VERSION_SITES_REL), JSON.stringify({ sites }));
+    const r = alignVersion(a, b, { rebuild: false });
+    assert.deepEqual(
+      r.edits.filter((e) => e.file === "plugins/max/tests/v.test.mjs").map((e) => e.line),
+      [1, 2, 3],
+    );
+    assert.equal(readFileSync(join(t, "v.test.mjs"), "utf8"), 'const VERSION = "1.2.4";\nconst J = join(h, "max", "1.2.4");\nassert.match(r, /install max 1\\.2\\.4 from/);\nconst P = { eslint: "1.2.3" };\n');
+    assert.deepEqual(r.siteProblems, ['version site 4 (plugins/max/tests/v.test.mjs /Built with max {V}/) matched nothing']);
+    assert.equal(exitCode({ differences: [], maskProblems: [], newFailures: [], siteProblems: r.siteProblems }), 1);
+    assert.match(formatReport({ runs: { A: 0, B: 0, paired: 0, identical: 0, different: 0, onlyA: 0, onlyB: 0 }, differences: [], masks: [], normalizations: [], aligned: r, siteProblems: r.siteProblems }), /^SITE PROBLEM: version site 4 /m);
+  });
+});
+
+test("9.0.1 #126 car 2: the shipped version sites load, each with a reason", () => {
+  const sites = loadSites(join(ROOT, VERSION_SITES_REL));
+  assert.ok(sites.length >= 10);
+  for (const x of sites) {
+    assert.ok(x.reason.length > 10, x.pattern);
+    assert.ok(/\{VE?\}/.test(x.pattern), x.pattern);
+  }
+});
+
 test("9.0.1 #126 car 2: alignVersion refuses when the old version stays in a fixture", () => {
   scratch("c2-collide-", (dir) => {
-    const a = fakeTree(join(dir, "a"), "9.0.1");
-    const b = fakeTree(join(dir, "b"), "9.0.2");
-    writeFileSync(join(a, TESTS, "fixtures", "body.txt"), "Built with max 9.0.1\n");
-    assert.throws(() => alignVersion(a, b, { rebuild: false }), /version 9\.0\.1 stays in a fixture: plugins\/max\/tests\/fixtures\/body\.txt:1/);
+    const a = fakeTree(join(dir, "a"), "1.2.3");
+    const b = fakeTree(join(dir, "b"), "1.2.4");
+    writeFileSync(join(a, TESTS, "fixtures", "body.txt"), "Built with max 1.2.3\n");
+    assert.throws(() => alignVersion(a, b, { rebuild: false }), /version 1\.2\.3 stays in a fixture: plugins\/max\/tests\/fixtures\/body\.txt:1/);
   });
 });
 
@@ -385,4 +425,74 @@ test("9.0.1 #126 car 2: a test file only one tree holds is listed, not run, so i
     assert.deepEqual(rep.differences, []);
     assert.match(formatReport(rep), /^  files: 1 run; only in B: v999_only_b\.test\.mjs$/m);
   });
+});
+
+// A pure bump, done as a car does it: every pin line of the version, plain and regex-escaped, in the source, the
+// tests, the READMEs and the marketplace file; never a comment or a history label (a ticket, car or ADR
+// reference); a new CHANGELOG entry on top; the dists rebuilt; docs/stop-classes.md regenerated.
+function bumpTree(root, to) {
+  const from = /\nconst FLEET_VERSION = "([^"]+)";/.exec(readFileSync(join(root, "plugins/max/src/build-engine.js"), "utf8"))[1];
+  const esc = (v) => v.replace(/\./g, "\\.");
+  const plain = new RegExp("(?<![0-9.@])" + esc(from) + "(?![0-9])", "g");
+  const escd = new RegExp("(?<![0-9])" + esc(esc(from)) + "(?![0-9])", "g");
+  const hist = /#\d+|car \d|ADR-\d|^\s*(\/\/|#\s)/;
+  const files = ["plugins/max/src/build-engine.js", "plugins/max/README.md", "README.md", ".claude-plugin/marketplace.json"].concat(
+    readdirSync(join(root, TESTS)).filter((f) => f.endsWith(".mjs")).map((f) => TESTS + "/" + f),
+  );
+  for (const f of files) {
+    const p = join(root, f);
+    const lines = readFileSync(p, "utf8").split("\n");
+    writeFileSync(p, lines.map((l) => (hist.test(l) ? l : l.replace(plain, to).replace(escd, esc(to)))).join("\n"));
+  }
+  const cl = join(root, "plugins/max/CHANGELOG.md");
+  const t = readFileSync(cl, "utf8");
+  const k = t.indexOf("\n## [");
+  writeFileSync(cl, t.slice(0, k + 1) + "## [" + to + "] - 2026-12-21\n\nA version bump only.\n\n" + t.slice(k + 1));
+  rebuildDists(root);
+  // the generated stop-class doc is regenerated, as each car does
+  const g = spawnSync(process.execPath, [join(root, TESTS, "stop_classes_doc.mjs")], { encoding: "utf8" });
+  assert.equal(g.status, 0, g.stderr);
+  return from;
+}
+
+// every test file that pins the version, but build_task_run (its pins are in the sites list too; it runs in the
+// whole-suite evidence, not here, for time)
+const BUMP_FILES = ["v8102_cross_version", "v600_s3", "v4_s3", "v800_rename", "v5_roles", "v4_s1", "v403_schema_types", "v4_s2", "v631_dist", "v880_stop_class", FILE.replace(/\.test\.mjs$/, "")].map((f) => f + ".test.mjs");
+
+test("9.0.1 #126 car 2: a pure version bump is a 0-difference pair: exit 0, no failing test on either side", opts, () => {
+  scratch("c2-bump-", (dir) => {
+    const b = prepareTree(ROOT, join(dir, "b"));
+    const from = bumpTree(b, "99.0.0");
+    const rep = diffTrees({ a: ROOT, b, files: BUMP_FILES });
+    const txt = formatReport(rep);
+    assert.equal(rep.aligned.from, from, txt);
+    assert.equal(rep.aligned.to, "99.0.0");
+    assert.deepEqual(rep.siteProblems, [], txt);
+    assert.equal(rep.tests.A.fail, 0, txt);
+    assert.equal(rep.tests.B.fail, 0, txt);
+    assert.equal(rep.tests.A.files, BUMP_FILES.length);
+    assert.deepEqual(rep.differences.slice(0, 5), [], txt.slice(0, 4000));
+    assert.equal(exitCode(rep), 0);
+  });
+});
+
+test("9.0.1 #126 car 2: the recorder hook marker carries no version, so a pattern bump cannot break it", () => {
+  const h = readFileSync(join(HERE, "harness.mjs"), "utf8");
+  const line = h.split("\n").find((l) => l.includes("diff-recorder hook"));
+  assert.equal(line && line.startsWith("// diff-recorder hook (yaadgaar #126 car 2)"), true, line);
+  assert.ok(!/\d+\.\d+\.\d+/.test(line), line);
+  // every version-like string swept, as a careless bump would
+  const swept = h.replace(/\b\d+\.\d+\.\d+\b/g, "77.7.7");
+  assert.ok(recorderHook(h));
+  assert.ok(recorderHook(swept), "the hook is still found after a sweep");
+});
+
+test("9.0.1 #126 car 2: B's harness.mjs differing from A's outside the version lines is a warning banner", () => {
+  const a = 'const A = 1;\nexport const SCRIPTS_DIR = "/x/max/1.2.3/scripts";\nconst B = 2;\n';
+  assert.deepEqual(harnessDrift(a, a.replace("1.2.3", "1.2.4"), "1.2.3", "1.2.4"), []);
+  const b = a.replace("1.2.3", "1.2.4").replace("const B = 2;", "const B = 3; // opts.model forced");
+  assert.deepEqual(harnessDrift(a, b, "1.2.3", "1.2.4"), [{ line: 3, a: "const B = 2;", b: "const B = 3; // opts.model forced" }]);
+  const rep = { runs: { A: 0, B: 0, paired: 0, identical: 0, different: 0, onlyA: 0, onlyB: 0 }, differences: [], masks: [], normalizations: [], harnessDrift: harnessDrift(a, b, "1.2.3", "1.2.4") };
+  assert.match(formatReport(rep), /^!+ WARNING: B's harness\.mjs differs from A's outside the version lines: 1 line !+$/m);
+  assert.equal(exitCode(Object.assign({ maskProblems: [], newFailures: [] }, rep)), 0, "a warning, not a failure");
 });

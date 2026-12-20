@@ -456,7 +456,7 @@ export function makeWorkflow({ children, runChild, faults = [] }) {
   };
 }
 
-// 9.0.1 (yaadgaar #126 car 2): the differential recorder (diff_record.mjs). Only with MAX_DIFF_RECORD set does
+// diff-recorder hook (yaadgaar #126 car 2): the differential recorder (diff_record.mjs). Only with MAX_DIFF_RECORD set does
 // runOne record each run, a crashed or faulted run too; unset, runOne is runOneCore.
 const DIFF = process.env.MAX_DIFF_RECORD ? await diffRecorder(process.env.MAX_DIFF_RECORD) : null;
 export async function runOne(script, args0) {

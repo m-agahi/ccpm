@@ -27,6 +27,13 @@ changes no shipped behaviour: the dists differ from 9.0.0 only in `FLEET_VERSION
     `src` and `tests`, the README heading and the marketplace entry of max. A's dists are then
     rebuilt. Each rewritten line is listed. The tool refuses when the old version stays in a fixture.
     Only with `--no-align` is `FLEET_VERSION` a token.
+  - The test-side version pins are listed in `tests/diff_version_sites.json` (a file, a pattern
+    with `{V}` or `{VE}`, and a reason). The alignment rewrites each in tree A and lists the line. A
+    site that matches nothing fails the run. A car that adds a version pin adds its site there.
+  - A pure version bump is a 0-difference pair: a committed test bumps a copy of the tree the way a
+    car does and asserts 0 differences, exit 0, and no failing test on either side.
+  - The recorder hook marker in `harness.mjs` carries no version, so a bump cannot break it. A line
+    where B's `harness.mjs` differs from A's (a version aside) gets a warning banner.
   - Tree root, the pins, the `PINS_DIGEST` prefixes of the seam texts and temp paths are tokens.
   - Exit 1 for any difference, any mask problem, or any test that passes in A and fails in B (a
     banner names it). Only the test files both trees hold run; each copy gets a git index.
@@ -35,7 +42,7 @@ changes no shipped behaviour: the dists differ from 9.0.0 only in `FLEET_VERSION
   before 9.0.1 has no recorder, and the tool refuses it.
 - `tests/diff_masks.json`: one mask. The `v506_build_env` Rust scenario hashes real cargo output, so
   the two short map hashes of its hash-diff prompts become a token; the rest of each line is compared.
-- `tests/v901_diff_harness.test.mjs`: 24 tests, among them seeds S1 (prompt), S9 (model) and S10
+- `tests/v901_diff_harness.test.mjs`: 29 tests, among them the pure bump pair, seeds S1 (prompt), S9 (model) and S10
   (schema), the dropped and moved call, the error path, duplicate scenario names and subtests, a zero-hit
   mask, a version fixture collision, and a test that fails only in B.
 - Known limit: a mask changes text, never a number computed from it. A seeded `gate("edge ...")`

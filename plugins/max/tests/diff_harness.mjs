@@ -23,8 +23,9 @@
 //
 // When the trees carry different FLEET_VERSIONs, tree A's copy is moved to B's version (alignVersion; --no-align
 // turns it off): the `const FLEET_VERSION = "..."` line of the source, the `/max/<version>/` path segments (plain
-// and regex-escaped) in src and tests, the README heading and the marketplace entry of max. Then A's dists are
-// rebuilt from its source. Each rewritten line is listed. The tool refuses when the old version stays in a
+// and regex-escaped) in src and tests, the README heading and the marketplace entry of max, and each site of tree
+// A's committed tests/diff_version_sites.json (a file and a pattern); a site that matches nothing fails the run.
+// Then A's dists are rebuilt from its source. Each rewritten line is listed. The tool refuses when the old version stays in a
 // fixture (tests/fixtures, harness.mjs, the source's code lines). Only with --no-align is FLEET_VERSION a token.
 //
 // Before the compare, each tree's own values become named tokens (normalizations): the tree root, the pins, the
@@ -43,7 +44,8 @@
 // - A tree must hold the recorder (harness.mjs reads MAX_DIFF_RECORD), so a tree before 9.0.1 is refused.
 // - Only the test files both trees hold are run; a file only one tree holds is listed, not compared.
 // - What the harness pushes into its call list is the harness's own code in each tree; the tool checks only the
-//   recorder hook and the recorder file.
+//   recorder hook and the recorder file, and it prints a warning banner for each other line where B's harness.mjs
+//   differs from A's (a version token aside).
 // - A mask changes text, never a number computed from it. A seeded gate("edge ...") line at the top of
 //   buildFromRef and planAndAudit, under an "^edge " mask, left only one kind of difference over the whole suite:
 //   the PR stats block (base64 in the infra:pr-stats prompts) counts state.gateLog lines in its "gates" row. A
@@ -59,6 +61,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 export const TESTS_REL = join("plugins", "max", "tests");
 export const SRC_REL = join("plugins", "max", "src", "build-engine.js");
 export const MASKS_REL = "plugins/max/tests/diff_masks.json";
+export const VERSION_SITES_REL = "plugins/max/tests/diff_version_sites.json";
+export const HOOK_MARK = "// diff-recorder hook (yaadgaar #126 car 2)";
 export const RECORDER_REL = join(TESTS_REL, "diff_record.mjs");
 export const SELF_TEST = "v901_diff_harness.test.mjs";
 const sha256 = (s) => createHash("sha256").update(s).digest("hex");
@@ -106,7 +110,7 @@ export function prepareTree(spec, dest, repo = process.cwd()) {
   }
   const h = join(dest, TESTS_REL, "harness.mjs");
   if (!existsSync(h) || !readFileSync(h, "utf8").includes("MAX_DIFF_RECORD") || !existsSync(join(dest, RECORDER_REL)))
-    throw new Error("tree " + JSON.stringify(spec) + " has no differential recorder (harness.mjs before 9.0.1)");
+    throw new Error("tree " + JSON.stringify(spec) + " has no differential recorder (harness.mjs reads no MAX_DIFF_RECORD)");
   return dest;
 }
 
@@ -114,7 +118,7 @@ export function prepareTree(spec, dest, repo = process.cwd()) {
 // runOneCore, and the line that hands the run's lists to the recorder. null when a part is missing.
 export function recorderHook(text) {
   const imp = /^import \{ diffRecorder \} from "\.\/diff_record\.mjs";$/m.exec(text);
-  const i = text.indexOf("// 9.0.1 (yaadgaar #126 car 2): the differential recorder");
+  const i = text.indexOf(HOOK_MARK);
   const head = "async function runOneCore(script, args0, sink) {\n";
   const j = text.indexOf(head);
   const sink = /^ {2}if \(sink\) Object\.assign\(sink, .*$/m.exec(text);
@@ -286,12 +290,36 @@ function walkFiles(d, out = []) {
   return out;
 }
 
+// The committed version-pin sites: [{file, pattern, reason}]. {V} in a pattern is the version, regex-escaped;
+// {VE} is its regex-escaped text as it stands inside a regex literal.
+export function loadSites(path) {
+  const j = JSON.parse(readFileSync(path, "utf8"));
+  if (!Array.isArray(j.sites)) throw new Error("version sites " + path + ": no sites list");
+  return j.sites.map((x, i) => {
+    for (const k of ["file", "pattern", "reason"]) if (typeof x[k] !== "string" || !x[k]) throw new Error("version site " + (i + 1) + " of " + path + ": no " + k);
+    if (!/\{VE?\}/.test(x.pattern)) throw new Error("version site " + (i + 1) + " of " + path + ": the pattern names no {V} or {VE}");
+    return { file: x.file, pattern: x.pattern, reason: x.reason };
+  });
+}
+
+// Each line where B's harness.mjs differs from A's, once each tree's version is a token: [{line, a, b}].
+export function harnessDrift(ta, tb, va, vb) {
+  const tok = (t, v) => (v ? t.replace(versionRe(v), "<V>").split(reEsc(v)).join("<VE>") : t).split("\n");
+  const la = tok(ta, va);
+  const lb = tok(tb, vb);
+  const ra = ta.split("\n");
+  const rb = tb.split("\n");
+  const out = [];
+  for (let i = 0; i < Math.max(la.length, lb.length); i++) if (la[i] !== lb[i]) out.push({ line: i + 1, a: ra[i] === undefined ? null : ra[i], b: rb[i] === undefined ? null : rb[i] });
+  return out;
+}
+
 const TEXT_EXT = /\.(?:m?js|py|md|json|txt|toml|ya?ml|php|sh)$/;
 
 // Move tree A's copy to tree B's version, at the version sites only, then rebuild A's dists. Returns
 // {from, to, edits: [{file, line, before, after}]}, or null when the versions are equal. Throws when the old
 // version stays in a fixture.
-export function alignVersion(ra, rb, { rebuild = true } = {}) {
+export function alignVersion(ra, rb, { rebuild = true, sites = null } = {}) {
   const from = readPins(ra).ver;
   const to = readPins(rb).ver;
   if (!from || !to || from === to) return null;
@@ -336,6 +364,22 @@ export function alignVersion(ra, rb, { rebuild = true } = {}) {
       return l;
     });
   }
+  // the committed version-pin sites (tree A's list): each must match at least once
+  const siteList = sites || (existsSync(join(ra, VERSION_SITES_REL)) ? loadSites(join(ra, VERSION_SITES_REL)) : []);
+  const siteProblems = [];
+  siteList.forEach((x, n) => {
+    const abs = join(ra, x.file);
+    const re = new RegExp(x.pattern.split("{VE}").join(reEsc(reEsc(from))).split("{V}").join(reEsc(from)), "g");
+    let hits = 0;
+    if (existsSync(abs))
+      editLines(abs, (l) =>
+        l.replace(re, (m) => {
+          hits++;
+          return m.split(reEsc(from)).join(reEsc(to)).split(from).join(to);
+        }),
+      );
+    if (!hits) siteProblems.push("version site " + (n + 1) + " (" + x.file + " /" + x.pattern + "/) matched nothing");
+  });
   // the old version must not stay in a fixture: tests/fixtures, harness.mjs, the source's code lines
   const re = versionRe(from);
   const stays = [];
@@ -353,8 +397,15 @@ export function alignVersion(ra, rb, { rebuild = true } = {}) {
   }
   if (stays.length) throw new Error("version " + from + " stays in a fixture: " + stays.join(", ") + "; the alignment rewrites only the version sites, so this pair cannot be compared aligned");
   if (rebuild) rebuildDists(ra);
-  edits.sort((x, y) => (x.file < y.file ? -1 : x.file > y.file ? 1 : x.line - y.line));
-  return { from, to, edits };
+  // one entry per line: the first text before, the last after
+  const byLine = new Map();
+  for (const e of edits) {
+    const k = e.file + ":" + e.line;
+    if (byLine.has(k)) byLine.get(k).after = e.after;
+    else byLine.set(k, Object.assign({}, e));
+  }
+  const out = [...byLine.values()].sort((x, y) => (x.file < y.file ? -1 : x.file > y.file ? 1 : x.line - y.line));
+  return { from, to, edits: out, siteProblems };
 }
 
 // ---- normalizations ----
@@ -639,7 +690,7 @@ function sumHits(h) {
 }
 
 export function exitCode(rep) {
-  return rep.differences.length || (rep.maskProblems || []).length || (rep.newFailures || []).length ? 1 : 0;
+  return rep.differences.length || (rep.maskProblems || []).length || (rep.newFailures || []).length || (rep.siteProblems || []).length ? 1 : 0;
 }
 
 const BANG = "!!!!!!!!";
@@ -673,6 +724,12 @@ export function formatReport(rep) {
     else L.push(head + ": " + sumHits(m.hits.A) + " / " + sumHits(m.hits.B) + " (A " + JSON.stringify(m.hits.A) + ", B " + JSON.stringify(m.hits.B) + "); reason: " + m.reason);
   }
   for (const p of rep.maskProblems || []) L.push("MASK PROBLEM: " + p);
+  for (const p of rep.siteProblems || []) L.push("SITE PROBLEM: " + p);
+  if ((rep.harnessDrift || []).length) {
+    const n = rep.harnessDrift.length;
+    L.push(BANG + " WARNING: B's harness.mjs differs from A's outside the version lines: " + n + " line" + (n === 1 ? "" : "s") + " " + BANG);
+    for (const d of rep.harnessDrift.slice(0, 10)) L.push("  harness.mjs:" + d.line + ": A " + clip(d.a === null ? "(none)" : d.a, 120) + " | B " + clip(d.b === null ? "(none)" : d.b, 120));
+  }
   if ((rep.newFailures || []).length) {
     L.push(BANG + " TESTS THAT PASS IN A FAIL IN B: " + rep.newFailures.length + " " + BANG);
     for (const t of rep.newFailures) L.push("  " + t);
@@ -696,6 +753,7 @@ export function diffTrees({ a, b, files = null, repo = process.cwd(), jobs = nul
     const ra = prepareTree(a, join(dir, "a"), repo);
     const rb = prepareTree(b, join(dir, "b"), repo);
     const recorder = unifyRecorder(ra, rb);
+    const drift = harnessDrift(readFileSync(join(ra, TESTS_REL, "harness.mjs"), "utf8"), readFileSync(join(rb, TESTS_REL, "harness.mjs"), "utf8"), readPins(ra).ver, readPins(rb).ver);
     const pins = pinDiffs(ra, rb);
     const aligned = align ? alignVersion(ra, rb) : false;
     const maskFiles = [];
@@ -726,6 +784,8 @@ export function diffTrees({ a, b, files = null, repo = process.cwd(), jobs = nul
     rep.recorder = recorder;
     rep.pins = pins;
     rep.aligned = aligned;
+    rep.siteProblems = aligned ? aligned.siteProblems : [];
+    rep.harnessDrift = drift;
     rep.maskFiles = maskFiles;
     rep.tests = { A: ta, B: tb };
     rep.files = { run: run.length, onlyA: want.filter((f) => sa.has(f) && !sb.has(f)), onlyB: want.filter((f) => sb.has(f) && !sa.has(f)) };
