@@ -28,7 +28,14 @@
 // call index). Exit 2: the tool could not run. A test that fails in a tree is counted, not fatal: the compare
 // is about behaviour, and a seeded change can fail a test.
 //
-// Limit: a tree must hold the recorder (harness.mjs reads MAX_DIFF_RECORD), so a tree before 9.0.1 is refused.
+// Limits:
+// - A tree must hold the recorder (harness.mjs reads MAX_DIFF_RECORD), so a tree before 9.0.1 is refused.
+// - Only the test files both trees hold are run; a file only one tree holds is listed, not compared.
+// - A mask drops lines, never a number computed from them. A seeded gate("edge ...") line at the top of
+//   buildFromRef and planAndAudit, under an "^edge " mask, left only one kind of difference over the whole suite:
+//   the PR stats block (base64 in the infra:pr-stats prompts) counts state.gateLog lines in its "gates" row. A
+//   change that adds gate lines must keep them out of that count (the filter in statsStep), or the stats
+//   prompts differ.
 
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -455,8 +462,8 @@ export function diffTrees({ a, b, files = null, masks = [], repo = process.cwd()
     const sa = new Set(fa);
     const sb = new Set(fb);
     const run = want.filter((f) => sa.has(f) && sb.has(f));
-    const ta = recordTree(ra, join(dir, "rec-a"), want, { jobs });
-    const tb = recordTree(rb, join(dir, "rec-b"), want, { jobs });
+    const ta = recordTree(ra, join(dir, "rec-a"), run, { jobs });
+    const tb = recordTree(rb, join(dir, "rec-b"), run, { jobs });
     const rep = compareRecords(loadRecords(join(dir, "rec-a")), loadRecords(join(dir, "rec-b")), { normsA: treeNorms(ra), normsB: treeNorms(rb), masks });
     rep.a = a;
     rep.b = b;

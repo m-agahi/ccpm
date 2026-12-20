@@ -22,6 +22,12 @@ changes no shipped behaviour: the dists differ from 9.0.0 only in `FLEET_VERSION
   The report lists every normalization and every mask with its hits per tree.
   `tests/diff_masks.json` holds the one mask two runs of the same tree need: the `v506_build_env`
   Rust scenario hashes real cargo output, so its hash-diff map hashes differ from run to run.
+- Only the test files both trees hold run; a file only one tree holds is listed in the report, so
+  a car that adds a test file gets no "run only in B" for it.
+- Known limit: a mask drops lines, not a number computed from them. With a seeded
+  `gate("edge ...")` at the top of `buildFromRef` and `planAndAudit` and an `^edge ` mask, the whole
+  suite differed only in the PR stats block, whose "gates" row counts `state.gateLog` lines. Car 3
+  must keep its edge lines out of that count.
 - Each tree copy gets a git index (`git init`, `git add -A`, no commit), so the tests that list the
   repo's tracked paths run there too.
 - `tests/diff_record.mjs` and `harness.mjs`: with `MAX_DIFF_RECORD` set to a dir, `runOne` writes

@@ -196,3 +196,19 @@ test("9.0.1 #126 car 2: the PINS_DIGEST prefixes of the seam texts become a toke
   assert.equal(one("probe: the child is fleet \"0.0.1\" with pin digest 0123456789abcdef; this file is 0.0.2 with fedcba9876543210"), "probe: the child is fleet \"0.0.1\" with pin digest <PIN:PINS_DIGEST16>; this file is 0.0.2 with <PIN:PINS_DIGEST16>");
   assert.equal(one("plan sealed locally at abc1234def0 (digest 0123456789abcdef0)"), "plan sealed locally at abc1234def0 (digest 0123456789abcdef0)");
 });
+
+test("9.0.1 #126 car 2: a test file only one tree holds is listed, not run, so its runs are no differences", opts, () => {
+  const dir = mkdtempSync(join(tmpdir(), "c2-only-"));
+  try {
+    const b = prepareTree(ROOT, join(dir, "b"));
+    const extra = "v999_only_b.test.mjs";
+    writeFileSync(join(b, "plugins", "max", "tests", extra), readFileSync(join(HERE, FILE), "utf8"));
+    const rep = diffTrees({ a: ROOT, b, files: [FILE, extra] });
+    assert.deepEqual(rep.files, { run: 1, onlyA: [], onlyB: [extra] });
+    assert.equal(rep.tests.B.files, 1);
+    assert.deepEqual(rep.differences, []);
+    assert.match(formatReport(rep), /^  files: 1 run; only in B: v999_only_b\.test\.mjs$/m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
