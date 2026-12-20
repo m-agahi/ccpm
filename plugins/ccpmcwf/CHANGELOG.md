@@ -16,6 +16,7 @@ elsewhere now asks. This only makes the checks stricter.
   reads dashes and a soft hyphen as a space (before `norm()` strips the soft hyphen) and matches the singular. A real count is unchanged. A "Questions for ..." heading is still not parsed (a plan-audit judgement).
 - An Open decisions section with no text at all (not even "None."; for example same-level sub-labels close it at once)
   counted 0. Now it is count `null` with `open_decisions_unknown: "empty_section"`, which asks.
+- The engine comment, `SKILL.md` and the `plan-audit` role name an empty Open decisions section as unreadable (docs only).
 - The open-decisions `confirm_reason` now says that choosing Build relaunches with no confirm, so the auto gates
   will not run (no gate ran on this path).
 
