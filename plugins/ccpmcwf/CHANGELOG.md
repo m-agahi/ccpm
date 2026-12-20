@@ -54,6 +54,20 @@ names; inline code attached to a flag stops the run. A git-ignored buf config is
 - Fourth review of #188: env's `-` and `--` end no assignment, so a `NAME=VALUE` after either one
   (`env -- PYTHONPATH=x ...`, `env - LD_PRELOAD=x ...`) stops the run with the env finding.
 - Review of #188: an interpreter name is casefolded and matches its stem with a version-like
+  suffix that starts with a digit or `.`, `_`, `-` (`python3.13t`, `pypy3.10`, `nodejs20`,
+  `python-dbg`, `php-cgi`, `Python3`, `NODE`, and `pythonw`). So `shellcheck`, `phpcs` or
+  `perltidy` is no interpreter; the few PATH tools whose names do match (`ruby-lsp`,
+  `bash-language-server`, `node-gyp`, `php-cs-fixer`) are listed as no interpreter. A path to a
+  repo text file (`scripts/node-run.sh`) is a frozen program, never an interpreter or a wrapper,
+  so the words after it are still checked; a repo binary (an interpreter that a venv made with
+  `--copies` put in the repo) is judged by its name. A bare word goes through PATH even when a
+  repo file has its name. The launcher check runs at every command position (the first word,
+  every word after a wrapper word, and every tool word a launcher starts, until no new one is
+  found) and matches the launcher by its basename (`/usr/bin/npx`); `bunx` and `pnpx` are
+  launchers.
+- Fourth review of #188: env's `-` and `--` end no assignment, so a `NAME=VALUE` after either one
+  (`env -- PYTHONPATH=x ...`, `env - LD_PRELOAD=x ...`) stops the run with the env finding.
+- Review of #188: an interpreter name is casefolded and matches its stem with a version-like
   suffix (`python3.13t`, `python3.12d`, `pypy3.10`, `nodejs20`, `node20`, `node-20`, `Python3`,
   `NODE`, and `pythonw`). The suffix starts with a digit or a dot, or with `-` or `_` and a digit,
   so `shellcheck`, `phpcs`, `perltidy`, `luacheck`, `ruby-lsp` or `bash-language-server` is no
@@ -62,16 +76,16 @@ names; inline code attached to a flag stops the run. A git-ignored buf config is
   PATH even when a repo file has its name. The launcher check runs on every launcher word at a
   command position (`timeout 60 npx --package=x ...`), and `bunx` and `pnpx` are launchers.
 - Tighten only. ADR-0645 sweep of 8.10.29 against 8.10.30 (8.10.26 to 8.10.28 give the same
-  result) over 251,308 generated hook entries (42 command words, about 240 flag forms, 8 program
-  forms, 25 wrapper, launcher and stem-named repo-script forms) and 2,507 of them inside `sh -c`:
-  0 refuse to pass. Pass to refuse: 168,112 plain and 1,612 in `sh -c`: an interpreter flag
-  outside the allowlist (128,936 / 1,263), a wrapper that runs a shell or moves the root or cwd
+  result) over 272,040 generated hook entries (45 command words, about 240 flag forms, 8 program
+  forms, 27 wrapper, launcher and stem-named repo-script forms) and 2,507 of them inside `sh -c`:
+  0 refuse to pass. Pass to refuse: 177,053 plain and 1,608 in `sh -c`: an interpreter flag
+  outside the allowlist (137,360 / 1,264), a wrapper that runs a shell or moves the root or cwd
   (13,020 / 123), a launcher flag (13,020 / 77), a wrapper flag outside the allowlist (6,405 /
-  71), a program that is a PATH name or a repo dir (3,724 / 45), no program file (2,147 / 18), awk
-  program text (556 / 9) and an attached `-mX` with no repo module (304 / 6). No `shellcheck` or
-  `phpcs` entry changed. Against the first review head of #188 the same corpus also gives 0
-  refuse to pass. A false-stop replay over the local hooks of 102 real pre-commit configs (264
-  local hooks) changed no verdict.
+  83), a program that is a PATH name or a repo dir (4,009 / 38), no program file (2,318 / 15), awk
+  program text (585 / 5) and an attached `-mX` with no repo module (336 / 3). No `shellcheck`,
+  `phpcs` or `ruby-lsp` entry changed. Against the first review head of #188 the same corpus
+  also gives 0 refuse to pass. A false-stop replay over the local hooks of 102 real pre-commit
+  configs (264 local hooks) changed no verdict.
 - `python -m <module>` keeps its rule (a module outside the repo, such as `pytest`, stays
   refused), and a flag value in its own token (`-W error`, `-o pipefail`) stays refused by the
   token rules as before. The 5.0.5 test that a bare `sh -e` passes now expects the new finding

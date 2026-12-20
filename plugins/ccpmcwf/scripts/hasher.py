@@ -1058,10 +1058,11 @@ INTERP = [
     (r'(awk|gawk|mawk|nawk)', '', 'fFv', (), None, (), 'f'),
     (r'(sh|bash|zsh|dash|ksh|mksh|ash|fish)', 'euxv', 'o', (), r'--(noprofile|norc|posix)', (), None),
 ]
-# review of #188: a stem matches with a version-like suffix (python3.13t, pypy3.10, node20, node-20, python3-dbg), and
-# the name is casefolded (Python3, NODE). The suffix starts with a digit or a dot, or with - or _ and a digit, so
-# shellcheck, phpcs, perltidy, ruby-lsp or bash-language-server is no interpreter
-INTERP = [(re.compile(x[0] + r'([0-9.][a-z0-9._-]*|[-_][0-9][a-z0-9._-]*)?\Z'),) + x[1:] for x in INTERP]
+# review of #188: a stem matches with a version-like suffix (python3.13t, pypy3.10, node20, python-dbg, php-cgi), and the
+# name is casefolded (Python3, NODE). The suffix starts with a digit or . _ -, so shellcheck, phpcs or perltidy is no
+# interpreter; the few PATH tools whose names do match are listed in NOT_INTERP. A repo file is judged by interp_flags
+INTERP = [(re.compile(x[0] + r'([0-9._-][a-z0-9._-]*)?\Z'),) + x[1:] for x in INTERP]
+NOT_INTERP = {'ruby-lsp', 'bash-language-server', 'node-gyp', 'php-cs-fixer'}
 # programs that run their arguments as a command
 WRAPPERS = {'env', 'timeout', 'nice', 'nohup', 'stdbuf', 'xargs', 'command', 'exec', 'sudo', 'doas', 'time', 'setsid', 'chrt',
             'ionice', 'taskset', 'unbuffer', 'flock', 'watch', 'strace', 'ltrace', 'valgrind', 'firejail', 'bwrap', 'chroot',
@@ -1089,6 +1090,8 @@ SH_OPTIONS = {'errexit', 'nounset', 'pipefail', 'xtrace', 'verbose', 'noglob'}
 
 def interp_spec(t):
     b = os.path.basename(t)
+    if b.casefold() in NOT_INTERP:
+        return None, None
     for spec in INTERP:
         if spec[0].match(b.casefold()):
             return b, spec
@@ -1175,6 +1178,16 @@ def wrapper_flags(hid, toks, k, data, lenient, bad):
         j += skip
     return False
 
+def repo_binary(rel):
+    # second delta review of #188: an executable format (ELF, Mach-O, PE), not a text script
+    try:
+        with open(os.path.join(wt, rel), 'rb') as fh:
+            head = fh.read(4)
+    except OSError:
+        return True
+    return head[:4] in (b'\x7fELF', b'\xfe\xed\xfa\xce', b'\xfe\xed\xfa\xcf', b'\xce\xfa\xed\xfe', b'\xcf\xfa\xed\xfe',
+                        b'\xca\xfe\xba\xbe') or head[:2] == b'MZ'
+
 def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
     # 8.10.30 (#218): every interpreter word in toks (a wrapper such as env or timeout puts one in argument position)
     # is checked against its allowlist up to its program. The first problem is added to bad; True when one was found.
@@ -1185,17 +1198,24 @@ def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
     # third review of #188: a launcher's own flags (uv run --with=<pkg> installs and runs a package, -C moves the
     # project) stop the run: between the launcher and its tool word only its subcommand words may stand. Delta review:
     # every launcher word at a command position (the first word, or one after a wrapper word: `timeout 60 npx ...`)
-    tool_ats = set()
-    for k, t in enumerate(toks):
-        if k in data or t not in LAUNCHERS or not (k == 0 or any(os.path.basename(x) in WRAPPERS for x in toks[:k])):
+    # second delta review: every command position (the first word, every word after a wrapper word, and every tool
+    # word a launcher starts), repeated until no new one is found; a launcher matches by its basename (/usr/bin/npx)
+    first_wrapper = next((k for k, x in enumerate(toks) if k not in data and os.path.basename(x) in WRAPPERS), len(toks))
+    positions = {0} | set(range(first_wrapper + 1, len(toks)))
+    tool_ats, done = set(), set()
+    while positions - done:
+        k = min(positions - done)
+        done.add(k)
+        if k >= len(toks) or k in data or os.path.basename(toks[k]) not in LAUNCHERS:
             continue
         j = k + 1
         while j < len(toks) and (j in data or toks[j] in LAUNCHER_WORDS):
             j += 1
         if j < len(toks) and toks[j].startswith('-'):
-            bad.append('unresolvable local hook ' + hid + ': launcher ' + t + ': flag outside the allowlist: ' + toks[j])
+            bad.append('unresolvable local hook ' + hid + ': launcher ' + os.path.basename(toks[k]) + ': flag outside the allowlist: ' + toks[j])
             return True
         tool_ats.add(j)
+        positions.add(j)
     for k, t in enumerate(toks):
         if k in data or t.startswith('-'):
             continue
@@ -1203,10 +1223,10 @@ def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
         # after it (`npm run lint -- sh`) stay its arguments
         if k != cmd_at and k not in tool_ats and repo_dir(t) and not any(os.path.basename(x) in WRAPPERS for x in toks[:k]):
             continue
-        if '/' in t and repo_file(t) and not interp_spec(t)[1]:
-            # delta review of #188: a path to a repo file is a frozen program (scripts/node-run.sh), not a PATH
-            # interpreter or wrapper; a bare word goes through PATH even when a repo file has its name. A repo file
-            # named like an interpreter (.venv/bin/python, a venv made with --copies) is still that interpreter
+        if '/' in t and repo_file(t) and not repo_binary(repo_file(t)):
+            # delta review of #188: a path to a repo file is a frozen program (scripts/node-run.sh, a text script), not
+            # a PATH interpreter or wrapper. A binary (an interpreter copied in by a venv made with --copies) is judged
+            # by its name like a PATH word. A bare word goes through PATH even when a repo file has its name
             continue
         if os.path.basename(t) in WRAPPERS and wrapper_flags(hid, toks, k, data, lenient, bad):
             return True

@@ -26,7 +26,8 @@ symlinkSync(GIT, join(BIN, "git"));
 const STUBS = ["python", "python3", "python3.12", "pypy3", "node", "nodejs", "deno", "bun", "tsx", "ts-node", "perl", "ruby", "php", "lua", "luajit", "Rscript", "osascript",
   "awk", "gawk", "sh", "bash", "zsh", "dash", "ksh", "env", "timeout", "make", "mytool", "npx", "script", "flock", "su", "buf", "sudo", "nsenter", "unshare", "systemd-run", "bwrap", "entr", "nice", "watch", "parallel", "chroot", "firejail", "uv", "poetry",
   "python3.13t", "python3.12d", "python3.12m", "pypy3.10", "nodejs20", "node20", "Python3", "NODE", "shellcheck", "phpcs", "perltidy", "luacheck",
-  "ruby-lsp", "bash-language-server", "node-20", "pythonw", "eslint", "bunx", "pnpx"];
+  "ruby-lsp", "bash-language-server", "node-20", "pythonw", "eslint", "bunx", "pnpx", "uvx",
+  "python-dbg", "ruby-static", "php-cgi", "perl-c", "node-gyp"];
 for (const t of STUBS) writeFileSync(join(BIN, t), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 const ENV = { PATH: BIN, HOME: BIN, GIT_CONFIG_NOSYSTEM: "1" };
 
@@ -49,7 +50,11 @@ function repo() {
   // repo scripts whose names start like an interpreter
   for (const n of ["node-run.sh", "python-env.sh", "sh-x.sh", "python-lint.py"]) writeFileSync(join(wt, "scripts", n), "x\n");
   mkdirSync(join(wt, ".venv", "bin"), { recursive: true });
-  for (const n of ["python", "python3.12"]) writeFileSync(join(wt, ".venv", "bin", n), "x\n", { mode: 0o755 });
+  // interpreter binaries copied into the repo (a venv made with --copies): ELF files
+  for (const n of ["python", "python3.12"]) writeFileSync(join(wt, ".venv", "bin", n), Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]), { mode: 0o755 });
+  // a text script whose name is an interpreter name is a frozen program
+  mkdirSync(join(wt, "bin"), { recursive: true });
+  writeFileSync(join(wt, "bin", "python3"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   mkdirSync(join(wt, "node"));
   // a repo dir named like an interpreter: after a launcher the word is still the tool
   mkdirSync(join(wt, "tsx"));
@@ -264,6 +269,16 @@ const REFUSED = [
   ["env npx --package=x eslint", "launcher npx: flag outside the allowlist: --package=x"],
   ["bunx --package=x eslint", "launcher bunx: flag outside the allowlist: --package=x"],
   ["pnpx --package=x eslint", "launcher pnpx: flag outside the allowlist: --package=x"],
+  // second delta review: a launcher by path, and a launcher that another launcher starts
+  ["/usr/bin/npx --package=x eslint", "launcher npx: flag outside the allowlist: --package=x"],
+  ["uv run npx --package=x eslint", "launcher npx: flag outside the allowlist: --package=x"],
+  ["uv run uvx --from=x eslint", "launcher uvx: flag outside the allowlist: --from=x"],
+  ["timeout 5 uv run npx --package=x eslint", "launcher npx: flag outside the allowlist: --package=x"],
+  // second delta review: the name suffix stays wide (python-dbg, ruby-static, php-cgi are interpreters)
+  ["python-dbg -cX", FLAG("python-dbg", "-cX")],
+  ["ruby-static -e1", FLAG("ruby-static", "-e1")],
+  ["php-cgi -r1", FLAG("php-cgi", "-r1")],
+  ["perl-c -e1", FLAG("perl-c", "-e1")],
   ["gawk -e 1", FLAG("gawk", "-e")],
   ["gawk --source=1", FLAG("gawk", "--source=1")],
   ["awk -f mytool", NOTFILE("awk", "mytool")],
@@ -328,6 +343,8 @@ const PASSED = [
   ["scripts/python-env.sh tools/x.py", ["scripts/python-env.sh", "tools/x.py"]],
   ["ruby-lsp", []],
   ["bash-language-server", []],
+  ["node-gyp", []],
+  ["bin/python3 -cX tools/x.py", ["bin/python3"]],
   ["timeout 5 python3 tools/x.py", ["tools/x.py"]],
   ["timeout --preserve-status 5 python3 tools/x.py", ["tools/x.py"]],
   ["nice -n 5 python3 tools/x.py", ["tools/x.py"]],
