@@ -95,6 +95,11 @@
       "file": "plugins/max/CHANGELOG.md",
       "pattern": "^## \\[{V}\\]",
       "reason": "the newest CHANGELOG entry, which a test compares to FLEET_VERSION"
+    },
+    {
+      "file": "plugins/max/README.md",
+      "pattern": "/max/{V}/scripts/gate_tools\\.py",
+      "reason": "the two census allow rules the README gives for this version (v8920_census_literal)"
     }
   ]
 }

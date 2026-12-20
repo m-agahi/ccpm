@@ -457,7 +457,7 @@ function bumpTree(root, to) {
 
 // every test file that pins the version, but build_task_run (its pins are in the sites list too; it runs in the
 // whole-suite evidence, not here, for time)
-const BUMP_FILES = ["v8102_cross_version", "v600_s3", "v4_s3", "v800_rename", "v5_roles", "v4_s1", "v403_schema_types", "v4_s2", "v631_dist", "v880_stop_class", FILE.replace(/\.test\.mjs$/, "")].map((f) => f + ".test.mjs");
+const BUMP_FILES = ["v8102_cross_version", "v600_s3", "v4_s3", "v800_rename", "v5_roles", "v4_s1", "v403_schema_types", "v4_s2", "v631_dist", "v880_stop_class", "v8920_census_literal", FILE.replace(/\.test\.mjs$/, "")].map((f) => f + ".test.mjs");
 
 test("9.0.1 #126 car 2: a pure version bump is a 0-difference pair: exit 0, no failing test on either side", opts, () => {
   scratch("c2-bump-", (dir) => {

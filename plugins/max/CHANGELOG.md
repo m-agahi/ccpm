@@ -27,7 +27,8 @@ changes no shipped behaviour: the dists differ from 9.0.0 only in `FLEET_VERSION
     `src` and `tests`, the README heading and the marketplace entry of max. A's dists are then
     rebuilt. Each rewritten line is listed. The tool refuses when the old version stays in a fixture.
     Only with `--no-align` is `FLEET_VERSION` a token.
-  - The test-side version pins are listed in `tests/diff_version_sites.json` (a file, a pattern
+  - The version pins outside the source (tests, the stop-class doc, the CHANGELOG head, the README
+    census allow rules) are listed in `tests/diff_version_sites.json` (a file, a pattern
     with `{V}` or `{VE}`, and a reason). The alignment rewrites each in tree A and lists the line. A
     site that matches nothing fails the run. A car that adds a version pin adds its site there.
   - A pure version bump is a 0-difference pair: a committed test bumps a copy of the tree the way a
