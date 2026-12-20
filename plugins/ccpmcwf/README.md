@@ -1919,13 +1919,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.33 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.34 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.33/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.33/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.34/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.34/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
@@ -3033,7 +3033,11 @@ The script pins the role contract, not the prose:
   digest (with the env as its sha256 in `args`); the step relays that output in the slot
   `lock_check`, and the stop reads only the checked `exit_code`. The digest catches a mis-copied
   value, not a deliberate forgery; a forged 0 still meets `--locked` and the fingerprint check. A relay whose slot fails the program, digest or arguments check stops at
-  `contract`. A test_cmd
+  `contract`. Since 8.10.34 (yaadgaar `#227`, ADR-1433) the program runs `uv lock --check --verbose`
+  and keeps the exit code only when uv's own log shows the worktree as its project root and its
+  workspace root. uv walks up from the worktree, so an ancestor `[tool.uv.workspace]` root (or an
+  ancestor project over a worktree with no `pyproject.toml`) gives `exit_code` null, not that
+  root's result. The warm command runs only on a checked `exit_code` 0. A test_cmd
   with `--frozen` or `--no-sync` cannot rewrite the lock: its warm runs as planned, with no
   check. The shipFix resume (a run-state resume whose review or CI sends the coder back, the only
   run-state resume that re-enters the gates) warms the same way before the coder, with its own

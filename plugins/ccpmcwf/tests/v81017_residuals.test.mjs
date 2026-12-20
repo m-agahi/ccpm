@@ -206,7 +206,7 @@ test("8.10.17 (#191.7): the warm checks the lock first (uv lock --check, same en
   assert.ok(head.endsWith(env), head);
   assert.ok(i.command.startsWith(head + "uv run --locked --extra test pytest -q '"), i.command);
   assert.ok(p.indexOf("uv_lock_check.py") >= 0 && p.indexOf("uv_lock_check.py") < p.indexOf("\n" + i.command + "\n"), p);
-  assert.match(p, /2\. Unless its exit_code is 1: /);
+  assert.match(p, /2\. Only when its exit_code is 0: /);
 });
 
 test("8.10.17 (#191.7, review of #174): a test_cmd with two spaces between uv and run gets --locked as its own token", async () => {

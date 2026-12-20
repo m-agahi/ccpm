@@ -106,7 +106,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.10.33";
+const FLEET_VERSION="8.10.34";
 const PLUGIN_NAME="ccpmcwf";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -1533,7 +1533,7 @@ const PROGRAM_SHA256 = {
 "state_write": "9247cdb68906452a003122a043f432b0a1a3b8a3de79155d43e33d6da3e5d268",
 "test_db_decl": "131d60396b37942968eac3d28547e56164b94bf8bc713e04455ea864e96a8933",
 "tf_gate": "99c838f6117073d7bb135db85ac7fccd86435d247d15f222ee5c664fa232b439",
-"uv_lock_check": "206f0717d4f803b0e800a3d15b5cc87abc15c91a910cc1d67256eb66f37bff32",
+"uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
 "verify_since": "7d28637ccc15a921de957f3743e11761c1661ad1135e5fe5f63075a6807eb801",
 "workflow_shadow": "29881a99e9ea7110683369ecbc119ebf370ddb0c5bbf18bf545950944f50a138"
 };
@@ -3624,7 +3624,7 @@ INFRA_STEP+"warm this run's gate uv cache (no test judge ran in this run, which 
 inputsLine(inputs)+
 (locked
 ?"1. "+RUN_180S+progCmd("uv_lock_check",lcA)+"\n"+PRINTS_ONE+printsKeys("uv_lock_check")+": "+relayAs("lock_check")+RECOMPUTES+". Non-zero exit -> lock_check null and its stderr in reason.\n"+
-"2. Unless its exit_code is 1: "+RUN_600S+inputs.command+
+"2. Only when its exit_code is 0: "+RUN_600S+inputs.command+
 "\nIts exit code is no verdict (red tests are expected here). Return {status: \"ok\", lock_check, reason: \"exit <the exit code of command 2, or not run>\"}; status failed only when command 1 did not start."
 :RUN_600S+inputs.command+"\nIts exit code is no verdict (red tests are expected here). Return {status: \"ok\", reason: \"exit <its exit code>\"}; status failed only when the command did not start."),
 {schema:UV_WARM_SCHEMA,agentType:JUDGE_AGENT,phase:"Code"},
@@ -7666,7 +7666,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "7b91cc68d0e174c5b857f9e0764080ea787e12a2dd4fde2c4496113b87d3d61a";
+const RUN_SHA256 = "740da3d4e46b1d878903061b14004c3675e7a5f8457c47c8485268336c2a7d90";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

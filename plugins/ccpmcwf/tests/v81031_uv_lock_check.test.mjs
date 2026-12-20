@@ -42,9 +42,11 @@ function fixture() {
   return { d, wt, bin };
 }
 // a fake uv: records its argv, cwd and FAKE_TAG, then exits with FAKE_EXIT (or sleeps FAKE_SLEEP)
+// 8.10.34 (#227): it logs the cwd as its own project and workspace root on stderr, as uv -v does (the program keeps
+// the exit code only then; tests/v81034_uv_workspace_root.test.mjs)
 function fakeUv(dir, log) {
   const f = join(dir, "uv");
-  writeFileSync(f, "#!/bin/sh\nprintf '%s|%s|%s\\n' \"$*\" \"$(pwd)\" \"$FAKE_TAG\" >> '" + log + "'\n[ -n \"$FAKE_SLEEP\" ] && sleep \"$FAKE_SLEEP\"\nexit \"${FAKE_EXIT:-0}\"\n");
+  writeFileSync(f, "#!/bin/sh\nprintf '%s|%s|%s\\n' \"$*\" \"$(pwd)\" \"$FAKE_TAG\" >> '" + log + "'\nprintf 'DEBUG Found project root: `%s`\\nDEBUG No workspace root found, using project root\\n' \"$(pwd)\" >&2\n[ -n \"$FAKE_SLEEP\" ] && sleep \"$FAKE_SLEEP\"\nexit \"${FAKE_EXIT:-0}\"\n");
   chmodSync(f, 0o755);
 }
 function prog(wt, env, path, extra) {
@@ -69,7 +71,7 @@ test("8.10.31 #206 P1: the program runs `uv lock --check` in the worktree with t
       assert.deepEqual(o.program, programOf("uv_lock_check"));
       assert.equal(o.digest, digestOf(o));
     }
-    assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), [0, 1, 2].map((c) => "lock --check|" + wt + "|t" + c));
+    assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), [0, 1, 2].map((c) => "lock --check --verbose|" + wt + "|t" + c));
   } finally {
     rmSync(d, { recursive: true, force: true });
   }
