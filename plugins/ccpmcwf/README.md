@@ -1919,13 +1919,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.36 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.37 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.36/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.36/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.37/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.37/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
@@ -2731,14 +2731,27 @@ The hasher freezes every criterion test file, plus:
   pass, long names exactly). env's `NAME=VALUE` operands, the wrappers that run a shell or move the
   root or cwd (watch, script, su, parallel, firejail, chroot, systemd-run) and a launcher's own
   flags (`uv run --with=...`) stop the run too. The words after the
-  program are its own arguments;
+  program are its own arguments. 8.10.37 (yaadgaar #229): every launcher word outside data is
+  checked, wherever it stands (after a non-wrapper word or a repo script too). The tool word of a
+  launcher that fetches a package (`npx`, `bunx`, `pnpx`, `uvx`, `pnpm dlx`, `yarn dlx`, and
+  `npm`/`pnpm`/`yarn exec`) is a package name. `@<version>` passes only after `npx` and `pnpm
+exec`, and only when that exact version is declared in `package.json` (an exact value, not a
+  range) or `package-lock.json`; both files are then frozen. An `@npm:` alias, any other suffix and
+  a version on a `uvx` tool word stop the run. The tool must be declared at every such position,
+  `dlx` needs a declared exact version, and an archive, file, git or URL spec stops the run;
 - git config exec vectors: `git config --local --list` (sorted, with values; `branch.*` is left
   out because the workflow's own push sets it, and the transport settings `remote.*`, `url.*`,
   `credential.*`, `http.*` and `core.sshCommand` because a human may fix them before a resumed
   run; none of them weakens a test or a gate), the worktree
   config when `extensions.worktreeConfig` is on, every `include.path`/`includeIf.*.path` target,
   every `.gitattributes` and `info/attributes`. So a coder cannot add an fsmonitor, a filter
-  driver or an include. The hasher's own git calls and the commit step run with
+  driver or an include. 8.10.37 (yaadgaar #220): `git status` and `git diff` in a hook run each
+  submodule's `core.fsmonitor`, so every submodule git dir is frozen too: each gitlink's
+  `<path>/.git` and every `.git` below the root (MISSING when absent), the git dir it names, and
+  every git dir under `<common>/modules` and the worktree's own modules dir, nested ones too
+  (config, `config.worktree`, include targets, `commondir` and its dir, `info/exclude`, `info/attributes`,
+  hooks), plus `.gitmodules`. A symlink on any of these paths, and an include target outside the
+  git dir or not a regular file, stops the run. The hasher's own git calls and the commit step run with
   `GIT_CONFIG_NOSYSTEM=1` and `-c core.fsmonitor=false`; the commit step also pins
   `-c core.hooksPath` to the frozen value (or git's default hooks dir);
 - ignored files (map `ignored`): `git ls-files --others --ignored --exclude-standard`, minus the

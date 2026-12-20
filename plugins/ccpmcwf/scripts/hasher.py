@@ -231,6 +231,7 @@ def abs_hash(path):
 
 LINKS = {}
 SUSPICIOUS = []
+NESTED_GIT = []
 
 def odd(rel):
     return ':' in rel or '#' in rel
@@ -261,6 +262,9 @@ def walk_from(start, found, deferred):
         reld = os.path.relpath(dp, wt)
         keep = []
         for d in sorted(dns):
+            if d == '.git' and reld != '.':
+                # 8.10.37 (#220): a submodule's own .git dir (module_freeze freezes it as a git dir)
+                NESTED_GIT.append(os.path.normpath(os.path.join(reld, d)))
             if d in SKIP_DIRS or os.path.join(reld, d) in ('./.claude/worktrees', '.claude/worktrees'):
                 continue
             full = os.path.join(dp, d)
@@ -435,6 +439,60 @@ def declared_tool(tool, tools):
         if os.path.lexists(os.path.join(wt, d, tool)):
             return True
     return dist_name(tool) in tools
+
+# 8.10.37 (#229): the launchers that fetch and run a package by its name (pnpm and yarn dlx, and npm, pnpm and yarn
+# exec, are handled by their subcommand word)
+PKG_LAUNCHERS = {'npx', 'bunx', 'pnpx', 'uvx'}
+PKG_NAME = re.compile(r'(@[a-z0-9][a-z0-9._~-]*/)?[A-Za-z0-9][A-Za-z0-9._~-]*\Z')
+# second security review: strict SemVer 2.0.0 (no leading zero, no empty identifier); archive suffixes are refused on
+# the whole tool word before this is read
+_SV_NUM = r'(0|[1-9][0-9]*)'
+_SV_PRE = r'(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
+EXACT_VERSION = re.compile(_SV_NUM + r'\.' + _SV_NUM + r'\.' + _SV_NUM + r'(-' + _SV_PRE + r'(\.' + _SV_PRE + r')*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?\Z')
+ARCHIVE_SPEC = re.compile(r'\.(tgz|tar|tar\.gz|tar\.bz2|tar\.xz|zip|whl)\Z', re.I)
+
+def exact_version(v):
+    # strict SemVer with no archive suffix (no `/` either: the SemVer charset has none)
+    return isinstance(v, str) and bool(EXACT_VERSION.match(v)) and not ARCHIVE_SPEC.search(v)
+
+def declared_versions(name):
+    # the exact versions of a package the repo declares: a package.json dependency value that is an exact version,
+    # and package-lock.json's version for it (v2/v3 packages, v1 dependencies). Both files are frozen by the caller
+    out = set()
+    pj, lock = root_json('package.json'), root_json('package-lock.json')
+    for sec in ('dependencies', 'devDependencies', 'optionalDependencies'):
+        v = dig(pj, sec, name)
+        if exact_version(v):
+            out.add(v)
+    for v in (dig(lock, 'packages', 'node_modules/' + name, 'version'), dig(lock, 'dependencies', name, 'version')):
+        if exact_version(v):
+            out.add(v)
+    return out
+
+def tool_word_bad(launcher, w):
+    # 8.10.37 (#229): a launcher's tool word is a package name, with @<version> only when that exact version is
+    # declared (package.json or package-lock.json, then frozen). An @npm: alias, any other suffix, and a version on
+    # a uvx tool word stop the freeze. declared_tool strips the suffix, so this check runs before it. None when fine
+    at = w.find('@', 1)
+    name, ver = (w, None) if at < 0 else (w[:at], w[at + 1:])
+    if ver is not None and ver.startswith('npm:'):
+        return 'npm: alias on the tool word'
+    # security review: npm-package-arg reads a word with an archive suffix as a file or tarball spec; second review:
+    # the whole word, so a prerelease (`pkg@1.0.0-x.tgz`) cannot carry one
+    if ARCHIVE_SPEC.search(w):
+        return 'tool word is a file, archive, git or URL spec'
+    if not PKG_NAME.match(name):
+        return 'tool word is not a package name'
+    if ver is None:
+        return None
+    if launcher == 'uvx':
+        return 'version on a uvx tool word'
+    if not exact_version(ver):
+        return 'tool version is not an exact version'
+    EXTRA_FROZEN.update(('package.json', 'package-lock.json'))
+    if ver not in declared_versions(name):
+        return 'tool version is not the declared one'
+    return None
 
 def repo_dir(tok):
     # 5.0.5: a relative path to a directory inside the worktree (not the
@@ -885,6 +943,11 @@ def resolve_toks(hid, toks, refs, dirs, bad, data=()):
             i += 1
             lenient = True
         elif launcher in ('npx', 'uvx') or (launcher == 'pnpm' and 'exec' in sub):
+            # 8.10.37 (#229): the tool word's @ suffix first (declared_tool strips it)
+            why = tool_word_bad(launcher, name) if name and not name.startswith('-') else None
+            if why:
+                bad.append('unresolvable local hook ' + hid + ': launcher ' + launcher + ': ' + why + ': ' + name)
+                return True
             if not name or not declared_tool(name, tools):
                 bad.append('unresolvable local hook ' + hid + ': ' + str(name))
                 return True
@@ -1208,20 +1271,44 @@ def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
     # every launcher word at a command position (the first word, or one after a wrapper word: `timeout 60 npx ...`)
     # second delta review: every command position (the first word, every word after a wrapper word, and every tool
     # word a launcher starts), repeated until no new one is found; a launcher matches by its basename (/usr/bin/npx)
+    # 8.10.37 (#229): every launcher word outside data too, wherever it stands (after a non-wrapper word, a repo
+    # script or another tool's words: `mytool npx --package=x ...`)
     first_wrapper = next((k for k, x in enumerate(toks) if k not in data and os.path.basename(x) in WRAPPERS), len(toks))
-    positions = {0} | set(range(first_wrapper + 1, len(toks)))
+    positions = {0} | set(range(first_wrapper + 1, len(toks))) | set(k for k, x in enumerate(toks) if k not in data and os.path.basename(x) in LAUNCHERS)
     tool_ats, done = set(), set()
     while positions - done:
         k = min(positions - done)
         done.add(k)
         if k >= len(toks) or k in data or os.path.basename(toks[k]) not in LAUNCHERS:
             continue
+        lname = os.path.basename(toks[k])
         j = k + 1
         while j < len(toks) and (j in data or toks[j] in LAUNCHER_WORDS):
             j += 1
+        # 8.10.37 (#229): `pnpm dlx` and `yarn dlx` fetch and run a package: the word after dlx is the tool word
+        dlx = lname in ('pnpm', 'yarn') and j < len(toks) and j not in data and toks[j] == 'dlx'
+        if dlx:
+            tool_ats.add(j)
+            j += 1
         if j < len(toks) and toks[j].startswith('-'):
-            bad.append('unresolvable local hook ' + hid + ': launcher ' + os.path.basename(toks[k]) + ': flag outside the allowlist: ' + toks[j])
+            bad.append('unresolvable local hook ' + hid + ': launcher ' + lname + ': flag outside the allowlist: ' + toks[j])
             return True
+        runs_pkg = dlx or lname in PKG_LAUNCHERS or (lname in ('npm', 'pnpm', 'yarn') and 'exec' in toks[k + 1:j])
+        if runs_pkg and j < len(toks) and j not in data:
+            why = tool_word_bad(lname, toks[j])
+            at = toks[j].find('@', 1)
+            name = toks[j] if at < 0 else toks[j][:at]
+            # security review: the tool is declared at every package launcher position (npx and uvx at the first word
+            # were checked so before); dlx always fetches from the registry, so it needs a declared exact version
+            if not why and not REPO_NAMES:
+                REPO_NAMES.append(repo_names())
+            if not why and not declared_tool(name, REPO_NAMES[0][2]):
+                why = 'tool is not declared'
+            if not why and dlx and at < 0:
+                why = 'dlx fetches from the registry: the tool needs a declared exact version'
+            if why:
+                bad.append('unresolvable local hook ' + hid + ': launcher ' + lname + ': ' + why + ': ' + toks[j])
+                return True
         tool_ats.add(j)
         positions.add(j)
     for k, t in enumerate(toks):
@@ -1524,6 +1611,151 @@ def config_freeze(gitmap):
     ia = git('rev-parse', '--git-path', 'info/attributes').decode().strip()
     gitmap['info/attributes'] = abs_hash(ia if os.path.isabs(ia) else os.path.join(wt, ia))
 
+def module_freeze(gitmap, walked):
+    # 8.10.37 (#220): `git status` and `git diff` in the superproject run each submodule's core.fsmonitor, read from
+    # the submodule's own git dir. Every submodule git dir the hasher can reach is frozen: each gitlink's <path>/.git
+    # and every .git below the root (its bytes; MISSING when absent; DIR when a dir), the git dir it names, and every
+    # git dir under <common>/modules and the worktree's own modules dir (they differ in a linked worktree), nested ones
+    # too. Per git dir: config, config.worktree, their include targets, commondir (and the dir it names), info/exclude,
+    # info/attributes and every file under hooks/. A symlink is recorded by its target and never followed. A key names
+    # a git dir by its path below the worktree's own git dir (own:) or the common dir (common:), so it does not depend
+    # on where the worktree is; any other dir (a .git pointer's target outside both) by its real path (abs:)
+    seen = set()
+    common = git('rev-parse', '--git-common-dir').decode().strip()
+    common = os.path.realpath(common if os.path.isabs(common) else os.path.join(wt, common))
+    own_gd = git('rev-parse', '--absolute-git-dir').decode().strip()
+    own_gd = os.path.realpath(own_gd)
+    def label(r):
+        for tag, base in (('own:', own_gd if own_gd != common else None), ('common:', common)):
+            if base and (r == base or r.startswith(base.rstrip('/') + '/')):
+                return tag + os.path.relpath(r, base)
+        return 'abs:' + r
+    def put(key, path, base=None):
+        # security review: a symlink at the path, or on any component below base (the git dir), stops the freeze
+        link = os.path.islink(path)
+        if base and not link:
+            rel = os.path.relpath(path, base)
+            cur = base
+            for part in rel.split('/')[:-1] if not rel.startswith('..') else []:
+                cur = os.path.join(cur, part)
+                if os.path.islink(cur):
+                    link = True
+                    break
+        if link:
+            SUSPICIOUS.append('unresolvable submodule git dir: symlink: ' + key)
+            gitmap[key] = 'symlink:' + (os.readlink(path) if os.path.islink(path) else 'component')
+        elif os.path.isdir(path):
+            gitmap[key] = 'DIR'
+        else:
+            gitmap[key] = abs_hash(path)
+    def git_dir(d):
+        r = os.path.realpath(d)
+        if r in seen:
+            return
+        seen.add(r)
+        pre = 'module:' + label(r) + '/'
+        for n in ('config', 'config.worktree', 'commondir', 'info/exclude', 'info/attributes'):
+            put(pre + n, os.path.join(r, n), r)
+        def includes(c, key, depth):
+            # security review: include chains are followed (git's own cap is 10); every target must be a regular
+            # file inside the git dir, with no symlink on its path, and is frozen
+            if depth > 10:
+                SUSPICIOUS.append('unresolvable submodule git dir: include chain deeper than 10: ' + key)
+                return
+            res = subprocess.run(GIT + ['config', '--file', c, '--no-includes', '--list', '-z'], capture_output=True)
+            if res.returncode != 0:
+                gitmap[key + ':parse'] = 'UNPARSEABLE'
+                return
+            for e in res.stdout.split(b'\x00'):
+                k, _, v = e.decode('utf-8', 'surrogateescape').partition('\n')
+                if k == 'include.path' or (k.startswith('includeif.') and k.endswith('.path')):
+                    ik = key + ':include:' + v
+                    raw = os.path.expanduser(v)
+                    joined = raw if os.path.isabs(raw) else os.path.join(os.path.dirname(c), raw)
+                    path = os.path.normpath(joined)
+                    # second security review: the check is on real paths, not lexical ones. A `..` component is
+                    # refused (a symlink before it resolves elsewhere), the real path must equal the normal one (no
+                    # symlinked component) and lie under the git dir's real path
+                    if '..' in raw.split('/') or os.path.realpath(joined) != path:
+                        SUSPICIOUS.append('unresolvable submodule git dir: include target outside the git dir or not a regular file: ' + ik)
+                        gitmap[ik] = 'REFUSED'
+                        continue
+                    put(ik, path, r)
+                    if os.path.islink(path) or gitmap.get(ik, '').startswith('symlink:'):
+                        continue
+                    if not (path.startswith(os.path.realpath(r).rstrip('/') + '/') and os.path.isfile(path)):
+                        SUSPICIOUS.append('unresolvable submodule git dir: include target outside the git dir or not a regular file: ' + ik)
+                        continue
+                    includes(path, ik, depth + 1)
+        for n in ('config', 'config.worktree'):
+            c = os.path.join(r, n)
+            if os.path.islink(c) or not os.path.isfile(c):
+                continue
+            includes(c, pre + n, 1)
+        hd = os.path.join(r, 'hooks')
+        if os.path.islink(hd):
+            put(pre + 'hooks', hd)
+        for dp, dns, fns in os.walk(hd):
+            dns.sort()
+            for f in sorted(fns) + [x for x in dns if os.path.islink(os.path.join(dp, x))]:
+                full = os.path.join(dp, f)
+                put(pre + 'hooks/' + os.path.relpath(full, hd), full, r)
+        cd = os.path.join(r, 'commondir')
+        if os.path.isfile(cd) and not os.path.islink(cd):
+            with open(cd, 'rb') as fh:
+                t = fh.read(1 << 16).decode('utf-8', 'surrogateescape').split('\n')[0].strip()
+            if t and os.path.isdir(os.path.join(r, t)):
+                git_dir(os.path.join(r, t))
+        modules(os.path.join(r, 'modules'))
+    def modules(root):
+        if os.path.islink(root):
+            put('module-link:' + label(os.path.realpath(os.path.dirname(root))) + '/' + os.path.basename(root), root)
+            return
+        for dp, dns, fns in os.walk(root):
+            if 'config' in fns or 'HEAD' in fns:
+                dns[:] = []
+                git_dir(dp)
+                continue
+            keep = []
+            for x in sorted(dns):
+                if os.path.islink(os.path.join(dp, x)):
+                    put('module-link:' + label(os.path.realpath(dp)) + '/' + x, os.path.join(dp, x))
+                else:
+                    keep.append(x)
+            dns[:] = keep
+    def pointer(rel):
+        p = os.path.join(wt, rel)
+        put('submodule:' + rel, p)
+        if os.path.islink(p) or not os.path.lexists(p):
+            return
+        if os.path.isdir(p):
+            git_dir(p)
+            return
+        try:
+            with open(p, 'rb') as fh:
+                t = fh.read(1 << 16).decode('utf-8', 'surrogateescape').split('\n')[0].strip()
+        except OSError:
+            return
+        if t.startswith('gitdir:'):
+            target = os.path.join(os.path.dirname(p), t[7:].strip())
+            if os.path.islink(target.rstrip('/')):
+                SUSPICIOUS.append('unresolvable submodule git dir: symlink: ' + 'submodule:' + rel + ' names ' + t[7:].strip())
+            elif os.path.isdir(target):
+                git_dir(target)
+    gitmap['submodule:.gitmodules'] = file_hash('.gitmodules')
+    rels = set()
+    for e in git('ls-files', '-s', '-z').split(b'\x00'):
+        meta, _, path = e.partition(b'\t')
+        if meta.startswith(b'160000 '):
+            rels.add(os.path.join(path.decode('utf-8', 'surrogateescape'), '.git'))
+    rels |= set(rel for rel in walked if os.path.basename(rel) == '.git' and rel != '.git')
+    rels |= set(NESTED_GIT)
+    for rel in sorted(rels):
+        pointer(rel)
+    own = git('rev-parse', '--git-path', 'modules').decode().strip()
+    for root in (os.path.join(common, 'modules'), own if os.path.isabs(own) else os.path.join(wt, own)):
+        modules(root)
+
 IGNORED_CACHE = {'__pycache__', '.pytest_cache', '.hypothesis', '.ruff_cache', '.mypy_cache', '.import_linter_cache'}
 # build and coverage output: these dirs at the top level only, these files at the root only;
 # *.egg-info and EGG-INFO stay frozen anywhere (entry_points can register pytest plugins)
@@ -1604,6 +1836,7 @@ if not gpath:
 gitmap['core.excludesFile'] = abs_hash(gpath)
 hook_files(gitmap)
 config_freeze(gitmap)
+module_freeze(gitmap, walked)
 # every run-state ref (name -> target): only the workflow's own state write may move one;
 # 6.0.0 security review: replacement refs too, which the workflow refuses
 for line in git('for-each-ref', '--format=%(refname) %(objectname)', 'refs/fleet/', 'refs/replace/').decode().split('\n'):
