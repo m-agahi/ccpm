@@ -107,7 +107,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.10.30";
+const FLEET_VERSION="8.10.31";
 const PLUGIN_NAME="ccpmcwf";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -1436,6 +1436,7 @@ const PROGRAM_SHA256 = {
 "state_write": "9247cdb68906452a003122a043f432b0a1a3b8a3de79155d43e33d6da3e5d268",
 "test_db_decl": "131d60396b37942968eac3d28547e56164b94bf8bc713e04455ea864e96a8933",
 "tf_gate": "99c838f6117073d7bb135db85ac7fccd86435d247d15f222ee5c664fa232b439",
+"uv_lock_check": "206f0717d4f803b0e800a3d15b5cc87abc15c91a910cc1d67256eb66f37bff32",
 "verify_since": "7d28637ccc15a921de957f3743e11761c1661ad1135e5fe5f63075a6807eb801",
 "workflow_shadow": "29881a99e9ea7110683369ecbc119ebf370ddb0c5bbf18bf545950944f50a138"
 };
@@ -1555,6 +1556,7 @@ const PROGRAM_SLOTS=[
 [/^infra:push-probe$/,[[null,"push"]]],
 [/^infra:hook-surface:/,[[null,"hook_surface"]]],
 [/^infra:ruleset-surface:/,[[null,"ruleset_surface"]]],
+[/^infra:uv-warm$/,[["lock_check","uv_lock_check"]]],
 [/^infra:surfaces:/,[["hook_surface","hook_surface"],["ruleset_surface","ruleset_surface"],["pr_convention","pr_convention"],["changed_defs","changed_defs"],["plan_dsn","plan_dsn"],["runner_cfg","runner_cfg"]]],
 [/^infra:gates:/,[["coverage","cover_diff"],["mutation","mutants"],["security_scan","sec_scan"]]],
 [/^infra:held-out:write/,[[null,"held_out"]]],
@@ -1605,6 +1607,7 @@ const PROGRAM_KEYS={
 "plan_files":["head","commit","parent","files","args","dsn_paths"],
 "plan_dsn":["holds","lines","plan_sha256","args"],
 "runner_cfg":["findings","shared_sha256","args"],
+"uv_lock_check":["exit_code","args"],
 "plan_ref":["refs"],
 "plan_ref:part":["refs","part","chunks"],
 "verify_since":["head","is_ancestor","commits_since","plan_touched","changed_since","replace_refs","args"],
@@ -1745,6 +1748,7 @@ plan_ref_write:{plan_commit:STR,plan_base:STR,tag_sha:STR,reused:BOOL,plan_file:
 plan_files:{head:STR,commit:STR,parent:STR,files:STRS,args:STRS,dsn_paths:STRS,digest:STR},
 plan_dsn:{holds:BOOL,lines:{type:"array",items:INT},plan_sha256:STR_OR_NULL,args:STRS,digest:STR},
 runner_cfg:{findings:STRS,shared_sha256:STR,args:STRS,digest:STR},
+uv_lock_check:{exit_code:INT_OR_NULL,args:STRS,digest:STR},
 plan_ref:{
 refs:{type:"array",items:{type:"object",properties:{name:STR,tag_sha:STR,type:STR,target:STR,target_type:STR,sha256:STR_OR_NULL}}},
 chunks:STRS,
@@ -6330,7 +6334,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "e56e68123dac1b770e8c2dd3266fc651845a5b0ae748b1092ef80dea67ec0352";
+const RUN_SHA256 = "88d7f6ae7046e09ad8e9aa2dcbc16fda805babd4bcc7baf9d8461e6d6d05dcdd";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

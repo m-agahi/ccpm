@@ -118,6 +118,8 @@ const SAMPLES = [
   // 5.0.6 (ledger 2019)
   "infra:build-reset:writers:r1",
   "infra:build-clean",
+  // 8.10.31 (#206)
+  "infra:uv-warm",
 ];
 
 const harnessSlots = (label) => {

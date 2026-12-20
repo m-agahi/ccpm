@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SCRIPTS_SRC, HAVE_PY, scratchRepo, sh, spawnSync, runHasher, ARGS, PB, H, HASHES, HASHES_FLAT, CSHA, NONCE, BUILD_SCRATCH, happy, run, runOne, call, inputsOf, stateJsonOf } from "./harness.mjs";
+import { SCRIPTS_SRC, HAVE_PY, scratchRepo, sh, spawnSync, runHasher, ARGS, PB, H, HASHES, HASHES_FLAT, CSHA, NONCE, BUILD_SCRATCH, happy, run, runOne, call, inputsOf, stateJsonOf, uvLockArgsOf, uvLockOutArgs } from "./harness.mjs";
 
 const PROG = join(SCRIPTS_SRC, "changed_defs.py");
 
@@ -162,6 +162,8 @@ test("8.10.17 (#191.3): the plan stage still refuses a declaration equal to HEAD
 // step relays the check's exit code (lock_check_exit, an integer): 1 stops the run (gate gates) with a clear
 // reason before the coder. Any other code, or no result: no verdict, as before (the gates keep their own
 // not_run). A test_cmd with --frozen or --no-sync cannot rewrite the lock: its warm is unchanged and has no check.
+// 8.10.31 (#206): the check runs in the shipped program uv_lock_check.py; its digest-checked exit_code (the slot
+// lock_check) replaces the relayed lock_check_exit (tests/v81031_uv_lock_check.test.mjs).
 // #191.6: the shipFix resume (a run-state resume whose review or CI sends the coder back; the only run-state resume
 // that re-enters the gates) met a cold gate cache: it warms too, before the coder. Its worktree state is hashed
 // just before the warm (hasher:uv-warm-pre), and the hasher after the warm must see that state (sameState), else
@@ -179,13 +181,15 @@ async function frozenResume(tc, over) {
   h.git["fleetref:" + freezeRefOf(planRef)] = "T1";
   s["hasher:resume-frozen"] = { status: "ok", fingerprint: { head: PB, tree: "K1" }, hashes: h };
   s["hasher:uv-warm"] = { status: "ok", fingerprint: { head: PB, tree: "K1" } };
-  s["infra:uv-warm"] = { status: "ok", reason: "exit 1", lock_check_exit: 0 };
+  s["infra:uv-warm"] = warm(0);
   Object.assign(s, over || {});
   const b = Object.assign({}, ARGS, { mode: "build", plan_ref: planRef, freeze_digest: out.result.freeze_digest });
   delete b.input;
   return runOne(s, b);
 }
 const at = (r, l) => r.labels.indexOf(l);
+// 8.10.31 (#206): a warm relay with the lock check program's exit_code (the harness stamps program and digest)
+const warm = (code) => (p) => ({ status: "ok", reason: "exit 0", lock_check: { exit_code: code, args: uvLockOutArgs(p) } });
 
 test("8.10.17 (#191.7): the warm checks the lock first (uv lock --check, same env) and warms with --locked", async () => {
   const r = await frozenResume(UVCMD);
@@ -194,12 +198,15 @@ test("8.10.17 (#191.7): the warm checks the lock first (uv lock --check, same en
   const dir = BUILD_SCRATCH + "/build/" + NONCE + "/uvwarm";
   const env = "env UV_PROJECT_ENVIRONMENT='" + dir + "/uv-venv' UV_CACHE_DIR='" + BUILD_SCRATCH + "/uv-cache/" + NONCE + "/gate' ";
   const head = "cd '" + i.main_worktree + "' && env TZ='UTC' " + i.test_env_prefix + env;
-  assert.equal(i.lock_check, head + "uv lock --check");
-  assert.ok(i.command.startsWith(head + "uv run --locked --extra test pytest -q '"), i.command);
+  // 8.10.31 (#206): the check is uv_lock_check.py on the worktree, with the same env as a JSON object
   const p = call(r, "infra:uv-warm").prompt;
-  assert.ok(p.indexOf("\n" + i.lock_check + "\n") >= 0 && p.indexOf("\n" + i.lock_check + "\n") < p.indexOf("\n" + i.command + "\n"), p);
-  assert.match(p, /lock_check_exit/);
-  assert.match(p, /2\. Unless that exit code is 1: /);
+  const a = uvLockArgsOf(p);
+  assert.equal(a[0], i.main_worktree);
+  assert.deepEqual(JSON.parse(a[1]), Object.assign({ TZ: "UTC" }, i.test_env));
+  assert.ok(head.endsWith(env), head);
+  assert.ok(i.command.startsWith(head + "uv run --locked --extra test pytest -q '"), i.command);
+  assert.ok(p.indexOf("uv_lock_check.py") >= 0 && p.indexOf("uv_lock_check.py") < p.indexOf("\n" + i.command + "\n"), p);
+  assert.match(p, /2\. Unless its exit_code is 1: /);
 });
 
 test("8.10.17 (#191.7, review of #174): a test_cmd with two spaces between uv and run gets --locked as its own token", async () => {
@@ -208,11 +215,11 @@ test("8.10.17 (#191.7, review of #174): a test_cmd with two spaces between uv an
   const i = inputsOf(call(r, "infra:uv-warm").prompt);
   assert.ok(/ uv {2}run --locked --extra test pytest -q '/.test(i.command), i.command);
   assert.ok(!/--locked\S/.test(i.command), i.command);
-  assert.ok(i.lock_check.endsWith(" uv lock --check"), i.lock_check);
+  assert.equal(uvLockArgsOf(call(r, "infra:uv-warm").prompt)[0], i.main_worktree);
 });
 
 test("8.10.17 (#191.7): a stale or missing uv.lock (uv lock --check exit 1) stops before the coder, with no rewrite", async () => {
-  const r = await frozenResume(UVCMD, { "infra:uv-warm": { status: "ok", reason: "not run: the lock check failed", lock_check_exit: 1 } });
+  const r = await frozenResume(UVCMD, { "infra:uv-warm": warm(1) });
   assert.equal(r.result.status, "needs_human");
   assert.equal(r.result.stop_gate, "gates");
   assert.equal(r.result.stop_class, "safety");
@@ -222,7 +229,7 @@ test("8.10.17 (#191.7): a stale or missing uv.lock (uv lock --check exit 1) stop
 });
 
 test("8.10.17 (#191.7): any other check exit code, or no result, is no verdict: the gates run", async () => {
-  for (const w of [{ status: "ok", reason: "exit 0", lock_check_exit: 2 }, { status: "failed", reason: "did not start", lock_check_exit: 2 }, null]) {
+  for (const w of [warm(2), (p) => ({ status: "failed", reason: "did not start", lock_check: null }), null]) {
     const r = await frozenResume(UVCMD, { "infra:uv-warm": w });
     assert.equal(r.result.status, "ok", JSON.stringify(w) + " " + r.result.reason);
     assert.ok(at(r, "infra:gates:r1") > at(r, "infra:uv-warm"), r.labels.join(", "));
@@ -234,7 +241,7 @@ test("8.10.17 (#191.7): a test_cmd with --frozen or --no-sync cannot rewrite the
     const r = await frozenResume(Object.assign({}, UVCMD, { command: "uv run " + f + " --extra test pytest -q <paths>" }), { "infra:uv-warm": { status: "ok", reason: "exit 0" } });
     assert.equal(r.result.status, "ok", r.result.reason);
     const i = inputsOf(call(r, "infra:uv-warm").prompt);
-    assert.equal(i.lock_check, undefined);
+    assert.ok(!call(r, "infra:uv-warm").prompt.includes("uv_lock_check.py"));
     assert.ok(i.command.includes(" uv run " + f + " --extra test pytest -q '") && !i.command.includes("--locked"), i.command);
   }
 });
@@ -271,7 +278,7 @@ async function shipFixRun(tc, over) {
   Object.assign(s, {
     "hasher:uv-warm-pre": fp,
     "hasher:uv-warm": fp,
-    "infra:uv-warm": { status: "ok", reason: "exit 0", lock_check_exit: 0 },
+    "infra:uv-warm": warm(0),
     "role:fleet-coder:r2": { status: "ok", changed_paths: ["src/x.py"] },
     "hasher:post-coder:r2": { status: "ok", fingerprint: { head: CSHA(1), tree: "K2" }, hashes: HASHES },
     "role:fleet-code-judge:r2": { status: "ok", verdict: "approve", routed_findings: [] },
@@ -329,11 +336,18 @@ test("8.10.17 (#191.7, real uv): the engine's check exits 1 on a stale lock, 0 o
     assert.equal(lk.status, 0, lk.stderr);
     const map = (x) => x.split(i.main_worktree).join(wt).split(BUILD_SCRATCH).join(join(d, "scratch"));
     const sh0 = (x) => spawnSync("sh", ["-c", map(x)], { encoding: "utf8", env });
-    assert.equal(sh0(i.lock_check).status, 0, "current lock");
+    // 8.10.31 (#206): the check is the shipped program on the prompt's args (mapped to the scratch dirs)
+    const la = uvLockArgsOf(call(r0, "infra:uv-warm").prompt).map(map);
+    const check = () => {
+      const x = spawnSync(py, ["-I", join(SCRIPTS_SRC, "uv_lock_check.py")].concat(la), { encoding: "utf8", env });
+      assert.equal(x.status, 0, x.stderr);
+      return { status: JSON.parse(x.stdout).exit_code };
+    };
+    assert.equal(check().status, 0, "current lock");
     const before = readFileSync(join(wt, "uv.lock"), "utf8");
     writeFileSync(join(wt, "pyproject.toml"), proj("0.2.0"));
-    const c = sh0(i.lock_check);
-    assert.equal(c.status, 1, c.stderr);
+    const c = check();
+    assert.equal(c.status, 1);
     // the warm command itself (the paths dropped), as --locked runs it on that stale lock
     let cmd = i.command;
     for (const f of inputsOf(call(r0, "role:fleet-coder:r1").prompt).frozen_tests) cmd = cmd.split(" '" + f + "'").join("");
