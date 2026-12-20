@@ -1106,34 +1106,47 @@ def buf_flags(hid, toks, cmd_at, data, bad):
 # exact, attached (-cX), with = (--eval=X) and in a cluster (-Bc). Its program (the first argument after the flags,
 # python's -m module, or the value of php -f / awk -f) must be a repo file, which is frozen; the rest are the
 # program's own arguments. Spec: (name regex, no-value letters, value letters, exact tokens, long-flag regex,
-# subcommands, letter whose value is the program)
+# subcommands, letter whose value is the program, True when the first operand is program text and not a file)
+# 8.10.38 (#223): sed's program text is code (its `e` command and the `e` flag of `s` run a shell command), so only
+# `-f <repo file>` runs a sed program, as for awk. More interpreters, each with no inline-code flag allowed (items 8,
+# 10c and 11c of #223); R runs a program only from -f. yash joins the POSIX shells; csh and tcsh allow no flag
+R_LONG = r'--(vanilla|no-save|no-restore|quiet|slave|no-environ|no-site-file|no-init-file|verbose)'
 INTERP = [
-    (r'(python|pythonw|pypy)', 'bBEIOPqRsSuv', 'WX', (), None, (), None),
-    (r'(node|nodejs|tsx|ts-node)', '', '', (), r'--(no-warnings|enable-source-maps|trace-warnings|trace-deprecation|throw-deprecation|no-deprecation|trace-uncaught|(max-old-space-size|stack-size)=[0-9]+)', (), None),
-    (r'deno', 'Aq', '', (), r'--(quiet|no-prompt|no-check|allow-[a-z-]+(=[^=\s]*)?)', ('run', 'test'), None),
-    (r'bun', '', '', (), r'--bun', ('run', 'test'), None),
-    (r'perl', 'wWXTt', '', (), None, (), None),
-    (r'ruby', 'w', '', ('-W', '-W0', '-W1', '-W2'), None, (), None),
-    (r'php', 'nq', 'f', (), None, (), 'f'),
-    (r'(lua|luajit)', 'WE', '', (), None, (), None),
-    (r'rscript', '', '', (), r'--(vanilla|no-save|no-restore|quiet|slave|no-environ|no-site-file|no-init-file|verbose)', (), None),
-    (r'osascript', '', '', (), None, (), None),
-    (r'(awk|gawk|mawk|nawk)', '', 'fFv', (), None, (), 'f'),
-    (r'(sh|bash|zsh|dash|ksh|mksh|ash|fish)', 'euxv', 'o', (), r'--(noprofile|norc|posix)', (), None),
+    (r'(python|pythonw|pypy)', 'bBEIOPqRsSuv', 'WX', (), None, (), None, False),
+    (r'(node|nodejs|tsx|ts-node)', '', '', (), r'--(no-warnings|enable-source-maps|trace-warnings|trace-deprecation|throw-deprecation|no-deprecation|trace-uncaught|(max-old-space-size|stack-size)=[0-9]+)', (), None, False),
+    (r'deno', 'Aq', '', (), r'--(quiet|no-prompt|no-check|allow-[a-z-]+(=[^=\s]*)?)', ('run', 'test'), None, False),
+    (r'bun', '', '', (), r'--bun', ('run', 'test'), None, False),
+    (r'perl', 'wWXTt', '', (), None, (), None, False),
+    (r'(ruby|jruby|truffleruby)', 'w', '', ('-W', '-W0', '-W1', '-W2'), None, (), None, False),
+    (r'php', 'nq', 'f', (), None, (), 'f', False),
+    (r'(lua|luajit)', 'WE', '', (), None, (), None, False),
+    (r'rscript', '', '', (), R_LONG, (), None, False),
+    (r'r', '', 'f', (), R_LONG, (), 'f', False),
+    (r'osascript', '', '', (), None, (), None, False),
+    (r'(awk|gawk|mawk|nawk)', '', 'fFv', (), None, (), 'f', True),
+    (r'(sed|gsed)', 'nErsuz', 'fl', ('-i',), r'--(quiet|silent|regexp-extended|separate|null-data|zero-terminated|unbuffered|posix|sandbox|debug|line-length=[0-9]+)', (), 'f', True),
+    (r'(sh|bash|zsh|dash|ksh|mksh|ash|yash|fish)', 'euxv', 'o', (), r'--(noprofile|norc|posix)', (), None, False),
+    (r'(csh|tcsh)', '', '', (), None, (), None, False),
+    (r'(ipython|pwsh|powershell|tclsh|wish|julia|elixir|erl|guile|racket|expect|ghc|ghci|runghc|runhaskell|gdb|qjs|'
+     r'micropython|xonsh|nu)', '', '', (), None, (), None, False),
 ]
 # review of #188: a stem matches with a version-like suffix (python3.13t, pypy3.10, node20, python-dbg, php-cgi), and the
 # name is casefolded (Python3, NODE). The suffix starts with a digit or . _ -, so shellcheck, phpcs or perltidy is no
 # interpreter; the few PATH tools whose names do match are listed in NOT_INTERP. A repo file is judged by interp_flags
 # third delta review of #188: a repo text file named exactly like an interpreter, with no suffix or a version only
 # (bin/python, ./python, bin/python3.12, bin/node20) is a shim that execs it, so it is judged as that interpreter
-INTERP_SHIM = [re.compile(x[0] + r'[0-9.]*\Z') for x in INTERP]
+# 8.10.38 (#223 item 13): the shim suffix takes a separator and a letter too (python3.12t, python-3, node-20), but not a
+# word (node-run.sh stays a frozen program)
+INTERP_SHIM = [re.compile(x[0] + r'([-_]?[0-9][0-9.]*[a-z]?)?\Z') for x in INTERP]
 INTERP = [(re.compile(x[0] + r'([0-9._-][a-z0-9._-]*)?\Z'),) + x[1:] for x in INTERP]
-NOT_INTERP = {'ruby-lsp', 'bash-language-server', 'node-gyp', 'php-cs-fixer'}
+NOT_INTERP = {'ruby-lsp', 'bash-language-server', 'node-gyp', 'php-cs-fixer', 'ghc-pkg', 'elixir-ls'}
+# the shells whose program file's `exec` lines are judged (judge_file)
+SH_FAMILY = re.compile(r'(sh|bash|zsh|dash|ksh|mksh|ash|yash)([0-9._-][a-z0-9._-]*)?\Z')
 # programs that run their arguments as a command
 WRAPPERS = {'env', 'timeout', 'nice', 'nohup', 'stdbuf', 'xargs', 'command', 'exec', 'sudo', 'doas', 'time', 'setsid', 'chrt',
             'ionice', 'taskset', 'unbuffer', 'flock', 'watch', 'strace', 'ltrace', 'valgrind', 'firejail', 'bwrap', 'chroot',
             'busybox', 'parallel', 'find', 'entr', 'retry', 'caffeinate', 'script', 'unshare', 'nsenter', 'systemd-run', 'run-parts',
-            'su'}
+            'su', 'nix-shell', 'runuser', 'sg', 'xvfb-run', 'fakeroot'}
 # second review of #188: a wrapper's flags are an allowlist too (deny by default): a flag can carry a command string
 # (env -S, script/flock/su -c, sudo -s) or move the cwd (env -C, sudo -D, nsenter --wd, unshare --wd, systemd-run
 # --same-dir, bwrap --chdir), so the hook would run code or a file the hasher never froze. Spec: (no-value letters,
@@ -1143,11 +1156,15 @@ WRAPPER_SPEC = {
     'env': ('i0', 'u', ('--ignore-environment', '--null'), ('--unset',), 'NAME=VALUE'),
     'timeout': ('v', 'sk', ('--preserve-status', '--foreground', '--verbose'), ('--signal', '--kill-after'), 1),
     'nice': ('0123456789', 'n', (), ('--adjustment',), 0),
+    # 8.10.38 (#223): xvfb-run -s passes options to the X server, fakeroot -l and --faked load a library or a program
+    'xvfb-run': ('a', '', ('--auto-servernum',), (), 0),
+    'fakeroot': ('u', '', ('--unknown-is-real',), (), 0),
 }
 # wrappers whose options may follow their operands (GNU getopt permutes): every later flag is theirs until `--`
 # third review of #188: wrappers that run their command through a shell (watch, script, su, parallel, firejail) or in
 # another root or cwd (chroot, systemd-run) stop the run in every form
-WRAPPER_REFUSED = {'watch', 'script', 'su', 'parallel', 'firejail', 'chroot', 'systemd-run'}
+# 8.10.38 (#223): nix-shell (--run, and shell.nix is code), runuser (like su) and sg (its command goes to /bin/sh -c)
+WRAPPER_REFUSED = {'watch', 'script', 'su', 'parallel', 'firejail', 'chroot', 'systemd-run', 'nix-shell', 'runuser', 'sg'}
 WRAPPER_PERMUTE = {'script', 'flock', 'su', 'find', 'parallel', 'run-parts'}
 # review of #188: python -X only with options that load no code from outside the freeze (not pycache_prefix)
 PY_X_OK = re.compile(r'(dev|utf8(=[01])?|importtime|tracemalloc(=[0-9]+)?|faulthandler|warn_default_encoding|'
@@ -1178,7 +1195,8 @@ def interp_value_ok(name, letter, v):
 def wrapper_flags(hid, toks, k, data, lenient, bad):
     # second review of #188: the flags of the wrapper word at toks[k], up to its command word (every later flag for a
     # permuting wrapper); True when one is refused. A value option takes the next word, so `env -u NAME -S ...` is seen
-    name = os.path.basename(toks[k])
+    # 8.10.38 (#223 item 13): the name is casefolded (bin/Env)
+    name = os.path.basename(toks[k]).casefold()
     if name in WRAPPER_REFUSED:
         bad.append('unresolvable local hook ' + hid + ': wrapper ' + name + ': runs its command through a shell, or in another root or cwd')
         return True
@@ -1246,8 +1264,14 @@ def wrapper_flags(hid, toks, k, data, lenient, bad):
 
 def shim_name(t):
     # third delta review of #188: a basename that a shim of an interpreter, a wrapper or a launcher carries
-    b = os.path.basename(t)
-    return b in WRAPPERS or b in LAUNCHERS or any(r.match(b.casefold()) for r in INTERP_SHIM)
+    # 8.10.38 (#223 item 13): casefolded (bin/Env, bin/Npx)
+    b = os.path.basename(t).casefold()
+    return b in WRAPPERS or b in LAUNCHERS or any(r.match(b) for r in INTERP_SHIM)
+
+def wrapperish(t):
+    # 8.10.38 (#223): a word that runs its arguments as a command: a wrapper or a launcher, by its casefolded basename
+    b = os.path.basename(t).casefold()
+    return b in WRAPPERS or b in LAUNCHERS
 
 def repo_binary(rel):
     # second delta review of #188: an executable format (ELF, Mach-O, PE), not a text script
@@ -1259,12 +1283,20 @@ def repo_binary(rel):
     return head[:4] in (b'\x7fELF', b'\xfe\xed\xfa\xce', b'\xfe\xed\xfa\xcf', b'\xce\xfa\xed\xfe', b'\xcf\xfa\xed\xfe',
                         b'\xca\xfe\xba\xbe') or head[:2] == b'MZ'
 
-def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
+def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad, depth=0, nojudge=()):
     # 8.10.35 (#218): every interpreter word in toks (a wrapper such as env or timeout puts one in argument position)
     # is checked against its allowlist up to its program. The first problem is added to bad; True when one was found.
     # An exact -c is left to resolve_toks' own rule (`inline payload after -c`), but a lenient hook skips that rule.
     # An argument that names a repo dir (`pytest sh`) is a path, which the token rules freeze, unless a wrapper word
     # comes before it (`timeout 5 node` runs PATH node even when the repo has a node/ dir)
+    # 8.10.38 (#223): every interpreter word is checked, not only the first (item 6): after an interpreter's program
+    # the scan goes on over the program's arguments (`mytool python tools/x.py ruby -e 1`). Item 5 (`npx tsx -e 1`
+    # with a tsx/ dir) was closed by 8.10.37's tool_ats: the word a launcher runs is a command position, while the words
+    # after it stay its arguments (`npm run lint -- sh`). Wrapper and launcher names are casefolded (item 13), so
+    # bin/Npx starts a tool word too. A repo text file is
+    # judged by what it runs (judge_file), and a repo executable binary at a command position stops the run unless its
+    # name is an interpreter's, a wrapper's or a launcher's (item 12). make's --eval and -E stop the run. depth: the
+    # judge_file nesting; nojudge: indexes of a script that judge_file is judging itself (its shebang's program)
     pfx = 'unresolvable local hook ' + hid + ': interpreter '
     # third review of #188: a launcher's own flags (uv run --with=<pkg> installs and runs a package, -C moves the
     # project) stop the run: between the launcher and its tool word only its subcommand words may stand. Delta review:
@@ -1273,15 +1305,15 @@ def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
     # word a launcher starts), repeated until no new one is found; a launcher matches by its basename (/usr/bin/npx)
     # 8.10.37 (#229): every launcher word outside data too, wherever it stands (after a non-wrapper word, a repo
     # script or another tool's words: `mytool npx --package=x ...`)
-    first_wrapper = next((k for k, x in enumerate(toks) if k not in data and os.path.basename(x) in WRAPPERS), len(toks))
-    positions = {0} | set(range(first_wrapper + 1, len(toks))) | set(k for k, x in enumerate(toks) if k not in data and os.path.basename(x) in LAUNCHERS)
+    first_wrapper = next((k for k, x in enumerate(toks) if k not in data and os.path.basename(x).casefold() in WRAPPERS), len(toks))
+    positions = {0} | set(range(first_wrapper + 1, len(toks))) | set(k for k, x in enumerate(toks) if k not in data and os.path.basename(x).casefold() in LAUNCHERS)
     tool_ats, done = set(), set()
     while positions - done:
         k = min(positions - done)
         done.add(k)
-        if k >= len(toks) or k in data or os.path.basename(toks[k]) not in LAUNCHERS:
+        if k >= len(toks) or k in data or os.path.basename(toks[k]).casefold() not in LAUNCHERS:
             continue
-        lname = os.path.basename(toks[k])
+        lname = os.path.basename(toks[k]).casefold()
         j = k + 1
         while j < len(toks) and (j in data or toks[j] in LAUNCHER_WORDS):
             j += 1
@@ -1311,105 +1343,273 @@ def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
                 return True
         tool_ats.add(j)
         positions.add(j)
+    cmdpos = positions | tool_ats | ({cmd_at} if cmd_at >= 0 else set())
+    next_k = 0
     for k, t in enumerate(toks):
-        if k in data or t.startswith('-'):
+        if k < next_k or k in data or t.startswith('-'):
             continue
+        if os.path.basename(t).casefold() in MAKE_NAMES:
+            # 8.10.38 (#223): make permutes its options, so every later word is checked
+            for j in range(k + 1, len(toks)):
+                x = toks[j]
+                if j not in data and ((x.startswith('--') and x.split('=', 1)[0] in MAKE_EVAL) or (x.startswith('-') and not x.startswith('--') and 'E' in x[1:])):
+                    bad.append('unresolvable local hook ' + hid + ': make: --eval or -E runs inline make code: ' + x)
+                    return True
         # third review of #188: the word a launcher (npx, uvx, pnpm exec, ...) starts is a command position too; the words
         # after it (`npm run lint -- sh`) stay its arguments
-        if k != cmd_at and k not in tool_ats and repo_dir(t) and not any(os.path.basename(x) in WRAPPERS for x in toks[:k]):
+        if k != cmd_at and k not in tool_ats and repo_dir(t) and not any(os.path.basename(x).casefold() in WRAPPERS for x in toks[:k]):
             continue
-        if '/' in t and repo_file(t) and not repo_binary(repo_file(t)) and not shim_name(t):
-            # delta review of #188: a path to a repo text file is a frozen program (scripts/node-run.sh), not a PATH
-            # interpreter or wrapper; the words after it are still checked. A binary (an interpreter copied in by a
-            # venv made with --copies) and a shim (bin/python, ./node, bin/env: a text script named like an interpreter
-            # with no suffix or a version only, or like a wrapper or launcher) are judged by their names. A bare word
-            # goes through PATH even when a repo file has its name
-            continue
-        if os.path.basename(t) in WRAPPERS and wrapper_flags(hid, toks, k, data, lenient, bad):
-            return True
-        name, spec = interp_spec(t)
-        if not spec:
-            continue
-        _, noarg, valued, exact, long_re, subs, prog_letter = spec
-        j = k + 1
-        while j < len(toks) and j not in data and toks[j] in subs and toks[j - 1] not in subs:
-            j += 1
-        # review of #188: awk and php go on parsing their options after -f <program>, so every -f value is a
-        # program and every option up to the first operand is checked
-        progs = []
-        while j < len(toks) and j not in data:
-            f = toks[j]
-            if f == '-c' and not lenient:
-                return False
-            if f == '--':
-                j += 1
-                break
-            if f == '-' or not f.startswith('-'):
-                break
-            if f in exact or (long_re and f.startswith('--') and re.fullmatch(long_re, f)):
-                j += 1
-                continue
-            if name.casefold().startswith(('python', 'pypy')) and f.startswith('-m') and f != '-m':
-                # attached -mX: the module goes through the -m rule
-                mod = f[2:].replace('.', '/')
-                m = repo_file(mod + '.py') or repo_file(mod + '/__init__.py')
-                if m:
-                    refs.add(m)
-                    return False
-                bad.append('unresolvable local hook ' + hid + ': module ' + f[2:])
+        # delta review of #188: a path to a repo text file is a frozen program (scripts/node-run.sh), not a PATH
+        # interpreter or wrapper; the words after it are still checked. A binary (an interpreter copied in by a venv made
+        # with --copies) and a shim (bin/python, ./node, bin/env: a text script named like an interpreter with no suffix
+        # or a version only, or like a wrapper or launcher) are judged by their names. A bare word goes through PATH even
+        # when a repo file has its name. 8.10.38 (#223 item 12): a repo text file is judged by what it runs too (a shim's
+        # name first), and a binary under another name at a command position stops the run (bin/x, a renamed python)
+        rel = repo_file(t) if '/' in t else None
+        late = []
+        if rel and repo_binary(rel):
+            if k in cmdpos and not interp_spec(t)[1] and not wrapperish(t):
+                bad.append('unresolvable local hook ' + hid + ': repo executable binary as a command word: ' + t)
                 return True
-            if f == '-m' and name.casefold().startswith(('python', 'pypy')):
-                # the -m rule of resolve_toks resolves the module
-                return False
-            if f.startswith('--'):
-                bad.append(pfx + name + ': flag outside the allowlist: ' + f)
-                return True
-            ok, skip, shown = True, 1, f
-            for n, c in enumerate(f[1:], 1):
-                if c in noarg:
-                    continue
-                if c in valued:
-                    v = f[n + 1:]
-                    if not v:
-                        v = toks[j + 1] if j + 1 < len(toks) else ''
-                        skip, shown = 2, f + ' ' + v
-                    if not interp_value_ok(name, c, v):
-                        ok = False
-                    elif c == prog_letter:
-                        progs.append(v)
-                    break
-                ok = False
-                break
-            if not ok:
-                bad.append(pfx + name + ': flag outside the allowlist: ' + (shown if skip == 2 else f))
-                return True
-            j += skip
-        if progs:
-            for prog in progs:
-                f = repo_file(prog)
-                if not f:
-                    bad.append(pfx + name + ': program is not a repo file: ' + prog)
+        elif rel:
+            if not shim_name(t):
+                if k not in nojudge and judge_file(hid, toks, k, data, refs, bad, depth, True):
                     return True
-                refs.add(f)
-            return False
-        if j >= len(toks) or j in data:
-            bad.append(pfx + name + ': no program file')
+                continue
+            if k not in nojudge:
+                judge_file(hid, toks, k, data, refs, late, depth, True)
+        if os.path.basename(t).casefold() in WRAPPERS and wrapper_flags(hid, toks, k, data, lenient, bad):
             return True
-        prog = toks[j]
-        if prog_letter == 'f' and 'v' in valued:
-            # review of #188: awk's first operand is program text, even when it names a repo file
-            bad.append(pfx + name + ': program text, not -f <file>: ' + prog)
+        r = judge_interp(hid, toks, k, data, lenient, refs, bad, depth, nojudge)
+        if r is True:
             return True
-        f = repo_file(prog)
-        if not f:
-            if not lenient and not prog.startswith('-') and '.git#' not in prog and not repo_dir(prog) and not re.fullmatch(r'[0-9]+', prog) and ('/' in prog or not shutil.which(prog)):
-                # the token rules refuse this word with their own finding (`python check_x`: check_x)
-                return False
-            bad.append(pfx + name + ': program is not a repo file: ' + prog)
+        if late:
+            bad.extend(late[:1])
             return True
-        refs.add(f)
-        # the rest are the program's own arguments
+        next_k = r
+    return False
+
+def module_file(mod):
+    # the repo file of python module mod (tools.x: tools/x.py or tools/x/__init__.py), else None
+    m = mod.replace('.', '/')
+    return (repo_file(m + '.py') or repo_file(m + '/__init__.py')) if m else None
+
+def judge_interp(hid, toks, k, data, lenient, refs, bad, depth, nojudge):
+    # the interpreter word at toks[k] (8.10.35, #218), checked against its allowlist up to its program: True when a
+    # problem was added to bad, else the index where the scan goes on (8.10.38, #223 item 6: after the program, its
+    # arguments are scanned too)
+    pfx = 'unresolvable local hook ' + hid + ': interpreter '
+    name, spec = interp_spec(toks[k])
+    if not spec:
+        return k + 1
+    _, noarg, valued, exact, long_re, subs, prog_letter, text_first = spec
+    py = name.casefold().startswith(('python', 'pypy'))
+    j = k + 1
+    while j < len(toks) and j not in data and toks[j] in subs and toks[j - 1] not in subs:
+        j += 1
+    # review of #188: awk and php go on parsing their options after -f <program>, so every -f value is a
+    # program and every option up to the first operand is checked
+    progs = []
+    while j < len(toks) and j not in data:
+        f = toks[j]
+        if f == '-c' and not lenient:
+            # resolve_toks' own rule (`inline payload after -c`)
+            return j + 1
+        if f == '--':
+            j += 1
+            break
+        if f == '-' or not f.startswith('-'):
+            break
+        if f in exact or (long_re and f.startswith('--') and re.fullmatch(long_re, f)):
+            j += 1
+            continue
+        if py and f.startswith('-m') and f != '-m':
+            # attached -mX: the module goes through the -m rule
+            m = module_file(f[2:])
+            if m:
+                refs.add(m)
+                return j + 1
+            bad.append('unresolvable local hook ' + hid + ': module ' + f[2:])
+            return True
+        if f == '-m' and py:
+            # 8.10.38 (#223 item 7): the module is resolved and frozen here, so a lenient hook's -m is too
+            mod = toks[j + 1] if j + 1 < len(toks) and j + 1 not in data else ''
+            m = module_file(mod)
+            if m:
+                refs.add(m)
+                return j + 2
+            bad.append('unresolvable local hook ' + hid + ': module ' + (mod or '?'))
+            return True
+        if f.startswith('--'):
+            bad.append(pfx + name + ': flag outside the allowlist: ' + f)
+            return True
+        ok, skip, shown = True, 1, f
+        for n, c in enumerate(f[1:], 1):
+            if c in noarg:
+                continue
+            if c in valued:
+                v = f[n + 1:]
+                if not v:
+                    v = toks[j + 1] if j + 1 < len(toks) else ''
+                    skip, shown = 2, f + ' ' + v
+                if not interp_value_ok(name, c, v):
+                    ok = False
+                elif c == prog_letter:
+                    progs.append(v)
+                break
+            ok = False
+            break
+        if not ok:
+            bad.append(pfx + name + ': flag outside the allowlist: ' + (shown if skip == 2 else f))
+            return True
+        j += skip
+    if progs:
+        for prog in progs:
+            f = repo_file(prog)
+            if not f:
+                bad.append(pfx + name + ': program is not a repo file: ' + prog)
+                return True
+            refs.add(f)
+        return j
+    if j >= len(toks) or j in data:
+        bad.append(pfx + name + ': no program file')
+        return True
+    prog = toks[j]
+    if text_first:
+        # review of #188: awk's first operand is program text, even when it names a repo file; 8.10.38 (#223): sed's too
+        bad.append(pfx + name + ': program text, not -f <file>: ' + prog)
+        return True
+    f = repo_file(prog)
+    if not f:
+        if not lenient and not prog.startswith('-') and '.git#' not in prog and not repo_dir(prog) and not re.fullmatch(r'[0-9]+', prog) and ('/' in prog or not shutil.which(prog)):
+            # the token rules refuse this word with their own finding (`python check_x`: check_x)
+            return j + 1
+        bad.append(pfx + name + ': program is not a repo file: ' + prog)
+        return True
+    refs.add(f)
+    # 8.10.38 (#223 item 12): a shell's program file is judged by its exec lines (`bash bin/run -cX`)
+    if SH_FAMILY.match(name.casefold()) and j not in nojudge and judge_file(hid, toks, j, data, refs, bad, depth, False):
+        return True
+    # the rest are the program's own arguments, which are scanned for interpreter words too
+    return j + 1
+
+# 8.10.38 (#223): make reads a string as make code from --eval and -E (getopt_long takes the prefixes --ev and --eva)
+MAKE_NAMES = {'make', 'gmake'}
+MAKE_EVAL = {'--ev', '--eva', '--eval'}
+# 8.10.38 (#223 item 12): a repo script is read up to SCRIPT_CAP bytes, and exec chains are followed SCRIPT_DEPTH deep
+SCRIPT_CAP = 262144
+SCRIPT_DEPTH = 4
+# a word of an exec line that forwards the hook's words ("$@", "$*", "${@}") or one of them ("$1", "${2}")
+FWD_ALL = re.compile(r'\$(@|\*|\{[@*]\})\Z')
+FWD_ONE = re.compile(r'\$([1-9]|\{[1-9]\})\Z')
+FWD_ANY = re.compile(r'\$\{?[1-9@*]')
+REDIR_OP = re.compile(r'([0-9]*|&)(<|>|>>|<<|<>|>&|<&|>\|)\Z')
+REDIR = re.compile(r'([0-9]*|&)[<>]')
+
+def judge_file(hid, toks, k, data, refs, bad, depth, direct):
+    # 8.10.38 (#223 item 12): toks[k] is a repo text file. direct: it runs as a command, so the kernel reads its shebang;
+    # else a shell runs it as its program. The shebang's runner and flags are judged as if they stood in the hook,
+    # before the file and the hook's words after it (`#!/usr/bin/env -S node --require=x` loads unfrozen code). When a
+    # shell runs the file (a shell shebang, or none), every `exec` line that forwards the hook's words ("$@", "$*",
+    # "$1") is judged with those words in place: `exec python "$@"` makes the hook's `-cX` python's. A dynamic word of
+    # such a line is data (an interpreter's flags or program cannot be one), and a dynamic command word stops the run.
+    # Lines are split on LF only. True when a problem was added to bad
+    t = toks[k]
+    pfx = 'unresolvable local hook ' + hid + ': repo script ' + t + ': '
+    if depth > SCRIPT_DEPTH:
+        bad.append(pfx + 'nested too deep')
+        return True
+    try:
+        with open(os.path.join(wt, repo_file(t)), 'rb') as fh:
+            raw = fh.read(SCRIPT_CAP + 1)
+    except (OSError, TypeError):
+        bad.append(pfx + 'cannot be read')
+        return True
+    rest = toks[k + 1:]
+    rest_data = {j - k - 1 for j in data if j > k}
+    shell = not direct
+    if direct:
+        shell = True
+        if raw.startswith(b'#!'):
+            parts = raw.split(b'\n', 1)[0][2:].decode('utf-8', 'replace').split(None, 1)
+            if parts:
+                arg = parts[1].strip() if len(parts) > 1 else ''
+                words = arg.split()
+                runner = parts[0]
+                if os.path.basename(parts[0]).casefold() == 'env':
+                    if arg.startswith('-S'):
+                        try:
+                            words = shlex.split(arg[2:])
+                        except ValueError:
+                            bad.append(pfx + 'its shebang does not shell-split')
+                            return True
+                    runner = next((w for w in words if not w.startswith('-') and '=' not in w), '')
+                at = len(words) + 1
+                virtual = [parts[0]] + words + [t] + rest
+                vdata = {at + 1 + j for j in rest_data}
+                if interp_flags(hid, virtual, vdata, True, 0, refs, bad, depth + 1, {at}):
+                    return True
+                shell = bool(SH_FAMILY.match(os.path.basename(runner).casefold()))
+    if not shell:
         return False
+    if len(raw) > SCRIPT_CAP:
+        bad.append(pfx + 'too large to judge its exec lines')
+        return True
+    for line in raw.decode('utf-8', 'replace').split('\n'):
+        s = line.strip()
+        if not re.match(r'exec\s', s):
+            continue
+        try:
+            w = shlex.split(s, comments=True)[1:]
+        except ValueError:
+            bad.append(pfx + 'an exec line does not shell-split')
+            return True
+        # exec's own options: -a NAME, -c, -l
+        while w and w[0].startswith('-') and w[0] != '-':
+            if w[0] == '--':
+                w = w[1:]
+                break
+            if w[0] == '-a':
+                w = w[2:]
+            elif re.fullmatch(r'-[cl]+', w[0]):
+                w = w[1:]
+            else:
+                bad.append(pfx + 'exec option outside the allowlist: ' + w[0])
+                return True
+        words, n = [], 0
+        while n < len(w):
+            if REDIR_OP.match(w[n]):
+                n += 2
+                continue
+            if not REDIR.match(w[n]):
+                words.append(w[n])
+            n += 1
+        if not any(FWD_ANY.search(x) for x in words):
+            # redirections only, or a command that gets none of the hook's words
+            continue
+        virtual, vdata = [], set()
+        for x in words:
+            if FWD_ALL.match(x):
+                for j, r in enumerate(rest):
+                    if j in rest_data:
+                        vdata.add(len(virtual))
+                    virtual.append(r)
+            elif FWD_ONE.match(x):
+                j = int(x.strip('${}')) - 1
+                if j < len(rest):
+                    if j in rest_data:
+                        vdata.add(len(virtual))
+                    virtual.append(rest[j])
+            elif '$' in x or '`' in x:
+                if not virtual:
+                    bad.append(pfx + "an exec line gives the hook's arguments to a command the hasher cannot tell")
+                    return True
+                vdata.add(len(virtual))
+                virtual.append('')
+            else:
+                virtual.append(x)
+        if virtual and interp_flags(hid, virtual, vdata, True, 0, refs, bad, depth + 1):
+            return True
     return False
 
 def buf_config(refs):

@@ -1,5 +1,39 @@
 # Changelog
 
+## [8.10.38] - 2026-12-20
+
+ccpmcwf 8.10.38 (yaadgaar `#223`, resolver part): a local hook runs no code the hasher never
+froze.
+
+### Fixed
+
+- `#223` item 1: sed's `e` command and the `e` flag of `s` run a shell command, and the token rules
+  passed `sed -e1eid` and `sed --expression=1eid`. sed is now an interpreter: only `-f <repo file>`
+  runs a sed program, and every inline script stops the run.
+- Item 5 (`npx tsx -e 1` with a `tsx/` dir) was already closed by 8.10.37: the word a launcher
+  runs is a command position. The words after it stay the tool's arguments (`npm run lint -- sh`,
+  5.0.5). A casefolded launcher shim now starts a tool word too (`bin/Npx tsx -e 1`).
+- Item 6: only the first interpreter of a command was checked. The scan now goes on over the
+  program's arguments (`mytool python3 tools/x.py ruby -e1`).
+- Item 7: python's `-m` returned early in a lenient hook (`npm run lint -- python3 -m evil`). The
+  module is resolved and frozen there too.
+- Items 8, 10c and 11c (the minimum list, not default deny): ipython, pwsh, powershell, tclsh,
+  wish, R, jruby, truffleruby, julia, elixir, erl, guile, racket, expect, ghc, ghci, runghc,
+  runhaskell, gdb, qjs, micropython, xonsh, nu, csh, tcsh and yash; `make --eval`/`-E`; the
+  wrappers nix-shell, runuser and sg (refused), xvfb-run and fakeroot (allowlisted).
+- Item 12: a repo text file is judged by what it runs, not by its name only: its shebang (with
+  `env -S` split) is checked as if it stood in the hook, and when a shell runs it, each `exec`
+  line that forwards the hook's words is checked with those words in place. A repo executable
+  binary at a command position stops the run unless its name is an interpreter's, a wrapper's or
+  a launcher's (choice: the "frozen and not interpreter-like" exception would leave a renamed
+  python, `bin/x -cX`, passing).
+- Item 13: the shim suffix takes `[-_]?` and a trailing letter (`python3.12t`, `node-20`), and a
+  shim's wrapper or launcher name is casefolded (`bin/Env`, `bin/Npx`).
+
+ADR-0645 sweep against 8.10.37 over 612,263 entries (13,239 of them
+`sh -c`): 0 refuse->pass. False-stop replay over 78 local configs (180 local
+hooks, 139 of them run a repo script with a shebang): no verdict changed.
+
 ## [8.10.37] - 2026-12-20
 
 ccpmcwf 8.10.37 (yaadgaar `#220`, `#229`): the hasher freezes every submodule git dir, and a
