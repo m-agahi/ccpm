@@ -915,7 +915,7 @@ def resolve_toks(hid, toks, refs, dirs, bad, data=()):
         # 8.10.25 security review: buf's flags are an allowlist (--config, inline or a file, names a config the
         # hasher never froze); a value token of an allowed flag is data
         data |= buf_flags(hid, toks, cmd_at, data, bad)
-    # 8.10.30 (#218): an interpreter's flags are an allowlist, and its program is a repo file
+    # 8.10.34 (#218): an interpreter's flags are an allowlist, and its program is a repo file
     if interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
         return launcher is not None
     while i < len(toks):
@@ -1037,7 +1037,7 @@ def buf_flags(hid, toks, cmd_at, data, bad):
         k += 1
     return skip
 
-# 8.10.30 (#218): an interpreter runs only a repo file it names. Each interpreter has a flag allowlist, since one
+# 8.10.34 (#218): an interpreter runs only a repo file it names. Each interpreter has a flag allowlist, since one
 # letter means different things (python -E ignores the environment, perl -E runs code; bash -e is errexit, ruby -e
 # runs code; python -I isolates, perl -I adds an include dir). A flag outside the list stops the freeze in every form:
 # exact, attached (-cX), with = (--eval=X) and in a cluster (-Bc). Its program (the first argument after the flags,
@@ -1061,6 +1061,9 @@ INTERP = [
 # review of #188: a stem matches with a version-like suffix (python3.13t, pypy3.10, node20, python-dbg, php-cgi), and the
 # name is casefolded (Python3, NODE). The suffix starts with a digit or . _ -, so shellcheck, phpcs or perltidy is no
 # interpreter; the few PATH tools whose names do match are listed in NOT_INTERP. A repo file is judged by interp_flags
+# third delta review of #188: a repo text file named exactly like an interpreter, with no suffix or a version only
+# (bin/python, ./python, bin/python3.12, bin/node20) is a shim that execs it, so it is judged as that interpreter
+INTERP_SHIM = [re.compile(x[0] + r'[0-9.]*\Z') for x in INTERP]
 INTERP = [(re.compile(x[0] + r'([0-9._-][a-z0-9._-]*)?\Z'),) + x[1:] for x in INTERP]
 NOT_INTERP = {'ruby-lsp', 'bash-language-server', 'node-gyp', 'php-cs-fixer'}
 # programs that run their arguments as a command
@@ -1178,6 +1181,11 @@ def wrapper_flags(hid, toks, k, data, lenient, bad):
         j += skip
     return False
 
+def shim_name(t):
+    # third delta review of #188: a basename that a shim of an interpreter, a wrapper or a launcher carries
+    b = os.path.basename(t)
+    return b in WRAPPERS or b in LAUNCHERS or any(r.match(b.casefold()) for r in INTERP_SHIM)
+
 def repo_binary(rel):
     # second delta review of #188: an executable format (ELF, Mach-O, PE), not a text script
     try:
@@ -1189,7 +1197,7 @@ def repo_binary(rel):
                         b'\xca\xfe\xba\xbe') or head[:2] == b'MZ'
 
 def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
-    # 8.10.30 (#218): every interpreter word in toks (a wrapper such as env or timeout puts one in argument position)
+    # 8.10.34 (#218): every interpreter word in toks (a wrapper such as env or timeout puts one in argument position)
     # is checked against its allowlist up to its program. The first problem is added to bad; True when one was found.
     # An exact -c is left to resolve_toks' own rule (`inline payload after -c`), but a lenient hook skips that rule.
     # An argument that names a repo dir (`pytest sh`) is a path, which the token rules freeze, unless a wrapper word
@@ -1223,10 +1231,12 @@ def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
         # after it (`npm run lint -- sh`) stay its arguments
         if k != cmd_at and k not in tool_ats and repo_dir(t) and not any(os.path.basename(x) in WRAPPERS for x in toks[:k]):
             continue
-        if '/' in t and repo_file(t) and not repo_binary(repo_file(t)):
-            # delta review of #188: a path to a repo file is a frozen program (scripts/node-run.sh, a text script), not
-            # a PATH interpreter or wrapper. A binary (an interpreter copied in by a venv made with --copies) is judged
-            # by its name like a PATH word. A bare word goes through PATH even when a repo file has its name
+        if '/' in t and repo_file(t) and not repo_binary(repo_file(t)) and not shim_name(t):
+            # delta review of #188: a path to a repo text file is a frozen program (scripts/node-run.sh), not a PATH
+            # interpreter or wrapper; the words after it are still checked. A binary (an interpreter copied in by a
+            # venv made with --copies) and a shim (bin/python, ./node, bin/env: a text script named like an interpreter
+            # with no suffix or a version only, or like a wrapper or launcher) are judged by their names. A bare word
+            # goes through PATH even when a repo file has its name
             continue
         if os.path.basename(t) in WRAPPERS and wrapper_flags(hid, toks, k, data, lenient, bad):
             return True
@@ -1320,7 +1330,7 @@ def buf_config(refs):
     # MISSING when absent; one below the root by its path only, not its dir tree). A buf.yaml or buf.work.yaml
     # that does not parse, or names plugins or policies (programs buf runs, which the hasher does not freeze),
     # is a problem
-    # 8.10.30 (#224): buf reads its config from the filesystem, so the files are found by a walk of the worktree
+    # 8.10.34 (#224): buf reads its config from the filesystem, so the files are found by a walk of the worktree
     # (only .git is skipped; git-ignored and untracked files count), not by git ls-files, which skips ignored ones
     found = set(n for n in BUF_NAMES if os.path.isfile(os.path.join(wt, n)))
     for d, subdirs, names in os.walk(wt):

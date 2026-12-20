@@ -1,4 +1,4 @@
-// ccpmcwf 8.10.30 (yaadgaar #218): an interpreter in a local hook runs only a repo file it names.
+// ccpmcwf 8.10.34 (yaadgaar #218): an interpreter in a local hook runs only a repo file it names.
 // - hasher.py gives each interpreter (python, node, deno, bun, perl, ruby, php, lua, Rscript, osascript, awk and the
 //   shells) a flag allowlist. A flag outside it stops the freeze in every form: exact (-e), attached (-cX, -eX),
 //   with = (--eval=X) and in a cluster (-Bc). Module and include flags (perl -M, ruby -r, node --require) are refused.
@@ -52,9 +52,10 @@ function repo() {
   mkdirSync(join(wt, ".venv", "bin"), { recursive: true });
   // interpreter binaries copied into the repo (a venv made with --copies): ELF files
   for (const n of ["python", "python3.12"]) writeFileSync(join(wt, ".venv", "bin", n), Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]), { mode: 0o755 });
-  // a text script whose name is an interpreter name is a frozen program
+  // interpreter and wrapper shims: text scripts named like an interpreter or a wrapper that exec it
   mkdirSync(join(wt, "bin"), { recursive: true });
-  writeFileSync(join(wt, "bin", "python3"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  for (const [n, target] of [["python", "python3"], ["python3", "python3"], ["python3.12", "python3.12"], ["node", "node"], ["perl", "perl"], ["sh", "sh"], ["env", "env"], ["timeout", "timeout"]])
+    writeFileSync(join(wt, "bin", n), "#!/bin/sh\nexec " + target + ' "$@"\n', { mode: 0o755 });
   mkdirSync(join(wt, "node"));
   // a repo dir named like an interpreter: after a launcher the word is still the tool
   mkdirSync(join(wt, "tsx"));
@@ -261,6 +262,16 @@ const REFUSED = [
   ["mytool scripts/node-run.sh tools/x.py perl -eX", FLAG("perl", "-eX")],
   ["scripts/python-env.sh tools/x.py php -r1", FLAG("php", "-r1")],
   ["scripts/sh-x.sh tools/x.py ruby -e1", FLAG("ruby", "-e1")],
+  // third delta review: an interpreter or wrapper shim (a text script named python, node, env, ...) is judged by its name
+  ["bin/python -cX", FLAG("python", "-cX")],
+  ["bin/python3 -cX tools/x.py", FLAG("python3", "-cX")],
+  ["bin/python3.12 -cX", FLAG("python3.12", "-cX")],
+  ["bin/node --eval=X", FLAG("node", "--eval=X")],
+  ["bin/perl -e1", FLAG("perl", "-e1")],
+  ["bin/sh -ec make", FLAG("sh", "-ec")],
+  ['bin/env "-Spython3 -c 1"', WRAP("env", "-Spython3 -c 1")],
+  ["bin/timeout --kill=1 5 python3 tools/x.py", WRAP("timeout", "--kill=1")],
+  ["scripts/node-run.sh tools/x.py bin/node -e 1", FLAG("node", "-e")],
   // a repo file named like an interpreter (a venv made with --copies) is still that interpreter
   [".venv/bin/python -cX", FLAG("python", "-cX")],
   [".venv/bin/python3.12 -e 1 tools/x.py", FLAG("python3.12", "-e")],
@@ -344,7 +355,8 @@ const PASSED = [
   ["ruby-lsp", []],
   ["bash-language-server", []],
   ["node-gyp", []],
-  ["bin/python3 -cX tools/x.py", ["bin/python3"]],
+  ["bin/python tools/x.py", ["bin/python", "tools/x.py"]],
+  ["scripts/node-run.sh tools/x.py", ["scripts/node-run.sh", "tools/x.py"]],
   ["timeout 5 python3 tools/x.py", ["tools/x.py"]],
   ["timeout --preserve-status 5 python3 tools/x.py", ["tools/x.py"]],
   ["nice -n 5 python3 tools/x.py", ["tools/x.py"]],
@@ -355,7 +367,7 @@ const PASSED = [
   ["bash --noprofile --norc scripts/x.sh", ["scripts/x.sh"]],
 ];
 
-test("8.10.30 #218: every inline-code form of an interpreter stops the freeze, and the finding names it", () => {
+test("8.10.34 #218: every inline-code form of an interpreter stops the freeze, and the finding names it", () => {
   const f = repo();
   try {
     for (const [entry, finding] of REFUSED) {
@@ -368,7 +380,7 @@ test("8.10.30 #218: every inline-code form of an interpreter stops the freeze, a
   }
 });
 
-test("8.10.30 #218: an interpreter that runs a repo file with allowed flags resolves, and the file is frozen", () => {
+test("8.10.34 #218: an interpreter that runs a repo file with allowed flags resolves, and the file is frozen", () => {
   const f = repo();
   try {
     for (const [entry, frozen] of PASSED) {
@@ -381,7 +393,7 @@ test("8.10.30 #218: an interpreter that runs a repo file with allowed flags reso
   }
 });
 
-test("8.10.30 #218: python -m <module>, exact -c and a separate flag value keep their findings", () => {
+test("8.10.34 #218: python -m <module>, exact -c and a separate flag value keep their findings", () => {
   const f = repo();
   try {
     // a flag value in its own token is checked by the token rules, as before
@@ -397,7 +409,7 @@ test("8.10.30 #218: python -m <module>, exact -c and a separate flag value keep 
   }
 });
 
-test("8.10.30 #218: the same forms stop the freeze inside an sh -c payload; a repo script still resolves there", SKIP, () => {
+test("8.10.34 #218: the same forms stop the freeze inside an sh -c payload; a repo script still resolves there", SKIP, () => {
   const f = repo();
   try {
     for (const [cmd, finding] of [
@@ -444,7 +456,7 @@ test("8.10.30 #218: the same forms stop the freeze inside an sh -c payload; a re
 
 // yaadgaar #224: buf reads its config from the filesystem, so the hasher finds buf.yaml, buf.work.yaml, buf.lock and
 // buf.gen.yaml by walking the worktree (only .git is skipped), git-ignored and untracked files included
-test("8.10.30 #224: a git-ignored buf config is frozen and checked; one with plugins or one that does not parse stops the run", SKIP, () => {
+test("8.10.34 #224: a git-ignored buf config is frozen and checked; one with plugins or one that does not parse stops the run", SKIP, () => {
   const f = repo();
   try {
     mkdirSync(join(f.wt, "sub"), { recursive: true });
@@ -480,7 +492,18 @@ test("8.10.30 #224: a git-ignored buf config is frozen and checked; one with plu
   }
 });
 
-test("8.10.30 #218 delta review: a bare word that is both a repo file and a PATH interpreter is still the interpreter after a wrapper", () => {
+test("8.10.34 #218 third delta review: ./python, a shim at the repo root, is judged as python", () => {
+  const f = repo();
+  try {
+    writeFileSync(join(f.wt, "python"), '#!/bin/sh\nexec python3 "$@"\n', { mode: 0o755 });
+    const bad = f.hash("./python -cX").bad;
+    assert.ok(bad.includes("unresolvable local hook h: " + FLAG("python", "-cX")), JSON.stringify(bad));
+  } finally {
+    f.done();
+  }
+});
+
+test("8.10.34 #218 delta review: a bare word that is both a repo file and a PATH interpreter is still the interpreter after a wrapper", () => {
   const f = repo();
   try {
     writeFileSync(join(f.wt, "python3"), "x\n");
