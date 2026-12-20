@@ -1,5 +1,25 @@
 # Changelog
 
+## [8.10.32] - 2026-12-20
+
+ccpmcwf 8.10.32 (yaadgaar `#215`): a plan whose Open decisions section says "None." but that names open decisions
+elsewhere now asks. This only makes the checks stricter.
+
+### Fixed
+
+- `plan_hash.py` set its `mention` flag for a line outside a fence that names "open decisions", then dropped it when
+  a real heading existed. A plan with `## Open decisions` / "None." plus a `**Open decisions:**` bold block counted 0
+  and built without asking. Now count 0 plus such a mention outside the recognised sections gives count `null` and
+  `open_decisions_unknown: "unparsed_mention"`, which asks. The Open decisions heading itself and lines inside the
+  section are no mention. A heading at the section's level or higher closes the section first, so
+  `## Still-unresolved open decisions` right after it asks, and so does `## Non-goals and open decisions`. The check
+  reads dashes and a soft hyphen as a space (before `norm()` strips the soft hyphen) and matches the singular. A real count is unchanged. A "Questions for ..." heading is still not parsed (a plan-audit judgement).
+- An Open decisions section with no text at all (not even "None."; for example same-level sub-labels close it at once)
+  counted 0. Now it is count `null` with `open_decisions_unknown: "empty_section"`, which asks.
+- The engine comment, `SKILL.md` and the `plan-audit` role name an empty Open decisions section as unreadable (docs only).
+- The open-decisions `confirm_reason` now says that choosing Build relaunches with no confirm, so the auto gates
+  will not run (no gate ran on this path).
+
 ## [8.10.31] - 2026-12-20
 
 ccpmcwf 8.10.31 (yaadgaar `#206`): the stale-lock stop of the uv cache warm reads a

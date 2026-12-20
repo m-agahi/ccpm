@@ -113,6 +113,9 @@ if mode not in (None, 'sections') or len(sys.argv) > 5:
     sys.exit('usage: plan_hash.py <worktree> <rev> <plan path> [sections]')
 fleet_gitdir(wt)
 SECTION_CAP = 4000
+# 8.10.32 (#215): hyphen, soft hyphen, Unicode Pd forms, minus, small and fullwidth hyphens; applied before AND after
+# norm(), because NFKC turns the fullwidth and small forms into a dash
+_DASHES = r'[\-\u00ad\u2010-\u2015\u2212\ufe58\ufe63\uff0d]'
 _FENCE = re.compile(r' {0,3}(`{3,}|~{3,})')
 _HEAD = re.compile(r' {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$')
 _ITEM = re.compile(r'([ \t]*)(?:[-*+]|[0-9]+[.)])[ \t]+')
@@ -153,9 +156,17 @@ def sections(text):
                 cur[1].append(ln)
             continue
         # ADR-1762: any line outside a fence that names the section (a heading form the rule misses)
-        if 'open decisions' in ' '.join(re.sub(r'[*_`]', '', nl).casefold().split()):
-            out['mention'] = True
         hm = _HEAD.match(nl)
+        # 8.10.32 (#215): a recognised Open decisions heading, or a line inside an Open decisions section, is no
+        # mention outside the recognised sections; any other line that names the section is, and it survives a real
+        # heading. A heading at the section's level or higher closes it before the check, and the check is fail-closed:
+        # dashes and a soft hyphen read as a space, and a singular matches too.
+        inside = bool(cur and cur[2] == 'open_decisions' and not (hm and len(hm.group(1)) <= cur[0]))
+        recognised = bool(hm and _kind(hm.group(2)) == 'open_decisions')
+        # a dash maps to a space on the raw line (before norm() strips the soft hyphen) and again after norm() (NFKC)
+        if 'open decision' in ' '.join(re.sub(r'[*_`]', '', re.sub(_DASHES, ' ', norm(re.sub(_DASHES, ' ', ln)))).casefold().split()) \
+                and not recognised and not inside:
+            out['mention'] = True
         if hm:
             level = len(hm.group(1))
             if cur and level > cur[0]:
@@ -164,7 +175,7 @@ def sections(text):
             k = _kind(hm.group(2))
             cur = None
             if k:
-                cur = (level, [])
+                cur = (level, [], k)
                 out[k].append(cur[1])
             continue
         if cur:
@@ -239,6 +250,14 @@ if mode == 'sections':
     if not secs['open_decisions']:
         out['open_decisions_count'] = None
         out['open_decisions_unknown'] = 'unparsed_mention' if mention else 'missing_heading'
+    elif out['open_decisions_count'] == 0 and any(not any(x.strip() for x in b) for b in secs['open_decisions']):
+        # 8.10.32 (#215): a section with no text at all (not even "None.") is unknown; scope-and-plan.md requires "None."
+        out['open_decisions_count'] = None
+        out['open_decisions_unknown'] = 'empty_section'
+    elif mention and out['open_decisions_count'] == 0:
+        # 8.10.32 (#215): a real heading that counts 0 plus a mention outside the recognised sections is unknown
+        out['open_decisions_count'] = None
+        out['open_decisions_unknown'] = 'unparsed_mention'
     for k, bodies in secs.items():
         if not bodies:
             out[k] = None

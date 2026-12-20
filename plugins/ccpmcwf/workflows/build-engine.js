@@ -107,7 +107,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.10.31";
+const FLEET_VERSION="8.10.32";
 const PLUGIN_NAME="ccpmcwf";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -1410,7 +1410,7 @@ const PROGRAM_SHA256 = {
 "path_check": "6a4b0802e16d87850763935068826f1c9c4671ca458a93165c997721921658d7",
 "plan_dsn": "33394c10417545129c5c056cd2a4dd075198f3c786b123c8b3ad8226cf37d11b",
 "plan_files": "0a2a09d284dbecea8b92b08c6118eb332008b234cc6299dd1740fba063659d58",
-"plan_hash": "5c7a93a41edb01236a52243fcc56639d2d6447409b37fb94161b465495dc56f9",
+"plan_hash": "41c288b4cae98c2a480faff5d187d889faab721538548a9265159c3bca7a6100",
 "plan_ref": "b6ad6a9261ec5aab23ec8ca6f9a1d5a512c0754139a1ad9bc8b2d98b58d4ff7f",
 "plan_ref_write": "60d8101f7a0d2da42822c2a18a6735f70343c0bd030e6a5f8cbc98a2fa4bda1d",
 "policy": "cc6e2915dfb969338e46d0dc114c870739727db275e513d63b2c0e71c49dae43",
@@ -1455,7 +1455,7 @@ const ROLE_SHA256 = {
 "fleet-test-judge": "98db5cc93ce660810f9a4d59fb54c7abeab8e35cc1b66e82a9a1b6fb624d49a2",
 "fleet-test-writer": "0b5c7b55d736e5886467726c38114e12b1162770575cad9152e29b99eebbb32f",
 "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
-"plan-audit": "fdee23e6f0e947eab7621332b574b8bd540bd71cfc6c3da23e7b6fa5b886b463",
+"plan-audit": "061c3b74847bd794c3591e3221d44e2a11e8f793e4e79e6fde26f6f3565f82ea",
 "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
 "scope-and-plan": "bd528dceeefaaef4f6692b7151d3a32cf0b2d77bc6dc238be81c62f90da1bd47"
 };
@@ -5538,7 +5538,7 @@ plan_path:planPath,
 needs_max_section:needsMaxSection(g.failedCheck,g.reasons,g.intent,planPath,tiny,g.relaxedAsk===true),
 },sec?sectionsFields(sec):{});
 }
-const OD_UNKNOWN=["missing_heading","unparsed_mention"];
+const OD_UNKNOWN=["missing_heading","unparsed_mention","empty_section"];
 function planSectionsProblem(ph){
 const n=ph.open_decisions_count;
 const u=ph.open_decisions_unknown;
@@ -5557,10 +5557,11 @@ return{open_decisions_count:sec.open_decisions_count,open_decisions_unknown:sec.
 function odForces(sec){
 return sec.open_decisions_count!==0;
 }
-function openDecisionsText(sec){
+const OD_BUILD_NOTE="; choosing Build relaunches with no confirm, so the auto gates will not run";
+function openDecisionsText(sec,note=true){
 return sec.open_decisions_count===null
-?"the plan's Open decisions section is unknown ("+sec.open_decisions_unknown+") (ADR-1762: a plan with no Open decisions heading asks under every confirm mode)"
-:"the plan has "+sec.open_decisions_count+" open decision(s) (ADR-1761: a non-empty Open decisions section asks under every confirm mode)";
+?"the plan's Open decisions section is unknown ("+sec.open_decisions_unknown+") (ADR-1762: a plan whose Open decisions section cannot be read, with no heading, an empty section or a mention outside the recognised sections, asks under every confirm mode)"+(note?OD_BUILD_NOTE:"")
+:"the plan has "+sec.open_decisions_count+" open decision(s) (ADR-1761: a non-empty Open decisions section asks under every confirm mode)"+(note?OD_BUILD_NOTE:"");
 }
 function odState(sec){
 return sec.open_decisions_count===null?"unknown ("+sec.open_decisions_unknown+")":sec.open_decisions_count+" open decision(s)";
@@ -6078,7 +6079,7 @@ if(state.unattended&&ctx.testConflict)autoDecide("plan_wrong","ask",who+" re-pla
 else if(state.unattended&&state.autoReplanned)autoDecide("plan_wrong","ask",who+" re-plan "+n+": the run already built one re-plan");
 else if(state.unattended&&(state.gates.held_out||{}).seen)autoDecide("plan_wrong","ask",who+" re-plan "+n+": this build already ran the held-out gate");
 else if(state.unattended&&iac.length)autoDecide("plan_wrong","ask",who+" re-plan "+n+": plan touches IaC path "+logPath(iac.join(", ")));
-else if(state.unattended&&odForces(pc.sections))autoDecide("plan_wrong","ask",who+" re-plan "+n+": "+openDecisionsText(pc.sections));
+else if(state.unattended&&odForces(pc.sections))autoDecide("plan_wrong","ask",who+" re-plan "+n+": "+openDecisionsText(pc.sections,false));
 else if(state.unattended){
 state.autoReplanned=true;
 autoDecide("plan_wrong","build",who+" re-plan "+n+": the auto gates, then the build in this run"+(prHead?"; the PR is open: the new commits go on its head "+prHead+", never force-pushed":""));
@@ -6334,7 +6335,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "88d7f6ae7046e09ad8e9aa2dcbc16fda805babd4bcc7baf9d8461e6d6d05dcdd";
+const RUN_SHA256 = "51171cf35235061e143cd87c957bfa78ccb69be90c7a443b0eb9b1d64d2b5866";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

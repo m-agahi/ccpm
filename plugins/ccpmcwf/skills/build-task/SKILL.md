@@ -210,8 +210,10 @@ calls in the same run: its agents show in one group, `▸ ccpmcwf:build-run`. Ne
      run is repeated with step 8 and `confirm: "auto"` (the same `plan_ref`).
    - `confirm: "auto"` and the result is `awaiting_confirmation` with
      `ask_reason: "open_decisions"` (8.10.21, ADR-1761, ADR-1762): the sealed plan has open
-     decisions, or no Open decisions heading the workflow can read, so the workflow asks even
-     under `"auto"`. Show `confirm_reason`, then go on with step 7.
+     decisions, or an Open decisions section the workflow cannot read (no heading, an empty
+     section, or a mention outside the recognised sections), so the workflow asks even under `"auto"`. Show
+     `confirm_reason`, then go on with step 7. No gate ran, and the Build answer relaunches with
+     no confirm, so the auto gates will not run.
    - `confirm: "auto"` and any other `awaiting_confirmation` (the code judge found the plan
      wrong and the workflow re-planned): show `proposed_plan_change`, `tldr`, `plan_diff` and
      `commands`, say the old work is on `superseded_ref` and `superseded_tree_ref`, and stop. Do
@@ -239,7 +241,9 @@ calls in the same run: its agents show in one group, `▸ ccpmcwf:build-run`. Ne
      plan_hash.py read from the sealed plan commit; when it is above 0, say that the user rules on
      these decisions with the Build answer. When it is `null`, the count is unknown (ADR-1762):
      show `open_decisions_unknown` (`missing_heading`: the plan has no Open decisions heading;
-     `unparsed_mention`: it names open decisions in a form the workflow does not read), and say
+     `unparsed_mention`: it names open decisions in a form the workflow does not read, or outside
+     the recognised sections, even when an Open decisions heading exists; `empty_section`: the
+     heading has no text at all, not even "None."), and say
      that the user must read the decisions in `plan_path` before the Build answer. The workflow
      reads both sections; do not read the plan doc yourself. Show the sections in the same way on
      any result that carries `open_decisions_count`: every `awaiting_confirmation`, and the
@@ -277,9 +281,10 @@ calls in the same run: its agents show in one group, `▸ ccpmcwf:build-run`. Ne
    For a repeat after a ruling on an auto-mode stop (also one under `default`), add
    `confirm: "auto"`: the workflow re-reads the task and runs its gates again before it builds. On `needs_human` with `needs_max_section`,
    show it verbatim and stop. On `awaiting_confirmation` with `ask_reason: "open_decisions"`
-   (8.10.21, ADR-1761, ADR-1762), the sealed plan has open decisions, or an unknown section, and
-   no gate ran: go to step 7 with this result and ask. On "Build", repeat step 8 with the same
-   `plan_ref` and no `confirm`.
+   (8.10.21, ADR-1761, ADR-1762), the sealed plan has open decisions, or an unknown section (no
+   heading, an empty section, or a mention outside the recognised sections), and no gate ran: go to step 7 with
+   this result and ask. On "Build", repeat step 8 with the same `plan_ref` and no `confirm`; the
+   auto gates will not run.
 
    Every run checks the plugin's role files again (5.0.0); `fresh_preflight` is not needed and
    changes nothing. A stop that names a role file (`... role files were changed: ...` or `role

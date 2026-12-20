@@ -166,7 +166,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "8.10.31";
+const FLEET_VERSION = "8.10.32";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "ccpmcwf";
 // ONLY_ENGINE_BEGIN
@@ -880,7 +880,7 @@ const PUSH_PROBE_SCHEMA = {
 };
 // ONLY_ENGINE_END
 // ONLY_RUN_BEGIN
-// 8.10.17 (#191.7): the uv cache warm; 8.10.31 (#206): its lock check is the program slot lock_check (PROGRAM_SLOTS)
+// 8.10.17 (#191.7): the uv cache warm; 8.10.32 (#206): its lock check is the program slot lock_check (PROGRAM_SLOTS)
 const UV_WARM_SCHEMA = { type: "object", additionalProperties: true, required: ["status", "reason"], properties: { status: STATUS_PROP, reason: STR, lock_check: PROGRAM_OUTPUT } };
 // ONLY_RUN_END
 const INFRA_SCHEMA = {
@@ -1957,7 +1957,7 @@ const PROGRAM_SHA256 = {
   "path_check": "6a4b0802e16d87850763935068826f1c9c4671ca458a93165c997721921658d7",
   "plan_dsn": "33394c10417545129c5c056cd2a4dd075198f3c786b123c8b3ad8226cf37d11b",
   "plan_files": "0a2a09d284dbecea8b92b08c6118eb332008b234cc6299dd1740fba063659d58",
-  "plan_hash": "5c7a93a41edb01236a52243fcc56639d2d6447409b37fb94161b465495dc56f9",
+  "plan_hash": "41c288b4cae98c2a480faff5d187d889faab721538548a9265159c3bca7a6100",
   "plan_ref": "b6ad6a9261ec5aab23ec8ca6f9a1d5a512c0754139a1ad9bc8b2d98b58d4ff7f",
   "plan_ref_write": "60d8101f7a0d2da42822c2a18a6735f70343c0bd030e6a5f8cbc98a2fa4bda1d",
   "policy": "cc6e2915dfb969338e46d0dc114c870739727db275e513d63b2c0e71c49dae43",
@@ -2004,7 +2004,7 @@ const ROLE_SHA256 = {
   "fleet-test-judge": "98db5cc93ce660810f9a4d59fb54c7abeab8e35cc1b66e82a9a1b6fb624d49a2",
   "fleet-test-writer": "0b5c7b55d736e5886467726c38114e12b1162770575cad9152e29b99eebbb32f",
   "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
-  "plan-audit": "fdee23e6f0e947eab7621332b574b8bd540bd71cfc6c3da23e7b6fa5b886b463",
+  "plan-audit": "061c3b74847bd794c3591e3221d44e2a11e8f793e4e79e6fde26f6f3565f82ea",
   "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
   "scope-and-plan": "bd528dceeefaaef4f6692b7151d3a32cf0b2d77bc6dc238be81c62f90da1bd47"
 };
@@ -2117,7 +2117,7 @@ const PROGRAM_SLOTS = [
   // 6.0.0
   [/^infra:ruleset-surface:/, [[null, "ruleset_surface"]]],
   // 8.0.0 (#62 B2): each read-only surface program in its own slot
-  // 8.10.31 (#206): the uv cache warm's lock check (a locked warm only)
+  // 8.10.32 (#206): the uv cache warm's lock check (a locked warm only)
   [/^infra:uv-warm$/, [["lock_check", "uv_lock_check"]]],
   [/^infra:surfaces:/, [["hook_surface", "hook_surface"], ["ruleset_surface", "ruleset_surface"], ["pr_convention", "pr_convention"], ["changed_defs", "changed_defs"], ["plan_dsn", "plan_dsn"], ["runner_cfg", "runner_cfg"]]],
   // 8.0.0 (G2): one slot per gate, named after the gate
@@ -2184,7 +2184,7 @@ const PROGRAM_KEYS = {
   "purge": ["purged", "args"],
   "plan_hash": ["plan_sha256", "blob", "args"],
   // 8.10.21 (yaadgaar #207, ADR-1761): the plan doc's Open decisions and Non-goals sections
-  // 8.10.21 (ADR-1762): open_decisions_count null is unknown, with open_decisions_unknown missing_heading or unparsed_mention
+  // 8.10.21 (ADR-1762): open_decisions_count null is unknown, with open_decisions_unknown missing_heading, unparsed_mention or empty_section
   "plan_hash:sections": ["plan_sha256", "blob", "args", "open_decisions_count", "open_decisions_unknown", "open_decisions", "non_goals", "truncated"],
   "format_files": ["ran", "note", "runs", "stable", "files", "changed", "refused", "purged", "purged_paths", "frozen_changed", "frozen_map", "hook_failed", "hook_failures", "hook_head", "hook_sha256", "hook_timeout", "fix_timeout", "unknown_hooks", "base_red", "checked_hooks", "default_hooks", "check_notes"],
   "plan_ref_write": ["plan_commit", "plan_base", "tag_sha", "reused", "plan_file", "dirty"],
@@ -2192,7 +2192,7 @@ const PROGRAM_KEYS = {
   "plan_dsn": ["holds", "lines", "plan_sha256", "args"],
   // 8.10.5 (#176)
   "runner_cfg": ["findings", "shared_sha256", "args"],
-  // 8.10.31 (#206)
+  // 8.10.32 (#206)
   "uv_lock_check": ["exit_code", "args"],
   "plan_ref": ["refs"],
   // 6.3.4 (2176): part mode replaced chunks mode
@@ -5184,7 +5184,7 @@ function gateLeft(g, ex, m) {
 // and the warm with --locked (it refuses a stale lock and writes nothing) unless it exits 1. The relayed integer
 // lock_check_exit 1 stops (gate gates); any other value is no verdict. A test_cmd with --frozen or --no-sync cannot
 // rewrite the lock: no check, the command as planned. #191.6: pre null (the shipFix resume) hashes the state first
-// 8.10.31 (yaadgaar #206, ADR-1406): the check runs in a shipped program, uv_lock_check.py <worktree> <env json> (the
+// 8.10.32 (yaadgaar #206, ADR-1406): the check runs in a shipped program, uv_lock_check.py <worktree> <env json> (the
 // env as the warm's shell sets it: tc.env, then the test judge's env), relayed in the slot lock_check. The stop reads
 // only its digest-checked exit_code: the digest catches a mis-copied value, not a deliberate forgery (a forged 0
 // still meets --locked and the fingerprint check). The program prints the env as its sha256 in args (env_sha256), so
@@ -7557,8 +7557,8 @@ function autoFailResult(g, planPath, tiny, sec) {
   }, sec ? sectionsFields(sec) : {});
 }
 // 8.10.21 (ADR-1761, ADR-1762): the typed section fields of a plan_hash sections relay, or null. A count is an
-// integer with no unknown reason, or null (unknown) with the reason missing_heading or unparsed_mention
-const OD_UNKNOWN = ["missing_heading", "unparsed_mention"];
+// integer with no unknown reason, or null (unknown) with the reason missing_heading, unparsed_mention or empty_section
+const OD_UNKNOWN = ["missing_heading", "unparsed_mention", "empty_section"];
 function planSectionsProblem(ph) {
   const n = ph.open_decisions_count;
   const u = ph.open_decisions_unknown;
@@ -7579,10 +7579,12 @@ function sectionsFields(sec) {
 function odForces(sec) {
   return sec.open_decisions_count !== 0;
 }
-function openDecisionsText(sec) {
+// 8.10.32 (#215): choosing Build relaunches with no confirm, so the auto gates do not re-check a ruling made since
+const OD_BUILD_NOTE = "; choosing Build relaunches with no confirm, so the auto gates will not run";
+function openDecisionsText(sec, note = true) {
   return sec.open_decisions_count === null
-    ? "the plan's Open decisions section is unknown (" + sec.open_decisions_unknown + ") (ADR-1762: a plan with no Open decisions heading asks under every confirm mode)"
-    : "the plan has " + sec.open_decisions_count + " open decision(s) (ADR-1761: a non-empty Open decisions section asks under every confirm mode)";
+    ? "the plan's Open decisions section is unknown (" + sec.open_decisions_unknown + ") (ADR-1762: a plan whose Open decisions section cannot be read, with no heading, an empty section or a mention outside the recognised sections, asks under every confirm mode)" + (note ? OD_BUILD_NOTE : "")
+    : "the plan has " + sec.open_decisions_count + " open decision(s) (ADR-1761: a non-empty Open decisions section asks under every confirm mode)" + (note ? OD_BUILD_NOTE : "");
 }
 // ONLY_ENGINE_BEGIN
 function odState(sec) {
@@ -11056,7 +11058,7 @@ async function replan(ctx) {
   else if (state.unattended && (state.gates.held_out || {}).seen) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": this build already ran the held-out gate");
   else if (state.unattended && iac.length) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": plan touches IaC path " + logPath(iac.join(", ")));
   // 8.10.21 (ADR-1761)
-  else if (state.unattended && odForces(pc.sections)) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": " + openDecisionsText(pc.sections));
+  else if (state.unattended && odForces(pc.sections)) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": " + openDecisionsText(pc.sections, false));
   else if (state.unattended) {
     state.autoReplanned = true;
     autoDecide("plan_wrong", "build", who + " re-plan " + n + ": the auto gates, then the build in this run" + (prHead ? "; the PR is open: the new commits go on its head " + prHead + ", never force-pushed" : ""));
@@ -11602,7 +11604,7 @@ const RUN_WORKFLOW = "ccpmcwf:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows ccpmcwf:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "88d7f6ae7046e09ad8e9aa2dcbc16fda805babd4bcc7baf9d8461e6d6d05dcdd";
+const RUN_SHA256 = "51171cf35235061e143cd87c957bfa78ccb69be90c7a443b0eb9b1d64d2b5866";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

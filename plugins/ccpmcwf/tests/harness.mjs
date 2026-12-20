@@ -1467,7 +1467,7 @@ export function verifyStub(store) {
 // script's own check (its PROGRAM_SHA256 table entry, 4.0.1) meets the file's. A stub that
 // names a program, or a __raw stub, is left alone.
 export const SCRIPTS_SRC = join(HERE, "..", "scripts");
-export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.10.31/scripts";
+export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/ccpmcwf/8.10.32/scripts";
 const GEN = await import(join(SCRIPTS_SRC, "gen.mjs"));
 // [[program name, sha256 the workflow's PROGRAM_SHA256 table holds]] (4.0.1)
 export const PROGRAMS = Object.entries(GEN.programs(SOURCE));
@@ -1739,7 +1739,7 @@ export const PROGRAM_LABELS = [
   // 8.0.0 (#62 B1): a reset runs the PATH check in the same agent
   [/^infra:build-reset:/, [[null, "build_dir", K("build_dir:reset")], ["path_check", "path_check", K("path_check")]]],
   [/^infra:build-clean$/, [[null, "build_dir", K("build_dir:clean")]]],
-  // 8.10.31 (yaadgaar #206): the uv cache warm's lock check (read lazily)
+  // 8.10.32 (yaadgaar #206): the uv cache warm's lock check (read lazily)
   [/^infra:uv-warm$/, [["lock_check", "uv_lock_check", PROGRAM_KEYS["uv_lock_check"] || null]]],
 ];
 // 6.1.0 D6: fleet_scan.py prints base (in its digest) only when it was given one
@@ -1852,12 +1852,12 @@ export function pushArgsOf(prompt) {
   const m = /push\.py'((?: '(?:[^']|'\\'')*')+)/.exec(prompt);
   return m ? [...m[1].matchAll(/'((?:[^']|'\\'')*)'/g)].map((x) => x[1].replace(/'\\''/g, "'")) : [];
 }
-// 8.10.31 (#206): the args of the prompt's uv_lock_check.py command
+// 8.10.32 (#206): the args of the prompt's uv_lock_check.py command
 export function uvLockArgsOf(prompt) {
   const m = /uv_lock_check\.py'((?: '(?:[^']|'\\'')*')+)/.exec(prompt);
   return m ? [...m[1].matchAll(/'((?:[^']|'\\'')*)'/g)].map((x) => x[1].replace(/'\\''/g, "'")) : [];
 }
-// 8.10.31 (#206): the args uv_lock_check.py prints for that command: the worktree and the sha256 of the env JSON
+// 8.10.32 (#206): the args uv_lock_check.py prints for that command: the worktree and the sha256 of the env JSON
 export function uvLockOutArgs(prompt) {
   const a = uvLockArgsOf(prompt);
   return a.length === 2 ? [a[0], sha256(a[1])] : a;

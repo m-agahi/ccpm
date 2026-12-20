@@ -162,7 +162,7 @@ test("8.10.17 (#191.3): the plan stage still refuses a declaration equal to HEAD
 // step relays the check's exit code (lock_check_exit, an integer): 1 stops the run (gate gates) with a clear
 // reason before the coder. Any other code, or no result: no verdict, as before (the gates keep their own
 // not_run). A test_cmd with --frozen or --no-sync cannot rewrite the lock: its warm is unchanged and has no check.
-// 8.10.31 (#206): the check runs in the shipped program uv_lock_check.py; its digest-checked exit_code (the slot
+// 8.10.32 (#206): the check runs in the shipped program uv_lock_check.py; its digest-checked exit_code (the slot
 // lock_check) replaces the relayed lock_check_exit (tests/v81031_uv_lock_check.test.mjs).
 // #191.6: the shipFix resume (a run-state resume whose review or CI sends the coder back; the only run-state resume
 // that re-enters the gates) met a cold gate cache: it warms too, before the coder. Its worktree state is hashed
@@ -188,7 +188,7 @@ async function frozenResume(tc, over) {
   return runOne(s, b);
 }
 const at = (r, l) => r.labels.indexOf(l);
-// 8.10.31 (#206): a warm relay with the lock check program's exit_code (the harness stamps program and digest)
+// 8.10.32 (#206): a warm relay with the lock check program's exit_code (the harness stamps program and digest)
 const warm = (code) => (p) => ({ status: "ok", reason: "exit 0", lock_check: { exit_code: code, args: uvLockOutArgs(p) } });
 
 test("8.10.17 (#191.7): the warm checks the lock first (uv lock --check, same env) and warms with --locked", async () => {
@@ -198,7 +198,7 @@ test("8.10.17 (#191.7): the warm checks the lock first (uv lock --check, same en
   const dir = BUILD_SCRATCH + "/build/" + NONCE + "/uvwarm";
   const env = "env UV_PROJECT_ENVIRONMENT='" + dir + "/uv-venv' UV_CACHE_DIR='" + BUILD_SCRATCH + "/uv-cache/" + NONCE + "/gate' ";
   const head = "cd '" + i.main_worktree + "' && env TZ='UTC' " + i.test_env_prefix + env;
-  // 8.10.31 (#206): the check is uv_lock_check.py on the worktree, with the same env as a JSON object
+  // 8.10.32 (#206): the check is uv_lock_check.py on the worktree, with the same env as a JSON object
   const p = call(r, "infra:uv-warm").prompt;
   const a = uvLockArgsOf(p);
   assert.equal(a[0], i.main_worktree);
@@ -336,7 +336,7 @@ test("8.10.17 (#191.7, real uv): the engine's check exits 1 on a stale lock, 0 o
     assert.equal(lk.status, 0, lk.stderr);
     const map = (x) => x.split(i.main_worktree).join(wt).split(BUILD_SCRATCH).join(join(d, "scratch"));
     const sh0 = (x) => spawnSync("sh", ["-c", map(x)], { encoding: "utf8", env });
-    // 8.10.31 (#206): the check is the shipped program on the prompt's args (mapped to the scratch dirs)
+    // 8.10.32 (#206): the check is the shipped program on the prompt's args (mapped to the scratch dirs)
     const la = uvLockArgsOf(call(r0, "infra:uv-warm").prompt).map(map);
     const check = () => {
       const x = spawnSync(py, ["-I", join(SCRIPTS_SRC, "uv_lock_check.py")].concat(la), { encoding: "utf8", env });

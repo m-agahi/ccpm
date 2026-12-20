@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ARGS, happy, runOne, sha256, canon, inputsOf, noUnscripted } from "./harness.mjs";
 
-const VERSION = "8.10.31";
+const VERSION = "8.10.32";
 // the sealed plan ref rewritten in the store (resealed); returns the tiny ref (as v5_roles)
 function reseal(s, tiny, fn) {
   const content = s.__store[tiny.plan_commit];
