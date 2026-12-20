@@ -518,10 +518,15 @@ def local_hooks():
         return [], []
     with open(p, 'rb') as fh:
         raw = fh.read(262145)
-    return parse_hooks(raw)
+    return parse_hooks(raw, HOOK_PF)
 
 # 8.10.25 (#213): True when the last parse_hooks call read the YAML with PyYAML (an sh -c hook needs it)
 HOOKS_YAML = [False]
+# 8.10.38 (#223 item 12): per hook id of the worktree config, True when pre-commit passes it the staged file names
+# (pass_filenames is not false; True for an id when any of its hooks gets them, and for every hook without PyYAML);
+# CUR_PF: that value for the hook being resolved
+HOOK_PF = {}
+CUR_PF = [True]
 
 def head_hooks():
     # the local hooks of HEAD's .pre-commit-config.yaml, or None (no HEAD, no file, or not parsed with PyYAML)
@@ -534,7 +539,7 @@ def head_hooks():
     HOOKS_YAML[0] = was
     return hooks if ok and not hb else None
 
-def parse_hooks(raw):
+def parse_hooks(raw, pf=None):
     HOOKS_YAML[0] = False
     if len(raw) > 262144:
         return [], ['unresolvable local hook *: .pre-commit-config.yaml is over 256 KiB']
@@ -561,6 +566,8 @@ def parse_hooks(raw):
                         if h.get('entry') is not None and not isinstance(h.get('entry'), str):
                             return [], ['unresolvable local hook ' + hid + ': entry is not a string']
                         out.append((hid, h.get('entry') or '', list(args or [])))
+                        if pf is not None:
+                            pf[hid] = pf.get(hid, False) or h.get('pass_filenames', True) is not False
         return out, []
     # no PyYAML: every entry: and inline args: [..] line, under the last id: line
     hid, cur = '?', None
@@ -568,6 +575,8 @@ def parse_hooks(raw):
         t = line.strip().lstrip('-').strip()
         if t.startswith('id:'):
             hid = t[3:].strip().strip('"').strip("'")
+            if pf is not None:
+                pf[hid] = True
             cur = [hid, '', []]
             out.append(cur)
         elif t.startswith('entry:') and cur is not None:
@@ -978,8 +987,11 @@ def resolve_toks(hid, toks, refs, dirs, bad, data=()):
         # 8.10.25 security review: buf's flags are an allowlist (--config, inline or a file, names a config the
         # hasher never froze); a value token of an allowed flag is data
         data |= buf_flags(hid, toks, cmd_at, data, bad)
-    # 8.10.35 (#218): an interpreter's flags are an allowlist, and its program is a repo file
-    if interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
+    # 8.10.35 (#218): an interpreter's flags are an allowlist, and its program is a repo file. 8.10.38 (#223 item 12):
+    # a repo script's finding comes after the token rules, and only when they found nothing for this command
+    late = []
+    n_bad = len(bad)
+    if interp_flags(hid, toks, data, lenient, cmd_at, refs, bad, late_out=late):
         return launcher is not None
     while i < len(toks):
         t = toks[i]
@@ -1056,6 +1068,8 @@ def resolve_toks(hid, toks, refs, dirs, bad, data=()):
         else:
             bad.append('unresolvable local hook ' + hid + ': ' + t)
         i += 1
+    if late and len(bad) == n_bad:
+        bad.append(late[0])
     return launcher is not None
 
 REPO_NAMES = []
@@ -1283,7 +1297,7 @@ def repo_binary(rel):
     return head[:4] in (b'\x7fELF', b'\xfe\xed\xfa\xce', b'\xfe\xed\xfa\xcf', b'\xce\xfa\xed\xfe', b'\xcf\xfa\xed\xfe',
                         b'\xca\xfe\xba\xbe') or head[:2] == b'MZ'
 
-def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad, depth=0, nojudge=()):
+def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad, depth=0, nojudge=(), late_out=None):
     # 8.10.35 (#218): every interpreter word in toks (a wrapper such as env or timeout puts one in argument position)
     # is checked against its allowlist up to its program. The first problem is added to bad; True when one was found.
     # An exact -c is left to resolve_toks' own rule (`inline payload after -c`), but a lenient hook skips that rule.
@@ -1387,6 +1401,10 @@ def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad, depth=0, nojudge=(
             return True
         next_k = r
     if late:
+        # late_out: the caller (resolve_toks) adds it after its token rules, only when they found nothing
+        if late_out is not None:
+            late_out.append(late[0])
+            return False
         bad.append(late[0])
         return True
     return False
@@ -1515,8 +1533,8 @@ def judge_file(hid, toks, k, data, refs, bad, depth, direct, cmd):
     #   or launcher between) is judged as that argv: [runner, shebang words, file, hook words]. So `#!/usr/bin/env -S
     #   node --require=x` stops the run, and the hook's words after the file are the program's own arguments.
     # - Any other script at a command position (a shell, a wrapper or launcher runner, an unknown runner, no shebang)
-    #   stops the run when a hook word after it starts with `-`, or when a root path starts with `-`: pre-commit
-    #   appends the staged file names after the args, so a root file or dir named -cX would be a flag there.
+    #   stops the run when it gets any argument: a hook word after it (third review: not only a flag, since an exec
+    #   of python with "$@" runs python on that word), or the staged file names (pass_filenames not false).
     # True when a problem was added to bad
     t = toks[k]
     pfx = 'unresolvable local hook ' + hid + ': repo script ' + t + ': '
@@ -1554,16 +1572,14 @@ def judge_file(hid, toks, k, data, refs, bad, depth, direct, cmd):
     if not cmd:
         return False
     pfx += 'not run directly by a known non-shell interpreter, and '
-    dash = next((x for j, x in enumerate(rest) if j not in rest_data and x.startswith('-')), None)
-    if dash is not None:
-        bad.append(pfx + 'the hook config gives it a flag: ' + dash)
+    # third review of 8.10.38: any argument, not only a flag (an exec of python with "$@" runs python on that word),
+    # and the staged file names count too
+    arg = next((x for j, x in enumerate(rest) if j not in rest_data), None)
+    if arg is not None:
+        bad.append(pfx + 'the hook config gives it an argument: ' + arg)
         return True
-    try:
-        roots = sorted(x for x in os.listdir(wt) if x.startswith('-'))
-    except OSError:
-        roots = ['?']
-    if roots:
-        bad.append(pfx + 'a root path starts with - (a staged file name would be a flag): ' + roots[0])
+    if CUR_PF[0]:
+        bad.append(pfx + 'the hook passes it the staged file names (pass_filenames is not false)')
         return True
     return False
 
@@ -1724,6 +1740,9 @@ def hook_refs():
         except ValueError:
             bad.append('unresolvable local hook ' + hid + ': entry or args do not shell-split')
             continue
+        # 8.10.38 (#223 item 12): the staged file names reach the hook's last command only outside an sh -c payload (in
+        # one they are $0, $1, ..., which the payload grammar refuses)
+        CUR_PF[0] = HOOK_PF.get(hid, True) and not (len(toks) >= 2 and toks[0] in ('sh', 'bash') and toks[1] == '-c')
         if len(toks) >= 2 and toks[0] in ('sh', 'bash') and toks[1] == '-c':
             if head is False:
                 head = head_hooks()
@@ -1989,6 +2008,13 @@ gpath = gx.stdout.decode().strip()
 if not gpath:
     gpath = os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'), 'git', 'ignore')
 gitmap['core.excludesFile'] = abs_hash(gpath)
+# 8.10.38 (#223, third review): pre-commit appends the staged file names after a hook's args, so a root path that
+# starts with `-` is a flag-shaped word for every hook that gets them. The sorted set of such root names, from the
+# index (tracked and staged) and the worktree, is a git map key when not empty, so a new one breaks the freeze
+_dash = set(x.decode('utf-8', 'surrogateescape').split('/')[0] for x in (git('ls-files', '-z') + b'\x00' + git('diff', '--cached', '--name-only', '-z')).split(b'\x00') if x.startswith(b'-'))
+_dash |= set(x for x in os.listdir(wt) if x.startswith('-'))
+if _dash:
+    gitmap['root-dash-names'] = sha('\n'.join(sorted(_dash)).encode('utf-8', 'surrogateescape'))
 hook_files(gitmap)
 config_freeze(gitmap)
 module_freeze(gitmap, walked)

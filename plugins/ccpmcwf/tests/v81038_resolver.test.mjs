@@ -8,9 +8,9 @@
 //   and the wrappers nix-shell, runuser, sg, xvfb-run and fakeroot.
 // - A repo text file is judged by what runs it. A script whose shebang (after env and -S) names a known non-shell
 //   interpreter directly is judged with that interpreter's flag rules. Any other script (a shell, a wrapper or a
-//   launcher runner, an unknown runner, no shebang) stops the freeze when the hook config gives it a flag-shaped
-//   word, or when a root path starts with `-` (a staged file name would be a flag). Its text is never read for
-//   what it forwards. A repo executable binary at a command position stops the freeze unless its name is an interpreter's,
+//   launcher runner, an unknown runner, no shebang) at a command position stops the freeze when it gets any
+//   argument: a hook config word after it, or the staged file names (pass_filenames not false). Its text is never
+//   read for what it forwards. The `-`-prefixed root names (index and worktree) are part of the git map. A repo executable binary at a command position stops the freeze unless its name is an interpreter's,
 //   a wrapper's or a launcher's (then it is judged by that name).
 // - INTERP_SHIM takes a wider suffix (python3.12t, node-20); a shim's name is casefolded (bin/Env, bin/Npx).
 //
@@ -37,8 +37,8 @@ const STUBS = ["python3", "node", "perl", "sh", "bash", "env", "timeout", "mytoo
 for (const t of STUBS) writeFileSync(join(BIN, t), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 const ENV = { PATH: BIN, HOME: BIN, GIT_CONFIG_NOSYSTEM: "1" };
 
-const CFG = (entry) =>
-  "repos:\n  - repo: local\n    hooks:\n      - id: h\n        name: h\n        entry: " + JSON.stringify(entry) + "\n        language: system\n        pass_filenames: false\n";
+const CFG = (entry, pf = false) =>
+  "repos:\n  - repo: local\n    hooks:\n      - id: h\n        name: h\n        entry: " + JSON.stringify(entry) + "\n        language: system\n" + (pf ? "" : "        pass_filenames: false\n");
 const SHC = (payload) => "sh -c '" + payload.replace(/'/g, "'\\''") + "'";
 const ELF = Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]);
 
@@ -132,8 +132,8 @@ const WRAP = (name, tok) => "wrapper " + name + ": flag outside the allowlist: "
 const SHELLWRAP = (name) => "wrapper " + name + ": runs its command through a shell, or in another root or cwd";
 const MAKE = (tok) => "make: --eval or -E runs inline make code: " + tok;
 const BINARY = (tok) => "repo executable binary as a command word: " + tok;
-const DASH = (f, tok) => "repo script " + f + ": not run directly by a known non-shell interpreter, and the hook config gives it a flag: " + tok;
-const ROOT = (f, name) => "repo script " + f + ": not run directly by a known non-shell interpreter, and a root path starts with - (a staged file name would be a flag): " + name;
+const DASH = (f, tok) => "repo script " + f + ": not run directly by a known non-shell interpreter, and the hook config gives it an argument: " + tok;
+const NAMES = (f) => "repo script " + f + ": not run directly by a known non-shell interpreter, and the hook passes it the staged file names (pass_filenames is not false)";
 
 // [entry, the finding it must give]; on 8.10.37 every entry passes but `xvfb-run -a python3 -cX` (a guard)
 const REFUSED = [
@@ -198,10 +198,10 @@ const REFUSED = [
   ["xvfb-run -a python3 -cX", FLAG("python3", "-cX")],
   // item 12: a repo text file is judged by what it runs
   ["bin/run -cX", DASH("bin/run", "-cX")],
-  ["./bin/run -m evil", DASH("./bin/run", "-m")],
+  ["./bin/run -m evil", "module evil"],
   ["timeout 5 bin/run -cX", DASH("bin/run", "-cX")],
   ["bash bin/run -cX", DASH("bin/run", "-cX")],
-  ["bin/fwd node -e 1", DASH("bin/fwd", "-e")],
+  ["bin/fwd node -e 1", DASH("bin/fwd", "node")],
   ["bin/envrun -cX", DASH("bin/envrun", "-cX")],
   ["bin/timed --eval=1", DASH("bin/timed", "--eval=1")],
   ["scripts/req.js", FLAG("node", "--require=/tmp/x.js")],
@@ -210,7 +210,7 @@ const REFUSED = [
   ["bin/noshebang -cX", DASH("bin/noshebang", "-cX")],
   ["bin/lit --check", DASH("bin/lit", "--check")],
   // the 7 bypasses the two security reviews of 8.10.38 found in the exec-line model, all refused by the flag rule
-  ["bin/shift tools/x.py -cX", DASH("bin/shift", "-cX")],
+  ["bin/shift tools/x.py -cX", DASH("bin/shift", "tools/x.py")],
   ["bin/setargs -cX", DASH("bin/setargs", "-cX")],
   ["bin/redirexec -cX", DASH("bin/redirexec", "-cX")],
   ["bin/noexec -cX", DASH("bin/noexec", "-cX")],
@@ -226,6 +226,13 @@ const REFUSED = [
   ["bin/cshargv -cX", DASH("bin/cshargv", "-cX")],
   ["bin/unknown -cX", DASH("bin/unknown", "-cX")],
   ["csh bin/cshargv -cX", DASH("bin/cshargv", "-cX")],
+  // the third review: a forwarded word that is no flag (`exec python3 "$@"` runs python3 <word>)
+  ["bin/run tools/x.py", DASH("bin/run", "tools/x.py")],
+  ["bin/lit tools/x.py", DASH("bin/lit", "tools/x.py")],
+  ["bin/dyn tools/x.py", DASH("bin/dyn", "tools/x.py")],
+  ["bin/noshebang tools/x.py", DASH("bin/noshebang", "tools/x.py")],
+  ["bin/fwd python3 tools/x.py", DASH("bin/fwd", "python3")],
+  ["bash bin/run tools/x.py", DASH("bin/run", "tools/x.py")],
   // item 12: a repo executable binary under a name that is no interpreter's
   ["bin/x -cX", BINARY("bin/x")],
   ["./bin/x tools/x.py", BINARY("./bin/x")],
@@ -260,18 +267,13 @@ const PASSED = [
   ["scripts/bashe.sh", ["scripts/bashe.sh"]],
   ["scripts/exec_word.py", ["scripts/exec_word.py"]],
   ["mytool scripts/py.py tools/x.py", ["scripts/py.py", "tools/x.py"]],
-  ["bin/run tools/x.py", ["bin/run", "tools/x.py"]],
-  ["bin/lit tools/x.py", ["bin/lit", "tools/x.py"]],
-  ["bin/dyn tools/x.py", ["bin/dyn", "tools/x.py"]],
   ["scripts/py.py -v --check", ["scripts/py.py"]],
   ["scripts/envs.py --check", ["scripts/envs.py"]],
   ["mytool bin/run --check", ["bin/run"]],
+  ["bin/run", ["bin/run"]],
+  ["bin/sete", ["bin/sete"]],
+  ["bin/fishplain", ["bin/fishplain"]],
   ["bin/redir", ["bin/redir"]],
-  ["bin/sete tools/x.py", ["bin/sete", "tools/x.py"]],
-  ["bin/fishplain tools/x.py", ["bin/fishplain"]],
-  ["bin/noshebang tools/x.py", ["bin/noshebang", "tools/x.py"]],
-  ["bin/fwd python3 tools/x.py", ["bin/fwd", "tools/x.py"]],
-  ["bin/timed scripts/x.sh", ["bin/timed", "scripts/x.sh"]],
   ["bash scripts/x.sh", ["scripts/x.sh"]],
   ["mytool bin/x", ["bin/x"]],
   [".venv/bin/python tools/x.py", [".venv/bin/python", "tools/x.py"]],
@@ -323,7 +325,7 @@ test("8.10.38 #223: the same forms stop the freeze inside an sh -c payload", SKI
       const bad = f.hash(SHC(cmd)).bad;
       assert.ok(bad.some((x) => x === "unresolvable local hook h: " + finding), cmd + ": no finding " + JSON.stringify(finding) + ": " + JSON.stringify(bad));
     }
-    const o = f.hash(SHC("sed -f scripts/x.sed tools/x.py && exec bin/run tools/x.py"));
+    const o = f.hash(SHC("sed -f scripts/x.sed tools/x.py && exec bin/run"));
     assert.deepEqual(o.bad, []);
     for (const k of ["scripts/x.sed", "bin/run", "tools/x.py"]) assert.ok(o.files[k] && o.files[k] !== "MISSING", k);
   } finally {
@@ -331,20 +333,56 @@ test("8.10.38 #223: the same forms stop the freeze inside an sh -c payload", SKI
   }
 });
 
-test("8.10.38 #223 security review: a root path that starts with - stops a script that no direct interpreter runs", () => {
+// a hook with pass_filenames on (the pre-commit default) gives a script the staged file names
+function hashPF(f, entry) {
+  writeFileSync(join(f.wt, ".pre-commit-config.yaml"), CFG(entry, true));
+  sh(f.wt, "git", "add", "-A");
+  sh(f.wt, "git", "commit", "-qm", "cfg", "--allow-empty");
+  const r = spawnSync(PY, ["-I", HASHER, f.wt, "[]", "", join(f.wt, "..", "scratch")], { encoding: "utf8", env: ENV });
+  assert.equal(r.status, 0, r.stderr);
+  return JSON.parse(r.stdout).hashes.suspicious;
+}
+
+test("8.10.38 #223 third review: the staged file names reach a script that no direct interpreter runs", SKIP, () => {
   const f = repo();
   try {
-    // pre-commit appends the staged file names after the hook's args: a root file or dir named -cX is a flag there
+    // `exec python3 "$@"` with pass_filenames on runs python3 <staged file>: unfrozen code with no config argument
+    for (const e of ["bin/run", "bash bin/run", "bin/noshebang", "scripts/nicepy.py"])
+      assert.ok(hashPF(f, e).includes("unresolvable local hook h: " + NAMES(e.split(" ").pop())), e);
+    // a direct interpreter's script gets the names in its own argv, and an interpreter's program file too
+    assert.deepEqual(hashPF(f, "scripts/py.py"), []);
+    assert.deepEqual(hashPF(f, "python3 tools/x.py"), []);
+  } finally {
+    f.done();
+  }
+});
+
+function gitMap(f) {
+  const r = spawnSync(PY, ["-I", HASHER, f.wt, "[]", "", join(f.wt, "..", "scratch")], { encoding: "utf8", env: ENV });
+  assert.equal(r.status, 0, r.stderr);
+  return JSON.parse(readFileSync(JSON.parse(r.stdout).hashes.git.file, "utf8"));
+}
+
+test("8.10.38 #223 third review: the root names that start with - are in the git map, from the index and the worktree", () => {
+  const f = repo();
+  try {
+    writeFileSync(join(f.wt, ".pre-commit-config.yaml"), CFG("python3 tools/x.py"));
+    sh(f.wt, "git", "add", "-A");
+    sh(f.wt, "git", "commit", "-qm", "cfg");
+    const base = gitMap(f);
+    assert.equal(base["root-dash-names"], undefined, "no key while no root name starts with -");
+    // a worktree file
     writeFileSync(join(f.wt, "-cX"), "x\n");
-    assert.ok(f.hash("bin/run tools/x.py").bad.includes("unresolvable local hook h: " + ROOT("bin/run", "-cX")));
-    assert.ok(f.hash("bash bin/run").bad.includes("unresolvable local hook h: " + ROOT("bin/run", "-cX")));
-    // a direct python script gets the name in sys.argv only, and a hook with no repo script is unchanged
-    assert.deepEqual(f.hash("scripts/py.py").bad, []);
-    assert.deepEqual(f.hash("python3 tools/x.py").bad, []);
+    const a = gitMap(f)["root-dash-names"];
+    assert.ok(a, "a root file named -cX is in the git map");
+    // staged, then gone from the worktree: still named by the index
+    sh(f.wt, "git", "add", "--", "./-cX");
     rmSync(join(f.wt, "-cX"));
+    assert.equal(gitMap(f)["root-dash-names"], a);
+    // a second one is a change
     mkdirSync(join(f.wt, "-x"));
     writeFileSync(join(f.wt, "-x", "a"), "a\n");
-    assert.ok(f.hash("bin/run").bad.includes("unresolvable local hook h: " + ROOT("bin/run", "-x")));
+    assert.notEqual(gitMap(f)["root-dash-names"], a);
   } finally {
     f.done();
   }

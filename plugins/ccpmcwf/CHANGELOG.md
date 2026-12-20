@@ -28,9 +28,10 @@ froze.
   and lost 7 times (shift, set --, a redirection on the exec line, a non-exec line, zsh
   `$argv`/`ARGC`, a line continuation or `${!#}`, a wrapper shebang). So the text is never read
   for that: any other script at a command position (a shell, a wrapper or launcher runner, an
-  unknown runner, no shebang) stops the run when a hook word after it starts with `-`, or when
-  a root path starts with `-` (pre-commit appends the staged file names, so a root file named
-  `-cX` would be a flag; every hasher point sees a new one). A repo executable
+  unknown runner, no shebang) stops the run when it gets any argument: a hook config word after
+  it, or the staged file names (`pass_filenames` not false), since `exec python3 "$@"` runs
+  python3 on a staged file. The sorted set of root names that start with `-` (from the index
+  and the worktree) is a git map key when not empty, so a new one breaks the freeze. A repo executable
   binary at a command position stops the run unless its name is an interpreter's, a wrapper's or
   a launcher's (choice: the "frozen and not interpreter-like" exception would leave a renamed
   python, `bin/x -cX`, passing).
@@ -39,9 +40,9 @@ froze.
 
 ADR-0645 sweep against 8.10.37 over 612,263 entries (13,239 of them
 `sh -c`): 0 refuse->pass. False-stop replay over 78 local configs (180 local
-hooks, 139 hook words are repo scripts with a shebang): no verdict changed. No hook gives a
-`-` word to a repo script that no direct interpreter runs, and no repo has a root path that
-starts with `-`.
+hooks, 139 hook words are repo scripts with a shebang): 7 hooks run a script that no direct
+interpreter runs; 3 of them (in 1 config) are newly refused, because they get the staged file
+names. No other verdict changed.
 
 ## [8.10.37] - 2026-12-20
 

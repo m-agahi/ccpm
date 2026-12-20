@@ -505,8 +505,9 @@ test("8.10.25 #213 review 6: a bare command word that is both a repo file and a 
       assert.ok(bad.some((x) => x.includes("command word")), entry + " " + JSON.stringify(bad));
     }
     assert.ok(f.hash(SHC("buf lint")).bad.some((x) => x.includes("command word")));
-    // a repo script named with a path stays the existing rule (frozen)
-    const o = f.hash("./mytool tools");
+    // a repo script named with a path stays the existing rule (frozen); 8.10.38 (#223 item 12): a script that no
+    // direct interpreter runs gets no argument, so this one runs bare
+    const o = f.hash("./mytool");
     assert.deepEqual(o.bad, []);
     assert.ok("mytool" in o.files);
   } finally {

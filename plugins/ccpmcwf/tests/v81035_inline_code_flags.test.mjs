@@ -306,6 +306,8 @@ const REFUSED = [
   ["bash -o nosuch scripts/x.sh", FLAG("bash", "-o nosuch")],
   ["bash", NOPROG("bash")],
   ["bash make", NOTFILE("bash", "make")],
+  // 8.10.38 (#223 item 12): bin/python is a sh shim (`exec python3 "$@"`), so it gets no argument
+  ["bin/python tools/x.py", "repo script bin/python: not run directly by a known non-shell interpreter, and the hook config gives it an argument: tools/x.py"],
 ];
 
 const PASSED = [
@@ -351,12 +353,12 @@ const PASSED = [
   ["perltidy -b scripts/x.pl", ["scripts/x.pl"]],
   ["luacheck -q scripts/x.lua", ["scripts/x.lua"]],
   ["scripts/python-lint.py", ["scripts/python-lint.py"]],
-  ["scripts/python-env.sh tools/x.py", ["scripts/python-env.sh", "tools/x.py"]],
+  // 8.10.38 (#223 item 12): a script that no direct interpreter runs gets no argument (v81038 refuses one with any)
+  ["scripts/python-env.sh", ["scripts/python-env.sh"]],
   ["ruby-lsp", []],
   ["bash-language-server", []],
   ["node-gyp", []],
-  ["bin/python tools/x.py", ["bin/python", "tools/x.py"]],
-  ["scripts/node-run.sh tools/x.py", ["scripts/node-run.sh", "tools/x.py"]],
+  ["scripts/node-run.sh", ["scripts/node-run.sh"]],
   ["timeout 5 python3 tools/x.py", ["tools/x.py"]],
   ["timeout --preserve-status 5 python3 tools/x.py", ["tools/x.py"]],
   ["nice -n 5 python3 tools/x.py", ["tools/x.py"]],
