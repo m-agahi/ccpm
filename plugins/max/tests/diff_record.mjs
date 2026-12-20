@@ -3,8 +3,8 @@
 // harness.mjs calls diffRecorder only when the env var MAX_DIFF_RECORD names a directory. Unset, nothing here
 // runs and runOne is the run it always was. Set, every runOne appends one JSON line to
 // <dir>/<test file>.<pid>.jsonl: the test file, the scenario (the test's full name), the runOne index in that
-// scenario, the args, each agent call (label, prompt, phase, agent type, child workflow), the logs, the phases,
-// the unscripted labels, and the result or the thrown error. A prompt or log text is stored once per process
+// scenario, the args, each agent call (label, prompt, phase, agent type, child workflow, model, the sha256 of the
+// canonical schema, and the other opts), the logs, the phases, the unscripted labels, and the result or the thrown error. A prompt or log text is stored once per process
 // ({"text": sha256, "v": text}) and each use names its sha256, so a run of the whole suite stays small.
 
 import { appendFileSync, mkdirSync } from "node:fs";
@@ -35,6 +35,22 @@ export function plain(x, stack = []) {
   } finally {
     stack.pop();
   }
+}
+
+// A JSON value with every object's keys sorted, so two equal values serialize the same.
+export function canon(x) {
+  if (Array.isArray(x)) return x.map(canon);
+  if (x && typeof x === "object") return Object.fromEntries(Object.keys(x).sort().map((k) => [k, canon(x[k])]));
+  return x;
+}
+
+// The opts of an agent call without the keys recorded on their own (label, phase, agentType, model, schema) and
+// without the harness's own keys (realLabel, and the __ keys).
+const OWN = new Set(["label", "phase", "agentType", "model", "schema", "realLabel"]);
+function restOpts(o) {
+  const out = {};
+  for (const k of Object.keys(o || {})) if (!OWN.has(k) && !k.startsWith("__")) out[k] = o[k];
+  return out;
 }
 
 export async function diffRecorder(dir) {
@@ -82,6 +98,9 @@ export async function diffRecorder(dir) {
           phase: plain(c.opts && c.opts.phase),
           agentType: plain(c.opts && c.opts.agentType),
           child: c.child || null,
+          model: plain(c.opts && c.opts.model),
+          schema: c.opts && c.opts.schema !== undefined ? sha(JSON.stringify(canon(plain(c.opts.schema)))) : null,
+          opts: canon(plain(restOpts(c.opts))),
         })),
         logs: (sink.logs || []).map(ref),
         phases: plain(sink.phases || []),

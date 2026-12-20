@@ -3,50 +3,67 @@
 // behaviour the scenario harness can see, or it names each change.
 //
 //   node plugins/max/tests/diff_harness.mjs --a <tree> --b <tree> [--files f1.test.mjs,f2.test.mjs]
-//        [--masks masks.json] [--json report.json] [--jobs N] [--repo dir] [--keep] [--no-align]
+//        [--json report.json] [--jobs N] [--repo dir] [--keep] [--no-align] [--extra-masks file.json]
 //
 // A tree is a directory (a repo root with plugins/max) or a git revision of --repo (default: the cwd's repo).
-// The tool copies each tree to a scratch dir (a git work tree: its tracked and untracked, not ignored, files;
-// a revision: git archive), runs the scenario test files there with MAX_DIFF_RECORD set, so harness.mjs records
-// every runOne (diff_record.mjs), and pairs the runs of the two trees by test file, scenario (the test's full
-// name) and runOne index. A pair is compared field by field: args; each agent call's label, prompt, phase,
-// agent type and child workflow; logs; phase titles; unscripted labels; the result or the thrown error.
+// Tree A is the base: its masks and its recorder are the ones used.
 //
-// When the trees carry different FLEET_VERSIONs, the copy of A is first moved to B's version (alignVersion;
-// --no-align turns it off), because a version is hashed into relayed data where no token can stand for it.
-// Before the compare, each tree's own values are replaced by named tokens (normalizations): the tree root,
-// FLEET_VERSION, every pin of PROGRAM_SHA256, ROLE_SHA256 and SHARED_SHA256, RUN_SHA256, the PINS_DIGEST prefixes
-// of the seam texts, and the
-// temp paths. A declared mask then drops each matching line: an array element that matches (a log line, a
-// gate_log entry) is removed, and a line of a text of several lines (a prompt) is removed. A one-line text
-// outside a list is never masked. A mask file is {"masks": [{"name", "reason", "pattern", "flags", "file",
-// "scenario"}]}; file (a test file name) and scenario (a regex of the scenario name) are optional and narrow
-// the mask. The report lists every normalization and every mask with its hits per tree, so nothing is dropped
-// silently. tests/diff_masks.json holds the masks a compare of two trees of master needs; pass it with --masks.
+// The tool copies each tree to a scratch dir (a git work tree: its tracked and untracked, not ignored, files; a
+// revision: git archive) and gives the copy a git index (git init, git add; no commit), so the tests that list
+// the tracked paths run there too. It copies tree A's diff_record.mjs into tree B, and it refuses the pair when
+// the recorder hook of harness.mjs differs between them: one recorder records both trees. It runs the test files
+// that both trees hold with MAX_DIFF_RECORD set, so harness.mjs records every runOne, and pairs the runs by test
+// file, scenario (the test's full name) and runOne index. A pair is compared field by field: the args; the agent
+// calls, aligned by label (a dropped, added or moved call is named), and for each call its prompt, phase, agent
+// type, child workflow, model, schema (the sha256 of its canonical JSON) and other opts; the logs; the phase
+// titles; the unscripted labels; and every differing field of the result or the thrown error.
 //
-// Exit 0: 0 differences. Exit 1: differences (each one is listed by test file, scenario, run index, field and
-// call index). Exit 2: the tool could not run. A test that fails in a tree is counted, not fatal: the compare
-// is about behaviour, and a seeded change can fail a test.
+// The pin tables (PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256) are compared per key, and each pin that differs is
+// a difference: the harness stubs the programs, so a program change shows only there. RUN_SHA256 is exempt.
+//
+// When the trees carry different FLEET_VERSIONs, tree A's copy is moved to B's version (alignVersion; --no-align
+// turns it off): the `const FLEET_VERSION = "..."` line of the source, the `/max/<version>/` path segments (plain
+// and regex-escaped) in src and tests, the README heading and the marketplace entry of max. Then A's dists are
+// rebuilt from its source. Each rewritten line is listed. The tool refuses when the old version stays in a
+// fixture (tests/fixtures, harness.mjs, the source's code lines). Only with --no-align is FLEET_VERSION a token.
+//
+// Before the compare, each tree's own values become named tokens (normalizations): the tree root, the pins, the
+// PINS_DIGEST prefixes of the seam texts, the temp paths. Then the masks apply. A mask comes from tree A's
+// plugins/max/tests/diff_masks.json: {"masks": [{"name", "reason", "pattern", "flags", "replace", "file",
+// "scenario"}]}. A mask with `replace` swaps each match for that text (a token); a mask without it drops each
+// matching line (an array element such as a log line or a gate_log entry, or a line of a text of several lines).
+// file (a test file name) and scenario (a regex of the scenario name) narrow a mask. The report prints the sha256
+// of each mask file and the hits of each mask per tree. A mask with 0 hits is a failure, unless its file did not
+// run. --extra-masks adds masks that are not from tree A, under a loud banner.
+//
+// Exit 0: 0 differences, no mask problem, and no test that passes in A fails in B. Exit 1: any of those (each
+// difference is listed by test file, scenario, run index, field and call index). Exit 2: the tool could not run.
 //
 // Limits:
 // - A tree must hold the recorder (harness.mjs reads MAX_DIFF_RECORD), so a tree before 9.0.1 is refused.
 // - Only the test files both trees hold are run; a file only one tree holds is listed, not compared.
-// - A mask drops lines, never a number computed from them. A seeded gate("edge ...") line at the top of
+// - What the harness pushes into its call list is the harness's own code in each tree; the tool checks only the
+//   recorder hook and the recorder file.
+// - A mask changes text, never a number computed from it. A seeded gate("edge ...") line at the top of
 //   buildFromRef and planAndAudit, under an "^edge " mask, left only one kind of difference over the whole suite:
 //   the PR stats block (base64 in the infra:pr-stats prompts) counts state.gateLog lines in its "gates" row. A
-//   change that adds gate lines must keep them out of that count (the filter in statsStep), or the stats
-//   prompts differ.
+//   change that adds gate lines must keep them out of that count (the filter in statsStep).
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const TESTS_REL = join("plugins", "max", "tests");
 export const SRC_REL = join("plugins", "max", "src", "build-engine.js");
+export const MASKS_REL = "plugins/max/tests/diff_masks.json";
+export const RECORDER_REL = join(TESTS_REL, "diff_record.mjs");
 export const SELF_TEST = "v901_diff_harness.test.mjs";
+const sha256 = (s) => createHash("sha256").update(s).digest("hex");
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const posix = (p) => p.split(sep).join("/");
 
 // ---- trees ----
 
@@ -56,7 +73,7 @@ function isGitTop(dir) {
 }
 
 // Copy a tree to dest: a directory (a git top: its listed files; else all but .git, .claude, node_modules),
-// or a git revision of repo.
+// or a git revision of repo. The copy gets a git index.
 export function prepareTree(spec, dest, repo = process.cwd()) {
   mkdirSync(dest, { recursive: true });
   if (existsSync(spec) && statSync(spec).isDirectory()) {
@@ -88,29 +105,108 @@ export function prepareTree(spec, dest, repo = process.cwd()) {
     }
   }
   const h = join(dest, TESTS_REL, "harness.mjs");
-  if (!existsSync(h) || !readFileSync(h, "utf8").includes("MAX_DIFF_RECORD"))
+  if (!existsSync(h) || !readFileSync(h, "utf8").includes("MAX_DIFF_RECORD") || !existsSync(join(dest, RECORDER_REL)))
     throw new Error("tree " + JSON.stringify(spec) + " has no differential recorder (harness.mjs before 9.0.1)");
   return dest;
+}
+
+// The recorder hook of a harness.mjs text: its import line, the block from the recorder comment to the head of
+// runOneCore, and the line that hands the run's lists to the recorder. null when a part is missing.
+export function recorderHook(text) {
+  const imp = /^import \{ diffRecorder \} from "\.\/diff_record\.mjs";$/m.exec(text);
+  const i = text.indexOf("// 9.0.1 (yaadgaar #126 car 2): the differential recorder");
+  const head = "async function runOneCore(script, args0, sink) {\n";
+  const j = text.indexOf(head);
+  const sink = /^ {2}if \(sink\) Object\.assign\(sink, .*$/m.exec(text);
+  if (!imp || i < 0 || j < i || !sink) return null;
+  return [imp[0], text.slice(i, j + head.length), sink[0]].join("\n");
+}
+
+// One recorder for both trees: tree A's diff_record.mjs goes into tree B; the hooks of harness.mjs must be equal.
+export function unifyRecorder(ra, rb) {
+  const [ha, hb] = [ra, rb].map((r) => recorderHook(readFileSync(join(r, TESTS_REL, "harness.mjs"), "utf8")));
+  if (!ha || !hb || ha !== hb) throw new Error("the recorder hook of harness.mjs differs between the trees (or is missing): one recorder must record both");
+  const rec = readFileSync(join(ra, RECORDER_REL), "utf8");
+  writeFileSync(join(rb, RECORDER_REL), rec);
+  return sha256(ha + "\n" + rec);
+}
+
+// A tree's dists rebuilt from its source (pure: the tree's own build-workflow.mjs, no esbuild), RUN_SHA256 first.
+export function rebuildDists(root) {
+  const mod = pathToFileURL(join(root, "plugins", "max", "scripts", "build-workflow.mjs")).href;
+  const code =
+    'import { readFileSync, writeFileSync } from "node:fs";\n' +
+    "const B = await import(" + JSON.stringify(mod) + ");\n" +
+    'let s = readFileSync(B.SRC, "utf8");\n' +
+    "s = B.withRunDigest(s, B.runDigest(s));\n" +
+    "writeFileSync(B.SRC, s);\n" +
+    "for (const d of B.DISTS) writeFileSync(B.distPath(d), B.buildLines(B.viewFor(s, d)));\n";
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], { cwd: root, encoding: "utf8" });
+  if (r.status !== 0) throw new Error("rebuilding the dists of " + root + " failed: " + r.stderr);
+}
+
+// Seed a change: each [from, to] must occur exactly once in the source; then the dists are rebuilt.
+export function seedTree(root, pairs) {
+  const p = join(root, SRC_REL);
+  let s = readFileSync(p, "utf8");
+  for (const [from, to] of pairs) {
+    const n = s.split(from).length - 1;
+    if (n !== 1) throw new Error("seed " + JSON.stringify(from) + " occurs " + n + " times in the source, not once");
+    s = s.replace(from, () => to);
+  }
+  writeFileSync(p, s);
+  rebuildDists(root);
 }
 
 export function testFiles(root) {
   return readdirSync(join(root, TESTS_REL)).filter((f) => f.endsWith(".test.mjs") && f !== SELF_TEST).sort();
 }
 
-// Run the files in a prepared tree with the recorder on; return the test counts from the spec reporter.
+const unxml = (s) => s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+
+// The tests of a junit report: {passed: [key], failed: [key]}; a key is "<file> > <suite> > ... > <name>", and a
+// key used twice gets " #2", " #3".
+export function parseJunit(xml) {
+  const out = { passed: [], failed: [] };
+  const stack = [];
+  const used = new Map();
+  const key = (file, name) => {
+    const k = [file].concat(stack, [name]).join(" > ");
+    const n = (used.get(k) || 0) + 1;
+    used.set(k, n);
+    return n > 1 ? k + " #" + n : k;
+  };
+  const re = /<testsuite\b([^>]*)>|<\/testsuite>|<testcase\b([^>]*?)(\/?)>/g;
+  for (let m; (m = re.exec(xml)); ) {
+    if (m[1] !== undefined) stack.push(unxml((/\bname="([^"]*)"/.exec(m[1]) || [])[1] || ""));
+    else if (m[0] === "</testsuite>") stack.pop();
+    else {
+      const a = m[2];
+      const name = unxml((/\bname="([^"]*)"/.exec(a) || [])[1] || "");
+      const file = basename(unxml((/\bfile="([^"]*)"/.exec(a) || [])[1] || "?"));
+      (/\bfailure="/.test(a) ? out.failed : out.passed).push(key(file, name));
+    }
+  }
+  return out;
+}
+
+// Run the files in a prepared tree with the recorder on; return the test counts and the passed and failed tests.
 export function recordTree(root, outDir, files, { jobs } = {}) {
   mkdirSync(outDir, { recursive: true });
   const have = new Set(testFiles(root));
   const run = files.filter((f) => have.has(f));
-  const counts = { files: run.length, tests: 0, pass: 0, fail: 0, status: null };
+  const counts = { files: run.length, tests: 0, pass: 0, fail: 0, status: null, passed: [], failed: [] };
   if (!run.length) return counts;
   const logPath = join(outDir, "..", basename(outDir) + ".out.txt");
+  const xmlPath = join(outDir, "..", basename(outDir) + ".junit.xml");
   const fd = openSync(logPath, "w");
   // (a run from inside a node --test process must not inherit its test-runner context: it would report to the
   // outer runner, not run the files as their own suite)
   const env = Object.assign({}, process.env, { MAX_DIFF_RECORD: outDir });
   delete env.NODE_TEST_CONTEXT;
-  const args = ["--test", "--test-reporter=spec"].concat(jobs ? ["--test-concurrency=" + jobs] : []).concat(run.map((f) => join(TESTS_REL, f)));
+  const args = ["--test", "--test-reporter=spec", "--test-reporter-destination=stdout", "--test-reporter=junit", "--test-reporter-destination=" + xmlPath]
+    .concat(jobs ? ["--test-concurrency=" + jobs] : [])
+    .concat(run.map((f) => join(TESTS_REL, f)));
   const r = spawnSync(process.execPath, args, { cwd: root, env, stdio: ["ignore", fd, fd] });
   closeSync(fd);
   counts.status = r.status;
@@ -119,11 +215,12 @@ export function recordTree(root, outDir, files, { jobs } = {}) {
     const m = new RegExp("^ℹ " + k + " (\\d+)$", "m").exec(text);
     if (m) counts[k] = Number(m[1]);
   }
+  if (existsSync(xmlPath)) Object.assign(counts, parseJunit(readFileSync(xmlPath, "utf8")));
   counts.log = logPath;
   return counts;
 }
 
-// Read a record dir: {runs: [{file, scenario, idx, ...}]} with every text sha resolved.
+// Read a record dir: the runs, with every text sha resolved.
 export function loadRecords(dir) {
   const runs = [];
   for (const f of readdirSync(dir).filter((n) => n.endsWith(".jsonl")).sort()) {
@@ -145,54 +242,15 @@ export function loadRecords(dir) {
   return runs;
 }
 
-// ---- version alignment ----
+// ---- pins and versions ----
 
-// A version string is hashed into relayed data (plan chunks, ref digests), where no token can replace it. So
-// when the two trees carry different FLEET_VERSIONs, the copy of tree A is moved to B's version first, as the
-// 8.10.0 run moved master's pins: every text file of plugins/max/{src,workflows,tests}, the root README and the
-// marketplace file, in its plain and its regex-escaped form. The pinned files (scripts, roles) are left as they
-// are, so their pins still hold. Returns {from, to, files, replacements}, or null when equal.
-export const ALIGN_EXT = /\.(?:m?js|py|md|json|txt|toml|ya?ml)$/;
-export function versionRe(v) {
-  return new RegExp("(?<![0-9A-Za-z.@-])" + reEsc(v) + "(?![0-9A-Za-z-]|\\.[0-9])", "g");
-}
-export function alignVersion(rootA, rootB) {
-  const from = readPins(rootA).ver;
-  const to = readPins(rootB).ver;
-  if (!from || !to || from === to) return null;
-  const plain = versionRe(from);
-  const esc = new RegExp("(?<![0-9])" + reEsc(reEsc(from)) + "(?![0-9])", "g");
-  let files = 0;
-  let replacements = 0;
-  const walk = (d) => {
-    for (const e of readdirSync(d, { withFileTypes: true })) {
-      const p = join(d, e.name);
-      if (e.isDirectory()) walk(p);
-      else if (e.isFile() && ALIGN_EXT.test(e.name)) one(p);
-    }
-  };
-  const one = (p) => {
-    const t = readFileSync(p, "utf8");
-    let n = 0;
-    const u = t.replace(plain, () => (n++, to)).replace(esc, () => (n++, reEsc(to)));
-    if (n) {
-      writeFileSync(p, u);
-      files++;
-      replacements += n;
-    }
-  };
-  for (const d of ["src", "workflows", "tests"]) if (existsSync(join(rootA, "plugins", "max", d))) walk(join(rootA, "plugins", "max", d));
-  for (const f of ["README.md", join(".claude-plugin", "marketplace.json")]) if (existsSync(join(rootA, f))) one(join(rootA, f));
-  return { from, to, files, replacements };
-}
+const TABLES = ["PROGRAM_SHA256", "ROLE_SHA256", "SHARED_SHA256"];
 
-// ---- normalizations ----
-
-function readPins(root) {
+export function readPins(root) {
   const src = readFileSync(join(root, SRC_REL), "utf8");
   const ver = (/\nconst FLEET_VERSION = "([^"]+)";/.exec(src) || [])[1];
   const tables = {};
-  for (const name of ["PROGRAM_SHA256", "ROLE_SHA256", "SHARED_SHA256"]) {
+  for (const name of TABLES) {
     const m = new RegExp("\\nconst " + name + " = (\\{[\\s\\S]*?\\n\\});").exec(src);
     if (m) tables[name] = JSON.parse(m[1].replace(/,(\s*\})$/, "$1"));
   }
@@ -200,8 +258,110 @@ function readPins(root) {
   return { ver, tables, run };
 }
 
-// The normalizations of one tree, in the order they apply: [{name, re, to}].
-export function treeNorms(root) {
+// The pins that differ between two trees, per table and key; RUN_SHA256 (the child's code digest) is exempt.
+export function pinDiffs(ra, rb) {
+  const a = readPins(ra).tables;
+  const b = readPins(rb).tables;
+  const out = [];
+  for (const t of TABLES) {
+    const ta = a[t] || {};
+    const tb = b[t] || {};
+    for (const k of [...new Set(Object.keys(ta).concat(Object.keys(tb)))].sort())
+      if (ta[k] !== tb[k]) out.push({ table: t, key: k, a: k in ta ? ta[k] : null, b: k in tb ? tb[k] : null });
+  }
+  return out;
+}
+
+export function versionRe(v) {
+  return new RegExp("(?<![0-9A-Za-z.@-])" + reEsc(v) + "(?![0-9A-Za-z-]|\\.[0-9])", "g");
+}
+
+function walkFiles(d, out = []) {
+  if (!existsSync(d)) return out;
+  for (const e of readdirSync(d, { withFileTypes: true })) {
+    const p = join(d, e.name);
+    if (e.isDirectory()) walkFiles(p, out);
+    else if (e.isFile()) out.push(p);
+  }
+  return out;
+}
+
+const TEXT_EXT = /\.(?:m?js|py|md|json|txt|toml|ya?ml|php|sh)$/;
+
+// Move tree A's copy to tree B's version, at the version sites only, then rebuild A's dists. Returns
+// {from, to, edits: [{file, line, before, after}]}, or null when the versions are equal. Throws when the old
+// version stays in a fixture.
+export function alignVersion(ra, rb, { rebuild = true } = {}) {
+  const from = readPins(ra).ver;
+  const to = readPins(rb).ver;
+  if (!from || !to || from === to) return null;
+  const edits = [];
+  const editLines = (abs, f) => {
+    const t = readFileSync(abs, "utf8");
+    const lines = t.split("\n");
+    let changed = false;
+    lines.forEach((l, i) => {
+      const u = f(l, i, lines);
+      if (u !== l) {
+        edits.push({ file: posix(relative(ra, abs)), line: i + 1, before: l, after: u });
+        lines[i] = u;
+        changed = true;
+      }
+    });
+    if (changed) writeFileSync(abs, lines.join("\n"));
+  };
+  const defLine = 'const FLEET_VERSION = "' + from + '";';
+  const plainSeg = "/max/" + from + "/";
+  const escSeg = "max\\/" + reEsc(from) + "\\/";
+  // the source's FLEET_VERSION line, and the /max/<version>/ segments of src and tests
+  for (const abs of walkFiles(join(ra, "plugins", "max", "src")).concat(walkFiles(join(ra, TESTS_REL))).sort()) {
+    if (!TEXT_EXT.test(abs)) continue;
+    const isSrc = abs === join(ra, SRC_REL);
+    editLines(abs, (l) => {
+      let u = isSrc && l === defLine ? 'const FLEET_VERSION = "' + to + '";' : l;
+      u = u.split(plainSeg).join("/max/" + to + "/").split(escSeg).join("max\\/" + reEsc(to) + "\\/");
+      return u;
+    });
+  }
+  // the README heading and the marketplace entry of max
+  const readme = join(ra, "README.md");
+  if (existsSync(readme)) editLines(readme, (l) => (l === "### max (v" + from + ")" ? "### max (v" + to + ")" : l));
+  const mkt = join(ra, ".claude-plugin", "marketplace.json");
+  if (existsSync(mkt)) {
+    let inMax = false;
+    editLines(mkt, (l) => {
+      if (/^\s*"name": "max",?$/.test(l)) inMax = true;
+      else if (/^\s*\}/.test(l)) inMax = false;
+      if (inMax && new RegExp('^(\\s*"version": )"' + reEsc(from) + '"(,?)$').test(l)) return l.replace('"' + from + '"', '"' + to + '"');
+      return l;
+    });
+  }
+  // the old version must not stay in a fixture: tests/fixtures, harness.mjs, the source's code lines
+  const re = versionRe(from);
+  const stays = [];
+  const fixtures = walkFiles(join(ra, TESTS_REL, "fixtures")).concat([join(ra, TESTS_REL, "harness.mjs")]).concat(walkFiles(join(ra, "plugins", "max", "src")));
+  for (const abs of fixtures.sort()) {
+    if (!existsSync(abs)) continue;
+    const code = /\.m?js$/.test(abs);
+    readFileSync(abs, "utf8")
+      .split("\n")
+      .forEach((l, i) => {
+        if (code && /^\s*\/\//.test(l)) return;
+        re.lastIndex = 0;
+        if (re.test(l)) stays.push(posix(relative(ra, abs)) + ":" + (i + 1));
+      });
+  }
+  if (stays.length) throw new Error("version " + from + " stays in a fixture: " + stays.join(", ") + "; the alignment rewrites only the version sites, so this pair cannot be compared aligned");
+  if (rebuild) rebuildDists(ra);
+  edits.sort((x, y) => (x.file < y.file ? -1 : x.file > y.file ? 1 : x.line - y.line));
+  return { from, to, edits };
+}
+
+// ---- normalizations ----
+
+// The normalizations of one tree, in the order they apply: [{name, re, to}]. FLEET_VERSION is a token only when
+// opts.version is set (the trees were not aligned).
+export function treeNorms(root, { version = false } = {}) {
   const out = [];
   const roots = [...new Set([root, realpathSync(root)])].sort((a, b) => b.length - a.length);
   for (const r of roots) out.push({ name: "tree root", re: new RegExp(reEsc(r), "g"), to: "<TREE>" });
@@ -212,7 +372,7 @@ export function treeNorms(root) {
   // PINS_DIGEST hashes the tables as a scenario runs them (a scenario can swap the role table), so it is not read
   // from the source: the seam texts print it as a 16-hex prefix, and each prefix in those texts is a token
   out.push({ name: "seam pin digest", re: /(?<=\(digest |\) are not this (?:child|file)'s \(|with pin digest |this file is \S+ with )[0-9a-f]{16}\b/g, to: "<PIN:PINS_DIGEST16>" });
-  if (ver) {
+  if (version && ver) {
     out.push({ name: "FLEET_VERSION", re: versionRe(ver), to: "<FLEET_VERSION>" });
     out.push({ name: "FLEET_VERSION (regex form)", re: new RegExp("(?<![0-9])" + reEsc(reEsc(ver)) + "(?![0-9])", "g"), to: "<FLEET_VERSION>" });
   }
@@ -223,24 +383,18 @@ export function treeNorms(root) {
 
 // ---- masks ----
 
-export function loadMasks(path) {
+export function loadMasks(path, { extra = false } = {}) {
   const j = JSON.parse(readFileSync(path, "utf8"));
   const list = Array.isArray(j) ? j : j.masks;
   if (!Array.isArray(list)) throw new Error("mask file " + path + ": no masks list");
   return list.map((m, i) => {
     for (const k of ["name", "reason", "pattern"])
       if (typeof m[k] !== "string" || !m[k]) throw new Error("mask " + i + " of " + path + ": no " + k);
-    for (const k of ["file", "scenario"])
-      if (k in m && (typeof m[k] !== "string" || !m[k])) throw new Error("mask " + i + " of " + path + ": " + k + " is not a non-empty string");
-    return {
-      name: m.name,
-      reason: m.reason,
-      pattern: m.pattern,
-      flags: m.flags || "",
-      re: new RegExp(m.pattern, (m.flags || "").replace(/g/g, "")),
-      file: m.file || null,
-      scenario: m.scenario || null,
-    };
+    for (const k of ["file", "scenario", "replace"])
+      if (k in m && (typeof m[k] !== "string" || (k !== "replace" && !m[k]))) throw new Error("mask " + i + " of " + path + ": " + k + " is not a string");
+    const replace = typeof m.replace === "string" ? m.replace : null;
+    const flags = (m.flags || "").replace(/g/g, "");
+    return { name: m.name, reason: m.reason, pattern: m.pattern, flags: m.flags || "", re: new RegExp(m.pattern, replace === null ? flags : flags + "g"), file: m.file || null, scenario: m.scenario || null, replace, extra };
   });
 }
 
@@ -249,25 +403,39 @@ export function loadMasks(path) {
 function prepareRun(run, norms, allMasks, stats) {
   // a mask with a file (a test file name) or a scenario (a regex of the scenario name) applies only there
   const masks = allMasks.filter((m) => (!m.file || m.file === run.file) && (!m.scenario || new RegExp(m.scenario).test(run.scenario)));
+  const swaps = masks.filter((m) => m.replace !== null);
+  const drops = masks.filter((m) => m.replace === null);
   const hit = (key, field) => {
     stats[key] = stats[key] || {};
     stats[key][field] = (stats[key][field] || 0) + 1;
   };
+  const dropOf = (l) => drops.find((k) => {
+    k.re.lastIndex = 0;
+    return k.re.test(l);
+  });
   const str = (s, field) => {
     for (const n of norms)
       s = s.replace(n.re, () => {
         hit("norm:" + n.name, field);
         return n.to;
       });
-    if (masks.length && s.includes("\n")) {
-      const lines = s.split("\n");
-      const kept = lines.filter((l) => {
-        const m = masks.find((k) => k.re.test(l));
-        if (m) hit("mask:" + m.name, field);
-        return !m;
+    for (const m of swaps) {
+      m.re.lastIndex = 0;
+      s = s.replace(m.re, (...a) => {
+        hit("mask:" + m.name, field);
+        const groups = a.slice(1, -2);
+        return m.replace.replace(/\$(\d)/g, (_, d) => (groups[Number(d) - 1] === undefined ? "" : groups[Number(d) - 1]));
       });
-      s = kept.join("\n");
     }
+    if (drops.length && s.includes("\n"))
+      s = s
+        .split("\n")
+        .filter((l) => {
+          const m = dropOf(l);
+          if (m) hit("mask:" + m.name, field);
+          return !m;
+        })
+        .join("\n");
     return s;
   };
   const val = (x, field) => {
@@ -277,7 +445,7 @@ function prepareRun(run, norms, allMasks, stats) {
       for (const v of x) {
         if (typeof v === "string") {
           const s = str(v, field);
-          const m = masks.find((k) => k.re.test(s));
+          const m = dropOf(s);
           if (m) {
             hit("mask:" + m.name, field);
             continue;
@@ -299,7 +467,16 @@ function prepareRun(run, norms, allMasks, stats) {
     scenario: run.scenario,
     idx: run.idx,
     args: val(run.args, "args"),
-    calls: run.calls.map((c) => ({ label: str(c.label, "label"), prompt: val(c.prompt, "prompt"), phase: val(c.phase, "phase"), agentType: c.agentType, child: c.child })),
+    calls: run.calls.map((c) => ({
+      label: str(c.label, "label"),
+      prompt: val(c.prompt, "prompt"),
+      phase: val(c.phase, "phase"),
+      agentType: c.agentType,
+      child: c.child,
+      model: c.model === undefined ? null : c.model,
+      schema: c.schema === undefined ? null : c.schema,
+      opts: val(c.opts === undefined ? null : c.opts, "opts"),
+    })),
     logs: val(run.logs, "logs"),
     phases: val(run.phases, "phases"),
     childPhases: val(run.childPhases, "phases"),
@@ -316,35 +493,36 @@ const clip = (s, n = 160) => {
   return s.length > n ? s.slice(0, n) + "..." : s;
 };
 
-// The first place where two JSON values differ: [path, a, b], or null.
-function firstJsonDiff(a, b, path = "") {
-  if (a === b) return null;
-  if (typeof a !== typeof b || a === null || b === null || typeof a !== "object" || Array.isArray(a) !== Array.isArray(b)) return [path || "(value)", a, b];
+// Every place where two JSON values differ: [[path, a, b]], at most cap of them.
+function jsonDiffs(a, b, path = "", out = [], cap = 50) {
+  if (out.length >= cap || a === b) return out;
+  if (typeof a !== typeof b || a === null || b === null || typeof a !== "object" || Array.isArray(a) !== Array.isArray(b)) {
+    out.push([path || "(value)", a, b]);
+    return out;
+  }
   if (Array.isArray(a)) {
-    for (let i = 0; i < Math.max(a.length, b.length); i++) {
-      if (i >= a.length) return [path + "[" + i + "]", undefined, b[i]];
-      if (i >= b.length) return [path + "[" + i + "]", a[i], undefined];
-      const d = firstJsonDiff(a[i], b[i], path + "[" + i + "]");
-      if (d) return d;
-    }
-    return null;
+    for (let i = 0; i < Math.max(a.length, b.length) && out.length < cap; i++) jsonDiffs(a[i], b[i], path + "[" + i + "]", out, cap);
+    return out;
   }
   const keys = [...new Set(Object.keys(a).concat(Object.keys(b)))];
   for (const k of keys) {
-    if (!(k in a)) return [path + "." + k, undefined, b[k]];
-    if (!(k in b)) return [path + "." + k, a[k], undefined];
-    const d = firstJsonDiff(a[k], b[k], path + "." + k);
-    if (d) return d;
+    if (out.length >= cap) break;
+    if (!(k in a)) out.push([path + "." + k, undefined, b[k]]);
+    else if (!(k in b)) out.push([path + "." + k, a[k], undefined]);
+    else jsonDiffs(a[k], b[k], path + "." + k, out, cap);
   }
-  const ka = Object.keys(a).join("\0");
-  const kb = Object.keys(b).join("\0");
-  return ka === kb ? null : [path + " (key order)", Object.keys(a), Object.keys(b)];
+  const ka = Object.keys(a).filter((k) => k in b).join("\0");
+  const kb = Object.keys(b).filter((k) => k in a).join("\0");
+  if (ka !== kb && out.length < cap) out.push([path + " (key order)", Object.keys(a), Object.keys(b)]);
+  return out;
 }
+
+const showJ = (v) => (v === undefined ? "(none)" : clip(v));
 
 function textDiff(a, b) {
   if (typeof a !== "string" || typeof b !== "string") {
-    const d = firstJsonDiff(a, b);
-    return d && "at " + d[0] + ": A " + clip(d[1]) + " | B " + clip(d[2]);
+    const d = jsonDiffs(a, b, "", [], 1)[0];
+    return d ? "at " + d[0] + ": A " + showJ(d[1]) + " | B " + showJ(d[2]) : null;
   }
   if (a === b) return null;
   const la = a.split("\n");
@@ -354,35 +532,62 @@ function textDiff(a, b) {
   return "differs";
 }
 
+// The two call lists aligned by label (a longest common subsequence; on a tie a call of B is left out first):
+// [[i, j]] pairs, with i or j null for a call only one side has.
+function alignCalls(a, b) {
+  const n = a.length;
+  const m = b.length;
+  const dp = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) dp[i][j] = a[i - 1].label === b[j - 1].label ? dp[i - 1][j - 1] + 1 : Math.max(dp[i - 1][j], dp[i][j - 1]);
+  const out = [];
+  let i = n;
+  let j = m;
+  while (i > 0 || j > 0) {
+    if (i > 0 && j > 0 && a[i - 1].label === b[j - 1].label) out.push([--i, --j]);
+    else if (j > 0 && (i === 0 || dp[i][j - 1] >= dp[i - 1][j])) out.push([null, --j]);
+    else out.push([--i, null]);
+  }
+  return out.reverse();
+}
+
 // Every difference of one pair: [{field, call, label, detail}].
 export function compareRuns(a, b) {
   const out = [];
   const d = (field, detail, call = null, label = null) => detail && out.push({ field, call, label, detail });
   d("args", textDiff(a.args, b.args));
-  const n = Math.max(a.calls.length, b.calls.length);
-  for (let i = 0; i < n; i++) {
-    const ca = a.calls[i];
-    const cb = b.calls[i];
-    if (!ca || !cb) {
-      d("calls", (ca ? "only in A" : "only in B") + ": calls " + i + ".." + (n - 1) + " (" + (ca ? a : b).calls.slice(i).map((c) => c.label).join(", ").slice(0, 300) + ")", i, (ca || cb).label);
-      break;
-    }
-    if (ca.label !== cb.label) {
-      d("label", "A " + ca.label + " | B " + cb.label, i, ca.label);
-      continue;
-    }
-    d("prompt", textDiff(ca.prompt, cb.prompt), i, ca.label);
-    for (const k of ["phase", "agentType", "child"]) d(k, textDiff(ca[k], cb[k]), i, ca.label);
+  const pairs = alignCalls(a.calls, b.calls);
+  const onlyA = pairs.filter(([i, j]) => j === null).map(([i]) => i);
+  const onlyB = pairs.filter(([i]) => i === null).map(([, j]) => j);
+  const usedB = new Set();
+  const callDiffs = [];
+  for (const i of onlyA) {
+    const label = a.calls[i].label;
+    const j = onlyB.find((x) => !usedB.has(x) && b.calls[x].label === label);
+    if (j !== undefined) {
+      usedB.add(j);
+      callDiffs.push({ at: i, field: "calls", call: i, label, detail: "call " + i + " (" + label + ") moved to call " + j + " in B" });
+    } else callDiffs.push({ at: i, field: "calls", call: i, label, detail: "call " + i + " (" + label + ") only in A" });
   }
-  const la = a.logs.length;
-  const lb = b.logs.length;
-  for (let i = 0; i < Math.max(la, lb); i++)
+  for (const j of onlyB) if (!usedB.has(j)) callDiffs.push({ at: j, field: "calls", call: j, label: b.calls[j].label, detail: "call " + j + " (" + b.calls[j].label + ") only in B" });
+  for (const [i, j] of pairs) {
+    if (i === null || j === null) continue;
+    const ca = a.calls[i];
+    const cb = b.calls[j];
+    for (const k of ["prompt", "phase", "agentType", "child", "model", "schema", "opts"]) {
+      const x = textDiff(ca[k] === undefined ? null : ca[k], cb[k] === undefined ? null : cb[k]);
+      if (x) callDiffs.push({ at: i, field: k, call: i, label: ca.label, detail: (i !== j ? "(B call " + j + ") " : "") + x });
+    }
+  }
+  callDiffs.sort((x, y) => x.at - y.at);
+  for (const c of callDiffs) d(c.field, c.detail, c.call, c.label);
+  for (let i = 0; i < Math.max(a.logs.length, b.logs.length); i++)
     if (a.logs[i] !== b.logs[i]) {
       d("logs", "log line " + i + ": A " + clip(a.logs[i] === undefined ? "(none)" : a.logs[i]) + " | B " + clip(b.logs[i] === undefined ? "(none)" : b.logs[i]));
       break;
     }
   for (const k of ["phases", "childPhases", "unscripted"]) d(k, textDiff(a[k], b[k]));
-  d("outcome", textDiff(a.outcome, b.outcome));
+  // every differing field of the outcome
+  for (const [p, x, y] of jsonDiffs(a.outcome, b.outcome)) d("outcome", "at " + p + ": A " + showJ(x) + " | B " + showJ(y));
   return out;
 }
 
@@ -412,37 +617,72 @@ export function compareRecords(runsA, runsB, { normsA = [], normsB = [], masks =
   for (const [k, b] of B) if (!A.has(k)) onlyB.push(b);
   for (const r of onlyA) differences.push({ file: r.file, scenario: r.scenario, run: r.idx, field: "run", call: null, label: null, detail: "run only in A (" + r.calls.length + " calls)" });
   for (const r of onlyB) differences.push({ file: r.file, scenario: r.scenario, run: r.idx, field: "run", call: null, label: null, detail: "run only in B (" + r.calls.length + " calls)" });
+  const files = new Set(runsA.concat(runsB).map((r) => r.file));
+  const maskRows = masks.map((m) => {
+    const hits = { A: stats.A["mask:" + m.name] || {}, B: stats.B["mask:" + m.name] || {} };
+    const applicable = !m.file || files.has(m.file);
+    return { name: m.name, reason: m.reason, pattern: m.pattern, flags: m.flags, replace: m.replace, file: m.file, scenario: m.scenario, extra: !!m.extra, applicable, hits };
+  });
+  const maskProblems = maskRows.filter((m) => m.applicable && sumHits(m.hits.A) + sumHits(m.hits.B) === 0).map((m) => "mask " + m.name + " had 0 hits");
   return {
     runs: { A: A.size, B: B.size, paired, identical, different: paired - identical, onlyA: onlyA.length, onlyB: onlyB.length },
     differences,
-    masks: masks.map((m) => ({ name: m.name, reason: m.reason, pattern: m.pattern, flags: m.flags, file: m.file || null, scenario: m.scenario || null, hits: { A: stats.A["mask:" + m.name] || {}, B: stats.B["mask:" + m.name] || {} } })),
+    masks: maskRows,
+    maskProblems,
+    newFailures: [],
     normalizations: [...new Set(normsA.concat(normsB).map((n) => n.name))].map((name) => ({ name, hits: { A: stats.A["norm:" + name] || {}, B: stats.B["norm:" + name] || {} } })),
   };
 }
 
-const sumHits = (h) => Object.values(h).reduce((s, v) => s + v, 0);
+function sumHits(h) {
+  return Object.values(h).reduce((s, v) => s + v, 0);
+}
+
+export function exitCode(rep) {
+  return rep.differences.length || (rep.maskProblems || []).length || (rep.newFailures || []).length ? 1 : 0;
+}
+
+const BANG = "!!!!!!!!";
 
 export function formatReport(rep) {
   const L = [];
-  L.push("differential harness: A = " + rep.a + ", B = " + rep.b);
+  if (rep.a !== undefined) L.push("differential harness: A = " + rep.a + ", B = " + rep.b);
+  if (rep.recorder) L.push("recorder: tree A's diff_record.mjs in both trees; hook and recorder sha256 " + rep.recorder);
+  for (const f of rep.maskFiles || []) {
+    if (f.extra) L.push(BANG + " EXTRA MASKS NOT FROM TREE A: " + f.path + " sha256 " + f.sha256 + " " + BANG);
+    else L.push("mask file " + f.path + " sha256 " + f.sha256);
+  }
   if (rep.tests)
     for (const s of ["A", "B"]) {
       const t = rep.tests[s];
       L.push("  tests " + s + ": " + t.files + " files, " + t.tests + " tests, " + t.pass + " pass, " + t.fail + " fail");
     }
   if (rep.files) L.push("  files: " + rep.files.run + " run" + (rep.files.onlyA.length ? "; only in A: " + rep.files.onlyA.join(", ") : "") + (rep.files.onlyB.length ? "; only in B: " + rep.files.onlyB.join(", ") : ""));
-  if (rep.aligned) L.push("version alignment: A moved from " + rep.aligned.from + " to " + rep.aligned.to + " (" + rep.aligned.replacements + " replacements in " + rep.aligned.files + " files)");
-  else if (rep.aligned === null) L.push("version alignment: none (same FLEET_VERSION)");
+  if (rep.aligned) {
+    L.push("version alignment: A moved from " + rep.aligned.from + " to " + rep.aligned.to + " (" + rep.aligned.edits.length + " lines; A's dists rebuilt):");
+    for (const e of rep.aligned.edits) L.push("  " + e.file + ":" + e.line + ": " + clip(e.after.trim(), 140));
+  } else if (rep.aligned === null) L.push("version alignment: none (same FLEET_VERSION)");
+  else if (rep.aligned === false) L.push("version alignment: off (--no-align); FLEET_VERSION is a token");
+  if (rep.pins) L.push("pins: " + rep.pins.length + " differ");
   L.push("normalizations (hits A / B):");
   for (const n of rep.normalizations) L.push("  " + n.name + ": " + sumHits(n.hits.A) + " / " + sumHits(n.hits.B));
   L.push("masks (hits A / B):" + (rep.masks.length ? "" : " none declared"));
-  for (const m of rep.masks)
-    L.push("  " + m.name + " /" + m.pattern + "/" + m.flags + (m.file ? " in " + m.file : "") + (m.scenario ? " scenario /" + m.scenario + "/" : "") + ": " + sumHits(m.hits.A) + " / " + sumHits(m.hits.B) + " (A " + JSON.stringify(m.hits.A) + ", B " + JSON.stringify(m.hits.B) + "); reason: " + m.reason);
+  for (const m of rep.masks) {
+    const head = "  " + m.name + " /" + m.pattern + "/" + m.flags + (m.replace !== null && m.replace !== undefined ? " -> " + m.replace : "") + (m.file ? " in " + m.file : "") + (m.scenario ? " scenario /" + m.scenario + "/" : "") + (m.extra ? " (EXTRA)" : "");
+    if (!m.applicable) L.push(head + ": not applicable (" + m.file + " did not run); reason: " + m.reason);
+    else L.push(head + ": " + sumHits(m.hits.A) + " / " + sumHits(m.hits.B) + " (A " + JSON.stringify(m.hits.A) + ", B " + JSON.stringify(m.hits.B) + "); reason: " + m.reason);
+  }
+  for (const p of rep.maskProblems || []) L.push("MASK PROBLEM: " + p);
+  if ((rep.newFailures || []).length) {
+    L.push(BANG + " TESTS THAT PASS IN A FAIL IN B: " + rep.newFailures.length + " " + BANG);
+    for (const t of rep.newFailures) L.push("  " + t);
+  }
   const r = rep.runs;
   L.push("runs: A " + r.A + ", B " + r.B + "; paired " + r.paired + ", identical " + r.identical + ", different " + r.different + "; only in A " + r.onlyA + ", only in B " + r.onlyB);
   rep.differences.forEach((x, i) => {
     const where = x.call === null ? x.field : "call " + x.call + " (" + x.label + ") " + x.field;
-    L.push("  " + (i + 1) + ". " + x.file + " > " + x.scenario + " > run " + x.run + ": " + where + ": " + x.detail);
+    const at = x.field === "pin" ? x.file + " " + x.scenario + "." + x.label : x.file + " > " + x.scenario + " > run " + x.run;
+    L.push("  " + (i + 1) + ". " + at + ": " + (x.field === "pin" ? "" : where + ": ") + x.detail);
   });
   L.push("RESULT: " + rep.differences.length + " difference" + (rep.differences.length === 1 ? "" : "s"));
   return L.join("\n");
@@ -450,12 +690,25 @@ export function formatReport(rep) {
 
 // ---- the whole tool ----
 
-export function diffTrees({ a, b, files = null, masks = [], repo = process.cwd(), jobs = null, keep = false, scratch = null, align = true }) {
+export function diffTrees({ a, b, files = null, repo = process.cwd(), jobs = null, keep = false, scratch = null, align = true, extraMasks = null }) {
   const dir = scratch || mkdtempSync(join(tmpdir(), "max-diff-"));
   try {
     const ra = prepareTree(a, join(dir, "a"), repo);
     const rb = prepareTree(b, join(dir, "b"), repo);
-    const aligned = align ? alignVersion(ra, rb) : null;
+    const recorder = unifyRecorder(ra, rb);
+    const pins = pinDiffs(ra, rb);
+    const aligned = align ? alignVersion(ra, rb) : false;
+    const maskFiles = [];
+    let masks = [];
+    const own = join(ra, MASKS_REL);
+    if (existsSync(own)) {
+      maskFiles.push({ path: "A:" + MASKS_REL, sha256: sha256(readFileSync(own, "utf8")), extra: false });
+      masks = masks.concat(loadMasks(own));
+    }
+    if (extraMasks) {
+      maskFiles.push({ path: resolve(extraMasks), sha256: sha256(readFileSync(extraMasks, "utf8")), extra: true });
+      masks = masks.concat(loadMasks(extraMasks, { extra: true }));
+    }
     const fa = testFiles(ra);
     const fb = testFiles(rb);
     const want = files ? files : [...new Set(fa.concat(fb))].sort();
@@ -464,11 +717,17 @@ export function diffTrees({ a, b, files = null, masks = [], repo = process.cwd()
     const run = want.filter((f) => sa.has(f) && sb.has(f));
     const ta = recordTree(ra, join(dir, "rec-a"), run, { jobs });
     const tb = recordTree(rb, join(dir, "rec-b"), run, { jobs });
-    const rep = compareRecords(loadRecords(join(dir, "rec-a")), loadRecords(join(dir, "rec-b")), { normsA: treeNorms(ra), normsB: treeNorms(rb), masks });
+    const rep = compareRecords(loadRecords(join(dir, "rec-a")), loadRecords(join(dir, "rec-b")), { normsA: treeNorms(ra, { version: !align }), normsB: treeNorms(rb, { version: !align }), masks });
+    for (const p of pins) rep.differences.push({ file: "(pins)", scenario: p.table, run: null, field: "pin", call: null, label: p.key, detail: "A " + (p.a || "(none)") + " | B " + (p.b || "(none)") });
+    const passedA = new Set(ta.passed);
+    rep.newFailures = tb.failed.filter((k) => passedA.has(k));
     rep.a = a;
     rep.b = b;
-    rep.tests = { A: ta, B: tb };
+    rep.recorder = recorder;
+    rep.pins = pins;
     rep.aligned = aligned;
+    rep.maskFiles = maskFiles;
+    rep.tests = { A: ta, B: tb };
     rep.files = { run: run.length, onlyA: want.filter((f) => sa.has(f) && !sb.has(f)), onlyB: want.filter((f) => sb.has(f) && !sa.has(f)) };
     if (keep) rep.scratch = dir;
     return rep;
@@ -483,14 +742,14 @@ export function main(argv) {
     const k = argv[i];
     if (k === "--keep") opt.keep = true;
     else if (k === "--no-align") opt.noAlign = true;
-    else if (["--a", "--b", "--files", "--masks", "--json", "--jobs", "--repo"].includes(k) && i + 1 < argv.length) opt[k.slice(2)] = argv[++i];
+    else if (["--a", "--b", "--files", "--extra-masks", "--json", "--jobs", "--repo"].includes(k) && i + 1 < argv.length) opt[k.slice(2)] = argv[++i];
     else {
       process.stderr.write("unknown or incomplete argument " + JSON.stringify(k) + "\n");
       return 2;
     }
   }
   if (!opt.a || !opt.b) {
-    process.stderr.write("usage: diff_harness.mjs --a <tree> --b <tree> [--files f,...] [--masks file] [--json out] [--jobs N] [--repo dir] [--keep] [--no-align]\n");
+    process.stderr.write("usage: diff_harness.mjs --a <tree> --b <tree> [--files f,...] [--json out] [--jobs N] [--repo dir] [--keep] [--no-align] [--extra-masks file]\n");
     return 2;
   }
   let rep;
@@ -499,11 +758,11 @@ export function main(argv) {
       a: opt.a,
       b: opt.b,
       files: opt.files ? opt.files.split(",").map((f) => f.trim()).filter(Boolean) : null,
-      masks: opt.masks ? loadMasks(opt.masks) : [],
       repo: opt.repo || process.cwd(),
       jobs: opt.jobs ? Number(opt.jobs) : null,
       keep: !!opt.keep,
       align: !opt.noAlign,
+      extraMasks: opt["extra-masks"] || null,
     });
   } catch (e) {
     process.stderr.write("diff_harness: " + e.message + "\n");
@@ -512,7 +771,7 @@ export function main(argv) {
   process.stdout.write(formatReport(rep) + "\n");
   if (opt.keep) process.stdout.write("scratch kept: " + rep.scratch + "\n");
   if (opt.json) writeFileSync(opt.json, JSON.stringify(rep, null, 1) + "\n");
-  return rep.differences.length ? 1 : 0;
+  return exitCode(rep);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) process.exit(main(process.argv.slice(2)));
