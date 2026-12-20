@@ -1362,6 +1362,9 @@ def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad, depth=0, nojudge=(
     # a script's content finding waits until every name rule has run, which keeps their findings first (bin/Npx tsx
     # -e 1 names tsx; scripts/node-run.sh tools/x.py python3 -cX names python3)
     late = []
+    # delta review of #196: the program words an interpreter runs (judge_interp adds them); after a wrapper they stand
+    # in cmdpos, but the interpreter runs them, so they are no command-position script and their content is not judged
+    progset = set()
     for k, t in enumerate(toks):
         if k < next_k or k in data or t.startswith('-'):
             continue
@@ -1383,20 +1386,21 @@ def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad, depth=0, nojudge=(
         # when a repo file has its name. 8.10.38 (#223 item 12): a repo text file is judged by what it runs too (a shim's
         # name first), and a binary under another name at a command position stops the run (bin/x, a renamed python)
         rel = repo_file(t) if '/' in t else None
+        cmd_here = k in cmdpos and k not in progset
         if rel and repo_binary(rel):
-            if k in cmdpos and not interp_spec(t)[1] and not wrapperish(t):
+            if cmd_here and not interp_spec(t)[1] and not wrapperish(t):
                 bad.append('unresolvable local hook ' + hid + ': repo executable binary as a command word: ' + t)
                 return True
         elif rel:
             if not shim_name(t):
-                if k not in nojudge:
-                    judge_file(hid, toks, k, data, refs, late, depth, True, k in cmdpos)
+                if k not in nojudge and k not in progset:
+                    judge_file(hid, toks, k, data, refs, late, depth, True, cmd_here)
                 continue
-            if k not in nojudge:
-                judge_file(hid, toks, k, data, refs, late, depth, True, k in cmdpos)
+            if k not in nojudge and k not in progset:
+                judge_file(hid, toks, k, data, refs, late, depth, True, cmd_here)
         if os.path.basename(t).casefold() in WRAPPERS and wrapper_flags(hid, toks, k, data, lenient, bad):
             return True
-        r = judge_interp(hid, toks, k, data, lenient, refs, bad, depth, nojudge)
+        r = judge_interp(hid, toks, k, data, lenient, refs, bad, depth, nojudge, progset)
         if r is True:
             return True
         next_k = r
@@ -1440,7 +1444,7 @@ def interp_flag(name, spec, toks, j):
         return False, 1, f, None
     return True, 1, f, None
 
-def judge_interp(hid, toks, k, data, lenient, refs, bad, depth, nojudge):
+def judge_interp(hid, toks, k, data, lenient, refs, bad, depth, nojudge, progset):
     # the interpreter word at toks[k] (8.10.35, #218), checked against its allowlist up to its program: True when a
     # problem was added to bad, else the index where the scan goes on. 8.10.38 (#223 item 6): the scan goes on at the
     # program word itself, so a program that a name rule judges (bin/python, .venv/bin/python, a bare interpreter
@@ -1502,6 +1506,7 @@ def judge_interp(hid, toks, k, data, lenient, refs, bad, depth, nojudge):
             refs.add(f)
         if permute_flags(hid, name, spec, toks, j, data, refs, bad):
             return True
+        progset.update(prog_at)
         return min(prog_at + [j])
     if j >= len(toks) or j in data:
         bad.append(pfx + name + ': no program file')
@@ -1525,6 +1530,7 @@ def judge_interp(hid, toks, k, data, lenient, refs, bad, depth, nojudge):
     if permute_flags(hid, name, spec, toks, j + 1, data, refs, bad):
         return True
     # the program word and its arguments are scanned next (the name rules, then interpreter words)
+    progset.add(j)
     return j
 
 # review of #196: GNU sed, gdb, ghc and R read options after their operands too. The word that ends their options

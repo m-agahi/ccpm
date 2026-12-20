@@ -33,7 +33,7 @@ const BIN = mkdtempSync(join(tmpdir(), "fleet-81038-bin-"));
 symlinkSync(GIT, join(BIN, "git"));
 const STUBS = ["python3", "node", "perl", "sh", "bash", "env", "timeout", "mytool", "npx", "npm", "uv", "tsx", "sed", "gsed", "make",
   "ipython", "pwsh", "tclsh", "R", "Rscript", "jruby", "truffleruby", "julia", "elixir", "erl", "guile", "racket", "expect", "ghc", "gdb",
-  "qjs", "ghci", "micropython", "xonsh", "nu", "csh", "tcsh", "yash", "nix-shell", "runuser", "sg", "xvfb-run", "fakeroot", "eslint"];
+  "qjs", "ghci", "nice", "micropython", "xonsh", "nu", "csh", "tcsh", "yash", "nix-shell", "runuser", "sg", "xvfb-run", "fakeroot", "eslint"];
 for (const t of STUBS) writeFileSync(join(BIN, t), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 const ENV = { PATH: BIN, HOME: BIN, GIT_CONFIG_NOSYSTEM: "1" };
 
@@ -316,6 +316,11 @@ const PASSED = [
   ["sed -f scripts/x.sed tools/x.py -- -e1", ["scripts/x.sed", "tools/x.py"]],
   ["R tools/x.py --vanilla", ["tools/x.py"]],
   ["R tools/x.py --args -e1", ["tools/x.py"]],
+  // delta review of #196: an interpreter's program after a wrapper is no command-position script
+  ["env python3 tools/x.py --check", ["tools/x.py"]],
+  ["timeout 60 python3 tools/x.py -v", ["tools/x.py"]],
+  ["nice node tools/x.py -v", ["tools/x.py"]],
+  ["env python3 bin/x", ["bin/x"]],
   ["gdb tools/x.py", ["tools/x.py"]],
   ["bin/run", ["bin/run"]],
   ["bin/sete", ["bin/sete"]],
@@ -396,9 +401,11 @@ test("8.10.38 #223 third review: the staged file names reach a script that no di
     // `exec python3 "$@"` with pass_filenames on runs python3 <staged file>: unfrozen code with no config argument
     for (const e of ["bin/run", "bash bin/run", "bin/noshebang", "scripts/nicepy.py"])
       assert.ok(hashPF(f, e).includes("unresolvable local hook h: " + NAMES(e.split(" ").pop())), e);
-    // a direct interpreter's script gets the names in its own argv, and an interpreter's program file too
+    // a direct interpreter's script gets the names in its own argv, and an interpreter's program file too, also
+    // behind a wrapper (delta review of #196)
     assert.deepEqual(hashPF(f, "scripts/py.py"), []);
     assert.deepEqual(hashPF(f, "python3 tools/x.py"), []);
+    for (const e of ["env python3 tools/x.py", "timeout 60 python3 tools/x.py", "nice node tools/x.py"]) assert.deepEqual(hashPF(f, e), [], e);
   } finally {
     f.done();
   }

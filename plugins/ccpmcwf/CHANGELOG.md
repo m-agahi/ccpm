@@ -17,7 +17,8 @@ froze.
   5.0.5). A casefolded launcher shim now starts a tool word too (`bin/Npx tsx -e 1`).
 - Item 6: only the first interpreter of a command was checked. The scan now goes on at the
   program word and over its arguments (`mytool python3 tools/x.py ruby -e1`); review of #196: so
-  a program that a name rule judges stays judged by it (`tclsh bin/python -cX`).
+  a program that a name rule judges stays judged by it (`tclsh bin/python -cX`). The program word
+  is no command-position script, behind a wrapper too (`env python3 tools/x.py` passes).
 - Item 7: python's `-m` returned early in a lenient hook (`npm run lint -- python3 -m evil`). The
   module is resolved and frozen there too.
 - Items 8, 10c and 11c (the minimum list, not default deny): ipython, pwsh, powershell, tclsh,
