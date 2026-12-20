@@ -29,7 +29,8 @@ Open decisions force the Build question (8.10.21, ADR-1761, ADR-1762). Under `de
 and unattended runs, plan mode and a confirm `auto` build return `awaiting_confirmation` with
 `ask_reason: "open_decisions"` when the sealed plan doc's "Open decisions" section is not empty,
 or when the doc has no Open decisions ATX heading (count unknown: `missing_heading`, or
-`unparsed_mention` for a heading form the parser does not read). The auto gates do not run. A
+`unparsed_mention` for a heading form the parser does not read or a mention outside the section, or
+`empty_section` for a heading with no text). The auto gates do not run. A
 section of only "none" / "None." counts as empty. `plan_hash.py` reads the section from the sealed
 plan commit; the planner always writes `## Open decisions` and plan-audit flags a plan without it.
 Every `awaiting_confirmation` result and auto-confirm stop carries `open_decisions_count` (`null`:
@@ -1915,13 +1916,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.31 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.32 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.31/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.31/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.32/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.32/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
@@ -3024,7 +3025,7 @@ The script pins the role contract, not the prose:
   (yaadgaar `#191`) the step first runs `uv lock --check` with the same env and runs the warm
   with `uv run --locked` unless that exits 1, so the warm never rewrites `uv.lock`; the step
   relays the check's exit code, and 1 (a stale or missing lock) stops the run with gate `gates`
-  before the coder. Any other code, or no result, is no verdict. Since 8.10.31 (yaadgaar `#206`)
+  before the coder. Any other code, or no result, is no verdict. Since 8.10.32 (yaadgaar `#206`)
   the check runs in the shipped program `uv_lock_check.py`, which prints the exit code under its
   digest (with the env as its sha256 in `args`); the step relays that output in the slot
   `lock_check`, and the stop reads only the checked `exit_code`. The digest catches a mis-copied

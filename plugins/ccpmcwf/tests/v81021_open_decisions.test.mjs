@@ -100,9 +100,15 @@ test("8.10.21 P8 (ADR-1762): every other heading form counts correctly or is unk
 });
 
 test("8.10.21 P3: the none placeholder counts 0; any other text counts", () => {
-  for (const body of ["none", "None.", "NONE", "- None.", "* none", "_None._", "**None.**", "`none`", "", "\n\n", "None.\n\n- none"]) {
+  for (const body of ["none", "None.", "NONE", "- None.", "* none", "_None._", "**None.**", "`none`", "None.\n\n- none"]) {
     const o = sectionsOf("## Open decisions\n\n" + body + "\n\n## Next\n");
     assert.equal(o.open_decisions_count, 0, JSON.stringify(body));
+  }
+  // 8.10.32 (#215): an empty section (no text at all) is unknown, not 0
+  for (const body of ["", "\n\n"]) {
+    const o = sectionsOf("## Open decisions\n\n" + body + "\n\n## Next\n");
+    assert.equal(o.open_decisions_count, null, JSON.stringify(body));
+    assert.equal(o.open_decisions_unknown, "empty_section", JSON.stringify(body));
   }
   for (const [body, n] of [["None blocking. Optional: a warning text.", 1], ["Nothing.", 1], ["none, but see below", 1], ["None.\n\nOne more: X?", 1], ["- None.\n- Pick A or B.", 2]]) {
     const o = sectionsOf("## Open decisions\n\n" + body + "\n");

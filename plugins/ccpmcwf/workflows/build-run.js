@@ -106,7 +106,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.10.31";
+const FLEET_VERSION="8.10.32";
 const PLUGIN_NAME="ccpmcwf";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -1507,7 +1507,7 @@ const PROGRAM_SHA256 = {
 "path_check": "6a4b0802e16d87850763935068826f1c9c4671ca458a93165c997721921658d7",
 "plan_dsn": "33394c10417545129c5c056cd2a4dd075198f3c786b123c8b3ad8226cf37d11b",
 "plan_files": "0a2a09d284dbecea8b92b08c6118eb332008b234cc6299dd1740fba063659d58",
-"plan_hash": "5c7a93a41edb01236a52243fcc56639d2d6447409b37fb94161b465495dc56f9",
+"plan_hash": "41c288b4cae98c2a480faff5d187d889faab721538548a9265159c3bca7a6100",
 "plan_ref": "b6ad6a9261ec5aab23ec8ca6f9a1d5a512c0754139a1ad9bc8b2d98b58d4ff7f",
 "plan_ref_write": "60d8101f7a0d2da42822c2a18a6735f70343c0bd030e6a5f8cbc98a2fa4bda1d",
 "policy": "cc6e2915dfb969338e46d0dc114c870739727db275e513d63b2c0e71c49dae43",
@@ -4684,7 +4684,7 @@ plan_path:planPath,
 needs_max_section:needsMaxSection(g.failedCheck,g.reasons,g.intent,planPath,tiny,g.relaxedAsk===true),
 },sec?sectionsFields(sec):{});
 }
-const OD_UNKNOWN=["missing_heading","unparsed_mention"];
+const OD_UNKNOWN=["missing_heading","unparsed_mention","empty_section"];
 function planSectionsProblem(ph){
 const n=ph.open_decisions_count;
 const u=ph.open_decisions_unknown;
@@ -4703,10 +4703,11 @@ return{open_decisions_count:sec.open_decisions_count,open_decisions_unknown:sec.
 function odForces(sec){
 return sec.open_decisions_count!==0;
 }
-function openDecisionsText(sec){
+const OD_BUILD_NOTE="; choosing Build relaunches with no confirm, so the auto gates will not run";
+function openDecisionsText(sec,note=true){
 return sec.open_decisions_count===null
-?"the plan's Open decisions section is unknown ("+sec.open_decisions_unknown+") (ADR-1762: a plan with no Open decisions heading asks under every confirm mode)"
-:"the plan has "+sec.open_decisions_count+" open decision(s) (ADR-1761: a non-empty Open decisions section asks under every confirm mode)";
+?"the plan's Open decisions section is unknown ("+sec.open_decisions_unknown+") (ADR-1762: a plan whose Open decisions section cannot be read, with no heading, an empty section or a mention outside the recognised sections, asks under every confirm mode)"+(note?OD_BUILD_NOTE:"")
+:"the plan has "+sec.open_decisions_count+" open decision(s) (ADR-1761: a non-empty Open decisions section asks under every confirm mode)"+(note?OD_BUILD_NOTE:"");
 }
 function relayDecision(it,tag,input,phase){
 const r=it.relay;
@@ -7665,7 +7666,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "88d7f6ae7046e09ad8e9aa2dcbc16fda805babd4bcc7baf9d8461e6d6d05dcdd";
+const RUN_SHA256 = "68d4cac9f72464b5aba4d4b03e35d9a0dd22e6d8af24cf19fafdb1a190d22fd1";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
