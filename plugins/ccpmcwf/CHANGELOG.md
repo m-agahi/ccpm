@@ -1,5 +1,33 @@
 # Changelog
 
+## [8.10.34] - 2026-12-20
+
+ccpmcwf 8.10.34 (yaadgaar `#227`): the lock check of the uv cache warm applies the ADR-1433 root
+check, so an ancestor uv workspace cannot make a stale worktree lock pass.
+
+### Fixed
+
+- uv walks up from the worktree. An ancestor `pyproject.toml` whose `[tool.uv.workspace]` names the
+  worktree as a member becomes the workspace root, and `uv lock --check` then checks that root's
+  `uv.lock`. With uv 0.13.13 it exits 0 on a current ancestor lock while the worktree's own lock is
+  stale. A worktree with no `pyproject.toml` checks an ancestor project in the same way.
+  `UV_NO_CONFIG` does not stop the walk, and `uv lock` has no flag that stops it.
+- `uv_lock_check.py` now runs `uv lock --check --verbose`, with its stderr in a temporary file. It
+  keeps the exit code only when uv's log shows the worktree as its project root ("Found project
+  root: X", every X the worktree) and as its workspace root ("No workspace root found, using
+  project root", or "Found workspace root: X", every X the worktree). Any other root, or no such
+  line, gives `exit_code` null (no verdict). `RUST_LOG` is dropped for the check, because it
+  overrides `-v`. The output keys and the digest do not change.
+- `uv run --locked` walks up the same way and would sync the ancestor's lock into the gate uv cache.
+  The warm command now runs only on a checked `exit_code` 0 (before: unless it is 1). A null, 1 or 2
+  skips the warm; the stop still reads only 1, and the gates keep their own `not_run`.
+- Real uv (offline) keeps the code where it must: an ancestor workspace whose members do not include
+  the worktree (uv logs "Found workspace root `X`, but project is not included", then "No workspace
+  root found"), and a worktree that is its own workspace root with members. So a fleet worktree
+  inside a uv workspace checkout does not lose its check.
+- Not in this change: a `--frozen` or `--no-sync` test_cmd warms with no check, and the full-run
+  test judge runs a uv test_cmd with no root check; both walk up the same way.
+
 ## [8.10.33] - 2026-12-20
 
 ccpmcwf 8.10.33 (yaadgaar `#216`): a tracked file name can no longer turn a red default formatter

@@ -44,7 +44,14 @@ except Exception:
 # uv comes from the PATH with every entry inside the worktree dropped: a uv binary the coder planted never runs. That
 # filter keeps out only the uv binary; uv itself still reads the worktree's project files.
 # No git call: uv runs in the worktree as the warm runs it.
-import hashlib, json, os, shutil, subprocess, sys
+# 8.10.34 (yaadgaar #227, ADR-1433): uv walks up from the worktree, and an ancestor pyproject.toml whose
+# [tool.uv.workspace] matches it becomes the workspace root: `uv lock --check` then checks that root's uv.lock (exit 0
+# over a stale worktree lock), and a worktree with no pyproject.toml checks an ancestor project. uv lock has no flag
+# that stops the walk, so uv runs with --verbose and the code counts only when uv's own log shows the worktree as its
+# project root ("Found project root: X", every X the worktree) and as its workspace root ("No workspace root found,
+# using project root", or "Found workspace root: X", every X the worktree). Any other root, or no such line (a uv
+# that words it differently, a log level that hides it): exit_code null. RUST_LOG is dropped (it overrides -v).
+import hashlib, json, os, re, shutil, subprocess, sys, tempfile
 if len(sys.argv) != 3:
     sys.exit('usage: uv_lock_check.py <worktree> <env json>')
 wt, env_arg = sys.argv[1], sys.argv[2]
@@ -65,6 +72,25 @@ def lift():
     # uv is not bound by this program's caps
     for k in (_r.RLIMIT_AS, _r.RLIMIT_CPU):
         _r.setrlimit(k, (_r.getrlimit(k)[1],) * 2)
+LOG_CAP = 1 << 24
+def own_root(log, wt):
+    # True only when uv's -v log names the worktree as its project root and its workspace root, and no other root
+    me = os.path.realpath(wt)
+    proj = ws = False
+    for x in log.split('\n'):
+        x = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', x).rstrip()
+        if re.search(r'(?:^|\s)No workspace root found, using project root$', x):
+            ws = True
+        for kind in ('project', 'workspace'):
+            m = re.search(r'(?:^|\s)Found ' + kind + r' root: `?(.+?)`?$', x)
+            if m:
+                if not os.path.isabs(m.group(1)) or os.path.realpath(m.group(1)) != me:
+                    return False
+                if kind == 'project':
+                    proj = True
+                else:
+                    ws = True
+    return proj and ws
 path = clean_path(inside=(wt,))
 uvb = shutil.which('uv', path=path)
 code = None
@@ -72,20 +98,28 @@ if uvb:
     ce = dict(os.environ)
     ce.update(env)
     ce['PATH'] = path
+    ce.pop('RUST_LOG', None)
+    log = ''
     try:
-        p = subprocess.Popen([uvb, 'lock', '--check'], cwd=wt, env=ce, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=lift, start_new_session=True)
-        try:
-            code = p.wait(timeout=TIMEOUT)
-        except subprocess.TimeoutExpired:
+        # the log goes to a file (a pipe that fills would block uv); only its first LOG_CAP bytes are read
+        with tempfile.TemporaryFile() as lf:
+            p = subprocess.Popen([uvb, 'lock', '--check', '--verbose'], cwd=wt, env=ce, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=lf, preexec_fn=lift, start_new_session=True)
             try:
-                os.killpg(p.pid, 9)
-            except OSError:
-                pass
-            p.wait()
-            code = None
+                code = p.wait(timeout=TIMEOUT)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(p.pid, 9)
+                except OSError:
+                    pass
+                p.wait()
+                code = None
+            lf.seek(0)
+            log = lf.read(LOG_CAP).decode('utf-8', 'replace')
     except OSError:
         code = None
     if code is not None and code < 0:
+        code = None
+    if code is not None and not own_root(log, wt):
         code = None
 env_sha256 = hashlib.sha256(env_arg.encode('utf-8', 'surrogateescape')).hexdigest()
 out = {'exit_code': code, 'args': [wt, env_sha256]}
