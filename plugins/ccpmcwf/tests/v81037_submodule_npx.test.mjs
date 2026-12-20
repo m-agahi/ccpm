@@ -148,6 +148,10 @@ test("8.10.37 #229 review: a package launcher's tool must be declared, dlx needs
       ["timeout 5 npx x.tgz", ARCHIVE("npx", "x.tgz")],
       ["npx x.tar.gz", ARCHIVE("npx", "x.tar.gz")],
       ["npx x.tar", ARCHIVE("npx", "x.tar")],
+      // second security review: the whole word is checked, so a prerelease cannot carry an archive suffix
+      ["npx eslint@1.0.0-x.tgz", ARCHIVE("npx", "eslint@1.0.0-x.tgz")],
+      ["npx eslint@1.0.0-a/b", NOTEXACT("npx", "eslint@1.0.0-a/b")],
+      ["npx eslint@01.0.0", NOTEXACT("npx", "eslint@01.0.0")],
       ["npx git+https", NOTNAME("npx", "git+https")],
       ["npx file:x", NOTNAME("npx", "file:x")],
       ["npx https://x/y.tgz", ARCHIVE("npx", "https://x/y.tgz")],
@@ -314,7 +318,8 @@ test("8.10.37 #220 review: a symlink in a submodule git dir stops the freeze", (
     try {
       make(join(f.wt, ".git", "modules", "sub"), f.home);
       const bad = f.hash().bad;
-      assert.ok(bad.some((b) => b.startsWith(SUBBAD("symlink: "))), what + " " + JSON.stringify(bad));
+      // a symlinked include target is refused by the real-path check (second security review) or as a symlink
+      assert.ok(bad.some((b) => b.startsWith(SUBBAD("symlink: ")) || (what === "include target" && b.startsWith(SUBBAD("include target outside")))), what + " " + JSON.stringify(bad));
     } finally {
       f.done();
     }
@@ -333,6 +338,22 @@ test("8.10.37 #220 review: an include target outside the git dir, missing, or pa
     writeFileSync(join(md, "config"), cfg);
     git(f.wt, "config", "-f", join(md, "config"), "includeIf.gitdir:/.path", "nosuch.cfg");
     assert.ok(f.hash().bad.some((b) => b.startsWith(OUT)), "missing");
+    // second security review: a symlinked component before `..` (lexically inside, really outside) and any `..`
+    writeFileSync(join(md, "config"), cfg);
+    mkdirSync(join(f.home, "a", "b"), { recursive: true });
+    writeFileSync(join(f.home, "a", "x.cfg"), "[core]\n");
+    symlinkSync(join(f.home, "a", "b"), join(md, "lnk"));
+    // the lexical path md/x.cfg exists too, so only a real-path check sees the other file
+    writeFileSync(join(md, "x.cfg"), "[core]\n");
+    git(f.wt, "config", "-f", join(md, "config"), "include.path", "lnk/../x.cfg");
+    let bad = f.hash().bad;
+    assert.ok(bad.some((b) => b.startsWith(OUT) || b.startsWith(SUBBAD("symlink: "))), "symlink then .. " + JSON.stringify(bad));
+    writeFileSync(join(md, "config"), cfg);
+    writeFileSync(join(md, "y.cfg"), "[core]\n");
+    mkdirSync(join(md, "d"));
+    git(f.wt, "config", "-f", join(md, "config"), "include.path", "d/../y.cfg");
+    bad = f.hash().bad;
+    assert.ok(bad.some((b) => b.startsWith(OUT)), "a .. component " + JSON.stringify(bad));
     writeFileSync(join(md, "config"), cfg);
     git(f.wt, "config", "-f", join(md, "config"), "include.path", "loop.cfg");
     writeFileSync(join(md, "loop.cfg"), "[include]\n\tpath = loop.cfg\n");

@@ -444,7 +444,16 @@ def declared_tool(tool, tools):
 # exec, are handled by their subcommand word)
 PKG_LAUNCHERS = {'npx', 'bunx', 'pnpx', 'uvx'}
 PKG_NAME = re.compile(r'(@[a-z0-9][a-z0-9._~-]*/)?[A-Za-z0-9][A-Za-z0-9._~-]*\Z')
-EXACT_VERSION = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?\Z')
+# second security review: strict SemVer 2.0.0 (no leading zero, no empty identifier); archive suffixes are refused on
+# the whole tool word before this is read
+_SV_NUM = r'(0|[1-9][0-9]*)'
+_SV_PRE = r'(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
+EXACT_VERSION = re.compile(_SV_NUM + r'\.' + _SV_NUM + r'\.' + _SV_NUM + r'(-' + _SV_PRE + r'(\.' + _SV_PRE + r')*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?\Z')
+ARCHIVE_SPEC = re.compile(r'\.(tgz|tar|tar\.gz|tar\.bz2|tar\.xz|zip|whl)\Z', re.I)
+
+def exact_version(v):
+    # strict SemVer with no archive suffix (no `/` either: the SemVer charset has none)
+    return isinstance(v, str) and bool(EXACT_VERSION.match(v)) and not ARCHIVE_SPEC.search(v)
 
 def declared_versions(name):
     # the exact versions of a package the repo declares: a package.json dependency value that is an exact version,
@@ -453,10 +462,10 @@ def declared_versions(name):
     pj, lock = root_json('package.json'), root_json('package-lock.json')
     for sec in ('dependencies', 'devDependencies', 'optionalDependencies'):
         v = dig(pj, sec, name)
-        if isinstance(v, str) and EXACT_VERSION.match(v):
+        if exact_version(v):
             out.add(v)
     for v in (dig(lock, 'packages', 'node_modules/' + name, 'version'), dig(lock, 'dependencies', name, 'version')):
-        if isinstance(v, str) and EXACT_VERSION.match(v):
+        if exact_version(v):
             out.add(v)
     return out
 
@@ -468,8 +477,9 @@ def tool_word_bad(launcher, w):
     name, ver = (w, None) if at < 0 else (w[:at], w[at + 1:])
     if ver is not None and ver.startswith('npm:'):
         return 'npm: alias on the tool word'
-    # security review: npm-package-arg reads a name with an archive suffix as a file or tarball spec
-    if re.search(r'\.(tgz|tar|tar\.gz|tar\.bz2|tar\.xz|zip|whl)\Z', name, re.I):
+    # security review: npm-package-arg reads a word with an archive suffix as a file or tarball spec; second review:
+    # the whole word, so a prerelease (`pkg@1.0.0-x.tgz`) cannot carry one
+    if ARCHIVE_SPEC.search(w):
         return 'tool word is a file, archive, git or URL spec'
     if not PKG_NAME.match(name):
         return 'tool word is not a package name'
@@ -477,7 +487,7 @@ def tool_word_bad(launcher, w):
         return None
     if launcher == 'uvx':
         return 'version on a uvx tool word'
-    if not EXACT_VERSION.match(ver):
+    if not exact_version(ver):
         return 'tool version is not an exact version'
     EXTRA_FROZEN.update(('package.json', 'package-lock.json'))
     if ver not in declared_versions(name):
@@ -1659,13 +1669,21 @@ def module_freeze(gitmap, walked):
             for e in res.stdout.split(b'\x00'):
                 k, _, v = e.decode('utf-8', 'surrogateescape').partition('\n')
                 if k == 'include.path' or (k.startswith('includeif.') and k.endswith('.path')):
-                    path = os.path.expanduser(v)
-                    path = os.path.normpath(path if os.path.isabs(path) else os.path.join(os.path.dirname(c), path))
                     ik = key + ':include:' + v
+                    raw = os.path.expanduser(v)
+                    joined = raw if os.path.isabs(raw) else os.path.join(os.path.dirname(c), raw)
+                    path = os.path.normpath(joined)
+                    # second security review: the check is on real paths, not lexical ones. A `..` component is
+                    # refused (a symlink before it resolves elsewhere), the real path must equal the normal one (no
+                    # symlinked component) and lie under the git dir's real path
+                    if '..' in raw.split('/') or os.path.realpath(joined) != path:
+                        SUSPICIOUS.append('unresolvable submodule git dir: include target outside the git dir or not a regular file: ' + ik)
+                        gitmap[ik] = 'REFUSED'
+                        continue
                     put(ik, path, r)
                     if os.path.islink(path) or gitmap.get(ik, '').startswith('symlink:'):
                         continue
-                    if not (path.startswith(r.rstrip('/') + '/') and os.path.isfile(path)):
+                    if not (path.startswith(os.path.realpath(r).rstrip('/') + '/') and os.path.isfile(path)):
                         SUSPICIOUS.append('unresolvable submodule git dir: include target outside the git dir or not a regular file: ' + ik)
                         continue
                     includes(path, ik, depth + 1)
