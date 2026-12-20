@@ -1948,7 +1948,7 @@ const PROGRAM_SHA256 = {
   "gate_tools": "3f492577b49ecbebe80130029573b66faa9f137f717a0e933f0f26a71ee4cee6",
   "gh_identity": "76bd8c02e9d514abfa605585923e7b294405e71f9062cfe4d841b9c4562ffd7a",
   "hash_diff": "c2316c9d945dfdde8f085458f814fc3c7731f39db7e9df9d5b88d84b71702859",
-  "hasher": "2e9cf40e3d380680037498c040c9445d4b7098bba9f98c0078bdc3ae791a568b",
+  "hasher": "abdbb68dae4255bd1d4a0300a1f635740a367c131d4e23541ac2608dbeed19bd",
   "held_out": "bf0a828f8463a1029b29430e2e27c1d55b1df0cdb06bf193051a7d018103c8f0",
   "hook_surface": "d8a28270a5602a764355064efd169de1a5c7770ad3c335eb515b45073c139698",
   "mutants": "af3727818f66758e3996b527c5af76746149f99b701da8b53bdd3dadd5ee51c0",
@@ -11700,7 +11700,7 @@ const RUN_WORKFLOW = "ccpmcwf:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows ccpmcwf:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "552826fa5bce4b7e8e20b14337021a2dff2e4d836595f22fb96663c4234821f0";
+const RUN_SHA256 = "026715112171f396fbbb81db0992e130130514011926d08379b39a2882ce7ce0";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

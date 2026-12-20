@@ -2757,8 +2757,9 @@ exec`, and only when that exact version is declared in `package.json` (an exact 
   resolved and frozen in a lenient hook too. A repo text file is judged by what runs it: a
   script whose shebang (after env, and env -S split) names a known non-shell interpreter
   directly is checked as that argv, so `#!/usr/bin/env -S node --require=x` stops the run; a
-  relative interpreter path, and an `env -S` string with a backslash, a `$` or whitespace other
-  than space and tab, stop the run too. Any
+  relative interpreter path stops the run, and so does a backslash, a `$` or whitespace other
+  than space and tab when env's own first word is exactly `-S...` (other env -S forms are not
+  judged yet). Any
   other script at a command position (a shell, a wrapper or launcher runner, an unknown runner,
   no shebang) stops the run when it gets any argument: a hook config word after it, or the
   staged file names (`pass_filenames` not false). Its text is never read for what it forwards.

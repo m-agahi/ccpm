@@ -1362,8 +1362,9 @@ def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad, depth=0, nojudge=(
     # a script's content finding waits until every name rule has run, which keeps their findings first (bin/Npx tsx
     # -e 1 names tsx; scripts/node-run.sh tools/x.py python3 -cX names python3)
     late = []
-    # delta review of #196: the program words an interpreter runs (judge_interp adds them); after a wrapper they stand
-    # in cmdpos, but the interpreter runs them, so they are no command-position script and their content is not judged
+    # delta review of #196: the program words an interpreter runs (judge_interp adds them, -f programs too); after a
+    # wrapper they stand in cmdpos, but the interpreter runs them, so they are no command-position script. Their
+    # shebang and content are still judged (security review of f5a69bb), with cmd False
     progset = set()
     for k, t in enumerate(toks):
         if k < next_k or k in data or t.startswith('-'):
@@ -1393,10 +1394,10 @@ def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad, depth=0, nojudge=(
                 return True
         elif rel:
             if not shim_name(t):
-                if k not in nojudge and k not in progset:
+                if k not in nojudge:
                     judge_file(hid, toks, k, data, refs, late, depth, True, cmd_here)
                 continue
-            if k not in nojudge and k not in progset:
+            if k not in nojudge:
                 judge_file(hid, toks, k, data, refs, late, depth, True, cmd_here)
         if os.path.basename(t).casefold() in WRAPPERS and wrapper_flags(hid, toks, k, data, lenient, bad):
             return True

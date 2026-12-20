@@ -33,7 +33,7 @@ const BIN = mkdtempSync(join(tmpdir(), "fleet-81038-bin-"));
 symlinkSync(GIT, join(BIN, "git"));
 const STUBS = ["python3", "node", "perl", "sh", "bash", "env", "timeout", "mytool", "npx", "npm", "uv", "tsx", "sed", "gsed", "make",
   "ipython", "pwsh", "tclsh", "R", "Rscript", "jruby", "truffleruby", "julia", "elixir", "erl", "guile", "racket", "expect", "ghc", "gdb",
-  "qjs", "ghci", "nice", "micropython", "xonsh", "nu", "csh", "tcsh", "yash", "nix-shell", "runuser", "sg", "xvfb-run", "fakeroot", "eslint"];
+  "qjs", "ghci", "nice", "awk", "micropython", "xonsh", "nu", "csh", "tcsh", "yash", "nix-shell", "runuser", "sg", "xvfb-run", "fakeroot", "eslint"];
 for (const t of STUBS) writeFileSync(join(BIN, t), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 const ENV = { PATH: BIN, HOME: BIN, GIT_CONFIG_NOSYSTEM: "1" };
 
@@ -274,6 +274,13 @@ const REFUSED = [
   ["bin/rel", REL("bin/rel")],
   ["bin/relenv", REL("bin/relenv")],
   ["bin/relenv2", REL("bin/relenv2")],
+  // security review of f5a69bb: an interpreter's program word (also a -f program, also behind a wrapper) keeps its
+  // shebang and content judging; only the command-position rule is off for it
+  ["env python3 scripts/req.js", FLAG("node", "--require=/tmp/x.js")],
+  ["timeout 5 python3 bin/rel", REL("bin/rel")],
+  ["python3 bin/relenv", REL("bin/relenv")],
+  ["awk -f scripts/req.js", FLAG("node", "--require=/tmp/x.js")],
+  ["env awk -f bin/rel", REL("bin/rel")],
   // item 12: a repo executable binary under a name that is no interpreter's
   ["bin/x -cX", BINARY("bin/x")],
   ["./bin/x tools/x.py", BINARY("./bin/x")],

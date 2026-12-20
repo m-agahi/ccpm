@@ -28,8 +28,11 @@ froze.
 - Item 12: a repo text file is judged by what runs it, not by its name only. A script whose
   shebang (after env, and env -S split) names a known non-shell interpreter directly, with no
   wrapper or launcher between, is checked as that argv (`#!/usr/bin/env -S node --require=x`
-  stops the run). Review of #196: a relative interpreter path in a shebang, and an `env -S` string
-  with a backslash, a `$` or whitespace other than space and tab, stop the run. Security reviews: a scan of the script text for what it forwards is a denylist
+  stops the run). Review of #196: a relative interpreter path in a shebang stops the run, and so
+  does a backslash, a `$` or whitespace other than space and tab when env's own first word is
+  exactly `-S...`. Other env -S forms (`-vS`, `--split-string`, `-S -i ...`) still pass, as on
+  8.10.37; Max deferred them (yaadgaar `#223` item 15). An interpreter's program word behind a
+  wrapper is no command-position script, but its shebang and content are still judged. Security reviews: a scan of the script text for what it forwards is a denylist
   and lost 7 times (shift, set --, a redirection on the exec line, a non-exec line, zsh
   `$argv`/`ARGC`, a line continuation or `${!#}`, a wrapper shebang). So the text is never read
   for that: any other script at a command position (a shell, a wrapper or launcher runner, an
