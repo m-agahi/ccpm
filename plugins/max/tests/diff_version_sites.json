@@ -1,0 +1,105 @@
+{
+  "_comment": "Version-pin sites that diff_harness.mjs alignVersion rewrites in tree A when the two trees carry different FLEET_VERSIONs, on top of its built-in source sites. {V} is the version, regex-escaped; {VE} is its regex-escaped text as it stands inside a regex literal. A site that matches nothing fails the run. A car that adds a version pin adds its site here.",
+  "sites": [
+    {
+      "file": "plugins/max/tests/v5_roles.test.mjs",
+      "pattern": "\"max\", \"{V}\"",
+      "reason": "the real plugin cache dir the probe runs over (join segments)"
+    },
+    {
+      "file": "plugins/max/tests/v5_roles.test.mjs",
+      "pattern": "p\\.fleet_version, \"{V}\"\\)",
+      "reason": "the fleet version a plan ref seals"
+    },
+    {
+      "file": "plugins/max/tests/v4_s1.test.mjs",
+      "pattern": "assert\\.equal\\(m\\[1\\], \"{V}\"\\)",
+      "reason": "the FLEET_VERSION read from the dist"
+    },
+    {
+      "file": "plugins/max/tests/v4_s1.test.mjs",
+      "pattern": "fleet/{V}/scripts",
+      "reason": "a scripts_dir outside the plugin cache"
+    },
+    {
+      "file": "plugins/max/tests/v4_s1.test.mjs",
+      "pattern": "\"max\", \"{V}\"",
+      "reason": "the real plugin cache dir (join segments)"
+    },
+    {
+      "file": "plugins/max/tests/v4_s3.test.mjs",
+      "pattern": "fleet_version, \"{V}\"\\)",
+      "reason": "the fleet version a plan ref seals"
+    },
+    {
+      "file": "plugins/max/tests/v4_s3.test.mjs",
+      "pattern": "install max {VE}/",
+      "reason": "the reinstall hint of a stop text"
+    },
+    {
+      "file": "plugins/max/tests/v8102_cross_version.test.mjs",
+      "pattern": "^const VERSION = \"{V}\";$",
+      "reason": "the version of this install that a sealed ref is compared to"
+    },
+    {
+      "file": "plugins/max/tests/v600_s3.test.mjs",
+      "pattern": "Built with max {V}</summary>",
+      "reason": "the PR stats block head"
+    },
+    {
+      "file": "plugins/max/tests/v800_rename.test.mjs",
+      "pattern": "e\\[0\\]\\.version, \"{V}\"\\)",
+      "reason": "the marketplace entry version"
+    },
+    {
+      "file": "plugins/max/tests/v800_rename.test.mjs",
+      "pattern": "\"/fleet/{V}/\"",
+      "reason": "the old plugin path that must not appear"
+    },
+    {
+      "file": "plugins/max/tests/v800_rename.test.mjs",
+      "pattern": "install max {VE} from",
+      "reason": "the reinstall hint of a stop text"
+    },
+    {
+      "file": "plugins/max/tests/v800_rename.test.mjs",
+      "pattern": "max \\\\\\(v{VE}\\\\\\)",
+      "reason": "the README heading regex"
+    },
+    {
+      "file": "plugins/max/tests/build_task_run.test.mjs",
+      "pattern": "install max {VE} from",
+      "reason": "the reinstall hint of a stop text"
+    },
+    {
+      "file": "plugins/max/tests/build_task_run.test.mjs",
+      "pattern": "install max {VE}/",
+      "reason": "the reinstall hint of a stop text"
+    },
+    {
+      "file": "plugins/max/tests/build_task_run.test.mjs",
+      "pattern": "this workflow is max {VE};",
+      "reason": "the version mismatch stop text"
+    },
+    {
+      "file": "plugins/max/tests/stop_classes_doc.mjs",
+      "pattern": "\\(max {V}\\)",
+      "reason": "the heading of the generated stop-class doc"
+    },
+    {
+      "file": "plugins/max/docs/stop-classes.md",
+      "pattern": "\\(max {V}\\)",
+      "reason": "the heading of the generated stop-class doc"
+    },
+    {
+      "file": "plugins/max/CHANGELOG.md",
+      "pattern": "^## \\[{V}\\]",
+      "reason": "the newest CHANGELOG entry, which a test compares to FLEET_VERSION"
+    },
+    {
+      "file": "plugins/max/README.md",
+      "pattern": "/max/{V}/scripts/gate_tools\\.py",
+      "reason": "the two census allow rules the README gives for this version (v8920_census_literal)"
+    }
+  ]
+}

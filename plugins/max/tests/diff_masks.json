@@ -1,0 +1,12 @@
+{
+  "masks": [
+    {
+      "name": "v506-cargo-ignored-map",
+      "reason": "the ignored-map hashes of this scenario cover real cargo build output, so they differ between two runs of one tree (8.10.0 saw it too); the two short map hashes after \"ignored\" in a hash-diff prompt (its Inputs line and its command) become a token, and the rest of each line is compared",
+      "file": "v506_build_env.test.mjs",
+      "scenario": "^5\\.0\\.6 2019: Rust, prefix dropped: ",
+      "pattern": "([\"']ignored[\"'][, ][\"'])[0-9a-f]{12}([\"'][, ][\"'])[0-9a-f]{12}",
+      "replace": "$1<HASH12>$2<HASH12>"
+    }
+  ]
+}

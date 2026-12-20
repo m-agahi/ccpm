@@ -1,5 +1,55 @@
 # Changelog
 
+## [9.0.1] - 2026-12-20
+
+max 9.0.1 (yaadgaar `#126` car 2): the differential harness of 8.10.0 is a committed test tool. It
+changes no shipped behaviour: the dists differ from 9.0.0 only in `FLEET_VERSION` and `RUN_SHA256`.
+
+### Added
+
+- `tests/diff_harness.mjs`: runs the scenario test files of two trees (a directory, or a git
+  revision) and pairs every `runOne` by test file, scenario (the test's full name) and run index.
+  Tree A is the base. Each difference is named by test file, scenario, run, field and call index.
+  - Per run it compares the args; the agent calls, aligned by label, so a dropped, added or moved
+    call is named; per call the prompt, phase, agent type, child workflow, model, the sha256 of the
+    canonical schema, and the other opts; the logs; the phase titles; the unscripted labels; and
+    every differing field of the result or the thrown error.
+  - The pin tables (`PROGRAM_SHA256`, `ROLE_SHA256`, `SHARED_SHA256`) are compared per key. Each
+    pin that differs is a difference, because the harness stubs the programs. `RUN_SHA256` is exempt.
+  - One recorder records both trees: tree A's `diff_record.mjs` goes into tree B, and the tool
+    refuses a pair whose `harness.mjs` recorder hooks differ.
+  - Masks come from tree A's `tests/diff_masks.json`. The report prints the sha256 of each mask file
+    and the hits of each mask per tree. A mask with 0 hits is a failure, unless its test file did not
+    run. A mask either drops matching lines or, with `replace`, swaps the match for a token.
+    `--extra-masks` adds other masks under a loud banner.
+  - When the versions differ, tree A's copy is moved to B's version at the version sites only: the
+    `const FLEET_VERSION` line, the `/max/<version>/` path segments (plain and regex-escaped) in
+    `src` and `tests`, the README heading and the marketplace entry of max. A's dists are then
+    rebuilt. Each rewritten line is listed. The tool refuses when the old version stays in a fixture.
+    Only with `--no-align` is `FLEET_VERSION` a token.
+  - The version pins outside the source (tests, the stop-class doc, the CHANGELOG head, the README
+    census allow rules) are listed in `tests/diff_version_sites.json` (a file, a pattern
+    with `{V}` or `{VE}`, and a reason). The alignment rewrites each in tree A and lists the line. A
+    site that matches nothing fails the run. A car that adds a version pin adds its site there.
+  - A pure version bump is a 0-difference pair: a committed test bumps a copy of the tree the way a
+    car does and asserts 0 differences, exit 0, and no failing test on either side.
+  - The recorder hook marker in `harness.mjs` carries no version, so a bump cannot break it. A line
+    where B's `harness.mjs` differs from A's (a version aside) gets a warning banner.
+  - Tree root, the pins, the `PINS_DIGEST` prefixes of the seam texts and temp paths are tokens.
+  - Exit 1 for any difference, any mask problem, or any test that passes in A and fails in B (a
+    banner names it). Only the test files both trees hold run; each copy gets a git index.
+- `tests/diff_record.mjs` and `harness.mjs`: with `MAX_DIFF_RECORD` set to a dir, `runOne` writes
+  one JSON line per run, a crashed or faulted run too. Unset, `runOne` runs as before. A tree from
+  before 9.0.1 has no recorder, and the tool refuses it.
+- `tests/diff_masks.json`: one mask. The `v506_build_env` Rust scenario hashes real cargo output, so
+  the two short map hashes of its hash-diff prompts become a token; the rest of each line is compared.
+- `tests/v901_diff_harness.test.mjs`: 29 tests, among them the pure bump pair, seeds S1 (prompt), S9 (model) and S10
+  (schema), the dropped and moved call, the error path, duplicate scenario names and subtests, a zero-hit
+  mask, a version fixture collision, and a test that fails only in B.
+- Known limit: a mask changes text, never a number computed from it. A seeded `gate("edge ...")`
+  under an `^edge ` mask left only the PR stats block different, because its "gates" row counts
+  `state.gateLog` lines. Car 3 must keep its edge lines out of that count.
+
 ## [9.0.0] - 2026-12-20
 
 max 9.0.0 (yaadgaar `#126` car 1, ADR-1754): the plugin `ccpmcwf` is renamed `max`. A pure rename,
