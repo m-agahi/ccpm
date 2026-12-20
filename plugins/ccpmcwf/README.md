@@ -2744,7 +2744,8 @@ exec`, and only when that exact version is declared in `package.json` (an exact 
   shell command): only `-f <repo file>` or `--file=<repo file>` runs a sed program (`-nErsuz`,
   `-i`, `-l` and a few long flags pass), and an inline script (`-e`, `--expression`, the first
   operand) stops the run. sed, gdb, ghc and R read options after their operands too, so every
-  later flag word is checked, up to `--`. A program word that a name rule judges (`bin/python`)
+  later flag word is checked: up to `--` for sed and gdb, up to `--args` for R, and to the end
+  for ghc and ghci. A program word that a name rule judges (`bin/python`)
   stays judged by it. These
   allow no flag and need a repo file as their program: ipython, pwsh, powershell, tclsh, wish,
   julia, elixir, erl, guile, racket, expect, ghc, ghci, runghc, runhaskell, gdb, qjs,

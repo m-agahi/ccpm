@@ -10,8 +10,8 @@ froze.
 - `#223` item 1: sed's `e` command and the `e` flag of `s` run a shell command, and the token rules
   passed `sed -e1eid` and `sed --expression=1eid`. sed is now an interpreter: only `-f <repo file>`
   (or `--file=<repo file>`) runs a sed program, and every inline script stops the run. GNU sed,
-  gdb, ghc and R read options after their operands too, so every later flag word is checked, up
-  to `--` (review of #196).
+  gdb, ghc and R read options after their operands too, so every later flag word is checked (review
+  of #196): up to `--` for sed and gdb, up to `--args` for R, and to the end for ghc and ghci.
 - Item 5 (`npx tsx -e 1` with a `tsx/` dir) was already closed by 8.10.37: the word a launcher
   runs is a command position. The words after it stay the tool's arguments (`npm run lint -- sh`,
   5.0.5). A casefolded launcher shim now starts a tool word too (`bin/Npx tsx -e 1`).

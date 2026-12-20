@@ -1527,21 +1527,25 @@ def judge_interp(hid, toks, k, data, lenient, refs, bad, depth, nojudge):
     # the program word and its arguments are scanned next (the name rules, then interpreter words)
     return j
 
-# review of #196: GNU sed, gdb, ghc and R read options after their operands too (getopt permutes), up to `--`
+# review of #196: GNU sed, gdb, ghc and R read options after their operands too. The word that ends their options
+# differs: `--` for sed and gdb (getopt), `--args` for R (`--` is no terminator there), none for ghc and ghci
 PERMUTE_INTERP = re.compile(r'(sed|gsed|gdb|ghc|ghci|r)([0-9._-][a-z0-9._-]*)?\Z')
+PERMUTE_END = [(re.compile(r'(sed|gsed|gdb)([0-9._-][a-z0-9._-]*)?\Z'), '--'), (re.compile(r'r([0-9._-][a-z0-9._-]*)?\Z'), '--args')]
 SED_NAME = re.compile(r'(sed|gsed)([0-9._-][a-z0-9._-]*)?\Z')
 
 def permute_flags(hid, name, spec, toks, x, data, refs, bad):
     # every flag word from toks[x] on, for an interpreter that permutes: True when one is refused
     if not PERMUTE_INTERP.match(name.casefold()):
         return False
+    # the word that ends the options, or None (ghc, ghci: every later flag-shaped word is judged)
+    end = next((e for r, e in PERMUTE_END if r.match(name.casefold())), None)
     pfx = 'unresolvable local hook ' + hid + ': interpreter ' + name + ': '
     while x < len(toks):
         w = toks[x]
         if x in data or not w.startswith('-') or w == '-':
             x += 1
             continue
-        if w == '--':
+        if w == end:
             return False
         ok, skip, shown, prog = interp_flag(name, spec, toks, x)
         if not ok:

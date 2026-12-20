@@ -33,7 +33,7 @@ const BIN = mkdtempSync(join(tmpdir(), "fleet-81038-bin-"));
 symlinkSync(GIT, join(BIN, "git"));
 const STUBS = ["python3", "node", "perl", "sh", "bash", "env", "timeout", "mytool", "npx", "npm", "uv", "tsx", "sed", "gsed", "make",
   "ipython", "pwsh", "tclsh", "R", "Rscript", "jruby", "truffleruby", "julia", "elixir", "erl", "guile", "racket", "expect", "ghc", "gdb",
-  "qjs", "micropython", "xonsh", "nu", "csh", "tcsh", "yash", "nix-shell", "runuser", "sg", "xvfb-run", "fakeroot", "eslint"];
+  "qjs", "ghci", "micropython", "xonsh", "nu", "csh", "tcsh", "yash", "nix-shell", "runuser", "sg", "xvfb-run", "fakeroot", "eslint"];
 for (const t of STUBS) writeFileSync(join(BIN, t), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 const ENV = { PATH: BIN, HOME: BIN, GIT_CONFIG_NOSYSTEM: "1" };
 
@@ -263,6 +263,10 @@ const REFUSED = [
   ["gdb tools/x.py -ex=!id", FLAG("gdb", "-ex=!id")],
   ["ghc tools/x.py -emain", FLAG("ghc", "-emain")],
   ["R tools/x.py -e1", FLAG("R", "-e1")],
+  // R ends its options only at --args, and ghc and ghci never: `--` is no terminator for them
+  ["R tools/x.py -- -e1", FLAG("R", "--")],
+  ["ghc tools/x.py -- -emain", FLAG("ghc", "--")],
+  ["ghci tools/x.py -- -e1", FLAG("ghci", "--")],
   // review of #196 (3, 4): env -S escapes, and a relative shebang interpreter (not frozen)
   ["scripts/esc.py", ESC("scripts/esc.py")],
   ["scripts/var.py", ESC("scripts/var.py")],
@@ -311,6 +315,7 @@ const PASSED = [
   ["sed -f scripts/x.sed tools/x.py -n", ["scripts/x.sed", "tools/x.py"]],
   ["sed -f scripts/x.sed tools/x.py -- -e1", ["scripts/x.sed", "tools/x.py"]],
   ["R tools/x.py --vanilla", ["tools/x.py"]],
+  ["R tools/x.py --args -e1", ["tools/x.py"]],
   ["gdb tools/x.py", ["tools/x.py"]],
   ["bin/run", ["bin/run"]],
   ["bin/sete", ["bin/sete"]],
