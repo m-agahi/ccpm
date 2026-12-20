@@ -323,7 +323,7 @@ def norm(rel):
         rel = rel[2:]
     return rel.rstrip('/')
 
-LAUNCHERS = {'uv', 'uvx', 'poetry', 'pipx', 'npx', 'pnpm', 'yarn', 'npm', 'hatch', 'pdm'}
+LAUNCHERS = {'uv', 'uvx', 'poetry', 'pipx', 'npx', 'pnpm', 'yarn', 'npm', 'hatch', 'pdm', 'bunx', 'pnpx'}
 LAUNCHER_WORDS = {'run', 'exec', '--'}
 # 7.4.0 (#20, Max ruling Q1 (a)): the subcommands a non-lenient hook may name right after its
 # PATH command; any other plain token stays an unresolvable path. Read-only subcommands only
@@ -1045,7 +1045,7 @@ def buf_flags(hid, toks, cmd_at, data, bad):
 # program's own arguments. Spec: (name regex, no-value letters, value letters, exact tokens, long-flag regex,
 # subcommands, letter whose value is the program)
 INTERP = [
-    (r'(python|pypy)', 'bBEIOPqRsSuv', 'WX', (), None, (), None),
+    (r'(python|pythonw|pypy)', 'bBEIOPqRsSuv', 'WX', (), None, (), None),
     (r'(node|nodejs|tsx|ts-node)', '', '', (), r'--(no-warnings|enable-source-maps|trace-warnings|trace-deprecation|throw-deprecation|no-deprecation|trace-uncaught|(max-old-space-size|stack-size)=[0-9]+)', (), None),
     (r'deno', 'Aq', '', (), r'--(quiet|no-prompt|no-check|allow-[a-z-]+(=[^=\s]*)?)', ('run', 'test'), None),
     (r'bun', '', '', (), r'--bun', ('run', 'test'), None),
@@ -1058,10 +1058,10 @@ INTERP = [
     (r'(awk|gawk|mawk|nawk)', '', 'fFv', (), None, (), 'f'),
     (r'(sh|bash|zsh|dash|ksh|mksh|ash|fish)', 'euxv', 'o', (), r'--(noprofile|norc|posix)', (), None),
 ]
-# review of #188: a stem matches with a version-like suffix (python3.13t, pypy3.10, node20, python3-dbg), and the name is
-# casefolded (Python3, NODE); a suffix must start with a digit or . _ -, so shellcheck, phpcs or perltidy is no shell, php
-# or perl
-INTERP = [(re.compile(x[0] + r'([0-9._-][a-z0-9._-]*)?\Z'),) + x[1:] for x in INTERP]
+# review of #188: a stem matches with a version-like suffix (python3.13t, pypy3.10, node20, node-20, python3-dbg), and
+# the name is casefolded (Python3, NODE). The suffix starts with a digit or a dot, or with - or _ and a digit, so
+# shellcheck, phpcs, perltidy, ruby-lsp or bash-language-server is no interpreter
+INTERP = [(re.compile(x[0] + r'([0-9.][a-z0-9._-]*|[-_][0-9][a-z0-9._-]*)?\Z'),) + x[1:] for x in INTERP]
 # programs that run their arguments as a command
 WRAPPERS = {'env', 'timeout', 'nice', 'nohup', 'stdbuf', 'xargs', 'command', 'exec', 'sudo', 'doas', 'time', 'setsid', 'chrt',
             'ionice', 'taskset', 'unbuffer', 'flock', 'watch', 'strace', 'ltrace', 'valgrind', 'firejail', 'bwrap', 'chroot',
@@ -1183,26 +1183,30 @@ def interp_flags(hid, toks, data, lenient, cmd_at, refs, bad):
     # comes before it (`timeout 5 node` runs PATH node even when the repo has a node/ dir)
     pfx = 'unresolvable local hook ' + hid + ': interpreter '
     # third review of #188: a launcher's own flags (uv run --with=<pkg> installs and runs a package, -C moves the
-    # project) stop the run: between the launcher and its tool word only its subcommand words may stand
-    if toks and toks[0] in LAUNCHERS and 0 not in data:
-        for j in range(1, len(toks)):
-            if j in data or toks[j] in LAUNCHER_WORDS:
-                continue
-            if toks[j].startswith('-'):
-                bad.append('unresolvable local hook ' + hid + ': launcher ' + toks[0] + ': flag outside the allowlist: ' + toks[j])
-                return True
-            break
-    tool_at = -1
-    if toks and toks[0] in LAUNCHERS:
-        tool_at = 1
-        while tool_at < len(toks) and toks[tool_at] in LAUNCHER_WORDS:
-            tool_at += 1
+    # project) stop the run: between the launcher and its tool word only its subcommand words may stand. Delta review:
+    # every launcher word at a command position (the first word, or one after a wrapper word: `timeout 60 npx ...`)
+    tool_ats = set()
+    for k, t in enumerate(toks):
+        if k in data or t not in LAUNCHERS or not (k == 0 or any(os.path.basename(x) in WRAPPERS for x in toks[:k])):
+            continue
+        j = k + 1
+        while j < len(toks) and (j in data or toks[j] in LAUNCHER_WORDS):
+            j += 1
+        if j < len(toks) and toks[j].startswith('-'):
+            bad.append('unresolvable local hook ' + hid + ': launcher ' + t + ': flag outside the allowlist: ' + toks[j])
+            return True
+        tool_ats.add(j)
     for k, t in enumerate(toks):
         if k in data or t.startswith('-'):
             continue
         # third review of #188: the word a launcher (npx, uvx, pnpm exec, ...) starts is a command position too; the words
         # after it (`npm run lint -- sh`) stay its arguments
-        if k != cmd_at and k != tool_at and repo_dir(t) and not any(os.path.basename(x) in WRAPPERS for x in toks[:k]):
+        if k != cmd_at and k not in tool_ats and repo_dir(t) and not any(os.path.basename(x) in WRAPPERS for x in toks[:k]):
+            continue
+        if '/' in t and repo_file(t) and not interp_spec(t)[1]:
+            # delta review of #188: a path to a repo file is a frozen program (scripts/node-run.sh), not a PATH
+            # interpreter or wrapper; a bare word goes through PATH even when a repo file has its name. A repo file
+            # named like an interpreter (.venv/bin/python, a venv made with --copies) is still that interpreter
             continue
         if os.path.basename(t) in WRAPPERS and wrapper_flags(hid, toks, k, data, lenient, bad):
             return True

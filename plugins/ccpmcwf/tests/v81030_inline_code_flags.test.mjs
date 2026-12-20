@@ -25,7 +25,8 @@ const BIN = mkdtempSync(join(tmpdir(), "fleet-81030-bin-"));
 symlinkSync(GIT, join(BIN, "git"));
 const STUBS = ["python", "python3", "python3.12", "pypy3", "node", "nodejs", "deno", "bun", "tsx", "ts-node", "perl", "ruby", "php", "lua", "luajit", "Rscript", "osascript",
   "awk", "gawk", "sh", "bash", "zsh", "dash", "ksh", "env", "timeout", "make", "mytool", "npx", "script", "flock", "su", "buf", "sudo", "nsenter", "unshare", "systemd-run", "bwrap", "entr", "nice", "watch", "parallel", "chroot", "firejail", "uv", "poetry",
-  "python3.13t", "python3.12d", "python3.12m", "pypy3.10", "nodejs20", "node20", "Python3", "NODE", "shellcheck", "phpcs", "perltidy", "luacheck"];
+  "python3.13t", "python3.12d", "python3.12m", "pypy3.10", "nodejs20", "node20", "Python3", "NODE", "shellcheck", "phpcs", "perltidy", "luacheck",
+  "ruby-lsp", "bash-language-server", "node-20", "pythonw", "eslint", "bunx", "pnpx"];
 for (const t of STUBS) writeFileSync(join(BIN, t), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 const ENV = { PATH: BIN, HOME: BIN, GIT_CONFIG_NOSYSTEM: "1" };
 
@@ -45,6 +46,10 @@ function repo() {
   for (const [k, v] of [["user.email", "t@example.com"], ["user.name", "t"], ["commit.gpgsign", "false"]]) sh(wt, "git", "config", k, v);
   writeFileSync(join(wt, "tools", "x.py"), "x = 1\n");
   for (const ext of ["js", "ts", "pl", "rb", "php", "lua", "R", "awk", "sh", "scpt"]) writeFileSync(join(wt, "scripts", "x." + ext), "x\n");
+  // repo scripts whose names start like an interpreter
+  for (const n of ["node-run.sh", "python-env.sh", "sh-x.sh", "python-lint.py"]) writeFileSync(join(wt, "scripts", n), "x\n");
+  mkdirSync(join(wt, ".venv", "bin"), { recursive: true });
+  for (const n of ["python", "python3.12"]) writeFileSync(join(wt, ".venv", "bin", n), "x\n", { mode: 0o755 });
   mkdirSync(join(wt, "node"));
   // a repo dir named like an interpreter: after a launcher the word is still the tool
   mkdirSync(join(wt, "tsx"));
@@ -244,6 +249,21 @@ const REFUSED = [
   ["node20 -e1", FLAG("node20", "-e1")],
   ["Python3 -cX", FLAG("Python3", "-cX")],
   ["NODE -e 1", FLAG("NODE", "-e")],
+  ["node-20 -e 1", FLAG("node-20", "-e")],
+  ["pythonw -cX", FLAG("pythonw", "-cX")],
+  // delta review of #188: a repo script named like an interpreter is a frozen program; later words are still checked
+  ["scripts/node-run.sh tools/x.py python3 -cX", FLAG("python3", "-cX")],
+  ["mytool scripts/node-run.sh tools/x.py perl -eX", FLAG("perl", "-eX")],
+  ["scripts/python-env.sh tools/x.py php -r1", FLAG("php", "-r1")],
+  ["scripts/sh-x.sh tools/x.py ruby -e1", FLAG("ruby", "-e1")],
+  // a repo file named like an interpreter (a venv made with --copies) is still that interpreter
+  [".venv/bin/python -cX", FLAG("python", "-cX")],
+  [".venv/bin/python3.12 -e 1 tools/x.py", FLAG("python3.12", "-e")],
+  // delta review of #188: a launcher after a wrapper is checked too; bunx and pnpx are launchers
+  ["timeout 60 npx --package=x eslint", "launcher npx: flag outside the allowlist: --package=x"],
+  ["env npx --package=x eslint", "launcher npx: flag outside the allowlist: --package=x"],
+  ["bunx --package=x eslint", "launcher bunx: flag outside the allowlist: --package=x"],
+  ["pnpx --package=x eslint", "launcher pnpx: flag outside the allowlist: --package=x"],
   ["gawk -e 1", FLAG("gawk", "-e")],
   ["gawk --source=1", FLAG("gawk", "--source=1")],
   ["awk -f mytool", NOTFILE("awk", "mytool")],
@@ -304,6 +324,10 @@ const PASSED = [
   ["phpcs -q scripts/x.php", ["scripts/x.php"]],
   ["perltidy -b scripts/x.pl", ["scripts/x.pl"]],
   ["luacheck -q scripts/x.lua", ["scripts/x.lua"]],
+  ["scripts/python-lint.py", ["scripts/python-lint.py"]],
+  ["scripts/python-env.sh tools/x.py", ["scripts/python-env.sh", "tools/x.py"]],
+  ["ruby-lsp", []],
+  ["bash-language-server", []],
   ["timeout 5 python3 tools/x.py", ["tools/x.py"]],
   ["timeout --preserve-status 5 python3 tools/x.py", ["tools/x.py"]],
   ["nice -n 5 python3 tools/x.py", ["tools/x.py"]],
@@ -434,6 +458,17 @@ test("8.10.30 #224: a git-ignored buf config is frozen and checked; one with plu
     const g = f.hash("buf lint");
     assert.deepEqual(g.bad, []);
     for (const k of ["sub/buf.lock", "sub/buf.gen.yaml"]) assert.ok(g.files[k] && g.files[k] !== "MISSING", k);
+  } finally {
+    f.done();
+  }
+});
+
+test("8.10.30 #218 delta review: a bare word that is both a repo file and a PATH interpreter is still the interpreter after a wrapper", () => {
+  const f = repo();
+  try {
+    writeFileSync(join(f.wt, "python3"), "x\n");
+    const bad = f.hash("env python3 -cX").bad;
+    assert.ok(bad.includes("unresolvable local hook h: " + FLAG("python3", "-cX")), JSON.stringify(bad));
   } finally {
     f.done();
   }

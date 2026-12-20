@@ -54,19 +54,24 @@ names; inline code attached to a flag stops the run. A git-ignored buf config is
 - Fourth review of #188: env's `-` and `--` end no assignment, so a `NAME=VALUE` after either one
   (`env -- PYTHONPATH=x ...`, `env - LD_PRELOAD=x ...`) stops the run with the env finding.
 - Review of #188: an interpreter name is casefolded and matches its stem with a version-like
-  suffix (`python3.13t`, `python3.12d`, `pypy3.10`, `nodejs20`, `node20`, `Python3`, `NODE`). The
-  suffix must start with a digit or `.`, `_`, `-`, so `shellcheck`, `phpcs`, `perltidy` or
-  `luacheck` is no interpreter.
+  suffix (`python3.13t`, `python3.12d`, `pypy3.10`, `nodejs20`, `node20`, `node-20`, `Python3`,
+  `NODE`, and `pythonw`). The suffix starts with a digit or a dot, or with `-` or `_` and a digit,
+  so `shellcheck`, `phpcs`, `perltidy`, `luacheck`, `ruby-lsp` or `bash-language-server` is no
+  interpreter. A path to a repo file (`scripts/node-run.sh`) is a frozen program, never an
+  interpreter or a wrapper, so the words after it are still checked; a bare word goes through
+  PATH even when a repo file has its name. The launcher check runs on every launcher word at a
+  command position (`timeout 60 npx --package=x ...`), and `bunx` and `pnpx` are launchers.
 - Tighten only. ADR-0645 sweep of 8.10.29 against 8.10.30 (8.10.26 to 8.10.28 give the same
-  result) over 211,828 generated hook entries (37 command words, about 240 flag forms, 8 program
-  forms, 18 wrapper and launcher forms) and 2,507 of them inside `sh -c`: 0 refuse to pass. Pass
-  to refuse: 134,377 plain and 1,523 in `sh -c`: an interpreter flag outside the allowlist
-  (103,161 / 1,207), a wrapper that runs a shell or moves the root or cwd (13,020 / 156), a
-  launcher flag (6,510 / 0), a wrapper flag outside the allowlist (6,405 / 81), a program that is
-  a PATH name or a repo dir (2,919 / 45), no program file (1,697 / 19), awk program text (411 / 6)
-  and an attached `-mX` with no repo module (254 / 9). No `shellcheck` or `phpcs` entry changed.
-  A false-stop replay over the local hooks of 102 real pre-commit configs (264 local hooks)
-  changed no verdict.
+  result) over 251,308 generated hook entries (42 command words, about 240 flag forms, 8 program
+  forms, 25 wrapper, launcher and stem-named repo-script forms) and 2,507 of them inside `sh -c`:
+  0 refuse to pass. Pass to refuse: 168,112 plain and 1,612 in `sh -c`: an interpreter flag
+  outside the allowlist (128,936 / 1,263), a wrapper that runs a shell or moves the root or cwd
+  (13,020 / 123), a launcher flag (13,020 / 77), a wrapper flag outside the allowlist (6,405 /
+  71), a program that is a PATH name or a repo dir (3,724 / 45), no program file (2,147 / 18), awk
+  program text (556 / 9) and an attached `-mX` with no repo module (304 / 6). No `shellcheck` or
+  `phpcs` entry changed. Against the first review head of #188 the same corpus also gives 0
+  refuse to pass. A false-stop replay over the local hooks of 102 real pre-commit configs (264
+  local hooks) changed no verdict.
 - `python -m <module>` keeps its rule (a module outside the repo, such as `pytest`, stays
   refused), and a flag value in its own token (`-W error`, `-o pipefail`) stays refused by the
   token rules as before. The 5.0.5 test that a bare `sh -e` passes now expects the new finding
