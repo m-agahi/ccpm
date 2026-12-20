@@ -1915,13 +1915,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.30 shows the hook line in the debug log
+real auto-mode probe (`/ccpmcwf:build-task probe`) on 8.10.31 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.30/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.30/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.31/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/ccpmcwf/8.10.31/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/ccpmcwf/*/scripts`). A `*` there can
@@ -3023,8 +3023,13 @@ The script pins the role contract, not the prose:
   it must see the worktree unchanged, else the run stops at `fingerprint`. Since 8.10.17
   (yaadgaar `#191`) the step first runs `uv lock --check` with the same env and runs the warm
   with `uv run --locked` unless that exits 1, so the warm never rewrites `uv.lock`; the step
-  relays the check's exit code (`lock_check_exit`), and 1 (a stale or missing lock) stops the run
-  with gate `gates` before the coder. Any other code, or no result, is no verdict. A test_cmd
+  relays the check's exit code, and 1 (a stale or missing lock) stops the run with gate `gates`
+  before the coder. Any other code, or no result, is no verdict. Since 8.10.31 (yaadgaar `#206`)
+  the check runs in the shipped program `uv_lock_check.py`, which prints the exit code under its
+  digest (with the env as its sha256 in `args`); the step relays that output in the slot
+  `lock_check`, and the stop reads only the checked `exit_code`. The digest catches a mis-copied
+  value, not a deliberate forgery; a forged 0 still meets `--locked` and the fingerprint check. A relay whose slot fails the program, digest or arguments check stops at
+  `contract`. A test_cmd
   with `--frozen` or `--no-sync` cannot rewrite the lock: its warm runs as planned, with no
   check. The shipFix resume (a run-state resume whose review or CI sends the coder back, the only
   run-state resume that re-enters the gates) warms the same way before the coder, with its own

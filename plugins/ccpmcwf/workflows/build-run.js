@@ -106,7 +106,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="8.10.30";
+const FLEET_VERSION="8.10.31";
 const PLUGIN_NAME="ccpmcwf";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -622,7 +622,7 @@ sch.properties=props;
 }
 const PROGRAM_PROP={type:["object","null"],properties:{name:STR_OR_NULL,sha256:STR_OR_NULL}};
 const PROGRAM_OUTPUT={type:["object","null"],properties:{program:PROGRAM_PROP,file_sha256:STR}};
-const UV_WARM_SCHEMA={type:"object",additionalProperties:true,required:["status","reason"],properties:{status:STATUS_PROP,reason:STR,lock_check_exit:INT}};
+const UV_WARM_SCHEMA={type:"object",additionalProperties:true,required:["status","reason"],properties:{status:STATUS_PROP,reason:STR,lock_check:PROGRAM_OUTPUT}};
 const INFRA_SCHEMA={
 type:"object",
 additionalProperties:true,
@@ -1533,6 +1533,7 @@ const PROGRAM_SHA256 = {
 "state_write": "9247cdb68906452a003122a043f432b0a1a3b8a3de79155d43e33d6da3e5d268",
 "test_db_decl": "131d60396b37942968eac3d28547e56164b94bf8bc713e04455ea864e96a8933",
 "tf_gate": "99c838f6117073d7bb135db85ac7fccd86435d247d15f222ee5c664fa232b439",
+"uv_lock_check": "206f0717d4f803b0e800a3d15b5cc87abc15c91a910cc1d67256eb66f37bff32",
 "verify_since": "7d28637ccc15a921de957f3743e11761c1661ad1135e5fe5f63075a6807eb801",
 "workflow_shadow": "29881a99e9ea7110683369ecbc119ebf370ddb0c5bbf18bf545950944f50a138"
 };
@@ -1636,6 +1637,7 @@ const PROGRAM_SLOTS=[
 [/^infra:push-probe$/,[[null,"push"]]],
 [/^infra:hook-surface:/,[[null,"hook_surface"]]],
 [/^infra:ruleset-surface:/,[[null,"ruleset_surface"]]],
+[/^infra:uv-warm$/,[["lock_check","uv_lock_check"]]],
 [/^infra:surfaces:/,[["hook_surface","hook_surface"],["ruleset_surface","ruleset_surface"],["pr_convention","pr_convention"],["changed_defs","changed_defs"],["plan_dsn","plan_dsn"],["runner_cfg","runner_cfg"]]],
 [/^infra:gates:/,[["coverage","cover_diff"],["mutation","mutants"],["security_scan","sec_scan"]]],
 [/^infra:held-out:write/,[[null,"held_out"]]],
@@ -1686,6 +1688,7 @@ const PROGRAM_KEYS={
 "plan_files":["head","commit","parent","files","args","dsn_paths"],
 "plan_dsn":["holds","lines","plan_sha256","args"],
 "runner_cfg":["findings","shared_sha256","args"],
+"uv_lock_check":["exit_code","args"],
 "plan_ref":["refs"],
 "plan_ref:part":["refs","part","chunks"],
 "verify_since":["head","is_ancestor","commits_since","plan_touched","changed_since","replace_refs","args"],
@@ -1826,6 +1829,7 @@ plan_ref_write:{plan_commit:STR,plan_base:STR,tag_sha:STR,reused:BOOL,plan_file:
 plan_files:{head:STR,commit:STR,parent:STR,files:STRS,args:STRS,dsn_paths:STRS,digest:STR},
 plan_dsn:{holds:BOOL,lines:{type:"array",items:INT},plan_sha256:STR_OR_NULL,args:STRS,digest:STR},
 runner_cfg:{findings:STRS,shared_sha256:STR,args:STRS,digest:STR},
+uv_lock_check:{exit_code:INT_OR_NULL,args:STRS,digest:STR},
 plan_ref:{
 refs:{type:"array",items:{type:"object",properties:{name:STR,tag_sha:STR,type:STR,target:STR,target_type:STR,sha256:STR_OR_NULL}}},
 chunks:STRS,
@@ -3611,25 +3615,33 @@ const inputs={
 main_worktree:mainWt,
 test_env,
 test_env_prefix,
-...(locked?{lock_check:head+"uv lock --check"}:{}),
 command:head+(ph?run.split(ph).join(frozenFiles.map(shQuote).join(" ")):run),
 };
-state.agents++;
-const r=await agentT(
-nonced(
+const lcA=locked?[mainWt,JSON.stringify(Object.assign({},tc.env||{},test_env))]:null;
+const ic=infraCall(
+label,
 INFRA_STEP+"warm this run's gate uv cache (no test judge ran in this run, which warms it on a full run). Change no file: no edit, commit, checkout, stash, reset or clean.\n"+
 inputsLine(inputs)+
 (locked
-?"1. "+RUN_180S+inputs.lock_check+"\nIts exit code is lock_check_exit. 2. Unless that exit code is 1: "+RUN_600S+inputs.command+
-"\nIts exit code is no verdict (red tests are expected here). Return {status: \"ok\", lock_check_exit: <the exit code of command 1>, reason: \"exit <the exit code of command 2, or not run>\"}; status failed only when command 1 did not start."
+?"1. "+RUN_180S+progCmd("uv_lock_check",lcA)+"\n"+PRINTS_ONE+printsKeys("uv_lock_check")+": "+relayAs("lock_check")+RECOMPUTES+". Non-zero exit -> lock_check null and its stderr in reason.\n"+
+"2. Unless its exit_code is 1: "+RUN_600S+inputs.command+
+"\nIts exit code is no verdict (red tests are expected here). Return {status: \"ok\", lock_check, reason: \"exit <the exit code of command 2, or not run>\"}; status failed only when command 1 did not start."
 :RUN_600S+inputs.command+"\nIts exit code is no verdict (red tests are expected here). Return {status: \"ok\", reason: \"exit <its exit code>\"}; status failed only when the command did not start."),
-),
-{schema:UV_WARM_SCHEMA,agentType:JUDGE_AGENT,phase:"Code",label,model:infraModel(label)},
+{schema:UV_WARM_SCHEMA,agentType:JUDGE_AGENT,phase:"Code"},
 );
-gate("uv cache warm: "+(r?r.status+(locked?", lock check exit "+JSON.stringify(r.lock_check_exit===undefined?null:r.lock_check_exit):"")+" ("+String(r.reason||"").slice(0,200)+")":"no result")+"; no verdict, the gates decide");
+state.agents++;
+const r=await agentT(ic.prompt,Object.assign({},ic.opts,{label,model:infraModel(label)}));
+const lc=locked&&r&&r.lock_check!=null?r.lock_check:null;
+gate("uv cache warm: "+(r?r.status+" ("+String(r.reason||"").slice(0,200)+")":"no result")+"; no verdict, the gates decide");
 const post=await hasher("hasher:uv-warm",mainWt,files,"Code");
 if(!sameState(pre,post,mainWt))halt("s","needs_human","the uv cache warm changed the worktree ("+label+"); the build stops before the coder","fingerprint");
-if(locked&&r&&r.lock_check_exit===1)
+if(lc){
+requireProgram(lc,"uv_lock_check",label);
+if(!relayDigestOk(lc,progKeys("uv_lock_check"),"uv_lock_check")||canonical(lc.args)!==canonical([lcA[0],sha256Hex(lcA[1])]))
+halt("s","failed",label+": the relayed lock_check"+NOT_DIGEST+" or arguments","contract");
+gate("uv lock check: exit "+JSON.stringify(lc.exit_code)+" (program output, digest checked)");
+}
+if(lc&&lc.exit_code===1)
 halt("s","needs_human","uv.lock is stale or missing for the worktree's pyproject.toml (uv lock --check exit 1, "+label+"); the warm did not run and nothing was re-locked. Re-lock it (uv lock) and commit it, then build again","gates");
 return post;
 }
@@ -7653,7 +7665,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="ccpmcwf:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "e56e68123dac1b770e8c2dd3266fc651845a5b0ae748b1092ef80dea67ec0352";
+const RUN_SHA256 = "88d7f6ae7046e09ad8e9aa2dcbc16fda805babd4bcc7baf9d8461e6d6d05dcdd";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

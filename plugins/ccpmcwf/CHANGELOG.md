@@ -1,5 +1,34 @@
 # Changelog
 
+## [8.10.31] - 2026-12-20
+
+ccpmcwf 8.10.31 (yaadgaar `#206`): the stale-lock stop of the uv cache warm reads a
+digest-checked program fact, not a bare integer an agent relays (ADR-1406).
+
+### Fixed
+
+- Since 8.10.17 the warm step (`infra:uv-warm`) ran `uv lock --check` as a plain shell command and
+  relayed its exit code as `lock_check_exit`. No program digest covered that integer, so a wrong 1
+  forced a false safety stop ("uv.lock is stale"), and a wrong 0 fell back to the fingerprint stop.
+- The check is now the shipped program `uv_lock_check.py <worktree> <env json>` (program 55). It
+  runs `uv lock --check` in the worktree with the warm's env (the test_cmd env, then the test
+  judge's env), takes uv from the PATH with every entry inside the worktree dropped (that keeps
+  out only a planted uv binary), lifts its own resource caps for uv, and stops uv after 150 s. It
+  prints `{exit_code, args, program, digest}`; `args` holds the worktree and the sha256 of the env
+  JSON, so a relay copies 64 hex characters, not the escaped env. `exit_code` is null when no uv
+  runs or uv times out. The program runs no git.
+- The step relays that output in the slot `lock_check` (a `PROGRAM_SLOTS` entry, so the per-call
+  schema requires it and the prompt asks for `file_sha256`). The engine checks the program, the
+  digest and the arguments after the fingerprint check; a mismatch stops at `contract`, with no
+  retry (the step is not read-only). The digest catches a mis-copied value, not a deliberate
+  forgery; a forged 0 still meets `--locked` and the fingerprint check. The exit is logged only
+  after the digest check passes. Only a
+  checked `exit_code` 1 stops (gate `gates`, class safety, the same text as before). Any other
+  value, a null slot or no result is no verdict, as before. `lock_check_exit` is gone from the
+  schema and the prompt.
+- Not in this change: the full-run code judge and the other roles still run a uv test_cmd without
+  `--locked` (yaadgaar `#191` item 7); that fix moves the role pins.
+
 ## [8.10.30] - 2026-12-20
 
 ccpmcwf 8.10.30 (yaadgaar `#217`): `changed_defs.py` reads more of a line led by `}` or another
