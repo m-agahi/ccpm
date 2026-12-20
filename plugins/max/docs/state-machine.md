@@ -1,0 +1,139 @@
+# The state machine of build-engine.js
+
+yaadgaar #126 (the bounded-loop engine), car 3. The engine is not a state interpreter: its existing loops
+are an explicit machine. `STATES` and `EDGES` are tables in `src/build-engine.js`; `enter(state)` marks
+where a state starts, and every loop-back site calls `edge(id, round)` before it loops back.
+
+This file is generated: run `node --expose-internals plugins/max/tests/state_machine_doc.mjs` after a
+change to a table or to an edge or enter site. `tests/v902_state_machine.test.mjs` fails when the file
+is stale, and when a loop-back site has no `edge()` call.
+
+## Guard order of edge()
+
+1. A pending safety stop: when the run's stop log holds a safety stop that a catch swallowed, `edge()`
+   throws it again, before any other check. No retry, repair or loop-back is evaluated (ADR-1406).
+2. The round cap: the site passes the round it is in, as the site counts it. A round over the cap of
+   the table is an internal safety stop. The site's own check stops first, with its own class and
+   text, so this stop never fires while the table and the site agree (a test pins each cap to its
+   constant).
+3. The edge is taken: one `edge <id> round <n>: <from> -> <to>` log line. The line is a `log()` line
+   only, never a `gate()` line, so the gate log and the PR stats block do not change.
+
+Car 3 changes no behaviour. Later cars add the progress fingerprint (car 6) and the budgets (car 7)
+between the round cap and the log line.
+
+## States
+
+<!-- prettier-ignore -->
+| State | Covers | enter() in |
+| --- | --- | --- |
+| `INTAKE` | args checks, preflight, run lock, workspace, intake, branch scan | `main` |
+| `PLAN` | planAndAudit: planner, plan audit, plan-time checks | `planAndAudit` |
+| `SEAL` | commitPlanAndRef: the plan commit and the sealed plan ref (the auto gates follow it) | `commitPlanAndRef` |
+| `CONFIRM` | awaiting_confirmation (terminal for the run) | `awaiting` |
+| `LOAD` | buildFromRef: load and verify the ref, resume decode | `buildFromRef` |
+| `TESTS` | testLoop: writers, format-tests, pre-freeze hooks, test judge | `testLoop` |
+| `FREEZE` | freeze: the hash freeze (a re-freeze too) | `freeze` |
+| `CODE` | a code round: coder, format-code, hasher, hash diff, gates, code judge | `buildFromRef` |
+| `COMMIT` | the commit step and the committed run-state | `buildFromRef` |
+| `PUSH` | fleet scan, tf gate, push | `shipSteps` |
+| `PR` | PR open, PR body blocks | `shipSteps` |
+| `REVIEW` | PR review, finding routing | `shipSteps` |
+| `WRITEBACK` | ledger write-back | `shipSteps` |
+| `STATS` | the stats block | `shipSteps` |
+| `READY` | mark ready | `shipSteps` |
+| `CI` | CI watch, classifier, merge, update-branch | `shipSteps` |
+| `REPLAN` | replan: the re-plan up to its new sealed ref | `replan` |
+| `DONE` | finishOk | `finishOk` |
+| `STOP` | finishStop | `finishStop` |
+
+## Loop-back edges
+
+The round cap is the bound of the site that takes the edge; `edge()` checks it again.
+
+<!-- prettier-ignore -->
+| Edge | From | To | Round cap | Trigger and bound |
+| --- | --- | --- | --- | --- |
+| `plan.audit` | PLAN | PLAN | 2 (`MAX_AUDIT_ROUNDS`) | a plan finding (none human_only, not a repeat of the round before) re-plans: planFindingsStop, round < ctx.maxRounds |
+| `plan.secret` | PLAN | PLAN | 1 | a secret-like path in the plan scope re-plans once (ADR-1482): a second one is the scope stop |
+| `tests.fix` | TESTS | TESTS | 3 (`MAX_TEST_ROUNDS`) | test judge revise, or a pre-freeze hook failure: the next test round of this testLoop (short path: 2 rounds) |
+| `code.fix` | CODE | CODE | 3 (`MAX_CODE_ROUNDS`) | code judge fix_code, or a gate finding (contract, hash, held_out, coverage, security, mutation, obligations): the next code round (the shared code counter state.rounds.code) |
+| `code.tests` | CODE | TESTS | 3 (`MAX_CODE_ROUNDS`) | code judge fix_tests: a testLoop, then a re-freeze, then the next code round |
+| `code.aug` | CODE | TESTS | 1 | surviving mutants ruled tests: the augmentation round, once per run (augAt) |
+| `code.clippy` | CODE | TESTS | 1 | a clippy lint on a frozen test line (ADR-1490): one clippy round per run (clippyAt) |
+| `commit.hook` | COMMIT | CODE | 3 (`MAX_CODE_ROUNDS`) | the commit was rejected by a repo commit hook: the next code round (shared code counter) |
+| `push.hook` | PUSH | CODE | 3 (`MAX_CODE_ROUNDS`) | the push was rejected by a repo pre-push hook: back to the coder (shared code counter) |
+| `review.code` | REVIEW | CODE | 2 (`MAX_REVIEWS`) | review findings routed to the coder: MAX_REVIEWS reviews (body-only reviews not counted) |
+| `review.update` | REVIEW | CODE | 2 (`MAX_UPDATE_REVIEWS`) | the re-review of an update-branch merge routed findings to the coder (R1-R5 pass): MAX_UPDATE_REVIEWS |
+| `review.body` | REVIEW | REVIEW | 1 (`MAX_BODY_FIXES`) | PR body findings only (ADR-1438, ADR-1447): one pr-opener body update and a re-review (MAX_BODY_FIXES) |
+| `ci.fix` | CI | CODE | 2 (`MAX_CI_FIX`) | CI red, caused by the diff, no update-branch yet: a CI-fix coder round (MAX_CI_FIX) |
+| `ci.update` | CI | REVIEW | 1 | update-branch, the base change overlaps PR files: the new head goes through the review again (once per run) |
+| `ci.rewatch` | CI | CI | 1 | update-branch, no overlap: CI is watched again on the new head (once per run) |
+| `ci.rerun` | CI | CI | 1 | CI red, not caused by the diff, every failure an Actions run: one rerun of the failed jobs per CI step |
+| `replan.judge` | TESTS, CODE, REVIEW | REPLAN | 1 | a plan_wrong verdict or a plan-target finding: the re-plan; replan() builds at most one re-plan per run (unattended, state.autoReplanned), else it returns awaiting_confirmation |
+
+## Edge sites
+
+Every `edge()` call, in source order, with the round the site passes.
+
+<!-- prettier-ignore -->
+| # | Function | Edge | Round |
+| --- | --- | --- | --- |
+| 1 | `planFindingsStop` | `plan.secret|plan.audit` | `eid ? 1 : r + 1` |
+| 2 | `shipSteps` | `push.hook` | `state.rounds.code` |
+| 3 | `shipSteps` | `replan.judge` | `1` |
+| 4 | `shipSteps` | `review.update` | `upd.reviews` |
+| 5 | `shipSteps` | `review.body` | `state.bodyFixes` |
+| 6 | `shipSteps` | `review.code` | `reviews - (state.bodyReviews \|\| 0)` |
+| 7 | `shipSteps` | `ci.update` | `1` |
+| 8 | `ciStep` | `ci.rewatch` | `1` |
+| 9 | `ciStep` | `ci.fix` | `state.rounds.ci` |
+| 10 | `ciStep` | `ci.rerun` | `1` |
+| 11 | `testLoop` | `tests.fix` | `i + 1` |
+| 12 | `testLoop` | `replan.judge` | `1` |
+| 13 | `testLoop` | `tests.fix` | `i + 1` |
+| 14 | `buildFromRef` | `code.fix` | `m` |
+| 15 | `buildFromRef` | `code.fix` | `m` |
+| 16 | `buildFromRef` | `code.clippy` | `1` |
+| 17 | `buildFromRef` | `replan.judge` | `1` |
+| 18 | `buildFromRef` | `code.fix` | `m` |
+| 19 | `buildFromRef` | `code.tests` | `m` |
+| 20 | `buildFromRef` | `code.fix` | `m` |
+| 21 | `buildFromRef` | `code.fix` | `m` |
+| 22 | `buildFromRef` | `code.fix` | `m` |
+| 23 | `buildFromRef` | `code.aug` | `1` |
+| 24 | `buildFromRef` | `code.fix` | `m` |
+| 25 | `buildFromRef` | `code.fix` | `m` |
+| 26 | `buildFromRef` | `commit.hook` | `m` |
+
+## Round loops and what is not an edge
+
+The scan checks these loops. A `continue` of a round loop, a return inside one of an object with a
+`findings`, `update` or `plan` key, and a return of `planWrong()` or `replanWithFindings()` each need an
+earlier `edge()` call in the same block, unless they are listed below.
+
+<!-- prettier-ignore -->
+| Round loop | In | End of the body |
+| --- | --- | --- |
+| `for (let i = 0; i < maxTestRounds; i++)` | `testLoop` | an `edge()` call (the body falls through to the next round) |
+| `for (;;)` | `buildFromRef` | the code round after ship(): its edge was taken where shipSteps or ciStep returned the findings (push.hook, review.code, review.update, ci.fix) |
+| `for (let i = steps.indexOf(from); i < steps.length; i++)` | `shipSteps` | a forward step: push, pr, review, writeback, stats, ready, ci |
+| `for (;;)` | `ciStep` | none: the body ends with a return |
+
+Loops inside a round loop that are not round loops:
+
+- `testLoop`: `for (const p of pending)`: the pre-freeze hook failures of each pending writer.
+- `testLoop`: `for (let k = 0; ; k++)`: one scripted retry of the test judge in place (`if (k) halt`); an in-place retry, not a round.
+- `testLoop`: `for (const f of routed)`: the routed findings by criterion.
+- `buildFromRef`: `for (const f of x.status === "ran" ? x.findings : [])`: the clippy findings of one round.
+- `ciStep`: `for (const c of cl.checks)`: the classified causes of the failed checks.
+
+Continues of a round loop that go forward:
+
+- `shipSteps`, `if (await tfGate("infra:tf-gate:push" + (pushes > 1 ? ":p" + pushes : ""), scanDiff))`: PUSH -> PR: Max pushed the IaC diff himself (ADR-1175).
+- `shipSteps`, `if (skipWb)`: WRITEBACK -> STATS: the update-branch re-review keeps the run's write-back.
+
+Returns whose edge was taken where their value was returned:
+
+- `buildFromRef`: `return planWrong("pr-review", ...)`: replan.judge was taken at the {plan} return of shipSteps.
+- `buildFromRef`: `return testJudgeReplan(tl)`: replan.judge was taken at the {plan} return of testLoop.

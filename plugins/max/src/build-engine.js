@@ -166,7 +166,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "9.0.1";
+const FLEET_VERSION = "9.0.2";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "max";
 // ONLY_ENGINE_BEGIN
@@ -4132,6 +4132,8 @@ function stop(cls, status, reason) {
   state.stopClass = cls && cls.j ? "judgment" : (typeof cls === "string" && Object.prototype.hasOwnProperty.call(STOP_CLASS, cls) && STOP_CLASS[cls]) || "safety";
   if (cls && cls.j) state.options = cls.j;
   state.stopLog.push(state.stopClass);
+  // 9.0.2 (yaadgaar #126 car 3): the first safety stop, for edge() to throw again when a catch swallowed it
+  if (state.stopClass === "safety" && !state.safety) state.safety = { status, reason, gate: state.stopGate };
   throw new Stop(status, reason);
 }
 // ONLY_ENGINE_BEGIN
@@ -4224,6 +4226,10 @@ const state = {
   // 6.3.0 (ADR-1239): "policy", "arg", "both" or null, and the decisions made instead of Max
   unattended: null,
   autoDecisions: [],
+  // 9.0.2 (yaadgaar #126 car 3): the machine state the run is in (enter(), edge()), and the first safety stop
+  // ({status, reason, gate}) that stop() raised
+  at: null,
+  safety: null,
 };
 
 function gate(msg) {
@@ -4255,6 +4261,110 @@ function halt(cls, status, msg, stopGate) {
   state.stopGate = STOP_GATES.indexOf(stopGate) >= 0 ? stopGate : null;
   gate(msg);
   stop(cls, status, msg);
+}
+
+// ---------------------------------------------------------------- the state machine
+
+// 9.0.2 (yaadgaar #126 car 3): the engine's loops as an explicit machine, not a state interpreter. enter(state)
+// marks where a state starts; every loop-back site calls edge(id, round) before it loops back. The tables are
+// data; tests/state_machine_doc.mjs writes docs/state-machine.md from them and from these comments, and its scan
+// fails when a loop-back site has no edge() call (v902_state_machine.test.mjs).
+const STATES = [
+  // args checks, preflight, run lock, workspace, intake, branch scan
+  "INTAKE",
+  // planAndAudit: planner, plan audit, plan-time checks
+  "PLAN",
+  // commitPlanAndRef: the plan commit and the sealed plan ref (the auto gates follow it)
+  "SEAL",
+  // awaiting_confirmation (terminal for the run)
+  "CONFIRM",
+  // buildFromRef: load and verify the ref, resume decode
+  "LOAD",
+  // testLoop: writers, format-tests, pre-freeze hooks, test judge
+  "TESTS",
+  // freeze: the hash freeze (a re-freeze too)
+  "FREEZE",
+  // a code round: coder, format-code, hasher, hash diff, gates, code judge
+  "CODE",
+  // the commit step and the committed run-state
+  "COMMIT",
+  // fleet scan, tf gate, push
+  "PUSH",
+  // PR open, PR body blocks
+  "PR",
+  // PR review, finding routing
+  "REVIEW",
+  // ledger write-back
+  "WRITEBACK",
+  // the stats block
+  "STATS",
+  // mark ready
+  "READY",
+  // CI watch, classifier, merge, update-branch
+  "CI",
+  // replan: the re-plan up to its new sealed ref
+  "REPLAN",
+  // finishOk
+  "DONE",
+  // finishStop
+  "STOP",
+];
+// id: [from (one or more states), to, round cap]. The cap is the bound the site already checks (its constant, or
+// 1 for a once-only edge); the site passes the round it is in, as it counts it
+const EDGES = {
+  // a plan finding (none human_only, not a repeat of the round before) re-plans: planFindingsStop, round < ctx.maxRounds
+  "plan.audit": ["PLAN", "PLAN", 2],
+  // a secret-like path in the plan scope re-plans once (ADR-1482): a second one is the scope stop
+  "plan.secret": ["PLAN", "PLAN", 1],
+  // test judge revise, or a pre-freeze hook failure: the next test round of this testLoop (short path: 2 rounds)
+  "tests.fix": ["TESTS", "TESTS", 3],
+  // code judge fix_code, or a gate finding (contract, hash, held_out, coverage, security, mutation, obligations):
+  // the next code round (the shared code counter state.rounds.code)
+  "code.fix": ["CODE", "CODE", 3],
+  // code judge fix_tests: a testLoop, then a re-freeze, then the next code round
+  "code.tests": ["CODE", "TESTS", 3],
+  // surviving mutants ruled tests: the augmentation round, once per run (augAt)
+  "code.aug": ["CODE", "TESTS", 1],
+  // a clippy lint on a frozen test line (ADR-1490): one clippy round per run (clippyAt)
+  "code.clippy": ["CODE", "TESTS", 1],
+  // the commit was rejected by a repo commit hook: the next code round (shared code counter)
+  "commit.hook": ["COMMIT", "CODE", 3],
+  // the push was rejected by a repo pre-push hook: back to the coder (shared code counter)
+  "push.hook": ["PUSH", "CODE", 3],
+  // review findings routed to the coder: MAX_REVIEWS reviews (body-only reviews not counted)
+  "review.code": ["REVIEW", "CODE", 2],
+  // the re-review of an update-branch merge routed findings to the coder (R1-R5 pass): MAX_UPDATE_REVIEWS
+  "review.update": ["REVIEW", "CODE", 2],
+  // PR body findings only (ADR-1438, ADR-1447): one pr-opener body update and a re-review (MAX_BODY_FIXES)
+  "review.body": ["REVIEW", "REVIEW", 1],
+  // CI red, caused by the diff, no update-branch yet: a CI-fix coder round (MAX_CI_FIX)
+  "ci.fix": ["CI", "CODE", 2],
+  // update-branch, the base change overlaps PR files: the new head goes through the review again (once per run)
+  "ci.update": ["CI", "REVIEW", 1],
+  // update-branch, no overlap: CI is watched again on the new head (once per run)
+  "ci.rewatch": ["CI", "CI", 1],
+  // CI red, not caused by the diff, every failure an Actions run: one rerun of the failed jobs per CI step
+  "ci.rerun": ["CI", "CI", 1],
+  // a plan_wrong verdict or a plan-target finding: the re-plan; replan() builds at most one re-plan per run
+  // (unattended, state.autoReplanned), else it returns awaiting_confirmation
+  "replan.judge": ["TESTS CODE REVIEW", "REPLAN", 1],
+};
+function enter(s) {
+  state.at = STATES.indexOf(s) >= 0 ? s : null;
+}
+// the guard of every loop-back: a pending safety stop first (thrown again, ADR-1406), then the round cap (an
+// internal stop the site's own check makes unreachable), then the edge is taken: a log() line, never a gate()
+// line (the gate log and the PR stats gates row stay as they are)
+function edge(id, n) {
+  const i = state.stopLog.indexOf("safety");
+  if (i >= 0) {
+    const s = state.safety || {};
+    throw new Stop(s.status || "failed", s.reason || "a safety stop is pending", { cls: "safety", gate: s.gate || null, options: null, seq: i });
+  }
+  const e = Object.prototype.hasOwnProperty.call(EDGES, id) ? EDGES[id] : null;
+  if (!e || !(n >= 1 && n <= e[2])) halt("s", "failed", "internal: edge " + id + " round " + n + " is outside its cap " + (e ? e[2] : "(no such edge)"));
+  log("edge " + id + " round " + n + ": " + (state.at || "?") + " -> " + e[1]);
+  state.at = e[1];
 }
 // a judgment class: 2-3 options built in script code from known values (never relayed text)
 const J = (...o) => ({ j: o });
@@ -4891,6 +5001,7 @@ function recoverOf(status) {
 }
 // ONLY_ENGINE_BEGIN
 function finishStop(e) {
+  enter("STOP");
   // the class, gate and options of the real stop; a later (swallowed) stop only makes the class more severe
   state.stopClass = state.stopLog.slice(e.seq + 1).reduce(worse, e.cls || "safety");
   state.stopGate = e.gate;
@@ -6645,14 +6756,18 @@ function findingsFp(what, findings) {
 }
 // every plan-findings round ends here: a re-plan round, or a stop with options when a finding is
 // human_only (set by its script producer), the round repeats the one before, or the rounds are spent
-function planFindingsStop(cls, ctx, planPath, what, findings, rawMap, plan, stopGate, fallback) {
+// 9.0.2 (#126 car 3): eid "plan.secret" for the secret-path round (ctx.secretRound stays set in later rounds)
+function planFindingsStop(cls, ctx, planPath, what, findings, rawMap, plan, stopGate, fallback, eid) {
   const r = ctx.auditRound || 0;
   const fp = (state.planFp = findingsFp(what, findings.length ? findings : [{ finding: fallback || what }]));
   state.audited = null;
   gate("plan findings fingerprint round " + r + ": " + fp);
   const human = findings.filter((f) => f.human_only === true);
   const same = ctx.lastFp === fp;
-  if (!human.length && !same && r < ctx.maxRounds) return replanWithFindings(Object.assign({}, ctx, { lastFp: fp }), planPath, what, findings, fallback || what, rawMap, plan);
+  if (!human.length && !same && r < ctx.maxRounds) {
+    edge(eid ? "plan.secret" : "plan.audit", eid ? 1 : r + 1);
+    return replanWithFindings(Object.assign({}, ctx, { lastFp: fp }), planPath, what, findings, fallback || what, rawMap, plan);
+  }
   noteRound(r, what, stripHeldOut(findings), roundSnapshot(plan), (ctx.priorRound && ctx.priorRound.symbols) || []);
   const shown = findings.slice(0, 10).map((f) => (f.criterion ? f.criterion + ": " : "") + f.finding);
   const syms = Array.from(new Set(human.map((f) => f.symbol).filter(Boolean)));
@@ -6671,6 +6786,7 @@ function dsnFinding(planPath, lines) {
   return "the plan doc " + planPath + " holds a URL with the mysql scheme" + at + "; placeholders count too, and the plan commit is refused. Name it as \"the YADGAR_TEST_DSN URL\" (or the URL of the repo's declared *_TEST_DSN variable) or describe the DSN in words; never write the scheme, a colon and two slashes";
 }
 async function planAndAudit(ctx0) {
+  enter("PLAN");
   let ctx = Object.assign({ maxRounds: MAX_AUDIT_ROUNDS, auditRound: 0 }, ctx0);
   if (ctx.baseSuffix === undefined) ctx.baseSuffix = ctx.suffix || "";
   const sfx = ctx.suffix || "";
@@ -6755,7 +6871,7 @@ async function planAndAudit(ctx0) {
   if (sec.length) {
     if (ctx.secretRound || (ctx.auditRound || 0) >= ctx.maxRounds) halt("s", "needs_human", "scope check failed: " + sec.join("; "), "scope");
     const secK = Object.keys(SEC_W).filter((w) => secP.some((p) => secWhy(p) === w))[0];
-    return planFindingsStop("s", Object.assign({}, ctx, { secretRound: true }), planPath, SEC_W[secK][0] + " in the plan scope", secP.map((p, i) => ({ criterion: null, finding: sec[i] + "; the scope gate refuses it: " + SEC_W[secWhy(p)][1] })), plan.changed_symbols, plan, "scope");
+    return planFindingsStop("s", Object.assign({}, ctx, { secretRound: true }), planPath, SEC_W[secK][0] + " in the plan scope", secP.map((p, i) => ({ criterion: null, finding: sec[i] + "; the scope gate refuses it: " + SEC_W[secWhy(p)][1] })), plan.changed_symbols, plan, "scope", null, "plan.secret");
   }
   if (drift.length) return planFindingsStop("j", ctx, planPath, "role scope-and-plan contract drift", drift, plan.changed_symbols, plan, "contract");
   const obligations = await screenCheckCmds(plan.repo_obligations, ctx.common.worktree, "Plan", sfx);
@@ -7007,6 +7123,7 @@ function isShortPath(pf) {
 }
 // ONLY_ENGINE_BEGIN
 async function commitPlanAndRef(ctx) {
+  enter("SEAL");
   const sfx = ctx.suffix || "";
   const refName = planRefName(ctx.fields.taskId);
   const base = { worktree: ctx.worktree, branch: ctx.branch, plan_path: ctx.fields.planPath };
@@ -7227,6 +7344,7 @@ function countsOf(h) {
 }
 
 function awaiting(reason, p, pc, extra) {
+  enter("CONFIRM");
   const sec = pc.sections;
   // 8.10.21 (ADR-1761): the sealed plan's sections, read by plan_hash.py
   return stripHeldOut(
@@ -8435,6 +8553,7 @@ function partReader(o) {
 }
 // ONLY_RUN_BEGIN
 async function buildFromRef(input, date, tiny, lay, ws, opt) {
+  enter("LOAD");
   state.mode = "build";
   state.buildRef = tiny;
   state.pendingReplanRef = null;
@@ -9246,6 +9365,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     for (let i = steps.indexOf(from); i < steps.length; i++) {
       const step = steps[i];
       if (step === "push") {
+        enter("PUSH");
         // the repo's own pre-push hooks run here
         phase("PR");
         pushes++;
@@ -9279,6 +9399,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
             halt("s", "failed", pushLabel + ": the relayed hook_rejected result is not the program's (exit_code " + JSON.stringify(push.exit_code === undefined ? null : push.exit_code) + ")");
           const tail = String(push.hook_tail || "").trim();
           gate("push of " + approvedSha + " rejected by a repo hook -> coder (fix_code)");
+          edge("push.hook", state.rounds.code);
           return {
             gate: "push hook",
             findings: [
@@ -9299,6 +9420,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         gate("pushed " + branch + " at " + approvedSha);
         await saveState("pushed", "infra:state:pushed:p" + pushes);
       } else if (step === "pr") {
+        enter("PR");
         prOpens++;
         // 6.3.3 (2144): the pr_body_claim findings of a mixed review go with this call; the fixed ones go with every later call
         if (state.bodyPending) {
@@ -9316,6 +9438,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         // 8.9.8 (#124): the block from the first open on, after the milestone (a stats stop resumes at the review)
         if (!upd) await statsStep("open" + (prOpens > 1 ? ":p" + prOpens : ""));
       } else if (step === "review") {
+        enter("REVIEW");
         if (!pr || !pr.pr_url || pr.pr_number == null) halt("s", "needs_human", "review: no PR to review (pr-opener returned no pr_url/pr_number)", "review");
         // 8.7.0 (#108 step 4): after the pr_open run-state; a re-run resumes at the review
         budgetStop("the review v" + (reviews + 1));
@@ -9350,6 +9473,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
             gate("review v" + reviews + ": changes_requested (" + planF.length + " plan-target) -> re-plan");
             // 8.9.8 review (M1): the review verdict reaches the PR block before the re-plan (after every safety halt)
             await statsStep("review:v" + reviews);
+            edge("replan.judge", 1);
             return { gate: "review", plan: planF.map((f) => ({ target: "plan", criterion: null, finding: reviewFindingText(f) })) };
           }
           // 8.9.15 (#131): a body-category finding takes the body route only with a program fact; with none it goes to
@@ -9373,6 +9497,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
             upd.pr = rv.changed;
             if (bodyF.length) [state.bodyPending, state.bodyPendingFacts] = [bodyF, bfacts];
             gate("review u" + upd.reviews + ": changes_requested (" + codeF.length + " blocking); R1-R5 pass -> code rounds on the update merge " + upd.head + " (within the code-round cap)");
+            edge("review.update", upd.reviews);
             return { gate: "review", update: true, findings: codeF.map((f) => ({ target: "code", criterion: null, finding: reviewFindingText(f) })) };
           }
           // 8.9.10 (#129): title findings alone (no plan, code or body finding left, so no other halt or route applies):
@@ -9394,6 +9519,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
             await saveState("pr_open", "infra:state:pr_open:body-v" + reviews);
             await statsStep(upd ? undefined : "body-v" + reviews);
             gate("review v" + reviews + ": changes_requested (" + bodyF.length + " PR body finding(s)) -> pr-opener body update");
+            edge("review.body", state.bodyFixes);
             i--;
             continue;
           }
@@ -9409,6 +9535,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           gate("review v" + reviews + ": changes_requested (" + codeF.length + " blocking) -> coder (fix_code)");
           // 8.9.8 review (M1): the review verdict reaches the PR block before the coder round (after the MAX_REVIEWS halt)
           await statsStep("review:v" + reviews);
+          edge("review.code", reviews - (state.bodyReviews || 0));
           return { gate: "review", findings: codeF.map((f) => ({ target: "code", criterion: null, finding: reviewFindingText(f) })) };
         }
         // 6.1.0: a review of the update merge (base-author code) never writes its text to the PR body
@@ -9420,17 +9547,22 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         // 8.9.8 review (L2): after the reviewed run-state, so a stats stop here resumes past the review
         if (rv.nits.length && !upd) await statsStep("notes:v" + reviews);
       } else if (step === "writeback") {
+        enter("WRITEBACK");
         // the update-branch re-review keeps the run's write-back
         if (skipWb) continue;
         phase("Write-back");
         wb = await writeBack({ ref, brief, project: input.project || null, remoteSlug, branch, prUrl: pr ? pr.pr_url : null });
         await saveState("written_back", "infra:state:written_back" + (pushes > 1 ? ":p" + pushes : ""));
-      } else if (step === "stats") await statsStep();
-      else if (step === "ready") {
+      } else if (step === "stats") {
+        enter("STATS");
+        await statsStep();
+      } else if (step === "ready") {
+        enter("READY");
         await readyStep();
         // 8.9.3 (#117 d): stats and ready done; never after update-branch (Max: no resume point there)
         if (!state.prUpdated) await saveState("ready", "infra:state:ready" + (pushes > 1 ? ":p" + pushes : ""));
       } else {
+        enter("CI");
         const f = await ciGuard(async () => {
           const r = await ciStep();
           if (r && r.gate === "update") await adoptUpdate(r);
@@ -9440,6 +9572,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         if (f && f.gate === "update") {
           skipWb = true;
           i = steps.indexOf("review") - 1;
+          edge("ci.update", 1);
           continue;
         }
         if (f) return f;
@@ -9564,6 +9697,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           head = u.head;
           o = await orchScan(head, "u1");
           judge();
+          edge("ci.rewatch", 1);
           continue;
         }
         halt("s", "needs_human", "green, merge blocked: " + (m.error || m.blocked || "not merged") + " (" + pr.pr_url + ")", "merge");
@@ -9596,6 +9730,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         state.rounds.ci = (state.rounds.ci || 0) + 1;
         ci.fix_rounds = state.rounds.ci;
         gate("CI red on " + approvedSha + ": " + rep + " -> coder (CI-fix round " + state.rounds.ci + ")");
+        edge("ci.fix", state.rounds.ci);
         return {
           gate: "ci",
           findings: byDiff.map((f) => ({
@@ -9612,6 +9747,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         const rr = await prState("infra:ci-rerun", ["rerun", g, remoteSlug, JSON.stringify(ids)], "rerun the failed jobs of the fleet's own PR once", "ci");
         if (rr.error === null) {
           gate("CI red, not caused by the diff: " + rep + "; reran the failed jobs once");
+          edge("ci.rerun", 1);
           continue;
         }
         gate("warning: rerun failed: " + rr.error);
@@ -9838,6 +9974,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   }
 
   function finishOk(resumedAt) {
+    enter("DONE");
     history.agents += state.agents - opt.agentsBase;
     gate("cumulative: run " + history.runs + ", re-plans " + history.replans + ", agents " + history.agents);
     const out = finish("ok", resumedAt === "done" ? "resumed: the run had already finished; recorded result" : (state.prReady ? "PR ready for review" : mergeAfter !== null ? "draft PR (merge after: " + mergeAfter + ")" : "draft PR (policy pr_ready false)") + (state.ciNote ? "; " + state.ciNote : ""));
@@ -10200,6 +10337,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   }
   const testJudgeReplan = (tl) => planWrong("test-judge", tl.plan, tl.fp.head, tl.fp.tree);
   async function testLoop(pending, codeFindings) {
+    enter("TESTS");
     for (let i = 0; i < maxTestRounds; i++) {
       state.rounds.tests++;
       const n = state.rounds.tests;
@@ -10239,6 +10377,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           if (!next.length) halt("s", "needs_human", "infra:format-tests:r" + n + ": pre-freeze checks fail on " + listed + ", which no pending writer owns", "ownership");
           pending = next;
           gate("infra:format-tests:r" + n + ": pre-freeze checks fail on " + listed + "; fix_tests round to " + pending.map((p) => p.criterion.id).join(", "));
+          edge("tests.fix", i + 1);
           continue;
         }
       } else {
@@ -10268,6 +10407,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         // 6.3.0: a test-judge plan finding takes the plan_wrong re-plan path
         if (planF.length) {
           gate("test-judge raised a plan finding: " + planF.map((f) => (f.criterion || "-") + ": " + f.finding).join("; ") + "; re-plan");
+          edge("replan.judge", 1);
           return { plan: planF, fp: jt.state.fingerprint };
         }
         if (tj.verdict === "approve") {
@@ -10290,6 +10430,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         jt = await judged("fleet-test-judge", tl, "test-judge:r" + n + ":again", Object.assign({}, judgeInputs, { retry_reason: w }), mainWt, "Tests", last, hashedFiles, { buildKeys: ["tjudge-r" + n] });
       }
       gate("test-judge r" + n + ": revise -> " + pending.map((p) => p.criterion.id).join(", "));
+      if (i + 1 < maxTestRounds) edge("tests.fix", i + 1);
     }
     halt(J_BUILD(state.branch), "needs_human", "test rounds exhausted (" + maxTestRounds + ") without test-judge approval", "rounds");
   }
@@ -10299,6 +10440,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   let freezeRef = null;
   let codeBaseRef = null;
   async function freeze(refreeze) {
+    enter("FREEZE");
     // purge, hasher and the hash-diff of the changed test files
     if (refreeze) reserve(3, "re-freeze");
     freezes++;
@@ -10435,6 +10577,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       if (state.rounds.code > m0 && !commitsMade) budgetStop("code round " + (state.rounds.code + 1));
       state.rounds.code++;
       const m = state.rounds.code;
+      enter("CODE");
       lastRoundGate = null;
       reserve(11 + (planFacts.changed_symbols ? 1 : 0) + (scriptPathsOf(planFacts.repo_obligations).length ? 1 : 0), "code round " + m);
       const codeInputs = Object.assign({}, common, planCtx, planFacts, {
@@ -10518,6 +10661,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         ];
         gate("code round " + m + ": " + coderDriftOk.msg + " -> coder output rejected; routed as a finding");
         judgePrior = judgePrior.concat(coderFindings);
+        edge("code.fix", m);
         continue;
       }
       if (viol.length) {
@@ -10536,6 +10680,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         ];
         gate("code round " + m + ": hash violation on " + logPath(viol.join(", ")) + " -> coder output rejected");
         judgePrior = judgePrior.concat(coderFindings);
+        edge("code.fix", m);
         continue;
       }
       // 8.9.22 (#150, ADR-1490): a clippy lint in a frozen test file is a scripted fix_tests round: its writers
@@ -10562,6 +10707,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           lastRoundGate = "clippy";
           coderFindings = [];
           judgePrior = [];
+          edge("code.clippy", 1);
           phase("Tests");
           clipRound = { findings: [].concat(...ids.map((id) => by[id])), rule: "narrow lint fix on the cited lines; a weakened or removed assertion means revise" };
           const tl = await testLoop(ids.map((id) => ({ criterion: testable.find((t) => t.id === id), findings: [{ target: "tests", criterion: id, finding: "cargo clippy (-D warnings), run by the workflow after the coder, reports lint(s) in your frozen test file(s): " + by[id].join(", ") + ". Fix these lines and keep what each test checks. Change only the cited lines (and at most 2 lines around each); the workflow refuses any other edit." }] })), null);
@@ -10634,16 +10780,21 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       // 6.1.0 R6: never a test writer, re-freeze or re-plan on the forge's merge
       if (updRound && (cj.verdict === "plan_wrong" || cj.verdict === "fix_tests"))
         halt(J_BASE, "needs_human", "code judge returned " + cj.verdict + " in a code round after update-branch: no test writer, re-freeze or re-plan runs on the forge's merge " + upd.head + "; re-plan on the new base or fix by hand", "review");
-      if (cj.verdict === "plan_wrong") return planWrong("code-judge", routed.filter((f) => f.target === "plan"), jc.state.fingerprint.head, codeTree, !!tc);
+      if (cj.verdict === "plan_wrong") {
+        edge("replan.judge", 1);
+        return planWrong("code-judge", routed.filter((f) => f.target === "plan"), jc.state.fingerprint.head, codeTree, !!tc);
+      }
       if (cj.verdict === "fix_code") {
         coderFindings = routed.filter((f) => f.target === "code");
         judgePrior = coderFindings.slice();
         gate("code-judge r" + m + ": fix_code -> coder (" + coderFindings.length + " findings)");
+        edge("code.fix", m);
         continue;
       }
       if (cj.verdict === "fix_tests") {
         const tf = routed.filter((f) => f.target === "tests");
         gate("code-judge r" + m + ": fix_tests -> test-judge (" + tf.length + " findings)");
+        edge("code.tests", m);
         phase("Tests");
         const tl = await testLoop([], tf);
         if (tl) return testJudgeReplan(tl);
@@ -10666,6 +10817,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         judgePrior = coderFindings.slice();
         lastRoundGate = "held_out";
         gate("code round " + m + ": held_out gate: approve -> fix_code (" + hoF.findings + ")");
+        edge("code.fix", m);
         continue;
       }
       // 8.0.0 (G2, ADR-1316): an approve leaves no uncovered added line unexempted (routed as the obligations gate)
@@ -10675,6 +10827,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         judgePrior = coderFindings.slice();
         lastRoundGate = "coverage";
         gate("code round " + m + ": coverage gate: code-judge approve converted to fix_code (" + covLeft.length + " line(s): " + covLeft.map(capId).join(", ") + ")");
+        edge("code.fix", m);
         continue;
       }
       // 8.0.0 (G7, ADR-1315): every security finding line needs a reasoned exemption; a secret never has one
@@ -10685,6 +10838,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         judgePrior = coderFindings.slice();
         lastRoundGate = "security_scan";
         gate("code round " + m + ": security gate: code-judge approve converted to fix_code (" + secLeft.length + " line(s))");
+        edge("code.fix", m);
         continue;
       }
       // 8.0.0 (G5, ADR-1316): every survivor ruled; one ruled code goes to the coder
@@ -10717,6 +10871,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         state.augMut = aug.mut.map((v) => ({ path: v.path, line: v.line, op: v.op, site: v.site }));
         gate("code round " + m + ": mutation gate: augmentation round for " + aug.mut.map((v) => v.id).join(", ") + " -> " + files.join(", "));
         const prev = writerOut[c0.id];
+        edge("code.aug", 1);
         phase("Tests");
         const tl = await testLoop([{ criterion: aug.c, findings: mutT.map((f) => ({ target: "tests", criterion: c0.id, finding: f.finding })) }], null);
         if (tl) return testJudgeReplan(tl);
@@ -10733,6 +10888,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         judgePrior = coderFindings.slice();
         lastRoundGate = "mutation";
         gate("code round " + m + ": mutation gate: code-judge approve converted to fix_code (" + mutF.length + " finding(s))");
+        edge("code.fix", m);
         continue;
       }
       // 6.1.0: after update-branch the surface at d; obligations see the PR net diff (u1 review paths) and the delta
@@ -10767,6 +10923,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           "code round " + m + ": obligations gate: code-judge approve converted to fix_code (" +
             obFail.map((f) => f.finding).join("; ") + ")",
         );
+        edge("code.fix", m);
         continue;
       }
       gate("code-judge r" + m + ": approve of tree " + codeTree);
@@ -10788,6 +10945,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       const prParent = !commitsMade && opt.prHead ? opt.prHead : null;
       // the PR is only touched when its push, PR update and re-review all fit the agent cap
       if (prParent) reserve(OPEN_PR_SHIP_AGENTS, "the rebuilt commit on the open PR (commit, push, PR update, review)");
+      enter("COMMIT");
       await resetBuild("commit:r" + m, ["commit-r" + m], "Code");
       const cs = await infra(
         "infra:commit:r" + m,
@@ -10822,6 +10980,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         judgePrior = coderFindings.slice();
         lastRoundGate = "commit hook";
         gate("code round " + m + ": commit rejected by a repo hook -> coder (fix_code)");
+        edge("commit.hook", m);
         continue;
       }
       if (cs.commit_result !== "committed" || typeof cs.head !== "string" || !SHA_RE.test(cs.head))
@@ -10988,6 +11147,7 @@ async function reviewStep(k, ctx) {
 // ONLY_RUN_END
 // ONLY_ENGINE_BEGIN
 async function replan(ctx) {
+  enter("REPLAN");
   const { ref, brief, names, lay, common, date, history, remoteSlug, remoteUrl, runtimeDocs } = ctx;
   const who = ctx.source || "code-judge";
   if (!ctx.findings.length) halt("s", "needs_human", who + " verdict plan_wrong without a plan finding");
@@ -11700,7 +11860,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "4091af711bf90d13a1985700a5f570d58335b33cc00570950c471faf7e90977b";
+const RUN_SHA256 = "bc9869b7f805021bf13d6f10d85147ec9b935cdf8ad7c7b4ac89154576ffdd3a";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));
@@ -11938,6 +12098,7 @@ async function main(input) {
     stop("s", "needs_human", "args.mode must be \"plan\", \"build\" or \"probe\", got " + JSON.stringify(mode === undefined ? null : mode) + ": run /build-task <task>");
   state.mode = mode;
   state.launch = mode;
+  enter("INTAKE");
   state.tagRepo = cleanRepo(input.repo);
   // 8.0.1: meta.name is a literal; the first narrator line tells two live runs apart
   // 8.10.20 (#193 review nit): input.input is untrusted: logPart keeps the tag charset and single spaces

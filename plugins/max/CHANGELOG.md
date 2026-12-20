@@ -1,5 +1,48 @@
 # Changelog
 
+## [9.0.2] - 2026-12-21
+
+max 9.0.2 (yaadgaar `#126` car 3): the engine's loops are an explicit state machine. `STATES` and
+`EDGES` are tables in the source, and every loop-back site calls one guard, `edge(id, round)`. No
+behaviour change: the guard adds one `log()` line per loop-back and stops nothing that the site
+lets loop.
+
+### Added
+
+- `STATES` (19 states, `INTAKE` to `STOP`) and `EDGES` (17 loop-back edges, each
+  `[from, to, round cap]`) in `src/build-engine.js`. `enter(state)` marks where a state starts and
+  sets `state.at`.
+- `edge(id, round)`, called by every loop-back site before it loops back. Its checks, in order:
+  1. A pending safety stop: when `state.stopLog` holds a safety stop that a catch swallowed,
+     `edge()` throws it again before any other check (design risk R5, ADR-1406). `stop()` records
+     the first safety stop in `state.safety` for this.
+  2. The round cap: the site passes the round it is in, as it counts it. A round outside the cap is
+     an internal safety stop. Each cap is the constant the site already checks, so the site's own
+     stop comes first and this stop never fires while the two agree.
+  3. One `edge <id> round <n>: <from> -> <to>` line through `log()` only. It never goes through
+     `gate()`, so the gate log and the "gates" row of the PR stats block do not change.
+- Two edges that the design table did not name: `ci.rerun` (the one rerun of failed CI jobs per CI
+  step) and `review.update` (the update-branch re-review that routes findings to the coder, bounded
+  by `MAX_UPDATE_REVIEWS`). `plan.secret` and `plan.audit` are told apart by a new last argument of
+  `planFindingsStop`.
+- `tests/state_machine_doc.mjs`: the loop-back scan (Node's bundled acorn) and the generator of
+  `docs/state-machine.md`. The scan fails when a `continue` of a round loop, a return in a round
+  loop of an object with a `findings`, `update` or `plan` key, or a return of `planWrong()` or
+  `replanWithFindings()` has no earlier `edge()` call in its block; when a round loop that falls
+  through has no `edge()` at its end; when a loop inside a round loop is not classified; and when a
+  cap is not its constant. Forward skips and the returns whose edge was taken at their source are
+  listed by name.
+- `tests/v902_state_machine.test.mjs`: the scan and the doc, the pinned edge-site inventory,
+  mutations of each kind of site, the guard order, and a run whose edge line is in its log and not
+  in its gate log.
+
+### Changed
+
+- `docs/stop-classes.md`: one new site, the internal round-cap stop of `edge()` (safety). No other
+  site changes its class.
+- `v880_stop_class`: four places build a `Stop` now; the fourth is `edge()`'s re-throw, always as
+  safety.
+
 ## [9.0.1] - 2026-12-20
 
 max 9.0.1 (yaadgaar `#126` car 2): the differential harness of 8.10.0 is a committed test tool. It

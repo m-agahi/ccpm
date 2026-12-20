@@ -107,7 +107,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.1";
+const FLEET_VERSION="9.0.2";
 const PLUGIN_NAME="max";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -2980,6 +2980,7 @@ function stop(cls,status,reason){
 state.stopClass=cls&&cls.j?"judgment":(typeof cls==="string"&&Object.prototype.hasOwnProperty.call(STOP_CLASS,cls)&&STOP_CLASS[cls])||"safety";
 if(cls&&cls.j)state.options=cls.j;
 state.stopLog.push(state.stopClass);
+if(state.stopClass==="safety"&&!state.safety)state.safety={status,reason,gate:state.stopGate};
 throw new Stop(status,reason);
 }
 const SEVERITY=["mechanical","transient","judgment","safety"];
@@ -3042,6 +3043,8 @@ dbTarget:null,
 tail:0,
 unattended:null,
 autoDecisions:[],
+at:null,
+safety:null,
 };
 function gate(msg){
 state.gateLog.push(msg);
@@ -3063,6 +3066,60 @@ function halt(cls,status,msg,stopGate){
 state.stopGate=STOP_GATES.indexOf(stopGate)>=0?stopGate:null;
 gate(msg);
 stop(cls,status,msg);
+}
+const STATES=[
+"INTAKE",
+"PLAN",
+"SEAL",
+"CONFIRM",
+"LOAD",
+"TESTS",
+"FREEZE",
+"CODE",
+"COMMIT",
+"PUSH",
+"PR",
+"REVIEW",
+"WRITEBACK",
+"STATS",
+"READY",
+"CI",
+"REPLAN",
+"DONE",
+"STOP",
+];
+const EDGES={
+"plan.audit":["PLAN","PLAN",2],
+"plan.secret":["PLAN","PLAN",1],
+"tests.fix":["TESTS","TESTS",3],
+"code.fix":["CODE","CODE",3],
+"code.tests":["CODE","TESTS",3],
+"code.aug":["CODE","TESTS",1],
+"code.clippy":["CODE","TESTS",1],
+"commit.hook":["COMMIT","CODE",3],
+"push.hook":["PUSH","CODE",3],
+"review.code":["REVIEW","CODE",2],
+"review.update":["REVIEW","CODE",2],
+"review.body":["REVIEW","REVIEW",1],
+"ci.fix":["CI","CODE",2],
+"ci.update":["CI","REVIEW",1],
+"ci.rewatch":["CI","CI",1],
+"ci.rerun":["CI","CI",1],
+"replan.judge":["TESTS CODE REVIEW","REPLAN",1],
+};
+function enter(s){
+state.at=STATES.indexOf(s)>=0?s:null;
+}
+function edge(id,n){
+const i=state.stopLog.indexOf("safety");
+if(i>=0){
+const s=state.safety||{};
+throw new Stop(s.status||"failed",s.reason||"a safety stop is pending",{cls:"safety",gate:s.gate||null,options:null,seq:i});
+}
+const e=Object.prototype.hasOwnProperty.call(EDGES,id)?EDGES[id]:null;
+if(!e||!(n>=1&&n<=e[2]))halt("s","failed","internal: edge "+id+" round "+n+" is outside its cap "+(e?e[2]:"(no such edge)"));
+log("edge "+id+" round "+n+": "+(state.at||"?")+" -> "+e[1]);
+state.at=e[1];
 }
 const J=(...o)=>({j:o});
 const O_DIRECT="make the change outside the fleet, as a direct reviewed PR";
@@ -3584,6 +3641,7 @@ a.rerun_of=state.nonce;
 return{class:c,action:"rerun",args:a};
 }
 function finishStop(e){
+enter("STOP");
 state.stopClass=state.stopLog.slice(e.seq+1).reduce(worse,e.cls||"safety");
 state.stopGate=e.gate;
 state.options=e.options;
@@ -4757,14 +4815,17 @@ function findingsFp(what,findings){
 const n=(x)=>String(x==null?"":x).toLowerCase().replace(/\s+/g," ").trim();
 return sha256Hex(JSON.stringify(findings.map((f)=>JSON.stringify([n(what),n(f.symbol||f.criterion),n(f.finding)])).sort())).slice(0,16);
 }
-function planFindingsStop(cls,ctx,planPath,what,findings,rawMap,plan,stopGate,fallback){
+function planFindingsStop(cls,ctx,planPath,what,findings,rawMap,plan,stopGate,fallback,eid){
 const r=ctx.auditRound||0;
 const fp=(state.planFp=findingsFp(what,findings.length?findings:[{finding:fallback||what}]));
 state.audited=null;
 gate("plan findings fingerprint round "+r+": "+fp);
 const human=findings.filter((f)=>f.human_only===true);
 const same=ctx.lastFp===fp;
-if(!human.length&&!same&&r<ctx.maxRounds)return replanWithFindings(Object.assign({},ctx,{lastFp:fp}),planPath,what,findings,fallback||what,rawMap,plan);
+if(!human.length&&!same&&r<ctx.maxRounds){
+edge(eid?"plan.secret":"plan.audit",eid?1:r+1);
+return replanWithFindings(Object.assign({},ctx,{lastFp:fp}),planPath,what,findings,fallback||what,rawMap,plan);
+}
 noteRound(r,what,stripHeldOut(findings),roundSnapshot(plan),(ctx.priorRound&&ctx.priorRound.symbols)||[]);
 const shown=findings.slice(0,10).map((f)=>(f.criterion?f.criterion+": ":"")+f.finding);
 const syms=Array.from(new Set(human.map((f)=>f.symbol).filter(Boolean)));
@@ -4782,6 +4843,7 @@ const at=lines.length?" at line "+lines.join(", "):" (unread: over 8 MiB)";
 return"the plan doc "+planPath+" holds a URL with the mysql scheme"+at+"; placeholders count too, and the plan commit is refused. Name it as \"the YADGAR_TEST_DSN URL\" (or the URL of the repo's declared *_TEST_DSN variable) or describe the DSN in words; never write the scheme, a colon and two slashes";
 }
 async function planAndAudit(ctx0){
+enter("PLAN");
 let ctx=Object.assign({maxRounds:MAX_AUDIT_ROUNDS,auditRound:0},ctx0);
 if(ctx.baseSuffix===undefined)ctx.baseSuffix=ctx.suffix||"";
 const sfx=ctx.suffix||"";
@@ -4852,7 +4914,7 @@ const sec=secP.map((p)=>"path "+JSON.stringify(p)+": "+secWhy(p));
 if(sec.length){
 if(ctx.secretRound||(ctx.auditRound||0)>=ctx.maxRounds)halt("s","needs_human","scope check failed: "+sec.join("; "),"scope");
 const secK=Object.keys(SEC_W).filter((w)=>secP.some((p)=>secWhy(p)===w))[0];
-return planFindingsStop("s",Object.assign({},ctx,{secretRound:true}),planPath,SEC_W[secK][0]+" in the plan scope",secP.map((p,i)=>({criterion:null,finding:sec[i]+"; the scope gate refuses it: "+SEC_W[secWhy(p)][1]})),plan.changed_symbols,plan,"scope");
+return planFindingsStop("s",Object.assign({},ctx,{secretRound:true}),planPath,SEC_W[secK][0]+" in the plan scope",secP.map((p,i)=>({criterion:null,finding:sec[i]+"; the scope gate refuses it: "+SEC_W[secWhy(p)][1]})),plan.changed_symbols,plan,"scope",null,"plan.secret");
 }
 if(drift.length)return planFindingsStop("j",ctx,planPath,"role scope-and-plan contract drift",drift,plan.changed_symbols,plan,"contract");
 const obligations=await screenCheckCmds(plan.repo_obligations,ctx.common.worktree,"Plan",sfx);
@@ -5063,6 +5125,7 @@ function isShortPath(pf){
 return!!pf&&typeof pf.est_diff_lines==="number"&&pf.est_diff_lines<SHORT_PATH_MAX_DIFF&&pf.new_behaviour===false;
 }
 async function commitPlanAndRef(ctx){
+enter("SEAL");
 const sfx=ctx.suffix||"";
 const refName=planRefName(ctx.fields.taskId);
 const base={worktree:ctx.worktree,branch:ctx.branch,plan_path:ctx.fields.planPath};
@@ -5240,6 +5303,7 @@ delete o.preflight;
 return o;
 }
 function awaiting(reason,p,pc,extra){
+enter("CONFIRM");
 const sec=pc.sections;
 return stripHeldOut(
 Object.assign(finish("awaiting_confirmation",reason),{
@@ -6004,6 +6068,7 @@ return{count,parts,content:js.every((x)=>x!==null)?js.join(""):null};
 return{joined,partOk,countOf,readParts};
 }
 async function replan(ctx){
+enter("REPLAN");
 const{ref,brief,names,lay,common,date,history,remoteSlug,remoteUrl,runtimeDocs}=ctx;
 const who=ctx.source||"code-judge";
 if(!ctx.findings.length)halt("s","needs_human",who+" verdict plan_wrong without a plan finding");
@@ -6400,7 +6465,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "4091af711bf90d13a1985700a5f570d58335b33cc00570950c471faf7e90977b";
+const RUN_SHA256 = "bc9869b7f805021bf13d6f10d85147ec9b935cdf8ad7c7b4ac89154576ffdd3a";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
@@ -6548,6 +6613,7 @@ if(MODES.indexOf(mode)<0)
 stop("s","needs_human","args.mode must be \"plan\", \"build\" or \"probe\", got "+JSON.stringify(mode===undefined?null:mode)+": run /build-task <task>");
 state.mode=mode;
 state.launch=mode;
+enter("INTAKE");
 state.tagRepo=cleanRepo(input.repo);
 log(mode+" "+logPart(input.input||(input.plan_ref||{}).plan_ref||input.repo,60));
 if(mode!=="build")tagLog();
