@@ -167,7 +167,8 @@ test("8.7.0 budget: a build over the budget stops before a code re-round with fr
   s.__budget = ls.budget;
   const b = await runOne(s, buildArgs(plan));
   assert.equal(b.result.stop_gate, "budget", b.result.reason);
-  assert.match(b.result.reason, /before code round 2(;|$)/);
+  // 9.0.7 (car 7): the loop-back edge checks the run cap first, at the same point (before code round 2)
+  assert.match(b.result.reason, /before the loop-back code\.fix round 1(;|$)/);
   assert.ok(!b.labels.includes("role:fleet-coder:r2"), b.labels.join(", "));
   assert.match(b.result.freeze_digest, /^[0-9a-f]{64}$/);
   assert.ok(b.result.plan_ref);
@@ -196,7 +197,8 @@ test("8.7.0 budget: a fix_tests re-round stops before its writers write, with fr
   s.__budget = ls.budget;
   const b = await runOne(s, buildArgs(plan));
   assert.equal(b.result.stop_gate, "budget", b.result.reason);
-  assert.match(b.result.reason, /before test round 3(;|$)/);
+  // 9.0.7 (car 7): the loop-back edge checks the run cap first, at the same point (before test round 3)
+  assert.match(b.result.reason, /before the loop-back tests\.fix round 1(;|$)/);
   assert.ok(!b.labels.some((l) => /^role:fleet-test-writer:.*:r3$/.test(l)), b.labels.join(", "));
   assert.match(b.result.freeze_digest, /^[0-9a-f]{64}$/);
   // not re-frozen yet: the frozen resume runs the coder again on the coder's tree
@@ -210,7 +212,9 @@ test("8.7.0 budget: a fix_tests re-round stops before its writers write, with fr
   assert.equal(r.result.resumed_at, "frozen");
 });
 
-test("8.7.0 budget: a code round after the first commit is not checked (the run-state resume refuses the coder's edits); the next review is", async () => {
+// 9.0.7 (yaadgaar #126 car 7): was "a code round after the first commit is not checked; the next review is". The
+// loop-back review.code checks the run cap now: the stop comes before the coder, after the reviewed run-state
+test("9.0.7 budget: a review's loop-back to the coder after the first commit is checked: it stops before the coder; the re-run resumes at the review", async () => {
   const CODE = { id: "R2", severity: "blocking", category: "correctness", file: "src/x.py", line: 3, summary: "empty input passes", evidence: "ran x" };
   const REV = (v, fs) => ({ status: "ok", reason: "x", verdict: v, findings: fs, touches_gate: false, checked: [] });
   const s = happy();
@@ -229,17 +233,31 @@ test("8.7.0 budget: a code round after the first commit is not checked (the run-
     "role:fleet-pr-opener:p2": { status: "ok", reason: "updated", pr_url: "https://github.com/o/r/pull/7", pr_number: 7, created: false, template_used: null, gates_not_run_stated: true },
     "role:pr-review:v2": REV("approve", []),
   });
+  const states = {};
+  recording(s, states);
   const plan = await runOne(s, ARGS);
   const ls = lateSpend();
   after(s, "role:pr-review:v1", ls.on);
   s.__budget = ls.budget;
   const b = await runOne(s, buildArgs(plan));
   assert.equal(b.result.stop_gate, "budget", b.result.reason);
-  assert.match(b.result.reason, /before the review v2(;|$)/);
-  assert.ok(b.labels.includes("role:fleet-coder:r2"), b.labels.join(", "));
+  assert.equal(b.result.stop_class, "safety");
+  assert.match(b.result.reason, /before the loop-back review\.code round 1(;|$)/);
+  assert.ok(!b.labels.includes("role:fleet-coder:r2"), b.labels.join(", "));
+  // the last run-state is pr_open (the reviewed one is written when the review's routing ends)
+  assert.deepEqual(Object.keys(states).sort(), ["committed", "pr_open", "pushed"]);
+  delete s.__budget;
+  rerun(s, states.pr_open);
+  const r = await runOne(s, buildArgs(plan));
+  noUnscripted(r);
+  assert.equal(r.result.status, "ok", r.result.reason);
+  assert.equal(r.result.resumed_at, "review");
+  assert.ok(r.labels.includes("role:fleet-coder:r2"), r.labels.join(", "));
 });
 
-test("8.7.0 budget: the first test round before the freeze is not checked (no resumable state before the freeze)", async () => {
+// 9.0.7 (yaadgaar #126 car 7): was "the first test round before the freeze is not checked". The loop-back tests.fix
+// checks the run cap now: before the freeze no state resumes, so the re-run builds from the plan ref again
+test("9.0.7 budget: a test round before the freeze is checked on its loop-back: no freeze_digest yet; the re-run builds from the plan ref", async () => {
   const s = happy({
     script: {
       "role:fleet-test-judge:r1": { status: "ok", verdict: "revise", routed_findings: [{ target: "tests", criterion: "AC2", finding: "weak assert" }] },
@@ -255,8 +273,16 @@ test("8.7.0 budget: the first test round before the freeze is not checked (no re
   s.__budget = ls.budget;
   const b = await runOne(s, buildArgs(plan));
   assert.equal(b.result.stop_gate, "budget", b.result.reason);
-  assert.match(b.result.reason, /before the coder(;|$)/);
-  assert.ok(b.labels.includes("role:fleet-test-writer:AC2:r2"));
+  assert.equal(b.result.stop_class, "safety");
+  assert.match(b.result.reason, /before the loop-back tests\.fix round 1(;|$)/);
+  assert.ok(!b.labels.includes("role:fleet-test-writer:AC2:r2"), b.labels.join(", "));
+  // no handle: no freeze_digest, no checkpoint; the re-run is the same build args (its plan_ref) again
+  assert.equal(b.result.freeze_digest, undefined);
+  assert.equal(b.result.checkpoint, undefined);
+  delete s.__budget;
+  const r = await runOne(s, buildArgs(plan));
+  assert.equal(r.result.status, "ok", r.result.reason);
+  assert.ok(r.labels.includes("role:fleet-test-writer:AC2:r2"));
 });
 
 // the build's run-state writes, recorded per last_gate (as v600_s1)
@@ -287,7 +313,8 @@ test("8.7.0 budget: a build over the budget stops before the review, after the p
   s.__budget = ls.budget;
   const b = await runOne(s, { mode: "build", plan_ref: plan.result.plan_ref, date: ARGS.date, project: "o/r" });
   assert.equal(b.result.stop_gate, "budget", b.result.reason);
-  assert.match(b.result.reason, /before the review v1(;|$)/);
+  // 9.0.7 (car 7): the REVIEW entry checks the run cap first, at the same point (before the review v1)
+  assert.match(b.result.reason, /before the REVIEW state(;|$)/);
   assert.equal(states.pr_open.last_gate, "pr_open");
   assert.ok(!b.labels.includes("role:pr-review:v1"), b.labels.join(", "));
   assert.match(b.result.freeze_digest, /^[0-9a-f]{64}$/);

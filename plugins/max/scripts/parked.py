@@ -588,7 +588,8 @@ elif mode in ('claim', 'release', 'beat', 'rerun'):
             out['held_by'] = h[0]
         emit(out)
         sys.exit(0)
-    out = {'claimed': False, 'again': False, 'stale': None, 'held_by': None, 'lock': lock, 'args': args}
+    # max 9.0.7 (yaadgaar #126 car 7): claimed_at, the held lock's started (the run's start; a re-claim keeps it)
+    out = {'claimed': False, 'again': False, 'stale': None, 'held_by': None, 'lock': lock, 'claimed_at': None, 'args': args}
     if create():
         out['claimed'] = True
     else:
@@ -616,6 +617,9 @@ elif mode in ('claim', 'release', 'beat', 'rerun'):
             out['held_by'] = h[0]
         elif create():
             out['claimed'] = True
+    if out['claimed']:
+        h = holder()
+        out['claimed_at'] = h[0]['started'] if h and h[0]['nonce'] == nonce else None
     emit(out)
 else:
     sys.exit('usage: read <scratch> <tip> | read-part <scratch> <run> <k> | write <scratch> <run> <chunk dir> <n> <expected> <shas> | park <worktree> <plan path> <scratch> <run> | unpark <worktree> <plan path> <scratch> <run> <sha256> | retire <dir> <used> | claim <repo> <task id> <nonce> <mode> | release <repo> <task id> <nonce> | beat <repo> <task id> <nonce> | rerun <repo> <task id> <nonce>')

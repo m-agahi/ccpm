@@ -1533,8 +1533,19 @@ names at most 5 findings by an identifier-shaped symbol or criterion id, and lea
   `needs_human` at gate `budget` with options; a plan stop parks its checkpoint, a build stop
   returns `freeze_digest` and `plan_ref` (frozen resume at the coder; a stop before a review
   resumes from the run-state at the review). A resume after a fix_tests re-freeze is refused as
-  for any other stop ("re-frozen after fix_tests"). The test rounds before the first freeze are
-  not checked: no saved state resumes them (the writers' files are uncommitted).
+  for any other stop ("re-frozen after fix_tests"). Up to 9.0.6 the test rounds before the first
+  freeze were not checked: no saved state resumes them (the writers' files are uncommitted).
+- Budgets (9.0.7, yaadgaar #126 car 7). Every state entry (but `CONFIRM`, `DONE` and `STOP`) and
+  every loop-back edge also checks the run budget ("spent before the <STATE> state", "spent before
+  the loop-back <id> round <n>"). A stop before the first freeze, a test round's loop-back
+  included, has no handle: the re-run builds from the plan ref again. A run takes at most 12
+  loop-backs (`MAX_LOOPBACKS`; the 13th stops `needs_human` at gate `budget`). Report-only, with a
+  `warning: budget (report-only): ...` gate line once per cap and never a stop, checked on a
+  loop-back edge for the group of its source state: output tokens per group (plan 500000, build
+  1000000, ship 500000), capped agents per group (plan 40, build 80, ship 40; 160 in total) and the
+  wall time (360 min, from `elapsed_s` of the last run-state write, which `state_write.py` reads
+  from the run lock). The agent cap that stops is still 100 per run. A forward step never checks a
+  group cap. The group and wall caps get their stop values from real runs (car 11).
 
 ### Mechanical repairs and transient retries (8.7.0, yaadgaar #108 step 4, ADR-1397)
 
@@ -1926,13 +1937,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/max:build-task probe`) on 9.0.6 shows the hook line in the debug log
+real auto-mode probe (`/max:build-task probe`) on 9.0.7 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.6/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.6/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.7/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.7/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/max/*/scripts`). A `*` there can

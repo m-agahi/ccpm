@@ -24,12 +24,18 @@ is stale, and when a loop-back site has no `edge()` call.
    own class (judgment at every build site; a plan-findings site keeps the class it passes): the
    fingerprint adds no class. A repeat never takes the edge. Else the round joins the list
    (`state.seen`, persisted in the `loop` record; a re-plan resets it).
-4. The edge is taken: one `edge <id> round <n>: <from> -> <to>` log line. The line is a `log()` line
+4. The budgets (car 7, 9.0.7): the run cap of output tokens (`RUN_BUDGET`, policy `run_budget`; `enter()`
+   checks it too, at every state entry but `CONFIRM`, `DONE` and `STOP`), then the loop-back cap
+   (`MAX_LOOPBACKS`, 12 `edge()` calls per run): each a safety stop at gate `budget`. Then the
+   report-only caps of the source state's group (`GROUP`): output tokens (`GROUP_TOKENS`), capped agents
+   (`GROUP_AGENTS`) and the wall time (`RUN_WALL_MINUTES`, from the last checked run-state write): a
+   `warning:` gate line once per cap and run (the PR stats gates row counts none), never a stop. A forward
+   state entry checks no group cap.
+5. The edge is taken: one `edge <id> round <n>: <from> -> <to>` log line. The line is a `log()` line
    only, never a `gate()` line, so the gate log and the PR stats block do not change.
 
 Car 3 adds one behaviour: a safety stop that a catch swallowed, followed by a loop-back, now stops at
-that `edge()` (step 1; before, the run looped back). No scenario of the suite reaches it. Car 7 adds
-the budgets between the fingerprint and the log line.
+that `edge()` (step 1; before, the run looped back). No scenario of the suite reaches it.
 
 ## The parent loop drive()
 

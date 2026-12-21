@@ -107,7 +107,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.6";
+const FLEET_VERSION="9.0.7";
 const PLUGIN_NAME="max";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -1406,7 +1406,7 @@ const PROGRAM_SHA256 = {
 "hook_surface": "d8a28270a5602a764355064efd169de1a5c7770ad3c335eb515b45073c139698",
 "mutants": "af3727818f66758e3996b527c5af76746149f99b701da8b53bdd3dadd5ee51c0",
 "orch_scan": "09da0a5988627c196df125a8e4f8a3c2b573158ca3d12a85165f564d129b87b8",
-"parked": "2a735fdbf20a389457786de0d7c2ed4177fa241ce498ad86e23cdd8663994279",
+"parked": "329345958e649d589ae16416be2c0ad0efaaca5ce61151749e2592fabf526af6",
 "path_check": "6a4b0802e16d87850763935068826f1c9c4671ca458a93165c997721921658d7",
 "plan_dsn": "33394c10417545129c5c056cd2a4dd075198f3c786b123c8b3ad8226cf37d11b",
 "plan_files": "0a2a09d284dbecea8b92b08c6118eb332008b234cc6299dd1740fba063659d58",
@@ -1433,7 +1433,7 @@ const PROGRAM_SHA256 = {
 "script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
-"state_write": "9247cdb68906452a003122a043f432b0a1a3b8a3de79155d43e33d6da3e5d268",
+"state_write": "15d33564f62c3fae82e39f2b21ac5b62c1e049fb462710e3bba5dc92649af1a9",
 "test_db_decl": "a2e9e87d71a13626643b95306ae89b643f4e8fb46c5d40a39f380b9ac587ed15",
 "tf_gate": "99c838f6117073d7bb135db85ac7fccd86435d247d15f222ee5c664fa232b439",
 "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -1595,7 +1595,7 @@ const PROGRAM_KEYS={
 "parked:park":["target","clean","dirty","args"],
 "parked:retire":["moved","args"],
 "parked:unpark":["sha256","args"],
-"parked:claim":["claimed","again","stale","held_by","lock","args"],
+"parked:claim":["claimed","again","stale","held_by","lock","claimed_at","args"],
 "parked:release":["released","absent","held_by","lock","args"],
 "parked:rerun":["marked","blocked","held_by","marker","args"],
 "exclude_add":["added","exclude","args"],
@@ -1612,7 +1612,7 @@ const PROGRAM_KEYS={
 "plan_ref:part":["refs","part","chunks"],
 "verify_since":["head","is_ancestor","commits_since","plan_touched","changed_since","replace_refs","args"],
 "read_state":["exists","target","message","head","head_tree","clean"],
-"state_write":["head","state_sha"],
+"state_write":["head","state_sha","claimed_at","elapsed_s"],
 "tf_gate":["touched","iac_files","problems","hints","args"],
 "remote_head":["head","args"],
 "fleet_scan":["diff","commits"],
@@ -1741,6 +1741,7 @@ again:BOOL,
 stale:{type:["object","null"],additionalProperties:STR_OR_NULL},
 held_by:{type:["object","null"],additionalProperties:STR_OR_NULL},
 lock:STR,
+claimed_at:STR_OR_NULL,
 released:BOOL,
 absent:BOOL,
 marked:BOOL,
@@ -1775,7 +1776,7 @@ args:STRS,
 digest:STR,
 },
 read_state:{exists:BOOL,target:STR,message:STR,head:STR,head_tree:STR,clean:BOOL,digest:STR},
-state_write:{head:STR,state_sha:STR,digest:STR},
+state_write:{head:STR,state_sha:STR,claimed_at:STR_OR_NULL,elapsed_s:INT_OR_NULL,digest:STR},
 tf_gate:{touched:BOOL,iac_files:STRS,problems:STRS,hints:STRS,args:STRS,digest:STR},
 remote_head:{head:STR_OR_NULL,args:STRS,digest:STR},
 gh_identity:{
@@ -2993,7 +2994,7 @@ gateLog:[],
 findings:[],
 followUps:[],
 rounds:{tests:0,code:0},
-loop:{replans:0},
+loop:{replans:0,loopbacks:0,tok:{plan:0,build:0,ship:0},agents:{plan:0,build:0,ship:0},capAt:0,elapsed:null,warned:[]},
 seen:{},
 path:null,
 branch:null,
@@ -3110,8 +3111,18 @@ const EDGES={
 "replan.judge":["TESTS CODE REVIEW","REPLAN",1],
 "replan.build":["REPLAN","LOAD",1],
 };
+const GROUP={
+INTAKE:"plan",PLAN:"plan",SEAL:"plan",CONFIRM:"plan",REPLAN:"plan",
+LOAD:"build",TESTS:"build",FREEZE:"build",CODE:"build",COMMIT:"build",
+PUSH:"ship",PR:"ship",REVIEW:"ship",WRITEBACK:"ship",STATS:"ship",READY:"ship",CI:"ship",
+};
+const GROUP_TOKENS={plan:500000,build:1000000,ship:500000};
+const GROUP_AGENTS={plan:40,build:80,ship:40};
+const RUN_WALL_MINUTES=360;
+const MAX_LOOPBACKS=12;
 function enter(s){
 state.at=STATES.indexOf(s)>=0?s:null;
+if(GROUP[s]&&s!=="CONFIRM")budgetStop("the "+s+" state");
 }
 function findingsFp(what,findings){
 const n=(x)=>String(x==null?"":x).toLowerCase().replace(/\s+/g," ").trim();
@@ -3134,8 +3145,32 @@ const k=s.find((y)=>(x[1]&&y[1]===x[1])||(x[2]&&y[2]===x[2]));
 if(k)fp.stop("no progress: round "+x[0]+" repeats round "+k[0]+" ("+(x[1]&&k[1]===x[1]?"the same script facts":"the same findings")+")");
 s.push(x);
 }
+budgetStop("the loop-back "+id+" round "+n);
+if(state.loop.loopbacks>=MAX_LOOPBACKS){
+state.options=["run again with the result's checkpoint or freeze_digest (when it has one): it resumes there",O_DIRECT,O_DROP];
+halt("s","needs_human","loop-back cap "+MAX_LOOPBACKS+" reached: the loop-back "+id+" round "+n+" would be this run's "+(MAX_LOOPBACKS+1)+"th","budget");
+}
+state.loop.loopbacks++;
+budgetWarn(GROUP[state.at]);
 log("edge "+id+" round "+n+": "+(state.at||"?")+" -> "+e[1]);
 state.at=e[1];
+}
+function budgetWarn(g){
+const l=state.loop;
+const w=(k,msg)=>l.warned.indexOf(k)<0&&(l.warned.push(k),gate("warning: budget (report-only): "+msg));
+if(g&&l.tok[g]>GROUP_TOKENS[g])w("tok:"+g,"the "+g+" group spent "+l.tok[g]+" output tokens, over its cap of "+GROUP_TOKENS[g]);
+if(g&&l.agents[g]>GROUP_AGENTS[g])w("agents:"+g,"the "+g+" group ran "+l.agents[g]+" capped agents, over its cap of "+GROUP_AGENTS[g]);
+if(l.elapsed!==null&&l.elapsed>=RUN_WALL_MINUTES*60)w("wall","the run is "+Math.floor(l.elapsed/60)+" min old at its last run-state write, at or over its wall time cap of "+RUN_WALL_MINUTES+" min");
+}
+function spend(t){
+const l=state.loop;
+const g=state.at===null?"plan":GROUP[state.at];
+const c=capped();
+if(g){
+l.tok[g]+=t;
+l.agents[g]+=c-l.capAt;
+}
+l.capAt=c;
 }
 function loopRecord(sha,r,reviews,seen){
 return{v:1,plan_ref_sha:sha,rounds:{audit:r.audit||0,tests:r.tests||0,code:r.code||0,ci:r.ci||0},reviews:reviews||0,seen:seen||{}};
@@ -3232,8 +3267,10 @@ const r=await agent(prompt,opts);
 if(tokOn()){
 const s=budget.spent();
 const m=(opts&&opts.model)||"default";
-TOK[m]=(TOK[m]||0)+Math.max(0,s-tokAt);
+const t=Math.max(0,s-tokAt);
+TOK[m]=(TOK[m]||0)+t;
 tokAt=s;
+spend(t);
 }
 gitdirStop(opts.label,r);
 return r;
@@ -3919,7 +3956,7 @@ if(state.lock)return;
 const a=[repo,task,state.nonce,state.mode];
 const r=await infra("infra:run-lock",lockStep("claim",a),ph,INFRA_AGENT);
 requireProgram(r,"parked","infra:run-lock");
-if(r.claimed===true)(state.lock={a:a.slice(0,3),path:r.lock}),(state.rerunKey=[repo,task]);
+if(r.claimed===true)(state.lock={a:a.slice(0,3),path:r.lock,claimedAt:typeof r.claimed_at==="string"?r.claimed_at:null}),(state.rerunKey=[repo,task]);
 if(!lockOk(r,"claim",a)||typeof r.claimed!=="boolean")halt("s","failed","infra:run-lock: relay off its digest or args");
 const h=r.held_by||{};
 if(!r.claimed)halt("s","needs_human","task "+task+" is held by run "+h.nonce+" ("+h.mode+", started "+h.started+"); a closed session does not end a run: check /workflows (or the run's task output) for run "+h.nonce+" before you delete "+r.lock);
@@ -6509,7 +6546,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "bbd9cf3ca4cef181d52645933eb3dd545604a4c65569c2793fa776f31f709174";
+const RUN_SHA256 = "cf7724ea64edfa86ab88789add129845b2fb44351a586e3368d90ed0e373f7a4";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

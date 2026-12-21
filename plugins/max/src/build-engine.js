@@ -166,7 +166,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "9.0.6";
+const FLEET_VERSION = "9.0.7";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "max";
 // ONLY_ENGINE_BEGIN
@@ -1953,7 +1953,7 @@ const PROGRAM_SHA256 = {
   "hook_surface": "d8a28270a5602a764355064efd169de1a5c7770ad3c335eb515b45073c139698",
   "mutants": "af3727818f66758e3996b527c5af76746149f99b701da8b53bdd3dadd5ee51c0",
   "orch_scan": "09da0a5988627c196df125a8e4f8a3c2b573158ca3d12a85165f564d129b87b8",
-  "parked": "2a735fdbf20a389457786de0d7c2ed4177fa241ce498ad86e23cdd8663994279",
+  "parked": "329345958e649d589ae16416be2c0ad0efaaca5ce61151749e2592fabf526af6",
   "path_check": "6a4b0802e16d87850763935068826f1c9c4671ca458a93165c997721921658d7",
   "plan_dsn": "33394c10417545129c5c056cd2a4dd075198f3c786b123c8b3ad8226cf37d11b",
   "plan_files": "0a2a09d284dbecea8b92b08c6118eb332008b234cc6299dd1740fba063659d58",
@@ -1980,7 +1980,7 @@ const PROGRAM_SHA256 = {
   "script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
   "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
   "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
-  "state_write": "9247cdb68906452a003122a043f432b0a1a3b8a3de79155d43e33d6da3e5d268",
+  "state_write": "15d33564f62c3fae82e39f2b21ac5b62c1e049fb462710e3bba5dc92649af1a9",
   "test_db_decl": "a2e9e87d71a13626643b95306ae89b643f4e8fb46c5d40a39f380b9ac587ed15",
   "tf_gate": "99c838f6117073d7bb135db85ac7fccd86435d247d15f222ee5c664fa232b439",
   "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -2178,7 +2178,7 @@ const PROGRAM_KEYS = {
   // 8.5.6 (#108 step 3)
   "parked:unpark": ["sha256", "args"],
   // 8.0.1 (#76)
-  "parked:claim": ["claimed", "again", "stale", "held_by", "lock", "args"],
+  "parked:claim": ["claimed", "again", "stale", "held_by", "lock", "claimed_at", "args"],
   "parked:release": ["released", "absent", "held_by", "lock", "args"],
   "parked:rerun": ["marked", "blocked", "held_by", "marker", "args"],
   "exclude_add": ["added", "exclude", "args"],
@@ -2200,7 +2200,7 @@ const PROGRAM_KEYS = {
   "plan_ref:part": ["refs", "part", "chunks"],
   "verify_since": ["head", "is_ancestor", "commits_since", "plan_touched", "changed_since", "replace_refs", "args"],
   "read_state": ["exists", "target", "message", "head", "head_tree", "clean"],
-  "state_write": ["head", "state_sha"],
+  "state_write": ["head", "state_sha", "claimed_at", "elapsed_s"],
   "tf_gate": ["touched", "iac_files", "problems", "hints", "args"],
   "remote_head": ["head", "args"],
   "fleet_scan": ["diff", "commits"],
@@ -2346,6 +2346,8 @@ const PROGRAM_OUT = {
     stale: { type: ["object", "null"], additionalProperties: STR_OR_NULL },
     held_by: { type: ["object", "null"], additionalProperties: STR_OR_NULL },
     lock: STR,
+    // 9.0.7 (yaadgaar #126 car 7): the claimed lock's started
+    claimed_at: STR_OR_NULL,
     released: BOOL,
     absent: BOOL,
     // 8.9.0 (#108 step 6): rerun mode (held_by above: the prior marker {nonce, time})
@@ -2382,7 +2384,7 @@ const PROGRAM_OUT = {
     digest: STR,
   },
   read_state: { exists: BOOL, target: STR, message: STR, head: STR, head_tree: STR, clean: BOOL, digest: STR },
-  state_write: { head: STR, state_sha: STR, digest: STR },
+  state_write: { head: STR, state_sha: STR, claimed_at: STR_OR_NULL, elapsed_s: INT_OR_NULL, digest: STR },
   tf_gate: { touched: BOOL, iac_files: STRS, problems: STRS, hints: STRS, args: STRS, digest: STR },
   remote_head: { head: STR_OR_NULL, args: STRS, digest: STR },
   // 5.0.8
@@ -4152,7 +4154,11 @@ const state = {
   followUps: [],
   rounds: { tests: 0, code: 0 },
   // 9.0.4 (yaadgaar #126 car 5): the run's re-plan builds (edge replan.build); per run, like autoReplanned: never persisted
-  loop: { replans: 0 },
+  // 9.0.7 (car 7): and the run's budgets, per run like the token count (never persisted: a resume starts them again):
+  // loopbacks (edges taken), tok and agents (output tokens and capped agents by group, spend()), capAt (capped() at
+  // the last spend()), elapsed (the seconds since the run lock's claim, at the last checked run-state write; null:
+  // none read), warned (the report-only caps already logged)
+  loop: { replans: 0, loopbacks: 0, tok: { plan: 0, build: 0, ship: 0 }, agents: { plan: 0, build: 0, ship: 0 }, capAt: 0, elapsed: null, warned: [] },
   // 9.0.6 (car 6): this plan ref's round fingerprints by edge id (edge()); a re-plan resets it
   seen: {},
   path: null,
@@ -4357,8 +4363,24 @@ const EDGES = {
   // 9.0.4: its round is the run's count of re-plan builds (state.loop.replans), so edge() caps the loop itself
   "replan.build": ["REPLAN", "LOAD", 1],
 };
+// 9.0.7 (yaadgaar #126 car 7, design 3.2): the budget group of each state (DONE and STOP: none)
+const GROUP = {
+  INTAKE: "plan", PLAN: "plan", SEAL: "plan", CONFIRM: "plan", REPLAN: "plan",
+  LOAD: "build", TESTS: "build", FREEZE: "build", CODE: "build", COMMIT: "build",
+  PUSH: "ship", PR: "ship", REVIEW: "ship", WRITEBACK: "ship", STATS: "ship", READY: "ship", CI: "ship",
+};
+// report-only in 9.0.7 (a warning: gate line once per cap, never a stop; car 11 sets them from real runs and turns
+// them on): output tokens and capped agents per group, checked on a loop-back edge for its source state's group, and
+// the run's wall time in minutes (a backstop, ADR-1411). The agent cap that stops is still MAX_AGENTS
+const GROUP_TOKENS = { plan: 500000, build: 1000000, ship: 500000 };
+const GROUP_AGENTS = { plan: 40, build: 80, ship: 40 };
+const RUN_WALL_MINUTES = 360;
+// a stop (safety, gate budget): the loop-backs (edge() calls taken) of one run
+const MAX_LOOPBACKS = 12;
+// 9.0.7: a state entry checks the run cap (CONFIRM, DONE and STOP: a sealed plan and the finish never stop on it)
 function enter(s) {
   state.at = STATES.indexOf(s) >= 0 ? s : null;
+  if (GROUP[s] && s !== "CONFIRM") budgetStop("the " + s + " state");
 }
 // 8.5.5 (#108 step 2, ADR-1397): a round's findings as one hash (kind, symbol or criterion, text; sorted)
 function findingsFp(what, findings) {
@@ -4393,8 +4415,37 @@ function edge(id, n, fp) {
     if (k) fp.stop("no progress: round " + x[0] + " repeats round " + k[0] + " (" + (x[1] && k[1] === x[1] ? "the same script facts" : "the same findings") + ")");
     s.push(x);
   }
+  // 9.0.7 (car 7): the budgets: the run cap, the loop-back cap, then the report-only group and wall caps
+  budgetStop("the loop-back " + id + " round " + n);
+  if (state.loop.loopbacks >= MAX_LOOPBACKS) {
+    state.options = ["run again with the result's checkpoint or freeze_digest (when it has one): it resumes there", O_DIRECT, O_DROP];
+    halt("s", "needs_human", "loop-back cap " + MAX_LOOPBACKS + " reached: the loop-back " + id + " round " + n + " would be this run's " + (MAX_LOOPBACKS + 1) + "th", "budget");
+  }
+  state.loop.loopbacks++;
+  budgetWarn(GROUP[state.at]);
   log("edge " + id + " round " + n + ": " + (state.at || "?") + " -> " + e[1]);
   state.at = e[1];
+}
+// 9.0.7 (car 7): the report-only caps of a loop-back from a state of group g: one warning: gate line per cap and run
+// (the PR stats gates row counts none), never a stop
+function budgetWarn(g) {
+  const l = state.loop;
+  const w = (k, msg) => l.warned.indexOf(k) < 0 && (l.warned.push(k), gate("warning: budget (report-only): " + msg));
+  if (g && l.tok[g] > GROUP_TOKENS[g]) w("tok:" + g, "the " + g + " group spent " + l.tok[g] + " output tokens, over its cap of " + GROUP_TOKENS[g]);
+  if (g && l.agents[g] > GROUP_AGENTS[g]) w("agents:" + g, "the " + g + " group ran " + l.agents[g] + " capped agents, over its cap of " + GROUP_AGENTS[g]);
+  if (l.elapsed !== null && l.elapsed >= RUN_WALL_MINUTES * 60) w("wall", "the run is " + Math.floor(l.elapsed / 60) + " min old at its last run-state write, at or over its wall time cap of " + RUN_WALL_MINUTES + " min");
+}
+// 9.0.7 (car 7): t output tokens and the capped agents since the last call go to the group of the state the run is
+// in (before INTAKE: plan; DONE and STOP: none). A tail agent (ADR-1291) is outside capped(), so outside both counts
+function spend(t) {
+  const l = state.loop;
+  const g = state.at === null ? "plan" : GROUP[state.at];
+  const c = capped();
+  if (g) {
+    l.tok[g] += t;
+    l.agents[g] += c - l.capAt;
+  }
+  l.capAt = c;
 }
 // 9.0.4 (yaadgaar #126 car 5, design 3.3): the loop record: the run's loop counters in one record, one codec. The
 // audit round is the plan group's (the plan checkpoint); tests, code, ci and reviews are a build's (the run-state,
@@ -4537,8 +4588,10 @@ async function agentT(prompt, opts) {
   if (tokOn()) {
     const s = budget.spent();
     const m = (opts && opts.model) || "default";
-    TOK[m] = (TOK[m] || 0) + Math.max(0, s - tokAt);
+    const t = Math.max(0, s - tokAt);
+    TOK[m] = (TOK[m] || 0) + t;
     tokAt = s;
+    spend(t);
   }
   gitdirStop(opts.label, r);
   return r;
@@ -5609,7 +5662,8 @@ async function lockClaim(repo, task, ph) {
   requireProgram(r, "parked", "infra:run-lock");
   // a relay that claimed is released (nonce-matched), even when it fails its check
   // 8.9.0 (#108 step 6): the held lock's task id also keys the engine re-run marker
-  if (r.claimed === true) (state.lock = { a: a.slice(0, 3), path: r.lock }), (state.rerunKey = [repo, task]);
+  // 9.0.7 (car 7): and its claimed_at binds the wall time state_write.py reads from this lock
+  if (r.claimed === true) (state.lock = { a: a.slice(0, 3), path: r.lock, claimedAt: typeof r.claimed_at === "string" ? r.claimed_at : null }), (state.rerunKey = [repo, task]);
   if (!lockOk(r, "claim", a) || typeof r.claimed !== "boolean") halt("s", "failed", "infra:run-lock: relay off its digest or args");
   const h = r.held_by || {};
   if (!r.claimed) halt("s", "needs_human", "task " + task + " is held by run " + h.nonce + " (" + h.mode + ", started " + h.started + "); a closed session does not end a run: check /workflows (or the run's task output) for run " + h.nonce + " before you delete " + r.lock);
@@ -9416,6 +9470,10 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     if (!relayDigestOk(r, progKeys("state_write"), "state_write")) halt("s", "failed", label + ": the relayed head and state object do not match the program's digest");
     if (r.head !== approvedSha) halt("s", "failed", label + ": the run-state landed on " + r.head + ", not " + approvedSha);
     if (typeof r.state_sha !== "string" || !/^[0-9a-f]{40}$/.test(r.state_sha)) halt("s", "failed", label + " returned no usable state_sha");
+    // 9.0.7 (yaadgaar #126 car 7): the run's wall time, from this run's lock only (claimed_at); null: not read
+    const es = r.elapsed_s === undefined ? null : r.elapsed_s;
+    if (es !== null && !(Number.isSafeInteger(es) && es >= 0)) halt("s", "failed", label + ": the program's elapsed_s " + JSON.stringify(es) + " is not a whole number of seconds");
+    if (es !== null && state.lock && state.lock.claimedAt && r.claimed_at === state.lock.claimedAt) state.loop.elapsed = es;
     if (frozen) frozen.git[FLEETREF + stateRef] = r.state_sha;
     gate("run-state " + lastGate + " at " + approvedSha);
     state.milestone = lastGate;
@@ -11987,7 +12045,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "bbd9cf3ca4cef181d52645933eb3dd545604a4c65569c2793fa776f31f709174";
+const RUN_SHA256 = "cf7724ea64edfa86ab88789add129845b2fb44351a586e3368d90ed0e373f7a4";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));
