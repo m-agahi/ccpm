@@ -59,7 +59,8 @@ report-only: a loop-back over one logs one `warning:` line and the run goes on. 
 - `v870`: the two "is not checked" tests now assert the new stop points and their re-runs; three
   stop texts move to the edge or entry text. `v856`: the budget scenarios spend from the audit or
   the freeze, so each still reaches its named check; a new test pins the `PLAN` entry stop.
-- `v902`, `v906`: the `edge()` sandboxes carry the budget pieces. `v403`: READS for `claimed_at`
+- `v902`, `v906`: the `edge()` sandboxes carry the budget pieces; `v840`: the `agentT` sandbox
+  carries a `spend()` stub. `v403`: READS for `claimed_at`
   and `elapsed_s`. `v5010`: the three plan/build pins move for the two programs only (checked by a
   revert in a scratch copy).
 

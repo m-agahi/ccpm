@@ -221,7 +221,7 @@ test("8.4.0 #25: agentT, the one agent() call, refuses a missing or unknown agen
   const agentT = Function(
     "halt",
     "agent",
-    AGENT_CONSTS + "const AGENT_TYPES = " + constOf("AGENT_TYPES") + ";\nconst TOK = {};\nlet tokAt = null;\nconst tokOn = () => false;\n// 8.10.27 (#201): the gitdir stop has its own tests (v81027_gitdir)\nconst gitdirStop = () => {};\n" + body + "\nreturn agentT;",
+    AGENT_CONSTS + "const AGENT_TYPES = " + constOf("AGENT_TYPES") + ";\nconst TOK = {};\nlet tokAt = null;\nconst tokOn = () => false;\n// 8.10.27 (#201): the gitdir stop has its own tests (v81027_gitdir)\nconst gitdirStop = () => {};\n// 9.0.7 (#126 car 7): the group budgets have their own tests (v907_budgets)\nconst spend = () => {};\n" + body + "\nreturn agentT;",
   )(halt, async (p, o) => {
     got.push(o);
     return { status: "ok" };
