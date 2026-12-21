@@ -166,7 +166,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "9.0.2";
+const FLEET_VERSION = "9.0.3";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "max";
 // ONLY_ENGINE_BEGIN
@@ -4345,10 +4345,11 @@ const EDGES = {
   "ci.rewatch": ["CI", "CI", 1],
   // CI red, not caused by the diff, every failure an Actions run: one rerun of the failed jobs per CI step
   "ci.rerun": ["CI", "CI", 1],
-  // a plan_wrong verdict or a plan-target finding: the re-plan; replan() builds at most one re-plan per run
+  // a plan_wrong verdict or a plan-target finding: the re-plan; drive() (the parent's buildFromRef) builds at most one re-plan per run
   // (unattended, state.autoReplanned), else it returns awaiting_confirmation
   "replan.judge": ["TESTS CODE REVIEW", "REPLAN", 1],
-  // unattended: the re-plan passed its auto gates and builds in this run, once per run (state.autoReplanned)
+  // unattended: the re-plan passed its auto gates and builds in this run, once per run (state.autoReplanned);
+  // 9.0.3: taken in drive(), the parent's buildFromRef loop (replan no longer calls buildFromRef; drive() loops)
   "replan.build": ["REPLAN", "LOAD", 1],
 };
 function enter(s) {
@@ -11148,6 +11149,10 @@ async function reviewStep(k, ctx) {
 }
 // ONLY_RUN_END
 // ONLY_ENGINE_BEGIN
+// the parent's re-plan up to its new sealed ref. 9.0.3 (yaadgaar #126 car 4): replan no longer calls buildFromRef;
+// drive() (the parent's buildFromRef loop) loops. It returns {out} (the run's result: the ask, or an auto-gate stop)
+// or {build} (the arguments of the next build, built after edge replan.build). The design names it replanToRef;
+// the name stays, so the 8.10.x seam tests run unchanged.
 async function replan(ctx) {
   enter("REPLAN");
   const { ref, brief, names, lay, common, date, history, remoteSlug, remoteUrl, runtimeDocs } = ctx;
@@ -11264,18 +11269,17 @@ async function replan(ctx) {
     reserve(autoGateAgents(p.planFacts.commands), "the re-plan's auto gates");
     if (p.relaxed.length) state.relaxed = p.relaxed;
     const g = await autoGates({ sfx: ":replan", common, mainWt: lay.mainWt, planCommit: newHead, brief, callerRepo: brief.repo, branch: lay.branch, defaultBranch: common.default_branch, criteria: p.criteria, planPath: p.planPath, planDiff: p.planDiff, planFacts: p.planFacts, files: p.testable.reduce((a, c) => a.concat(c.test_files), []), relaxed: p.relaxed });
-    if (!g.ok) return autoFailResult(g, p.planPath, pc.tiny, pc.sections);
+    if (!g.ok) return { out: autoFailResult(g, p.planPath, pc.tiny, pc.sections) };
     Object.assign(state, { rounds: { tests: 0, code: 0 }, freezeDigest: null, gatesNotRun: null, advisories: null, gates: {}, review: null });
-    edge("replan.build", 1);
-    return buildFromRef(ctx.input, date, pc.tiny, lay, ctx.ws, { rerunGates: false, intent: g.intent, agentsBase: state.agents, full: pc.full, prHead });
+    return { build: [ctx.input, date, pc.tiny, lay, ctx.ws, { rerunGates: false, intent: g.intent, agentsBase: state.agents, full: pc.full, prHead }] };
   }
-  return awaiting(who + " plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref", p, pc, Object.assign({
+  return { out: awaiting(who + " plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref", p, pc, Object.assign({
     proposed_plan_change: proposed,
     plan_findings: ctx.findings,
     superseded_ref: superseded,
     superseded_tree_ref: supersededTree,
     superseded_head: ctx.expectedHead,
-  }, ciAdv ? { ci_test_advisory: ciAdv } : {}));
+  }, ciAdv ? { ci_test_advisory: ciAdv } : {})) };
 }
 // ONLY_ENGINE_END
 // ONLY_RUN_BEGIN
@@ -11863,7 +11867,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "3d21f76fc36e9dcabc78a820a641d562ab5a3e390f091565893751c4ee03d7c3";
+const RUN_SHA256 = "b2e6650ae30cad871a57087788519d8f09c0ce9010c80978cb88cdf4fec508ce";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));
@@ -11988,33 +11992,43 @@ function seamAnswerProblem(r) {
   if (!seamRelink(r, r.links)) return "a link of the child's answer leads nowhere";
   return null;
 }
-// the parent's buildFromRef: the build runs in the child; its stop is rebuilt here as the same Stop (class, gate,
-// options, seq), its crash as an Error with the same name and message, and its plan_wrong runs replan here
+// the parent's buildFromRef: the builds of one run, each in the child; a child's stop is rebuilt here as the same
+// Stop (class, gate, options, seq), its crash as an Error with the same name and message, and its plan_wrong runs
+// replan here. 9.0.3 (yaadgaar #126 car 4, design 2.4): this loop is the design's drive(). Before 9.0.3 replan
+// called buildFromRef again (a recursion); now replan no longer calls buildFromRef; drive() loops: replan returns
+// the run's result ({out}) or the next build's arguments ({build}), and the next round builds them after edge
+// replan.build. The loop keeps this function's name so the 8.10.x seam tests run unchanged; the child is still
+// called from this file only, so workflow() nests one level.
 async function buildFromRef(input, date, tiny, lay, ws, opt) {
-  let r;
-  try {
-    // 8.10.20 (#193): the runtime drops the child's phase() calls and shows its agents under the child, so the
-    // parent's one Build phase is the child's row in /workflows
-    phase("Build");
-    r = await workflow(RUN_WORKFLOW, seamPack({ v: FLEET_VERSION, pins: PINS_DIGEST, g: seamG(), a: { input, date, tiny, lay, ws, opt } }));
-  } catch (e) {
-    seamSalvage(null, lay);
-    seamStop("the child workflow " + RUN_WORKFLOW + " did not run: " + String((e && e.message) || e).slice(0, 300));
+  while (true) {
+    let r;
+    try {
+      // 8.10.20 (#193): the runtime drops the child's phase() calls and shows its agents under the child, so the
+      // parent's one Build phase is the child's row in /workflows
+      phase("Build");
+      r = await workflow(RUN_WORKFLOW, seamPack({ v: FLEET_VERSION, pins: PINS_DIGEST, g: seamG(), a: { input, date, tiny, lay, ws, opt } }));
+    } catch (e) {
+      seamSalvage(null, lay);
+      seamStop("the child workflow " + RUN_WORKFLOW + " did not run: " + String((e && e.message) || e).slice(0, 300));
+    }
+    const bad = seamAnswerProblem(r);
+    if (bad) {
+      seamSalvage(r, lay);
+      seamStop(bad);
+    }
+    seamAdopt(r.g);
+    if (r.stop) throw new Stop(r.stop.status, r.stop.reason, { cls: r.stop.cls, gate: r.stop.gate === undefined ? null : r.stop.gate, options: r.stop.options === undefined ? null : r.stop.options, seq: r.stop.seq });
+    if (r.crash) {
+      const e = new Error(r.crash.message);
+      e.name = r.crash.name;
+      throw e;
+    }
+    if (!r.replan) return r.out;
+    const p = await replan(r.replan);
+    if (!p.build) return p.out;
+    [input, date, tiny, lay, ws, opt] = p.build;
+    edge("replan.build", 1);
   }
-  const bad = seamAnswerProblem(r);
-  if (bad) {
-    seamSalvage(r, lay);
-    seamStop(bad);
-  }
-  seamAdopt(r.g);
-  if (r.stop) throw new Stop(r.stop.status, r.stop.reason, { cls: r.stop.cls, gate: r.stop.gate === undefined ? null : r.stop.gate, options: r.stop.options === undefined ? null : r.stop.options, seq: r.stop.seq });
-  if (r.crash) {
-    const e = new Error(r.crash.message);
-    e.name = r.crash.name;
-    throw e;
-  }
-  if (r.replan) return replan(r.replan);
-  return r.out;
 }
 // probe mode: the child resolves, refuses nothing and carries this file's version and pin tables
 async function seamProbe() {

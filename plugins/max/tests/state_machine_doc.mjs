@@ -52,6 +52,8 @@ export const ROUND_LOOPS = [
   { fn: "buildFromRef", head: "for (;;)", tail: "the code round after ship(): its edge was taken where shipSteps or ciStep returned the findings (push.hook, review.code, review.update, ci.fix)" },
   { fn: "shipSteps", head: "for (let i = steps.indexOf(from); i < steps.length; i++)", tail: "a forward step: push, pr, review, writeback, stats, ready, ci" },
   { fn: "ciStep", head: "for (;;)", tail: "none: the body ends with a return" },
+  // 9.0.3 (car 4): drive(), the parent's buildFromRef: the builds of one run (replan no longer calls buildFromRef)
+  { fn: "buildFromRef", head: "while (true)", tail: "edge" },
 ];
 // the loops inside a round loop that are no round loop: {fn, head, why}
 export const INNER = [
@@ -135,7 +137,7 @@ export const TAKEN = [
   { fn: "testJudgeReplan", callee: "planWrong", arg: "test-judge", why: "replan.judge was taken at the {plan} return of testLoop" },
   { fn: "planWrong", callee: "replan", arg: null, why: "every caller of planWrong took replan.judge (or is listed here)" },
   { fn: "replanWithFindings", callee: "planAndAudit", arg: null, why: "planFindingsStop took plan.audit or plan.secret before its only call of replanWithFindings" },
-  { fn: "buildFromRef", callee: "replan", arg: "r.replan", why: "the engine's seam stub of buildFromRef: the child took replan.judge before it returned {replan}" },
+  { fn: "buildFromRef", callee: "replan", arg: "r.replan", why: "drive(), the engine's seam loop of buildFromRef: the child took replan.judge before it answered {replan}; replan returns the next build's arguments, and the loop takes replan.build before it builds them" },
   { fn: "planMode", callee: "planAndAudit", arg: null, why: "an entry: plan mode's first plan (PLAN)" },
   { fn: "planMode", callee: "buildFromRef", arg: null, why: "an entry: plan mode builds in the same run (confirm auto or default): LOAD after SEAL" },
   { fn: "buildMode", callee: "buildFromRef", arg: null, why: "an entry: build mode (LOAD)" },
@@ -405,6 +407,16 @@ export function render(source) {
     "Car 3 adds one behaviour: a safety stop that a catch swallowed, followed by a loop-back, now stops at",
     "that `edge()` (step 1; before, the run looped back). No scenario of the suite reaches it. Later cars add",
     "the progress fingerprint (car 6) and the budgets (car 7) between the round cap and the log line.",
+    "",
+    "## The parent loop drive()",
+    "",
+    "Car 4 (9.0.3): `replan` no longer calls `buildFromRef`; `drive()` loops. `drive()` is the `while (true)`",
+    "loop of the parent's `buildFromRef` (the seam; the name stays, so the 8.10.x seam tests run unchanged).",
+    "Each round runs one child build. A plan_wrong answer runs `replan` in the parent; `replan` returns the",
+    "run's result (the ask, or an auto-gate stop) or the next build's arguments, and the loop takes",
+    "`replan.build` at the end of the round and builds again. The child is still called from the parent only,",
+    "so `workflow()` nests one level. No behaviour change: the same agent calls, logs and results, in the same",
+    "order.",
     "",
     "## States",
     "",

@@ -1,5 +1,40 @@
 # Changelog
 
+## [9.0.3] - 2026-12-21
+
+max 9.0.3 (yaadgaar `#126` car 4): the parent `drive()` loop. `replan` no longer calls
+`buildFromRef`; `drive()` loops. No behaviour change: the differential harness pairs every scenario
+of the suite identical, the new re-plan scenarios too.
+
+### Changed
+
+- The engine's `buildFromRef` (the seam) is the design's `drive()` loop. Each round runs one child
+  build. A plan_wrong answer runs `replan` in the parent. `replan` returns `{out}` (the ask, or an
+  auto-gate stop) or `{build}` (the next build's arguments). The loop takes `replan.build` at the end
+  of the round and builds again. Before, `replan` called `buildFromRef` (a recursion). The child is
+  still called from the parent only, so `workflow()` nests one level.
+- The edge `replan.build` moves from `replan` to the loop. Its log line is the same, at the same
+  point of the run.
+- Names: the design calls the two functions `replanToRef` and `drive()`. The code keeps `replan`
+  and `buildFromRef`, so the 8.10.x seam tests run unchanged (`v8100_split_delta` anchors on
+  `async function replan(ctx){`; `v8100_split_closed` pins that the parent's `buildFromRef` calls
+  `replan` and `seamAdopt`).
+- `tests/state_machine_doc.mjs`: the loop is a round loop of the parent's `buildFromRef`
+  (`while (true)`, an `edge()` at its end); the re-entry `replan(r.replan)` in it stays pinned.
+  `docs/state-machine.md` is regenerated, with a section on the loop.
+
+### Added
+
+- `tests/v903_replan_paths.test.mjs`: 11 scenarios of the re-plan paths, each from more than one
+  source (code judge, test judge, PR review): the unattended build, a second plan_wrong after it,
+  the attended ask, an auto-gate failure (intent refusal; a hook-surface re-plan), a coder test
+  conflict, an IaC path, and the held-out gate already run. They pass on 9.0.2 unchanged.
+- `tests/v903_drive.test.mjs`: the structure of the loop (red on 9.0.2).
+
+### Sizes
+
+- `workflows/build-engine.js`: 346,673 B (+92 B). `workflows/build-run.js`: 411,810 B (+0 B).
+
 ## [9.0.2] - 2026-12-21
 
 max 9.0.2 (yaadgaar `#126` car 3): the engine's loops are an explicit state machine. `STATES` and

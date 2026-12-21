@@ -107,7 +107,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.2";
+const FLEET_VERSION="9.0.3";
 const PLUGIN_NAME="max";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -6172,18 +6172,17 @@ autoDecide("plan_wrong","build",who+" re-plan "+n+": the auto gates, then the bu
 reserve(autoGateAgents(p.planFacts.commands),"the re-plan's auto gates");
 if(p.relaxed.length)state.relaxed=p.relaxed;
 const g=await autoGates({sfx:":replan",common,mainWt:lay.mainWt,planCommit:newHead,brief,callerRepo:brief.repo,branch:lay.branch,defaultBranch:common.default_branch,criteria:p.criteria,planPath:p.planPath,planDiff:p.planDiff,planFacts:p.planFacts,files:p.testable.reduce((a,c)=>a.concat(c.test_files),[]),relaxed:p.relaxed});
-if(!g.ok)return autoFailResult(g,p.planPath,pc.tiny,pc.sections);
+if(!g.ok)return{out:autoFailResult(g,p.planPath,pc.tiny,pc.sections)};
 Object.assign(state,{rounds:{tests:0,code:0},freezeDigest:null,gatesNotRun:null,advisories:null,gates:{},review:null});
-edge("replan.build",1);
-return buildFromRef(ctx.input,date,pc.tiny,lay,ctx.ws,{rerunGates:false,intent:g.intent,agentsBase:state.agents,full:pc.full,prHead});
+return{build:[ctx.input,date,pc.tiny,lay,ctx.ws,{rerunGates:false,intent:g.intent,agentsBase:state.agents,full:pc.full,prHead}]};
 }
-return awaiting(who+" plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref",p,pc,Object.assign({
+return{out:awaiting(who+" plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref",p,pc,Object.assign({
 proposed_plan_change:proposed,
 plan_findings:ctx.findings,
 superseded_ref:superseded,
 superseded_tree_ref:supersededTree,
 superseded_head:ctx.expectedHead,
-},ciAdv?{ci_test_advisory:ciAdv}:{}));
+},ciAdv?{ci_test_advisory:ciAdv}:{}))};
 }
 const DB_IMAGES={
 "mariadb:11.4":"docker.io/library/mariadb@sha256:d1891ede5a559f1086f55053bb8cc1569b0298338c4d72d71725a7f74f6ba620",
@@ -6467,7 +6466,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "3d21f76fc36e9dcabc78a820a641d562ab5a3e390f091565893751c4ee03d7c3";
+const RUN_SHA256 = "b2e6650ae30cad871a57087788519d8f09c0ce9010c80978cb88cdf4fec508ce";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
@@ -6572,6 +6571,7 @@ if(!seamRelink(r,r.links))return"a link of the child's answer leads nowhere";
 return null;
 }
 async function buildFromRef(input,date,tiny,lay,ws,opt){
+while(true){
 let r;
 try{
 phase("Build");
@@ -6592,8 +6592,12 @@ const e=new Error(r.crash.message);
 e.name=r.crash.name;
 throw e;
 }
-if(r.replan)return replan(r.replan);
-return r.out;
+if(!r.replan)return r.out;
+const p=await replan(r.replan);
+if(!p.build)return p.out;
+[input,date,tiny,lay,ws,opt]=p.build;
+edge("replan.build",1);
+}
 }
 async function seamProbe(){
 let r;

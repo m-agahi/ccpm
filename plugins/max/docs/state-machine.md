@@ -23,6 +23,16 @@ Car 3 adds one behaviour: a safety stop that a catch swallowed, followed by a lo
 that `edge()` (step 1; before, the run looped back). No scenario of the suite reaches it. Later cars add
 the progress fingerprint (car 6) and the budgets (car 7) between the round cap and the log line.
 
+## The parent loop drive()
+
+Car 4 (9.0.3): `replan` no longer calls `buildFromRef`; `drive()` loops. `drive()` is the `while (true)`
+loop of the parent's `buildFromRef` (the seam; the name stays, so the 8.10.x seam tests run unchanged).
+Each round runs one child build. A plan_wrong answer runs `replan` in the parent; `replan` returns the
+run's result (the ask, or an auto-gate stop) or the next build's arguments, and the loop takes
+`replan.build` at the end of the round and builds again. The child is still called from the parent only,
+so `workflow()` nests one level. No behaviour change: the same agent calls, logs and results, in the same
+order.
+
 ## States
 
 <!-- prettier-ignore -->
@@ -71,8 +81,8 @@ The round cap is the bound of the site that takes the edge; `edge()` checks it a
 | `ci.update` | CI | REVIEW | 1 | update-branch, the base change overlaps PR files: the new head goes through the review again (once per run) |
 | `ci.rewatch` | CI | CI | 1 | update-branch, no overlap: CI is watched again on the new head (once per run) |
 | `ci.rerun` | CI | CI | 1 | CI red, not caused by the diff, every failure an Actions run: one rerun of the failed jobs per CI step |
-| `replan.judge` | TESTS, CODE, REVIEW | REPLAN | 1 | a plan_wrong verdict or a plan-target finding: the re-plan; replan() builds at most one re-plan per run (unattended, state.autoReplanned), else it returns awaiting_confirmation |
-| `replan.build` | REPLAN | LOAD | 1 | unattended: the re-plan passed its auto gates and builds in this run, once per run (state.autoReplanned) |
+| `replan.judge` | TESTS, CODE, REVIEW | REPLAN | 1 | a plan_wrong verdict or a plan-target finding: the re-plan; drive() (the parent's buildFromRef) builds at most one re-plan per run (unattended, state.autoReplanned), else it returns awaiting_confirmation |
+| `replan.build` | REPLAN | LOAD | 1 | unattended: the re-plan passed its auto gates and builds in this run, once per run (state.autoReplanned); 9.0.3: taken in drive(), the parent's buildFromRef loop (replan no longer calls buildFromRef; drive() loops) |
 
 ## Edge sites
 
@@ -107,7 +117,7 @@ Every `edge()` call, in source order, with the round the site passes.
 | 24 | `buildFromRef` | `code.fix` | `m` |
 | 25 | `buildFromRef` | `code.fix` | `m` |
 | 26 | `buildFromRef` | `commit.hook` | `m` |
-| 27 | `replan` | `replan.build` | `1` |
+| 27 | `buildFromRef` | `replan.build` | `1` |
 
 ## Round loops and what is not an edge
 
@@ -124,6 +134,7 @@ statement, unless it is listed below.
 | `for (;;)` | `buildFromRef` | the code round after ship(): its edge was taken where shipSteps or ciStep returned the findings (push.hook, review.code, review.update, ci.fix) |
 | `for (let i = steps.indexOf(from); i < steps.length; i++)` | `shipSteps` | a forward step: push, pr, review, writeback, stats, ready, ci |
 | `for (;;)` | `ciStep` | none: the body ends with a return |
+| `while (true)` | `buildFromRef` | an `edge()` call (the body falls through to the next round) |
 
 Loops inside a round loop that are not round loops:
 
@@ -203,7 +214,7 @@ anywhere else in the file needs an `edge()` before it):
 - `testJudgeReplan`: `planWrong("test-judge", ...)`: replan.judge was taken at the {plan} return of testLoop.
 - `planWrong`: `replan(...)`: every caller of planWrong took replan.judge (or is listed here).
 - `replanWithFindings`: `planAndAudit(...)`: planFindingsStop took plan.audit or plan.secret before its only call of replanWithFindings.
-- `buildFromRef`: `replan(r.replan)`: the engine's seam stub of buildFromRef: the child took replan.judge before it returned {replan}.
+- `buildFromRef`: `replan(r.replan)`: drive(), the engine's seam loop of buildFromRef: the child took replan.judge before it answered {replan}; replan returns the next build's arguments, and the loop takes replan.build before it builds them.
 - `planMode`: `planAndAudit(...)`: an entry: plan mode's first plan (PLAN).
 - `planMode`: `buildFromRef(...)`: an entry: plan mode builds in the same run (confirm auto or default): LOAD after SEAL.
 - `buildMode`: `buildFromRef(...)`: an entry: build mode (LOAD).
