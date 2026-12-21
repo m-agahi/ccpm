@@ -106,7 +106,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.3";
+const FLEET_VERSION="9.0.4";
 const PLUGIN_NAME="max";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -2944,6 +2944,7 @@ gateLog:[],
 findings:[],
 followUps:[],
 rounds:{tests:0,code:0},
+loop:{replans:0},
 path:null,
 branch:null,
 pr:null,
@@ -3078,6 +3079,20 @@ const e=Object.prototype.hasOwnProperty.call(EDGES,id)?EDGES[id]:null;
 if(!e||!(n>=1&&n<=e[2]))halt("s","failed","internal: edge "+id+" round "+n+" is outside its cap "+(e?e[2]:"(no such edge)"));
 log("edge "+id+" round "+n+": "+(state.at||"?")+" -> "+e[1]);
 state.at=e[1];
+}
+function loopRecord(sha,r,reviews){
+return{v:1,plan_ref_sha:sha,rounds:{audit:r.audit||0,tests:r.tests||0,code:r.code||0,ci:r.ci||0},reviews:reviews||0};
+}
+function loopProblem(x,sha,hi,lo){
+const keys=(o,k)=>!!o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).sort().join()===k;
+if(!keys(x,"plan_ref_sha,reviews,rounds,v"))return"not a loop record";
+if(x.v!==1)return"v "+JSON.stringify(x.v);
+if(x.plan_ref_sha!==sha)return"plan_ref_sha "+JSON.stringify(x.plan_ref_sha)+" is not "+JSON.stringify(sha);
+if(!keys(x.rounds,"audit,ci,code,tests"))return"rounds "+JSON.stringify(x.rounds);
+const bad=(k,n)=>!Number.isSafeInteger(n)||n<((lo||{})[k]||0)||n>(k in hi?hi[k]:n);
+for(const k of["audit","tests","code","ci"])if(bad(k,x.rounds[k]))return"rounds."+k+" "+JSON.stringify(x.rounds[k])+" is out of range";
+if(bad("reviews",x.reviews))return"reviews "+JSON.stringify(x.reviews)+" is out of range";
+return null;
 }
 const J=(...o)=>({j:o});
 const O_DIRECT="make the change outside the fleet, as a direct reviewed PR";
@@ -4833,6 +4848,9 @@ if(r.branch!=="fleet/"+r.task_id+"-"+r.slug)return"branch does not match task_id
 if(!r.history||typeof r.history!=="object")return"history missing";
 const pre=preflightRecordProblem(r.history.preflight);
 if(pre)return pre;
+const hl=r.history.loop;
+const hp=hl===undefined?null:loopProblem(hl,hl&&SHA256_RE.test(hl.plan_ref_sha)?hl.plan_ref_sha:"a sha256",{audit:0,code:MAX_CODE_ROUNDS,ci:MAX_CI_FIX});
+if(hp)return"history.loop "+hp;
 if("held_out"in r&&r.held_out!==null&&heldOutProblem(r.held_out))return"held_out is malformed";
 if("policy"in r&&sealedPolicyProblem(r.policy))return"policy is malformed ("+sealedPolicyProblem(r.policy)+")";
 if("project"in r&&r.project!==null&&(typeof r.project!=="string"||!r.project))return"project is not a non-empty string or null";
@@ -5389,6 +5407,8 @@ if(st.advisories!==undefined&&!advisoriesStored(st.advisories))mis("advisories")
 if(bk.length&&(bk.length!==BODY_KEYS.length||BODY_KEYS.some(([k])=>bodyKeyBad(k,st[k]))))mis("body route state");
 const hr=await hasher("hasher:resume",mainWt,hashedFiles,"Verify");
 if(mapsDigest(hr.hashes)!==st.maps_digest)mis("frozen maps changed since "+st.last_gate);
+const lp=loopProblem(st.loop,tiny.ref_sha256,{audit:0,code:MAX_CODE_ROUNDS,ci:MAX_CI_FIX},{code:1});
+if(lp)mis("loop "+lp);
 resume=st;
 resumeState=hr;
 }
@@ -5760,8 +5780,7 @@ pr_url:pr?pr.pr_url:null,
 pr_created:pr?pr.created:null,
 template_used:pr?pr.template_used||null:null,
 review:state.review,
-reviews,
-rounds:state.rounds,
+loop:loopRecord(tiny.ref_sha256,state.rounds,reviews),
 suite_result:suiteResult,
 gates_not_run:state.gatesNotRun,
 ...(state.advisories&&state.advisories.length?{advisories:state.advisories}:{}),
@@ -6375,9 +6394,10 @@ state.advisories=resume.advisories||null;
 if(resume.held_out_seen===true)state.gates.held_out={status:"not_run",reason:null,findings:[],round:0,seen:true};
 for(const[g,n]of Object.entries(Object(resume.gates_seen)))if(GATES3.includes(g)&&n===(n&7))state.gates[g]={status:"not_run",reason:null,findings:[],round:0,seen:n};
 state.review=resume.review||null;
-reviews=resume.reviews||0;
+const lr=resume.loop.rounds;
+reviews=resume.loop.reviews;
 if(resume.body_fixes!==undefined)for(const[k,s,n]of BODY_KEYS)state[s]=n?resume[k]:resume[k].length?resume[k]:null;
-if(resume.rounds&&typeof resume.rounds==="object")state.rounds=resume.rounds;
+state.rounds=Object.assign({tests:lr.tests,code:lr.code},lr.ci?{ci:lr.ci}:{});
 state.testsWritten=resume.tests_written||0;
 iacTouched=resume.iac_touched===true;
 if(resume.ci&&typeof resume.ci==="object")state.ci=resume.ci;
@@ -7822,7 +7842,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "b2e6650ae30cad871a57087788519d8f09c0ce9010c80978cb88cdf4fec508ce";
+const RUN_SHA256 = "efd7aefc1768943609b805c371536a763b301dc53d7dffe6305d461816a58c2b";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

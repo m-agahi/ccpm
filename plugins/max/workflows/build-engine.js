@@ -107,7 +107,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.3";
+const FLEET_VERSION="9.0.4";
 const PLUGIN_NAME="max";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -2993,6 +2993,7 @@ gateLog:[],
 findings:[],
 followUps:[],
 rounds:{tests:0,code:0},
+loop:{replans:0},
 path:null,
 branch:null,
 pr:null,
@@ -3121,6 +3122,20 @@ const e=Object.prototype.hasOwnProperty.call(EDGES,id)?EDGES[id]:null;
 if(!e||!(n>=1&&n<=e[2]))halt("s","failed","internal: edge "+id+" round "+n+" is outside its cap "+(e?e[2]:"(no such edge)"));
 log("edge "+id+" round "+n+": "+(state.at||"?")+" -> "+e[1]);
 state.at=e[1];
+}
+function loopRecord(sha,r,reviews){
+return{v:1,plan_ref_sha:sha,rounds:{audit:r.audit||0,tests:r.tests||0,code:r.code||0,ci:r.ci||0},reviews:reviews||0};
+}
+function loopProblem(x,sha,hi,lo){
+const keys=(o,k)=>!!o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).sort().join()===k;
+if(!keys(x,"plan_ref_sha,reviews,rounds,v"))return"not a loop record";
+if(x.v!==1)return"v "+JSON.stringify(x.v);
+if(x.plan_ref_sha!==sha)return"plan_ref_sha "+JSON.stringify(x.plan_ref_sha)+" is not "+JSON.stringify(sha);
+if(!keys(x.rounds,"audit,ci,code,tests"))return"rounds "+JSON.stringify(x.rounds);
+const bad=(k,n)=>!Number.isSafeInteger(n)||n<((lo||{})[k]||0)||n>(k in hi?hi[k]:n);
+for(const k of["audit","tests","code","ci"])if(bad(k,x.rounds[k]))return"rounds."+k+" "+JSON.stringify(x.rounds[k])+" is out of range";
+if(bad("reviews",x.reviews))return"reviews "+JSON.stringify(x.reviews)+" is out of range";
+return null;
 }
 const J=(...o)=>({j:o});
 const O_DIRECT="make the change outside the fleet, as a direct reviewed PR";
@@ -5693,7 +5708,7 @@ const why=!c0
 ?"no parked checkpoint"
 :!want||want.run!==pk.run||want.sha256!==sha256Hex(c0)
 ?"args.checkpoint does not name it"
-:!c||typeof c.plan!=="string"||(c.held!==null&&heldOutProblem(c.held))
+:!c||typeof c.plan!=="string"||(c.held!==null&&heldOutProblem(c.held))||(c.v===FLEET_VERSION&&(loopProblem(c.loop,null,{audit:MAX_AUDIT_ROUNDS,tests:0,code:0,ci:0,reviews:0})||c.loop.rounds.audit!==c.round))
 ?"unusable"
 :c.v!==FLEET_VERSION
 ?"parked by fleet "+c.v
@@ -5818,7 +5833,7 @@ const au=state.audited;
 let ckpt=null;
 if(au){
 const h=au.held!==undefined?au.held:au.ex.length?state.heldMeta||(await heldOutWrite({heldOut:au.ex,worktree:lay.mainWt,fields:{taskId:names.taskId,planPath:au.path,criteria:au.criteria},phaseName:"Plan"},au.sha).catch(()=>null)):null;
-if(h||!au.ex.length||au.held!==undefined)ckpt=JSON.stringify({plan:au.plan,sha:au.sha,path:au.path,round:au.round,prior:au.prior,fp:au.fp,held:h,base:scan.head,src,v:FLEET_VERSION});
+if(h||!au.ex.length||au.held!==undefined)ckpt=JSON.stringify({plan:au.plan,sha:au.sha,path:au.path,round:au.round,prior:au.prior,fp:au.fp,held:h,base:scan.head,src,v:FLEET_VERSION,loop:loopRecord(null,{audit:au.round},0)});
 }
 const findings={
 scratch:lay.scratch,
@@ -6130,7 +6145,7 @@ tldr:p.tldr,
 planDiff:p.planDiff,
 planFacts:sealedFacts(p),
 relaxed:p.relaxed,
-history:{runs:history.runs,replans:n,agents:history.agents,audits:history.audits,preflight:state.preflightRecord},
+history:{runs:history.runs,replans:n,agents:history.agents,audits:history.audits,preflight:state.preflightRecord,loop:loopRecord(state.buildRef.ref_sha256,state.rounds,state.review?state.review.rounds:0)},
 project:ctx.project,
 policy:state.policy,
 },
@@ -6466,7 +6481,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "b2e6650ae30cad871a57087788519d8f09c0ce9010c80978cb88cdf4fec508ce";
+const RUN_SHA256 = "efd7aefc1768943609b805c371536a763b301dc53d7dffe6305d461816a58c2b";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
@@ -6596,7 +6611,8 @@ if(!r.replan)return r.out;
 const p=await replan(r.replan);
 if(!p.build)return p.out;
 [input,date,tiny,lay,ws,opt]=p.build;
-edge("replan.build",1);
+enter("REPLAN");
+edge("replan.build",++state.loop.replans);
 }
 }
 async function seamProbe(){

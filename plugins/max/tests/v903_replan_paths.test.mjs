@@ -59,8 +59,9 @@ function stubs(over) {
 const replanPlan = (s, o) => (s["role:scope-and-plan:replan"] = Object.assign({}, s["role:scope-and-plan:replan"], o));
 const decisions = (out) => (out.result.auto_decisions || []).map((d) => d.gate + ": " + d.decision + " (" + d.reason + ")");
 const after = (out, label) => out.labels.slice(out.labels.indexOf(label) + 1);
-// the re-plan's auto gates entered SEAL last, so the edge line names SEAL
-const EDGE = "edge replan.build round 1: SEAL -> LOAD";
+// 9.0.4 (car 5): drive() enters REPLAN before the edge, so the line names the table's source (9.0.3: SEAL, the
+// state the re-plan's auto gates entered last)
+const EDGE = "edge replan.build round 1: REPLAN -> LOAD";
 // the re-plan ran: the old head is saved, the branch is reset, the new plan is sealed
 function replanned(out, who) {
   assert.ok(out.labels.includes("infra:replan-reset"), out.labels.join(", "));

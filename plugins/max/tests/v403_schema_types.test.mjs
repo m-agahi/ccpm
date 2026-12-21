@@ -173,6 +173,7 @@ const PARSED_PARK = "parsed: a parked findings.json (JSON.parse of digest-checke
 const PARSED_ROUND = "parsed: the script's round snapshot (or a parked findings.json)";
 const PARSED_ARGS = "parsed: the workflow args";
 const PARSED_LOCAL = "parsed: a script-built value";
+const PARSED_LOOP = "parsed: a loop record (run-state, plan checkpoint or sealed ref history), checked by its codec";
 // 8.10.0 (#113): the engine split seam
 const PARSED_SEAM = "parsed: the other workflow file's envelope or answer (a JSON clone of script-built values)";
 const PARSED_TOKEN = "parsed: a token the script split from a typed string";
@@ -997,6 +998,16 @@ const READS = {
     // 8.9.2 (#116 a): the sealed relaxed list
     "r.relaxed array": PARSED_REF,
     "x string": "parsed: an entry of the sealed ref's relaxed list (checked as an array first)",
+    // 9.0.4 (yaadgaar #126 car 5): a re-plan's history.loop names the superseded ref (loopProblem checks the rest)
+    "hl.plan_ref_sha string-re": PARSED_REF,
+  },
+  // 9.0.4 (yaadgaar #126 car 5): the loop codec reads a record from the run-state, the plan checkpoint or a sealed
+  // ref's history (each digest- or sha-checked first); every read is the codec's own key, type and range check
+  loopProblem: {
+    "o object": PARSED_LOOP,
+    "o array": PARSED_LOOP,
+    "x.v number-literal": PARSED_LOOP,
+    "n integer": PARSED_LOOP,
   },
   // 5.0.0 (R1): buildMode no longer reads fresh_preflight (main still type-checks it)
   buildMode: { "input.plan_ref object": PARSED_ARGS, "input.freeze_digest string": PARSED_ARGS },
@@ -1185,7 +1196,6 @@ const READS = {
     // 7.4.0 (#9): push.py; the args are compared whole (canonical), not read by shape
     "push.hook_tail string": "prog:push:hook_tail",
     "push.exit_code number-literal": "prog:push:exit_code",
-    "resume.rounds object": "parsed: the run-state (JSON.parse of a digest-checked message)",
     "t object": "~role:fleet-test-writer:tests[]",
     "t.covers string": "role:fleet-test-writer:tests[].covers",
     "i number-literal": PARSED_LOCAL,
@@ -1582,7 +1592,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.3\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.3\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.4\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.4\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);

@@ -84,7 +84,7 @@ test("9.0.2 #126 car 3: the edge sites are pinned, in source order (R3)", () => 
       "buildFromRef code.fix m",
       "buildFromRef code.fix m",
       "buildFromRef commit.hook m",
-      "buildFromRef replan.build 1",
+      "buildFromRef replan.build ++state.loop.replans",
     ],
   );
   // every state is entered somewhere, and every edge has a site
