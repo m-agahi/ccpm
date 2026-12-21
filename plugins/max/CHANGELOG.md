@@ -39,7 +39,10 @@ is new: a safety stop that a catch swallowed, followed by a loop-back, now stops
   exactly one list (round loop, inner loop, or a loop with no loop-back and a reason), with its
   count. Every call of `planAndAudit`, `buildFromRef`, `replan`, `planWrong` or
   `replanWithFindings` there needs an earlier `edge()`, unless it is listed with the edge it took
-  before; each listed re-entry covers a counted set of calls. Forward skips are listed by name.
+  before; each listed re-entry covers a counted set of calls. Delta review of #199: every loop
+  with an `await` anywhere in the file is classified too (5 outside those functions), and the
+  re-entry rule is file-wide, with the 4 entry callers (`planMode` twice, `buildMode`,
+  `runChild`) pinned. `orchScan`'s self-recursive retry is noted as `retry.read` work for car 8. Forward skips are listed by name.
 - `tests/v902_state_machine.test.mjs`: the scan and the doc, the pinned edge-site inventory,
   mutations of each kind of site, the guard order, and a run whose edge line is in its log and not
   in its gate log.

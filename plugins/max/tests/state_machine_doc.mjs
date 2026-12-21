@@ -62,6 +62,13 @@ export const INNER = [
   { fn: "ciStep", head: "for (const c of cl.checks)", why: "the classified causes of the failed checks" },
 ];
 const PLAIN_LOOPS = [
+  // the loops with an await outside the scanned functions (delta review of #199): each awaits an agent, so each is
+  // listed; a new one anywhere in the file is a scan problem
+  { fn: "chunkRounds", head: "for (let round = 0; ; round++)", why: "a chunk-rewrite retry of a program step: only the program's bad_chunks steer a round, at most MAX_CHUNK_RETRIES (a halt), never back to a role; car 8 retry.read territory" },
+  { fn: "callerGrep", head: "for (let b = 0; queue.length; b++)", why: "the caller-check dispatches of a symbol queue; an over-cap part is split or moves to the disk path, bounded by the symbol count and the caller read budget" },
+  { fn: "callerReadParts", head: "for (let k = 0; k < pages; k++)", why: "the pages of one on-disk caller list, at most the read budget left (checked before the loop)" },
+  { fn: "verifyPlanCommit", head: "for (let attempt = 0; attempt < 2; attempt++)", why: "one in-place retry of the read-only plan-commit check (2 attempts); car 8 retry.read territory" },
+  { fn: "readParts", head: "for (const k of ks)", why: "the parts of a parted relay, in order; a part that fails its check is read once more or stops" },
   { fn: "replanWithFindings", head: "for (const e of map || [])", why: "the symbols of the caller map: a pass over a list: it calls no role and goes back to no earlier step" },
   { fn: "replanWithFindings", head: "for (const f of findings)", why: "the symbols the findings name: a pass over a list: it calls no role and goes back to no earlier step" },
   { fn: "planAndAudit", head: "for (const f of state.findings)", why: "drops the held-out notes: a pass over a list: it calls no role and goes back to no earlier step" },
@@ -118,8 +125,8 @@ export const FORWARD = [
 export const SCANNED = ["planFindingsStop", "replanWithFindings", "planAndAudit", "buildFromRef", "replan"];
 // the loops in a scanned function that are neither a round loop nor inside one: {fn, head, count, why}
 export const PLAIN = PLAIN_LOOPS;
-// the calls that enter a plan or a build again: in a scanned function, each needs an earlier edge() call in the
-// block of its statement, unless TAKEN lists it
+// the calls that enter a plan or a build again: anywhere in the file, each needs an earlier edge() call in the
+// block of its statement, unless TAKEN lists it (so the callers of each are pinned)
 export const REENTRY = ["planAndAudit", "buildFromRef", "replan", "planWrong", "replanWithFindings"];
 // the re-entries whose edge was taken before: {fn, callee, arg (its first argument: a string literal, or the
 // source text of an expression), count (the calls it covers, default 1), why}
@@ -129,6 +136,10 @@ export const TAKEN = [
   { fn: "planWrong", callee: "replan", arg: null, why: "every caller of planWrong took replan.judge (or is listed here)" },
   { fn: "replanWithFindings", callee: "planAndAudit", arg: null, why: "planFindingsStop took plan.audit or plan.secret before its only call of replanWithFindings" },
   { fn: "buildFromRef", callee: "replan", arg: "r.replan", why: "the engine's seam stub of buildFromRef: the child took replan.judge before it returned {replan}" },
+  { fn: "planMode", callee: "planAndAudit", arg: null, why: "an entry: plan mode's first plan (PLAN)" },
+  { fn: "planMode", callee: "buildFromRef", arg: null, why: "an entry: plan mode builds in the same run (confirm auto or default): LOAD after SEAL" },
+  { fn: "buildMode", callee: "buildFromRef", arg: null, why: "an entry: build mode (LOAD)" },
+  { fn: "runChild", callee: "buildFromRef", arg: null, why: "an entry: the child workflow's build (LOAD)" },
   { fn: "replan", callee: "planAndAudit", arg: null, why: "the re-plan's own plan (maxRounds 0, no audit round): the REPLAN state, entered by replan.judge" },
 ];
 // the keys of a returned object literal that make the return a loop-back inside a round loop
@@ -155,6 +166,14 @@ const FUNCS = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFuncti
 
 const isCall = (n, name) => !!n && n.type === "CallExpression" && n.callee.type === "Identifier" && n.callee.name === name;
 const isEdgeStmt = (s) => !!s && s.type === "ExpressionStatement" && isCall(s.expression, "edge");
+// an await inside n, not inside a nested function
+function hasAwait(n) {
+  if (!n || typeof n !== "object") return false;
+  if (Array.isArray(n)) return n.some(hasAwait);
+  if (n.type === "AwaitExpression" || (n.type === "ForOfStatement" && n.await)) return true;
+  if (FUNCS.has(n.type)) return false;
+  return Object.keys(n).some((k) => k !== "loc" && hasAwait(n[k]));
+}
 const lit = (n) => (n && n.type === "Literal" ? n.value : undefined);
 
 // the comment lines that end between a and b, joined
@@ -268,10 +287,11 @@ export function scan(source) {
       const head = text(n).slice(0, n.body.start - n.start).trim();
       if (round) loopsSeen.push(round);
       else if (inRound && !innerOf(ctx.fn, n)) problems.push(where(n, ctx.fn) + ": the loop `" + head + "` inside a round loop is neither a round loop nor listed in INNER");
-      if (SCANNED.indexOf(ctx.top) >= 0) {
+      // a loop of a scanned function, and a loop with an await anywhere in the file
+      if (SCANNED.indexOf(ctx.top) >= 0 || hasAwait(n)) {
         const hits = [ROUND_LOOPS, INNER, PLAIN].map((l) => l.filter((r) => r.fn === ctx.fn && r.head === head));
         const k = hits.reduce((a, h) => a + h.length, 0);
-        if (!k) problems.push(where(n, ctx.fn) + ": the loop `" + head + "` is in no list (ROUND_LOOPS, INNER, PLAIN)");
+        if (!k) problems.push(where(n, ctx.fn) + ": the loop `" + head + "` is in no list (ROUND_LOOPS, INNER, PLAIN)" + (SCANNED.indexOf(ctx.top) < 0 ? "; it awaits" : ""));
         else if (k > 1) problems.push(where(n, ctx.fn) + ": the loop `" + head + "` is in more than one list");
         else if (hits[2].length && inRound) problems.push(where(n, ctx.fn) + ": the PLAIN loop `" + head + "` is inside a round loop");
         else if (!hits[0].length) loopsSeen.push(hits[1][0] || hits[2][0]);
@@ -315,7 +335,7 @@ export function scan(source) {
       if (inRound && a.type === "ObjectExpression" && a.properties.some((p) => p.key && LOOP_KEYS.indexOf(p.key.name || p.key.value) >= 0) && !edged())
         problems.push(where(n, ctx.fn) + ": a return of {" + a.properties.map((p) => (p.key ? p.key.name || p.key.value : "...")).join(", ") + "} in a round loop with no edge() call before it in its block");
     }
-    if (n.type === "CallExpression" && n.callee.type === "Identifier" && REENTRY.indexOf(n.callee.name) >= 0 && SCANNED.indexOf(ctx.top) >= 0 && !edged()) {
+    if (n.type === "CallExpression" && n.callee.type === "Identifier" && REENTRY.indexOf(n.callee.name) >= 0 && !edged()) {
       const a0 = n.arguments[0];
       const t = TAKEN.find((x) => x.fn === ctx.fn && x.callee === n.callee.name && (x.arg === null || (a0 && (x.arg === lit(a0) || x.arg === text(a0)))));
       if (!t) problems.push(where(n, ctx.fn) + ": a call of " + n.callee.name + "() with no edge() call before it in the block of its statement");
@@ -413,8 +433,8 @@ export function render(source) {
     "",
     "## Round loops and what is not an edge",
     "",
-    "The scan covers " + SCANNED.map((f) => "`" + f + "`").join(", ") + ", with every closure inside them. Every loop there is",
-    "in exactly one list below. A `continue` of a round loop and a return inside one of an object with a",
+    "The scan covers " + SCANNED.map((f) => "`" + f + "`").join(", ") + ", with every closure inside them. Every loop there,",
+    "and every loop with an `await` anywhere in the file, is in exactly one list below. A `continue` of a round loop and a return inside one of an object with a",
     "`findings`, `update` or `plan` key each need an earlier `edge()` call in the same block. A call of",
     REENTRY.map((f) => "`" + f + "()`").join(", ") + " needs an earlier `edge()` call in the block of its",
     "statement, unless it is listed below.",
@@ -436,7 +456,12 @@ export function render(source) {
     "",
     ...FORWARD.map((r) => "- `" + r.fn + "`, `if (" + r.test + ")`: " + r.why + "."),
     "",
-    "Re-entries whose edge was taken before:",
+    "Not an edge yet (car 8, `retry.read`): `orchScan` retries itself once by recursion",
+    "(`return orchScan(head, ..., true)` on an error, `again` bounds it). The scan sees no loop there.",
+    "",
+    "Re-entries whose edge was taken before, and the entries (the callers of each re-entry are pinned with",
+    "their counts; a call of `planAndAudit`, `buildFromRef`, `replan`, `planWrong` or `replanWithFindings`",
+    "anywhere else in the file needs an `edge()` before it):",
     "",
     ...TAKEN.map((r) => "- `" + r.fn + "`: `" + r.callee + "(" + (r.arg === null ? "..." : /^[a-z-]+$/.test(r.arg) ? '"' + r.arg + '", ...' : r.arg) + ")`" + (r.count ? " (" + r.count + " calls)" : "") + ": " + r.why + "."),
     "",

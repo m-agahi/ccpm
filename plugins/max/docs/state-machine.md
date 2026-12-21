@@ -111,8 +111,8 @@ Every `edge()` call, in source order, with the round the site passes.
 
 ## Round loops and what is not an edge
 
-The scan covers `planFindingsStop`, `replanWithFindings`, `planAndAudit`, `buildFromRef`, `replan`, with every closure inside them. Every loop there is
-in exactly one list below. A `continue` of a round loop and a return inside one of an object with a
+The scan covers `planFindingsStop`, `replanWithFindings`, `planAndAudit`, `buildFromRef`, `replan`, with every closure inside them. Every loop there,
+and every loop with an `await` anywhere in the file, is in exactly one list below. A `continue` of a round loop and a return inside one of an object with a
 `findings`, `update` or `plan` key each need an earlier `edge()` call in the same block. A call of
 `planAndAudit()`, `buildFromRef()`, `replan()`, `planWrong()`, `replanWithFindings()` needs an earlier `edge()` call in the block of its
 statement, unless it is listed below.
@@ -135,6 +135,11 @@ Loops inside a round loop that are not round loops:
 
 Loops with no loop-back (PLAIN):
 
+- `chunkRounds`: `for (let round = 0; ; round++)`: a chunk-rewrite retry of a program step: only the program's bad_chunks steer a round, at most MAX_CHUNK_RETRIES (a halt), never back to a role; car 8 retry.read territory.
+- `callerGrep`: `for (let b = 0; queue.length; b++)`: the caller-check dispatches of a symbol queue; an over-cap part is split or moves to the disk path, bounded by the symbol count and the caller read budget.
+- `callerReadParts`: `for (let k = 0; k < pages; k++)`: the pages of one on-disk caller list, at most the read budget left (checked before the loop).
+- `verifyPlanCommit`: `for (let attempt = 0; attempt < 2; attempt++)`: one in-place retry of the read-only plan-commit check (2 attempts); car 8 retry.read territory.
+- `readParts`: `for (const k of ks)`: the parts of a parted relay, in order; a part that fails its check is read once more or stops.
 - `replanWithFindings`: `for (const e of map || [])`: the symbols of the caller map: a pass over a list: it calls no role and goes back to no earlier step.
 - `replanWithFindings`: `for (const f of findings)`: the symbols the findings name: a pass over a list: it calls no role and goes back to no earlier step.
 - `planAndAudit`: `for (const f of state.findings)`: drops the held-out notes: a pass over a list: it calls no role and goes back to no earlier step.
@@ -187,11 +192,20 @@ Continues of a round loop that go forward:
 - `shipSteps`, `if (await tfGate("infra:tf-gate:push" + (pushes > 1 ? ":p" + pushes : ""), scanDiff))`: PUSH -> PR: Max pushed the IaC diff himself (ADR-1175).
 - `shipSteps`, `if (skipWb)`: WRITEBACK -> STATS: the update-branch re-review keeps the run's write-back.
 
-Re-entries whose edge was taken before:
+Not an edge yet (car 8, `retry.read`): `orchScan` retries itself once by recursion
+(`return orchScan(head, ..., true)` on an error, `again` bounds it). The scan sees no loop there.
+
+Re-entries whose edge was taken before, and the entries (the callers of each re-entry are pinned with
+their counts; a call of `planAndAudit`, `buildFromRef`, `replan`, `planWrong` or `replanWithFindings`
+anywhere else in the file needs an `edge()` before it):
 
 - `buildFromRef`: `planWrong("pr-review", ...)` (2 calls): replan.judge was taken at the {plan} return of shipSteps (a resumed run's ship() too).
 - `testJudgeReplan`: `planWrong("test-judge", ...)`: replan.judge was taken at the {plan} return of testLoop.
 - `planWrong`: `replan(...)`: every caller of planWrong took replan.judge (or is listed here).
 - `replanWithFindings`: `planAndAudit(...)`: planFindingsStop took plan.audit or plan.secret before its only call of replanWithFindings.
 - `buildFromRef`: `replan(r.replan)`: the engine's seam stub of buildFromRef: the child took replan.judge before it returned {replan}.
+- `planMode`: `planAndAudit(...)`: an entry: plan mode's first plan (PLAN).
+- `planMode`: `buildFromRef(...)`: an entry: plan mode builds in the same run (confirm auto or default): LOAD after SEAL.
+- `buildMode`: `buildFromRef(...)`: an entry: build mode (LOAD).
+- `runChild`: `buildFromRef(...)`: an entry: the child workflow's build (LOAD).
 - `replan`: `planAndAudit(...)`: the re-plan's own plan (maxRounds 0, no audit round): the REPLAN state, entered by replan.judge.

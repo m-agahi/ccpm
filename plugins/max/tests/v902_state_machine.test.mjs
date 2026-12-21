@@ -262,3 +262,17 @@ test("9.0.2 #126 car 3 review m6: a self-call of planAndAudit (and any call of b
   const r = scanOf(mutate("  const m0 = state.rounds.code;\n", "  const m0 = state.rounds.code;\n  if (m0 > 9) return planWrong(\"pr-review\", [], approvedSha, shipTree);\n"));
   assert.ok(has(r, /TAKEN buildFromRef planWrong: found 3 calls, not 2/), r.problems.join("\n"));
 });
+
+// ---------------------------------------------------------------- delta review of #199: file-wide await loops and re-entries
+
+test("9.0.2 #126 car 3 delta review: a loop with an await in a new top-level helper (outside the scanned functions) is a scan problem", () => {
+  const s = scanOf(mutate("function dsnFinding(planPath, lines) {", "async function c3Retry(label) {\n  for (let t = 0; t < 2; t++) await agentT(label, {});\n}\nfunction dsnFinding(planPath, lines) {"));
+  assert.ok(has(s, /c3Retry .*the loop `for \(let t = 0; t < 2; t\+\+\)` is in no list/), s.problems.join("\n"));
+});
+
+test("9.0.2 #126 car 3 delta review: a re-entry call from a new top-level helper is a scan problem (the caller set is pinned)", () => {
+  const s = scanOf(mutate("function dsnFinding(planPath, lines) {", "function c3Again(ctx) {\n  return replanWithFindings(ctx, null, \"x\", [], \"x\", null, null);\n}\nfunction dsnFinding(planPath, lines) {"));
+  assert.ok(has(s, /c3Again .*a call of replanWithFindings\(\) with no edge\(\) call/), s.problems.join("\n"));
+  const p = scanOf(mutate("function dsnFinding(planPath, lines) {", "async function c3Ci(ctx) {\n  await planAndAudit(ctx);\n}\nfunction dsnFinding(planPath, lines) {"));
+  assert.ok(has(p, /c3Ci .*a call of planAndAudit\(\) with no edge\(\) call/), p.problems.join("\n"));
+});
