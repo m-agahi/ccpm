@@ -3884,13 +3884,15 @@ test("2.0.3 B3: a clean coder needs_human reports the role's reason; contract dr
   assert.match(out.result.reason, /test AC1 contradicts the plan/);
   assert.equal(out.result.stop_gate, "role");
   // 4.0.0 (1984): coder drift alone is a finding each round; the cap names the contract gate
+  // 9.0.6 (yaadgaar #126 car 6): a new drift each round (the same drift again is a no-progress stop)
   const t = happy();
-  for (const m of [1, 2, 3]) t["role:fleet-coder:r" + m] = Object.assign({}, t["role:fleet-coder:r1"], { added_symbols: "[]" });
+  const drift = { 1: "[]", 2: 1, 3: true };
+  for (const m of [1, 2, 3]) t["role:fleet-coder:r" + m] = Object.assign({}, t["role:fleet-coder:r1"], { added_symbols: drift[m] });
   t["hasher:post-coder:r2"] = { status: "ok", fingerprint: FP_K2 };
   t["hasher:post-coder:r3"] = { status: "ok", fingerprint: FP_M3 };
   const outT = await run(t, ARGS);
   assert.equal(outT.result.stop_gate, "rounds");
-  assert.match(outT.result.reason, /last round rejected by the contract gate/);
+  assert.match(outT.result.reason, /^code rounds exhausted \(3\).*last round rejected by the contract gate/);
 });
 
 test("2.0.3 B3: a role's needs_human beats a version mismatch (contract drift is last)", async () => {
@@ -4690,19 +4692,20 @@ test("2.1.0 review: a second blocking review stops with the findings; a review f
   assert.equal(out.result.stop_gate, "review");
   assert.ok(out.labels.includes("infra:review-cleanup:v2"));
   // review fixes count as code rounds
-  const fix = { status: "ok", verdict: "fix_code", routed_findings: [{ target: "code", criterion: null, finding: "x" }] };
+  // 9.0.6 (yaadgaar #126 car 6): new findings each round (the same findings again are a no-progress stop)
+  const fix = (t) => ({ status: "ok", verdict: "fix_code", routed_findings: [{ target: "code", criterion: null, finding: t }] });
   out = await run(
     blockingReview({
-      "role:fleet-code-judge:r2": fix,
+      "role:fleet-code-judge:r2": fix("x"),
       "role:fleet-coder:r3": { status: "ok", changed_paths: [] },
       "hasher:post-coder:r3": { status: "ok", fingerprint: { head: CSHA(1), tree: "K3" } },
-      "role:fleet-code-judge:r3": fix,
+      "role:fleet-code-judge:r3": fix("y"),
       "hasher:fp-post:code-judge:r3": { status: "ok", fingerprint: { head: CSHA(1), tree: "K3" } },
     }),
     ARGS,
   );
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /code rounds exhausted/);
+  assert.match(out.result.reason, /^code rounds exhausted \(3\)/);
 });
 
 test("2.1.0 review: nits go to the pr-opener as review_notes", async () => {

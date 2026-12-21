@@ -8,8 +8,9 @@ hash of ADR-1397). A round whose `fpState` or `fpFindings` equals that value of 
 of the same edge under the current plan ref is no progress: the loop ends with the stop that "rounds
 exhausted" gives at that site (same class, gate and options), and the reason says "no progress:
 round N repeats round M". A fingerprint can only end a loop earlier; it never extends one past its
-cap. `fpState` holds only trees, hashes and enums that script code or a program computes; a judge's
-wording can make `fpFindings` differ, and then the loop runs to its cap as before.
+cap. `fpState` holds trees, hashes and enums that script code or a program computes (for
+`plan.audit`: the hash of the planner's draft, its JSON and the plan doc). A judge's wording can
+make `fpFindings` differ, and then the loop runs to its cap as before.
 
 ### Changed
 
@@ -24,9 +25,12 @@ wording can make `fpFindings` differ, and then the loop runs to its cap as befor
   not a fix round: no fingerprint. `tests/state_machine_doc.mjs` checks that every site of a
   `FP_EDGES` edge passes a fingerprint and no other site does; `docs/state-machine.md` lists it.
 - The facts per edge:
-  - `plan.audit`: the planner's plan JSON and the draft's `plan_sha256` (plan_dsn), once that is
-    hashed in the round (the audit verdict and the sweep); `fpFindings` is the round's existing
-    fingerprint. The old stop (the round before, `ctx.lastFp`) and its text stay.
+  - `plan.audit`: the draft's `plan_sha256` (plan_dsn) and the sha256 of the planner's plan JSON,
+    once the doc is hashed in the round (the audit verdict and the sweep). The JSON is a fact too
+    (the design names `plan_sha256` only): a planner that fixes a criterion in the JSON and leaves
+    the doc as it was makes progress, and the doc hash alone would call that a repeat. `fpFindings`
+    is the round's existing fingerprint. The old stop (the round before, `ctx.lastFp`) and its text
+    stay. A park with no checkpoint carries `lastFp` only, as before, not `seen`.
   - `tests.fix`: the tree after the writers or the judge, `revise` and the criteria the judge routed
     findings to; `fpFindings` the routed findings. A pre-freeze hook failure: the tree, `hooks` and
     the failing (path, hook) pairs; no `fpFindings`.
@@ -52,7 +56,7 @@ after <n> test round(s) (no progress: ...)`, `CI still red after <n> CI-fix roun
 progress: ...)`. `docs/stop-classes.md`: two new judgment sites (the push.hook and ci.fix stops)
   and one internal safety site (a fingerprint on an edge outside `FP_EDGES`).
 - Tests whose stubs repeated a tree or findings across rounds to reach a cap get a new tree or new
-  findings per round, so they still test the cap (`build_task_run`, `v4_s4`, `v610_update_coder`,
+  findings per round, so they still test the cap (`build_task_run`, `v4_s2`, `v4_s4`, `v610_update_coder`,
   `v622_fixes`, `v633_body_rounds`, `v800_augment`, `v830_changed_symbols_kept`,
   `v854_gate_names`, `v8921_fmt_default`, `v8923_prefreeze_nits`). `v740_hook_dir_allow` F3 (the
   coder keeps the same edit on the same tree) now pins the no-progress stop at round 2.
