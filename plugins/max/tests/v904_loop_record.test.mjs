@@ -156,6 +156,12 @@ test("9.0.4 #126 car 5: a missing, malformed or foreign loop record in the run-s
     ["an audit round in a build record", (x) => (x.loop.rounds.audit = 1), /^rounds\.audit 1 /],
     ["a string count", (x) => (x.loop.rounds.tests = "1"), /^rounds\.tests "1" /],
     ["a negative review count", (x) => (x.loop.reviews = -1), /^reviews -1 /],
+    ["fewer reviews than body reviews (review.code would take round 0)", (x) => {
+      x.loop.reviews = 0;
+      x.body_fixes = 1;
+      x.body_reviews = 1;
+      for (const k of ["body_fixed", "body_pending", "body_pending_facts", "body_check", "body_demoted"]) x[k] = [];
+    }, /^reviews 0 is below body_reviews 1$/],
     ["legacy top-level counters only", (x) => {
       x.rounds = x.loop.rounds;
       x.reviews = x.loop.reviews;

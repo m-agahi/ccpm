@@ -5409,6 +5409,7 @@ const hr=await hasher("hasher:resume",mainWt,hashedFiles,"Verify");
 if(mapsDigest(hr.hashes)!==st.maps_digest)mis("frozen maps changed since "+st.last_gate);
 const lp=loopProblem(st.loop,tiny.ref_sha256,{audit:0,code:MAX_CODE_ROUNDS,ci:MAX_CI_FIX},{code:1});
 if(lp)mis("loop "+lp);
+if(Number.isInteger(st.body_reviews)&&st.loop.reviews<st.body_reviews)mis("loop reviews "+st.loop.reviews+" is below body_reviews "+st.body_reviews);
 resume=st;
 resumeState=hr;
 }
@@ -7842,7 +7843,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "efd7aefc1768943609b805c371536a763b301dc53d7dffe6305d461816a58c2b";
+const RUN_SHA256 = "b53723e2391a6458b96251b99fa452636d4e9bc2a5ffe4ca3cd7f4d03095402f";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

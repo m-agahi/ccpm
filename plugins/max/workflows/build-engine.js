@@ -5316,6 +5316,7 @@ return ref;
 function countsOf(h){
 const o=Object.assign({},h);
 delete o.preflight;
+delete o.loop;
 return o;
 }
 function awaiting(reason,p,pc,extra){
@@ -6481,7 +6482,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "efd7aefc1768943609b805c371536a763b301dc53d7dffe6305d461816a58c2b";
+const RUN_SHA256 = "b53723e2391a6458b96251b99fa452636d4e9bc2a5ffe4ca3cd7f4d03095402f";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

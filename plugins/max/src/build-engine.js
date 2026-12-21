@@ -7366,6 +7366,8 @@ function preflightRecordProblem(p) {
 function countsOf(h) {
   const o = Object.assign({}, h);
   delete o.preflight;
+  // 9.0.4 (car 5): the superseded build's loop record is no count of the run result
+  delete o.loop;
   return o;
 }
 
@@ -8881,6 +8883,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       // takes the edge at the resumed code round), and no count above its cap
       const lp = loopProblem(st.loop, tiny.ref_sha256, { audit: 0, code: MAX_CODE_ROUNDS, ci: MAX_CI_FIX }, { code: 1 });
       if (lp) mis("loop " + lp);
+      // every body review is a review too: fewer reviews would give review.code a round below 1
+      if (Number.isInteger(st.body_reviews) && st.loop.reviews < st.body_reviews) mis("loop reviews " + st.loop.reviews + " is below body_reviews " + st.body_reviews);
       resume = st;
       resumeState = hr;
     }
@@ -11900,7 +11904,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "efd7aefc1768943609b805c371536a763b301dc53d7dffe6305d461816a58c2b";
+const RUN_SHA256 = "b53723e2391a6458b96251b99fa452636d4e9bc2a5ffe4ca3cd7f4d03095402f";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

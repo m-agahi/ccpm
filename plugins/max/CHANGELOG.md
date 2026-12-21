@@ -15,15 +15,19 @@ that a re-plan sealed. A resume reads it: a resumed run continues the counts.
   the ref's `ref_sha256`. A resume restores `state.rounds` and `reviews` from it. A record that is
   missing, malformed or of another plan ref is a run-state mismatch (`mis`: safety, gate `resume`).
   The ranges: `code` 1 to `MAX_CODE_ROUNDS` (a committed state had a code round, so `push.hook` never
-  takes its edge at round 0), `ci` 0 to `MAX_CI_FIX`, `audit` 0, `tests` and `reviews` 0 or more.
+  takes its edge at round 0), `ci` 0 to `MAX_CI_FIX`, `audit` 0, `tests` and `reviews` 0 or more (an
+  overcount only stops a run earlier). `reviews` below the run-state's `body_reviews` is a mismatch
+  too (every body review is a review; fewer would give `review.code` a round below 1).
   A run-state that carries only the 9.0.3 keys stops (D5 already refuses a 9.0.3 ref).
 - Plan checkpoint: the record of the plan group (`plan_ref_sha` null, `audit` = the checkpoint's
   round, every build count 0). A missing or malformed record, or one whose audit round is not the
   checkpoint's, makes the checkpoint "unusable": a full plan, as for every other checkpoint problem
   (ADR-1420 option A).
 - Plan ref history: a ref that a re-plan sealed carries `history.loop`, the superseded build's record
-  (that ref's `ref_sha256` and its counts). The new build counts from zero, as before. A first
-  plan's ref has none. A malformed record stops the load (`plan ref missing or changed`).
+  (that ref's `ref_sha256` and its counts), for the record only (the design drops them; nothing reads
+  them yet). The new build counts from zero, as before. A first plan's ref has none. A malformed
+  record stops the load (`plan ref missing or changed`). The run result's `cumulative` counts leave
+  it out.
 - `drive()` passes the run's count of re-plan builds (`state.loop.replans`, per run, never
   persisted, like `state.autoReplanned`) to `edge("replan.build", n)`, so `edge()` caps the loop.
   `replan` returns `{build}` only on the branch that sets `state.autoReplanned`, so `n` is 1 at
@@ -46,7 +50,7 @@ that a re-plan sealed. A resume reads it: a resumed run continues the counts.
 
 ### Sizes
 
-- `workflows/build-engine.js`: 347,916 B (+1,243 B). `workflows/build-run.js`: 413,140 B (+1,330 B).
+- `workflows/build-engine.js`: 347,931 B (+1,258 B). `workflows/build-run.js`: 413,290 B (+1,480 B).
 
 ## [9.0.3] - 2026-12-21
 

@@ -1046,6 +1046,8 @@ const READS = {
     // 6.3.0 (ADR-1239)
     // 8.9.3 (#117 i): + the body_decided default of a run-state before 8.9.3
     "resume.auto_decisions array": ["parsed: JSON.parse of the run-state message (digest-checked read_state)", 2],
+    // 9.0.4 (yaadgaar #126 car 5): the body review count, against the loop record's review count
+    "st.body_reviews integer": "parsed: JSON.parse of the run-state message (digest-checked read_state)",
     "r.headers_missing array": "prog:pr_body_block:headers_missing",
     // 8.9.15 (yaadgaar #131, #130): the PR body facts (pr_state.py body), the sealed body convention and checks
     "c.check string": "prog:ruleset_surface:checks[].check",
