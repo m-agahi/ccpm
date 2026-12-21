@@ -39,7 +39,7 @@ is new: a safety stop that a catch swallowed, followed by a loop-back, now stops
   exactly one list (round loop, inner loop, or a loop with no loop-back and a reason), with its
   count. Every call of `planAndAudit`, `buildFromRef`, `replan`, `planWrong` or
   `replanWithFindings` there needs an earlier `edge()`, unless it is listed with the edge it took
-  before. Forward skips are listed by name.
+  before; each listed re-entry covers a counted set of calls. Forward skips are listed by name.
 - `tests/v902_state_machine.test.mjs`: the scan and the doc, the pinned edge-site inventory,
   mutations of each kind of site, the guard order, and a run whose edge line is in its log and not
   in its gate log.

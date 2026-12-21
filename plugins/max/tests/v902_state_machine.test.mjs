@@ -258,4 +258,7 @@ test("9.0.2 #126 car 3 review m6: a self-call of planAndAudit (and any call of b
   assert.ok(has(s, /planAndAudit .*a call of planAndAudit\(\) with no edge\(\) call/), s.problems.join("\n"));
   const b = scanOf(mutate("  const m0 = state.rounds.code;\n", "  const m0 = state.rounds.code;\n  if (m0 > 9) await buildFromRef(input, date, tiny, lay, ws, opt);\n"));
   assert.ok(has(b, /buildFromRef .*a call of buildFromRef\(\) with no edge\(\) call/), b.problems.join("\n"));
+  // a listed re-entry covers its own calls only: one more is a problem
+  const r = scanOf(mutate("  const m0 = state.rounds.code;\n", "  const m0 = state.rounds.code;\n  if (m0 > 9) return planWrong(\"pr-review\", [], approvedSha, shipTree);\n"));
+  assert.ok(has(r, /TAKEN buildFromRef planWrong: found 3 calls, not 2/), r.problems.join("\n"));
 });

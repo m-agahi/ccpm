@@ -121,13 +121,14 @@ export const PLAIN = PLAIN_LOOPS;
 // the calls that enter a plan or a build again: in a scanned function, each needs an earlier edge() call in the
 // block of its statement, unless TAKEN lists it
 export const REENTRY = ["planAndAudit", "buildFromRef", "replan", "planWrong", "replanWithFindings"];
-// the re-entries whose edge was taken before: {fn, callee, arg (its first argument; null: any), why}
+// the re-entries whose edge was taken before: {fn, callee, arg (its first argument: a string literal, or the
+// source text of an expression), count (the calls it covers, default 1), why}
 export const TAKEN = [
-  { fn: "buildFromRef", callee: "planWrong", arg: "pr-review", why: "replan.judge was taken at the {plan} return of shipSteps (a resumed run's ship() too)" },
+  { fn: "buildFromRef", callee: "planWrong", arg: "pr-review", count: 2, why: "replan.judge was taken at the {plan} return of shipSteps (a resumed run's ship() too)" },
   { fn: "testJudgeReplan", callee: "planWrong", arg: "test-judge", why: "replan.judge was taken at the {plan} return of testLoop" },
   { fn: "planWrong", callee: "replan", arg: null, why: "every caller of planWrong took replan.judge (or is listed here)" },
   { fn: "replanWithFindings", callee: "planAndAudit", arg: null, why: "planFindingsStop took plan.audit or plan.secret before its only call of replanWithFindings" },
-  { fn: "buildFromRef", callee: "replan", arg: null, why: "the engine's seam stub of buildFromRef: the child took replan.judge before it returned {replan}" },
+  { fn: "buildFromRef", callee: "replan", arg: "r.replan", why: "the engine's seam stub of buildFromRef: the child took replan.judge before it returned {replan}" },
   { fn: "replan", callee: "planAndAudit", arg: null, why: "the re-plan's own plan (maxRounds 0, no audit round): the REPLAN state, entered by replan.judge" },
 ];
 // the keys of a returned object literal that make the return a loop-back inside a round loop
@@ -232,7 +233,7 @@ export function scan(source) {
   const sites = [];
   const enters = [];
   const loopsSeen = [];
-  const takenSeen = new Set();
+  const takenSeen = [];
   const where = (n, fn) => fn + " (line " + lineOf(n) + ")";
   const roundOf = (fn, node) => ROUND_LOOPS.find((r) => r.fn === fn && r.head === text(node).slice(0, node.body.start - node.start).trim());
   const innerOf = (fn, node) => INNER.find((r) => r.fn === fn && r.head === text(node).slice(0, node.body.start - node.start).trim());
@@ -315,9 +316,10 @@ export function scan(source) {
         problems.push(where(n, ctx.fn) + ": a return of {" + a.properties.map((p) => (p.key ? p.key.name || p.key.value : "...")).join(", ") + "} in a round loop with no edge() call before it in its block");
     }
     if (n.type === "CallExpression" && n.callee.type === "Identifier" && REENTRY.indexOf(n.callee.name) >= 0 && SCANNED.indexOf(ctx.top) >= 0 && !edged()) {
-      const t = TAKEN.find((x) => x.fn === ctx.fn && x.callee === n.callee.name && (x.arg === null || x.arg === lit(n.arguments[0])));
+      const a0 = n.arguments[0];
+      const t = TAKEN.find((x) => x.fn === ctx.fn && x.callee === n.callee.name && (x.arg === null || (a0 && (x.arg === lit(a0) || x.arg === text(a0)))));
       if (!t) problems.push(where(n, ctx.fn) + ": a call of " + n.callee.name + "() with no edge() call before it in the block of its statement");
-      else takenSeen.add(t);
+      else takenSeen.push(t);
     }
     if (isCall(n, "edge")) {
       // the id: a string literal, or a conditional of two (planFindingsStop: plan.secret or plan.audit)
@@ -342,7 +344,10 @@ export function scan(source) {
       const k = loopsSeen.filter((x) => x === r).length;
       if (k !== (r.count || 1)) problems.push(name + " " + r.fn + " `" + r.head + "`: found " + k + " times, not " + (r.count || 1));
     }
-  for (const t of TAKEN) if (!takenSeen.has(t)) problems.push("TAKEN " + t.fn + " " + t.callee + ": no such call");
+  for (const t of TAKEN) {
+    const k = takenSeen.filter((x) => x === t).length;
+    if (k !== (t.count || 1)) problems.push("TAKEN " + t.fn + " " + t.callee + ": found " + k + " calls, not " + (t.count || 1));
+  }
   for (const id of Object.keys(edges)) if (!sites.some((s) => s.ids.indexOf(id) >= 0)) problems.push("EDGES " + id + ": no edge() site");
   for (const s of stateNames) if (!enters.some((e) => e.state === s)) problems.push("STATES " + s + ": no enter() site");
   return { states, edges, sites, enters, problems };
@@ -433,7 +438,7 @@ export function render(source) {
     "",
     "Re-entries whose edge was taken before:",
     "",
-    ...TAKEN.map((r) => "- `" + r.fn + "`: `" + r.callee + "(" + (r.arg === null ? "..." : '"' + r.arg + '", ...') + ")`: " + r.why + "."),
+    ...TAKEN.map((r) => "- `" + r.fn + "`: `" + r.callee + "(" + (r.arg === null ? "..." : /^[a-z-]+$/.test(r.arg) ? '"' + r.arg + '", ...' : r.arg) + ")`" + (r.count ? " (" + r.count + " calls)" : "") + ": " + r.why + "."),
     "",
   ].join("\n");
 }

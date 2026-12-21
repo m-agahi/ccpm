@@ -189,9 +189,9 @@ Continues of a round loop that go forward:
 
 Re-entries whose edge was taken before:
 
-- `buildFromRef`: `planWrong("pr-review", ...)`: replan.judge was taken at the {plan} return of shipSteps (a resumed run's ship() too).
+- `buildFromRef`: `planWrong("pr-review", ...)` (2 calls): replan.judge was taken at the {plan} return of shipSteps (a resumed run's ship() too).
 - `testJudgeReplan`: `planWrong("test-judge", ...)`: replan.judge was taken at the {plan} return of testLoop.
 - `planWrong`: `replan(...)`: every caller of planWrong took replan.judge (or is listed here).
 - `replanWithFindings`: `planAndAudit(...)`: planFindingsStop took plan.audit or plan.secret before its only call of replanWithFindings.
-- `buildFromRef`: `replan(...)`: the engine's seam stub of buildFromRef: the child took replan.judge before it returned {replan}.
+- `buildFromRef`: `replan(r.replan)`: the engine's seam stub of buildFromRef: the child took replan.judge before it returned {replan}.
 - `replan`: `planAndAudit(...)`: the re-plan's own plan (maxRounds 0, no audit round): the REPLAN state, entered by replan.judge.
