@@ -1,5 +1,23 @@
 # Changelog
 
+## [9.0.5] - 2026-12-21
+
+max 9.0.5 (yaadgaar `#234`): the differential harness reports every differing line. The tool in
+`plugins/max/tests/diff_harness.mjs` stops at the first difference of a log, prompt, phase or text. A change a car makes on purpose could hide a real one later in the same run. No engine change.
+
+### Changed
+
+- `compareRuns` and `textDiff` align the two line lists with an LCS and report each differing line as one difference. One inserted line is one difference, not every later line.
+- At most 20 lines per field and run are listed (flag `--max-lines N`). The rest is one entry that counts them, and `RESULT:` counts them too.
+- Above 4,000,000 LCS table cells (after the common head and tail are cut off) the compare falls back to a line-index compare, and the report says so.
+- Non-string fields and the outcome list up to the same bound of differences (the cap was 1 for text fields and 50 for the outcome).
+- `--max-lines` takes an integer 0 or more; anything else is exit 2. `compareRuns`, `compareRecords` and `diffTrees` throw on a bad value. The fallback notice has weight 0 and a note above `RESULT:` names it.
+- Exit codes and the `RESULT:` format are unchanged: 0, 1, 2.
+
+### Tests
+
+- `v905_diff_all.test.mjs`: two differences in one run's logs and in one prompt, an inserted line as one difference, the bound and its count, masks before the compare, the identical pair, and the size fallback.
+
 ## [9.0.4] - 2026-12-21
 
 max 9.0.4 (yaadgaar `#126` car 5, design 3.3): the `loop` record. The run's loop counters travel as
