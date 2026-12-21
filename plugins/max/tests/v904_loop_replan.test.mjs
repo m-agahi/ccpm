@@ -11,7 +11,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ARGS, PB, PC, PSHA, happy, runOne, inputsOf, commitStub, onDists, sha256 } from "./harness.mjs";
+import { ARGS, PB, PC, PSHA, HASHES, happy, run, runOne, inputsOf, commitStub, onDists, sha256, stateJsonOf } from "./harness.mjs";
 
 const U = { ...ARGS, unattended: true };
 const PC2 = "0123456789ab";
@@ -98,4 +98,100 @@ test("9.0.4 #126 car 5: a re-plan ref whose history.loop is malformed stops at i
     const rest = out.labels.slice(out.labels.indexOf("infra:replan-reset") + 1);
     assert.ok(!rest.some((l) => /^role:fleet-(test-writer|coder)/.test(l)), why + ": " + rest.join(", "));
   }
+});
+
+// ---------------------------------------------------------------- the body review count across a re-plan (review of #201)
+
+const REV = (v, fs) => ({ status: "ok", reason: "x", verdict: v, findings: fs, touches_gate: false, checked: [] });
+const CLAIM = { id: "B1", severity: "blocking", category: "pr_body_claim", file: null, line: null, summary: "the body says 200", evidence: "ran x", target: "code", body_quote: "the empty-input path returns 200" };
+const PLAN_F = { id: "P1", severity: "blocking", category: "correctness", file: "src/x.py", line: 3, summary: "the fix contradicts frozen test tests/test_a.py", evidence: "AC1 says 4", target: "plan" };
+const CODE_F = { id: "C1", severity: "blocking", category: "fail_open", file: "src/x.py", line: 3, summary: "empty input passes", evidence: "ran x" };
+const BODY_READ = (quotes) => (p) => {
+  const a = inputsOf(p).args;
+  const sp = JSON.parse(Buffer.from(a[5], "base64").toString("utf8"));
+  return { status: "ok", reason: "read", mode: "body", head: a[4], body_sha256: "2".repeat(64), headers_missing: [], short: sp.min_chars === null ? null : false, quotes: sp.quotes.map(() => quotes), checks: sp.checks.map((name) => ({ name, bucket: "pass" })), template_read: sp.template ? true : null, checker: sp.checker ? { ran: true, exit: 0, timed_out: false, excerpt: null, reason: null } : null, error: null, args: a };
+};
+const OPEN7 = { status: "ok", reason: "updated", pr_url: "https://github.com/o/r/pull/7", pr_number: 7, created: false, template_used: null, gates_not_run_stated: true };
+
+test("9.0.4 #201 review: a body update, then a review re-plan: the re-planned build's code-change review gets its round (no edge review.code round 0)", async () => {
+  const s = stubs();
+  const rs = s["hasher:pre-review:v1"];
+  Object.assign(s, {
+    "role:pr-review:v1": [REV("changes_requested", [CLAIM]), REV("changes_requested", [CODE_F])],
+    "infra:pr-body:route:v1": BODY_READ(true),
+    "role:fleet-pr-opener:body-v1": OPEN7,
+    "infra:review-paths:v2": { status: "ok", reason: "listed", changed_paths: ["src/x.py"] },
+    "hasher:pre-review:v2": rs,
+    "hasher:fp-post:pr-review:v2": rs,
+    "infra:review-cleanup:v2": { status: "ok", reason: "clean" },
+    "role:pr-review:v2": [REV("changes_requested", [PLAN_F]), REV("approve", [])],
+  });
+  // build 2: fingerprint-only hasher stubs carry the run's maps forward (the harness's fleet refs moved in build 1)
+  for (const l of ["hasher:freeze:f1", "hasher:post-coder:r1", "hasher:fp-post:code-judge:r1"]) {
+    const h = typeof s[l] === "function" ? null : s[l];
+    if (h && h.fingerprint) s[l] = [h, { status: "ok", fingerprint: h.fingerprint }];
+  }
+  // plan, then an unattended build run (one run of 100 agents cannot hold the plan and both builds)
+  const out = (await run(s, ARGS, { unattended: true })).build;
+  assert.ok(!/edge review\.code round 0/.test(out.result.reason || ""), out.result.reason);
+  // the round is taken (9.0.3 and the first 9.0.4 head stopped here: internal, edge review.code round 0); the
+  // run then reaches the 100-agent cap in its code round 2, a bound of its own (two builds in one run)
+  assert.ok(out.logs.includes("edge review.code round 1: REVIEW -> CODE"), out.logs.filter((l) => /^edge /.test(l)).join("\n"));
+  assert.match(out.result.reason, /^agent cap 100 reached: /);
+  assert.ok(out.labels.includes("role:fleet-pr-opener:body-v1"), out.labels.join(", "));
+  assert.ok(out.labels.includes("infra:replan-reset"), out.labels.join(", "));
+});
+
+// the run-states a run wrote, by label (decoded from the writer prompts)
+const statesOf = (out) => Object.fromEntries(out.calls.filter((c) => /^infra:state:/.test(c.label)).map((c) => [c.label, stateJsonOf(c.prompt)]).filter(([, v]) => v));
+const verifyAt = (head) => Object.assign({}, happy()["infra:verify-plan"], { head, commits_since: [{ sha: head, subject: "feat(thing): add thing" }], changed_since: ["src/x.py", "tests/test_a.py"] });
+const readState = (st) => ({ status: "ok", reason: "read", exists: true, target: st.approved_sha, message: JSON.stringify(st), head: st.approved_sha, head_tree: st.code_tree, clean: true });
+const NO_STATE = { status: "ok", reason: "no run-state", exists: false };
+
+test("9.0.4 #201 review: resume chain: body update, a resumed review re-plans, the re-planned build's committed state resumes and ships", async () => {
+  const s = stubs();
+  const rs = s["hasher:pre-review:v1"];
+  Object.assign(s, {
+    "role:pr-review:v1": REV("changes_requested", [CLAIM]),
+    "infra:pr-body:route:v1": BODY_READ(true),
+    "role:fleet-pr-opener:body-v1": OPEN7,
+    "infra:review-paths:v2": { status: "ok", reason: "listed", changed_paths: ["src/x.py"] },
+    "hasher:pre-review:v2": rs,
+    "hasher:fp-post:pr-review:v2": rs,
+    "infra:review-cleanup:v2": { status: "ok", reason: "clean" },
+    "role:pr-review:v2": { status: "needs_human", reason: "cannot read PR" },
+  });
+  const plan = await runOne(s, ARGS);
+  const bargs = { mode: "build", plan_ref: plan.result.plan_ref, date: ARGS.date, project: "o/r", unattended: true };
+  // run 1: the body update, then v2 cannot read the PR
+  const r1 = await runOne(s, bargs);
+  assert.equal(r1.result.status, "needs_human", r1.result.reason);
+  const st1 = statesOf(r1)["infra:state:pr_open:body-v1"];
+  assert.equal(st1.body_reviews, 1);
+  // run 2: resume at pr_open; v2 has a plan finding; the unattended re-plan builds; build 2 commits, its push fails
+  s["infra:verify-plan"] = [verifyAt(st1.approved_sha), happy()["infra:verify-plan"]];
+  s["infra:read-state"] = [readState(st1), NO_STATE];
+  s["hasher:resume"] = { status: "ok", fingerprint: { head: st1.approved_sha, tree: st1.code_tree }, hashes: HASHES };
+  s["role:pr-review:v2"] = REV("changes_requested", [PLAN_F]);
+  for (const l of ["hasher:freeze:f1", "hasher:post-coder:r1", "hasher:fp-post:code-judge:r1"]) if (s[l] && s[l].fingerprint) s[l] = { status: "ok", fingerprint: s[l].fingerprint };
+  s["infra:push"] = { status: "failed", reason: "ssh: permission denied (publickey)" };
+  const r2 = await runOne(s, bargs);
+  assert.ok(r2.labels.includes("infra:replan-reset"), r2.labels.join(", "));
+  const st2 = statesOf(r2)["infra:state:committed:r1"];
+  assert.ok(st2, Object.keys(statesOf(r2)).join(", "));
+  // the re-planned build counts its own reviews from 0; its body reviews too; the one body update per run stays spent
+  assert.equal(st2.loop.reviews, 0);
+  assert.equal(st2.body_reviews, 0);
+  assert.equal(st2.body_fixes, 1);
+  // run 3: resume build 2's committed state (the re-planned ref); the review approves; the run ships
+  const commit2 = r2.calls.filter((c) => c.label === "infra:commit:r1").pop();
+  s["infra:verify-plan"] = Object.assign(verifyAt(st2.approved_sha), { commits_since: [{ sha: st2.approved_sha, subject: inputsOf(commit2.prompt).subject }] });
+  s["infra:read-state"] = readState(st2);
+  s["hasher:resume"] = { status: "ok", fingerprint: { head: st2.approved_sha, tree: st2.code_tree }, hashes: HASHES };
+  s["infra:push"] = (prompt) => ({ status: "ok", reason: "pushed", push_result: "ok", remote_head: inputsOf(prompt).approved_sha });
+  s["role:pr-review:v1"] = REV("approve", []);
+  // the re-planned ref's handle: the sealed ref the run-state names
+  const ref2 = Object.assign({}, plan.result.plan_ref, { plan_commit: st2.plan_commit, ref_sha256: st2.ref_sha256 });
+  const r3 = await runOne(s, Object.assign({}, bargs, { plan_ref: ref2 }));
+  assert.equal(r3.result.status, "ok", r3.result.reason);
 });

@@ -39,6 +39,17 @@ that a re-plan sealed. A resume reads it: a resumed run continues the counts.
   `v508_gh_identity` (the 5.0.7-shaped keys, the record aside). `v903_replan_paths` and
   `v903_drive` pin the new edge line and the new round. `v403_schema_types` maps the codec's reads.
 
+### Fixed
+
+- The in-run re-plan reset now resets `state.bodyReviews` with the build's `reviews` (each build
+  counts its reviews from 0). Before, after a body update and then a review re-plan, the re-planned
+  build's code-change review took `edge("review.code", 0)`: an internal safety stop (on master since
+  9.0.2). With 9.0.4's resume check the same leak also refused a resume of the re-planned build's
+  run-state (`reviews 0 is below body_reviews 1`). The rest of the body route stays: `bodyFixes`
+  (one body update per run), `bodyFixed` and `bodyCheck` (the open PR's body findings and facts),
+  `bodyPending` and `bodyPendingFacts` (a mixed review's body findings for the next PR step), and
+  `bodyDemoted` (read only with `state.review`, which the reset clears).
+
 ### Added
 
 - `tests/v904_loop_record.test.mjs`: the codec (JSON fixed point, refusals), the run-state record,
@@ -47,10 +58,13 @@ that a re-plan sealed. A resume reads it: a resumed run continues the counts.
 - `tests/v904_loop_replan.test.mjs`: the re-plan history record and its load check, the drive()
   cap, and the round-2 seam failure (car 4 review: bad pins from the child only on the build after a
   re-plan; passes on 9.0.3 unchanged).
+- Review of #201: a reviewed resume with CI red on the diff (CI-fix rounds at 2: the CI-fix cap;
+  code rounds at 3: the code-round cap; no coder either way), the body-update-then-re-plan case in
+  one run, and the three-run resume chain through it (ends ok).
 
 ### Sizes
 
-- `workflows/build-engine.js`: 347,931 B (+1,258 B). `workflows/build-run.js`: 413,290 B (+1,480 B).
+- `workflows/build-engine.js`: 347,945 B (+1,272 B). `workflows/build-run.js`: 413,290 B (+1,480 B).
 
 ## [9.0.3] - 2026-12-21
 

@@ -6189,7 +6189,7 @@ reserve(autoGateAgents(p.planFacts.commands),"the re-plan's auto gates");
 if(p.relaxed.length)state.relaxed=p.relaxed;
 const g=await autoGates({sfx:":replan",common,mainWt:lay.mainWt,planCommit:newHead,brief,callerRepo:brief.repo,branch:lay.branch,defaultBranch:common.default_branch,criteria:p.criteria,planPath:p.planPath,planDiff:p.planDiff,planFacts:p.planFacts,files:p.testable.reduce((a,c)=>a.concat(c.test_files),[]),relaxed:p.relaxed});
 if(!g.ok)return{out:autoFailResult(g,p.planPath,pc.tiny,pc.sections)};
-Object.assign(state,{rounds:{tests:0,code:0},freezeDigest:null,gatesNotRun:null,advisories:null,gates:{},review:null});
+Object.assign(state,{rounds:{tests:0,code:0},freezeDigest:null,gatesNotRun:null,advisories:null,gates:{},review:null,bodyReviews:0});
 return{build:[ctx.input,date,pc.tiny,lay,ctx.ws,{rerunGates:false,intent:g.intent,agentsBase:state.agents,full:pc.full,prHead}]};
 }
 return{out:awaiting(who+" plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref",p,pc,Object.assign({

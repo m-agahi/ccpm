@@ -143,6 +143,42 @@ test("9.0.4 #126 car 5: a resumed run continues the code rounds from the record:
   assert.ok(!out.labels.some((l) => /^role:fleet-coder/.test(l)), out.labels.join(", "));
 });
 
+// the design's example at a reviewed resume (review of #201): real run-state writes, CI red caused by the diff
+const ciRed = (p) => {
+  const a = inputsOf(p).args;
+  return { status: "ok", reason: "w", state: "red", checks: [{ name: "test", state: "FAILURE", bucket: "fail", url: "https://github.com/o/r/actions/runs/77/job/88" }], failed: [{ name: "test", url: "https://github.com/o/r/actions/runs/77/job/88", run_id: "77", excerpt: "FAILED tests/test_a.py::test_x", verified: true }], required: true, head: a[3], elapsed_s: 60, error: null, args: a };
+};
+async function reviewedResume(mut) {
+  const states = {};
+  const s = recording(happy(), states);
+  const plan = await runOne(s, ARGS);
+  const bargs = { mode: "build", plan_ref: plan.result.plan_ref, date: ARGS.date, project: "o/r" };
+  assert.equal((await runOne(s, bargs)).result.status, "ok");
+  const st = JSON.parse(JSON.stringify(states.reviewed));
+  mut(st.loop);
+  rerun(s, st);
+  s["infra:ci-watch:w1"] = ciRed;
+  s["role:fleet-ci-classifier:w1"] = { status: "ok", reason: "c", checks: [{ name: "test", cause: "diff" }] };
+  const out = await runOne(s, bargs);
+  assert.ok(out.logs.some((l) => /^resuming at writeback \(run-state reviewed at /.test(l)), out.logs.join("\n"));
+  assert.ok(!out.labels.some((l) => /^role:fleet-coder/.test(l)), out.labels.join(", "));
+  return out;
+}
+test("9.0.4 #201 review: a reviewed resume with CI-fix rounds at 2: CI red on the diff stops at the CI-fix cap, no coder", async () => {
+  const out = await reviewedResume((l) => (l.rounds.ci = 2));
+  assert.equal(out.result.status, "needs_human", out.result.reason);
+  assert.equal(out.result.stop_gate, "ci");
+  assert.equal(out.result.stop_class, "judgment");
+  assert.match(out.result.reason, /^CI still red after 2 CI-fix rounds: test \(diff, /);
+});
+test("9.0.4 #201 review: a reviewed resume with code rounds at 3: CI red on the diff takes ci.fix, then the code rounds stop, no coder", async () => {
+  const out = await reviewedResume((l) => (l.rounds.code = 3));
+  assert.equal(out.result.status, "needs_human", out.result.reason);
+  assert.equal(out.result.stop_gate, "rounds");
+  assert.match(out.result.reason, /^code rounds exhausted \(3\)/);
+  assert.ok(out.logs.includes("edge ci.fix round 1: CI -> CODE"), out.logs.filter((l) => /^edge /.test(l)).join("\n"));
+});
+
 test("9.0.4 #126 car 5: a missing, malformed or foreign loop record in the run-state is a safety stop at gate resume", async () => {
   const { s, st, bargs, plan } = await stoppedAtPr();
   const cases = [
