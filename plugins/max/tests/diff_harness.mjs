@@ -570,17 +570,75 @@ function jsonDiffs(a, b, path = "", out = [], cap = 50) {
 
 const showJ = (v) => (v === undefined ? "(none)" : clip(v));
 
-function textDiff(a, b) {
-  if (typeof a !== "string" || typeof b !== "string") {
-    const d = jsonDiffs(a, b, "", [], 1)[0];
-    return d ? "at " + d[0] + ": A " + showJ(d[1]) + " | B " + showJ(d[2]) : null;
+// Reports stay readable: at most this many differing lines per field and run (--max-lines); the rest is counted.
+export const DEFAULT_MAX_LINES = 20;
+// The LCS table has (lines of A) x (lines of B) cells after the common head and tail are cut off. Above this
+// many cells the alignment falls back to a plain index-by-index compare, and the report says so.
+export const LCS_CELL_LIMIT = 4_000_000;
+
+// The line lists aligned by an LCS: [{ia, ib, a, b}] one per differing line; a changed line is one entry, an inserted
+// or deleted line is one entry (ia or ib null). {capped: true} when the table was too big and the index compare ran.
+export function lineDiffs(la, lb) {
+  let s = 0;
+  while (s < la.length && s < lb.length && la[s] === lb[s]) s++;
+  let ea = la.length;
+  let eb = lb.length;
+  while (ea > s && eb > s && la[ea - 1] === lb[eb - 1]) {
+    ea--;
+    eb--;
   }
-  if (a === b) return null;
-  const la = a.split("\n");
-  const lb = b.split("\n");
-  for (let i = 0; i < Math.max(la.length, lb.length); i++)
-    if (la[i] !== lb[i]) return "line " + (i + 1) + ": A " + clip(la[i] === undefined ? "(none)" : la[i]) + " | B " + clip(lb[i] === undefined ? "(none)" : lb[i]);
-  return "differs";
+  const n = ea - s;
+  const m = eb - s;
+  const out = [];
+  if (n * m > LCS_CELL_LIMIT) {
+    for (let i = s; i < Math.max(ea, eb); i++) if (la[i] !== lb[i] || i >= ea || i >= eb) out.push({ ia: i < ea ? i : null, ib: i < eb ? i : null, a: i < ea ? la[i] : undefined, b: i < eb ? lb[i] : undefined });
+    out.capped = true;
+    return out;
+  }
+  const w = m + 1;
+  const dp = new Uint32Array((n + 1) * w);
+  for (let i = n - 1; i >= 0; i--)
+    for (let j = m - 1; j >= 0; j--) dp[i * w + j] = la[s + i] === lb[s + j] ? dp[(i + 1) * w + j + 1] + 1 : Math.max(dp[(i + 1) * w + j], dp[i * w + j + 1]);
+  let i = 0;
+  let j = 0;
+  let dels = [];
+  let inss = [];
+  const flush = () => {
+    for (let t = 0; t < Math.max(dels.length, inss.length); t++) {
+      const x = dels[t];
+      const y = inss[t];
+      out.push({ ia: x === undefined ? null : x, ib: y === undefined ? null : y, a: x === undefined ? undefined : la[x], b: y === undefined ? undefined : lb[y] });
+    }
+    dels = [];
+    inss = [];
+  };
+  while (i < n || j < m) {
+    if (i < n && j < m && la[s + i] === lb[s + j]) {
+      flush();
+      i++;
+      j++;
+    } else if (j < m && (i === n || dp[i * w + j + 1] >= dp[(i + 1) * w + j])) inss.push(s + j++);
+    else dels.push(s + i++);
+  }
+  flush();
+  return out;
+}
+
+// Every difference of two values as {items: [detail], more}: at most max details, "more" counts the rest.
+function textDiffs(a, b, max = DEFAULT_MAX_LINES, prefix = "") {
+  if (typeof a !== "string" || typeof b !== "string") {
+    const all = jsonDiffs(a, b, "", [], 100000);
+    return { items: all.slice(0, max).map((d) => "at " + d[0] + ": A " + showJ(d[1]) + " | B " + showJ(d[2])), more: Math.max(0, all.length - max) };
+  }
+  if (a === b) return { items: [], more: 0 };
+  const all = lineDiffs(a.split("\n"), b.split("\n"));
+  const show = (v) => clip(v === undefined ? "(none)" : v);
+  const items = all.slice(0, max).map((x) => {
+    const where = x.ia === x.ib ? prefix + "line " + (x.ia + 1) : prefix + "line " + (x.ia === null ? "-" : x.ia + 1) + " (B line " + (x.ib === null ? "-" : x.ib + 1) + ")";
+    return where + ": A " + show(x.a) + " | B " + show(x.b);
+  });
+  if (all.capped) items.unshift("(more than " + LCS_CELL_LIMIT + " table cells: compared by line index, not by LCS)");
+  return { items, more: Math.max(0, all.length - max) };
 }
 
 // The two call lists aligned by label (a longest common subsequence; on a tie a call of B is left out first):
@@ -602,10 +660,15 @@ function alignCalls(a, b) {
 }
 
 // Every difference of one pair: [{field, call, label, detail}].
-export function compareRuns(a, b) {
+export function compareRuns(a, b, max = DEFAULT_MAX_LINES) {
   const out = [];
   const d = (field, detail, call = null, label = null) => detail && out.push({ field, call, label, detail });
-  d("args", textDiff(a.args, b.args));
+  // one difference per differing line; lines past max are one entry that counts them
+  const dd = (field, x, call = null, label = null, pre = "") => {
+    for (const it of x.items) d(field, pre + it, call, label);
+    if (x.more) out.push({ field, call, label, detail: "... and " + x.more + " more differing line" + (x.more === 1 ? "" : "s") + " not shown (" + (x.items.length + x.more) + " in this field; raise --max-lines)", weight: x.more });
+  };
+  dd("args", textDiffs(a.args, b.args, max));
   const pairs = alignCalls(a.calls, b.calls);
   const onlyA = pairs.filter(([i, j]) => j === null).map(([i]) => i);
   const onlyB = pairs.filter(([i]) => i === null).map(([, j]) => j);
@@ -625,27 +688,42 @@ export function compareRuns(a, b) {
     const ca = a.calls[i];
     const cb = b.calls[j];
     for (const k of ["prompt", "phase", "agentType", "child", "model", "schema", "opts"]) {
-      const x = textDiff(ca[k] === undefined ? null : ca[k], cb[k] === undefined ? null : cb[k]);
-      if (x) callDiffs.push({ at: i, field: k, call: i, label: ca.label, detail: (i !== j ? "(B call " + j + ") " : "") + x });
+      const x = textDiffs(ca[k] === undefined ? null : ca[k], cb[k] === undefined ? null : cb[k], max);
+      const pre = i !== j ? "(B call " + j + ") " : "";
+      for (const it of x.items) callDiffs.push({ at: i, field: k, call: i, label: ca.label, detail: pre + it });
+      if (x.more) callDiffs.push({ at: i, field: k, call: i, label: ca.label, detail: pre + "... and " + x.more + " more differing line" + (x.more === 1 ? "" : "s") + " not shown (raise --max-lines)", weight: x.more });
     }
   }
   callDiffs.sort((x, y) => x.at - y.at);
-  for (const c of callDiffs) d(c.field, c.detail, c.call, c.label);
-  for (let i = 0; i < Math.max(a.logs.length, b.logs.length); i++)
-    if (a.logs[i] !== b.logs[i]) {
-      d("logs", "log line " + i + ": A " + clip(a.logs[i] === undefined ? "(none)" : a.logs[i]) + " | B " + clip(b.logs[i] === undefined ? "(none)" : b.logs[i]));
-      break;
+  for (const c of callDiffs) {
+    d(c.field, c.detail, c.call, c.label);
+    if (c.weight) out[out.length - 1].weight = c.weight;
+  }
+  {
+    // the log lines, aligned by an LCS: one inserted line is one difference
+    const all = lineDiffs(a.logs, b.logs);
+    const show = (v) => clip(v === undefined ? "(none)" : v);
+    if (all.capped) d("logs", "(more than " + LCS_CELL_LIMIT + " table cells: compared by line index, not by LCS)");
+    for (const x of all.slice(0, max)) d("logs", "log line " + (x.ia === x.ib ? x.ia : (x.ia === null ? "-" : x.ia) + " (B line " + (x.ib === null ? "-" : x.ib) + ")") + ": A " + show(x.a) + " | B " + show(x.b));
+    if (all.length > max) {
+      const more = all.length - max;
+      out.push({ field: "logs", call: null, label: null, detail: "... and " + more + " more differing line" + (more === 1 ? "" : "s") + " not shown (" + all.length + " in this field; raise --max-lines)", weight: more });
     }
-  for (const k of ["phases", "childPhases", "unscripted"]) d(k, textDiff(a[k], b[k]));
+  }
+  for (const k of ["phases", "childPhases", "unscripted"]) dd(k, textDiffs(a[k], b[k], max));
   // every differing field of the outcome
-  for (const [p, x, y] of jsonDiffs(a.outcome, b.outcome)) d("outcome", "at " + p + ": A " + showJ(x) + " | B " + showJ(y));
+  {
+    const all = jsonDiffs(a.outcome, b.outcome, "", [], 100000);
+    for (const [p, x, y] of all.slice(0, max)) d("outcome", "at " + p + ": A " + showJ(x) + " | B " + showJ(y));
+    if (all.length > max) out.push({ field: "outcome", call: null, label: null, detail: "... and " + (all.length - max) + " more differing fields not shown (raise --max-lines)", weight: all.length - max });
+  }
   return out;
 }
 
 const keyOf = (r) => JSON.stringify([r.file, r.scenario, r.idx]);
 
 // Pair and compare two record sets. Returns the report object.
-export function compareRecords(runsA, runsB, { normsA = [], normsB = [], masks = [] } = {}) {
+export function compareRecords(runsA, runsB, { normsA = [], normsB = [], masks = [], maxLines = DEFAULT_MAX_LINES } = {}) {
   const stats = { A: {}, B: {} };
   const A = new Map(runsA.map((r) => [keyOf(r), prepareRun(r, normsA, masks, stats.A)]));
   const B = new Map(runsB.map((r) => [keyOf(r), prepareRun(r, normsB, masks, stats.B)]));
@@ -661,7 +739,7 @@ export function compareRecords(runsA, runsB, { normsA = [], normsB = [], masks =
       continue;
     }
     paired++;
-    const ds = compareRuns(a, b);
+    const ds = compareRuns(a, b, maxLines);
     if (!ds.length) identical++;
     for (const x of ds) differences.push(Object.assign({ file: a.file, scenario: a.scenario, run: a.idx }, x));
   }
@@ -741,13 +819,14 @@ export function formatReport(rep) {
     const at = x.field === "pin" ? x.file + " " + x.scenario + "." + x.label : x.file + " > " + x.scenario + " > run " + x.run;
     L.push("  " + (i + 1) + ". " + at + ": " + (x.field === "pin" ? "" : where + ": ") + x.detail);
   });
-  L.push("RESULT: " + rep.differences.length + " difference" + (rep.differences.length === 1 ? "" : "s"));
+  const total = rep.differences.reduce((n, x) => n + (x.weight || 1), 0);
+  L.push("RESULT: " + total + " difference" + (total === 1 ? "" : "s"));
   return L.join("\n");
 }
 
 // ---- the whole tool ----
 
-export function diffTrees({ a, b, files = null, repo = process.cwd(), jobs = null, keep = false, scratch = null, align = true, extraMasks = null }) {
+export function diffTrees({ a, b, files = null, repo = process.cwd(), jobs = null, keep = false, scratch = null, align = true, extraMasks = null, maxLines = DEFAULT_MAX_LINES }) {
   const dir = scratch || mkdtempSync(join(tmpdir(), "max-diff-"));
   try {
     const ra = prepareTree(a, join(dir, "a"), repo);
@@ -775,7 +854,7 @@ export function diffTrees({ a, b, files = null, repo = process.cwd(), jobs = nul
     const run = want.filter((f) => sa.has(f) && sb.has(f));
     const ta = recordTree(ra, join(dir, "rec-a"), run, { jobs });
     const tb = recordTree(rb, join(dir, "rec-b"), run, { jobs });
-    const rep = compareRecords(loadRecords(join(dir, "rec-a")), loadRecords(join(dir, "rec-b")), { normsA: treeNorms(ra, { version: !align }), normsB: treeNorms(rb, { version: !align }), masks });
+    const rep = compareRecords(loadRecords(join(dir, "rec-a")), loadRecords(join(dir, "rec-b")), { normsA: treeNorms(ra, { version: !align }), normsB: treeNorms(rb, { version: !align }), masks, maxLines });
     for (const p of pins) rep.differences.push({ file: "(pins)", scenario: p.table, run: null, field: "pin", call: null, label: p.key, detail: "A " + (p.a || "(none)") + " | B " + (p.b || "(none)") });
     const passedA = new Set(ta.passed);
     rep.newFailures = tb.failed.filter((k) => passedA.has(k));
@@ -802,14 +881,14 @@ export function main(argv) {
     const k = argv[i];
     if (k === "--keep") opt.keep = true;
     else if (k === "--no-align") opt.noAlign = true;
-    else if (["--a", "--b", "--files", "--extra-masks", "--json", "--jobs", "--repo"].includes(k) && i + 1 < argv.length) opt[k.slice(2)] = argv[++i];
+    else if (["--a", "--b", "--files", "--extra-masks", "--json", "--jobs", "--repo", "--max-lines"].includes(k) && i + 1 < argv.length) opt[k.slice(2)] = argv[++i];
     else {
       process.stderr.write("unknown or incomplete argument " + JSON.stringify(k) + "\n");
       return 2;
     }
   }
   if (!opt.a || !opt.b) {
-    process.stderr.write("usage: diff_harness.mjs --a <tree> --b <tree> [--files f,...] [--json out] [--jobs N] [--repo dir] [--keep] [--no-align] [--extra-masks file]\n");
+    process.stderr.write("usage: diff_harness.mjs --a <tree> --b <tree> [--files f,...] [--json out] [--jobs N] [--repo dir] [--keep] [--no-align] [--extra-masks file] [--max-lines N]\n");
     return 2;
   }
   let rep;
@@ -823,6 +902,7 @@ export function main(argv) {
       keep: !!opt.keep,
       align: !opt.noAlign,
       extraMasks: opt["extra-masks"] || null,
+      maxLines: opt["max-lines"] ? Number(opt["max-lines"]) : DEFAULT_MAX_LINES,
     });
   } catch (e) {
     process.stderr.write("diff_harness: " + e.message + "\n");
