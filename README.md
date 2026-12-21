@@ -157,7 +157,7 @@ cp ~/.claude/skills/tf-naming-check/tf-naming-check/tf-naming-config.md ./tf-nam
 
 Then edit `tf-naming-config.md` to add, remove, or adjust rules. The project-level file takes precedence automatically.
 
-### max (v9.0.2)
+### max (v9.0.3)
 
 ccpm coding workflow (the plugin was named fleet before 8.0.0): a role fleet for one task, run as a Claude Code workflow.
 

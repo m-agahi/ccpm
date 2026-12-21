@@ -33,7 +33,7 @@ function bodyBlock(dir, tpl, t0, headers) {
   assert.equal(r.status, 0, r.stderr);
   return JSON.parse(r.stdout);
 }
-const TPL = "<details><summary>Built with max 9.0.2</summary>\n\n| metric | value |\n|---|---|\n| wall time | @@WALL@@ |\n\n</details>\n<!-- ccpm-fleet-stats -->";
+const TPL = "<details><summary>Built with max 9.0.3</summary>\n\n| metric | value |\n|---|---|\n| wall time | @@WALL@@ |\n\n</details>\n<!-- ccpm-fleet-stats -->";
 
 // ---------------------------------------------------------------- 2044: pr_body_block.py
 
@@ -75,7 +75,7 @@ test("8.3.0 #90: a body with the old \"Built with ccpm fleet\" prefix is found a
 // block that 8.x wrote ("Built with ccpmcwf"); it is replaced, never duplicated, also next to a new block
 test("9.0.0 #126: a body with the 8.x \"Built with ccpmcwf\" block gets it replaced, not duplicated", () => {
   const old = "<details><summary>Built with ccpmcwf 8.10.38</summary>\nold\n</details>\n<!-- ccpm-fleet-stats -->";
-  const cur = "<details><summary>Built with max 9.0.2</summary>\nnew\n</details>\n<!-- ccpm-fleet-stats -->";
+  const cur = "<details><summary>Built with max 9.0.3</summary>\nnew\n</details>\n<!-- ccpm-fleet-stats -->";
   for (const mid of [old, old + "\n\n" + cur]) {
     const dir = fakeGh("## Summary\n\n" + mid + "\n\n## Notes\n\ntail\n");
     try {
@@ -143,7 +143,7 @@ test("6.0.0 2044: after the write-back the build writes a stats block of script 
   // the default policy stub prints no now: the wall time is not measured
   assert.deepEqual([a[0], a[1], a[2], a[4], a[5]], ["gh", "o/r", String(out.result.pr_number), "-", "[]"]);
   const block = blockOf(out);
-  assert.ok(block.startsWith("<details><summary>Built with max 9.0.2</summary>\n\n| metric | value |\n|---|---|\n"), block);
+  assert.ok(block.startsWith("<details><summary>Built with max 9.0.3</summary>\n\n| metric | value |\n|---|---|\n"), block);
   assert.ok(block.endsWith("</details>\n<!-- ccpm-fleet-stats -->"), block);
   for (const row of ["| acceptance criteria | 2 |", "| code rounds | 1 |", "| wall time (build) | @@WALL@@ |", "| independent review | approve (sweep: not triggered) |", "| output tokens (approx.) | "])
     assert.ok(block.indexOf(row) >= 0, row + " in\n" + block);
