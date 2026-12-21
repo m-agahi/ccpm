@@ -166,7 +166,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "9.0.5";
+const FLEET_VERSION = "9.0.6";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "max";
 // ONLY_ENGINE_BEGIN
@@ -4153,6 +4153,8 @@ const state = {
   rounds: { tests: 0, code: 0 },
   // 9.0.4 (yaadgaar #126 car 5): the run's re-plan builds (edge replan.build); per run, like autoReplanned: never persisted
   loop: { replans: 0 },
+  // 9.0.6 (car 6): this plan ref's round fingerprints by edge id (edge()); a re-plan resets it
+  seen: {},
   path: null,
   branch: null,
   pr: null,
@@ -4358,10 +4360,24 @@ const EDGES = {
 function enter(s) {
   state.at = STATES.indexOf(s) >= 0 ? s : null;
 }
+// 8.5.5 (#108 step 2, ADR-1397): a round's findings as one hash (kind, symbol or criterion, text; sorted)
+function findingsFp(what, findings) {
+  const n = (x) => String(x == null ? "" : x).toLowerCase().replace(/\s+/g, " ").trim();
+  return sha256Hex(JSON.stringify(findings.map((f) => JSON.stringify([n(what), n(f.symbol || f.criterion), n(f.finding)])).sort())).slice(0, 16);
+}
+// 9.0.6 (yaadgaar #126 car 6, design 3.1): the edges a round's fingerprint can end. Every other edge is taken at
+// most once per plan ref (cap 1, or its site stops before round 2: review.code, review.update), so it has no earlier
+// round to repeat; ci.rerun is a retry, not a fix round
+const FP_EDGES = ["plan.audit", "tests.fix", "code.fix", "code.tests", "commit.hook", "push.hook", "ci.fix"];
 // the guard of every loop-back: a pending safety stop first (thrown again, ADR-1406), then the round cap (an
-// internal stop the site's own check makes unreachable), then the edge is taken: a log() line, never a gate()
-// line (the gate log and the PR stats gates row stay as they are)
-function edge(id, n) {
+// internal stop the site's own check makes unreachable), then the fingerprint, then the edge is taken: a log()
+// line, never a gate() line (the gate log and the PR stats gates row stay as they are).
+// 9.0.6 (car 6): fp {at, hard, findings, seen, stop}: a round's two fingerprints, fpState (the script facts hard:
+// trees, program values, enums; null: none) and fpFindings (findings: findingsFp of the routed findings, or a
+// findingsFp value; null or []: none).
+// Either one equal to that value of any earlier round in seen (default state.seen[id], this plan ref's) is no
+// progress: stop(why) makes the site's own "exhausted" stop; else the round joins seen. at: the site's round number
+function edge(id, n, fp) {
   const i = state.stopLog.indexOf("safety");
   if (i >= 0) {
     const s = state.safety || {};
@@ -4369,6 +4385,14 @@ function edge(id, n) {
   }
   const e = Object.prototype.hasOwnProperty.call(EDGES, id) ? EDGES[id] : null;
   if (!e || !(n >= 1 && n <= e[2])) halt("s", "failed", "internal: edge " + id + " round " + n + " is outside its cap " + (e ? e[2] : "(no such edge)"));
+  if (fp) {
+    if (FP_EDGES.indexOf(id) < 0) halt("s", "failed", "internal: edge " + id + " is not in FP_EDGES");
+    const s = fp.seen || (state.seen[id] = state.seen[id] || []);
+    const x = [fp.at === undefined ? n : fp.at, fp.hard ? sha256Hex(canonical([id, fp.hard])).slice(0, 16) : null, typeof fp.findings === "string" ? fp.findings : fp.findings && fp.findings.length ? findingsFp(id, fp.findings) : null];
+    const k = s.find((y) => (x[1] && y[1] === x[1]) || (x[2] && y[2] === x[2]));
+    if (k) fp.stop("no progress: round " + x[0] + " repeats round " + k[0] + " (" + (x[1] && k[1] === x[1] ? "the same script facts" : "the same findings") + ")");
+    s.push(x);
+  }
   log("edge " + id + " round " + n + ": " + (state.at || "?") + " -> " + e[1]);
   state.at = e[1];
 }
@@ -4376,20 +4400,37 @@ function edge(id, n) {
 // audit round is the plan group's (the plan checkpoint); tests, code, ci and reviews are a build's (the run-state,
 // and the history of a ref a re-plan sealed: the superseded build's counts). The loop sites keep their counters
 // (state.rounds, reviews); the carriers write this record and a resume reads it back
-function loopRecord(sha, r, reviews) {
-  return { v: 1, plan_ref_sha: sha, rounds: { audit: r.audit || 0, tests: r.tests || 0, code: r.code || 0, ci: r.ci || 0 }, reviews: reviews || 0 };
+// 9.0.6 (car 6): seen, the fingerprints of this plan ref's rounds by edge id ({} in a re-plan ref's history)
+function loopRecord(sha, r, reviews, seen) {
+  return { v: 1, plan_ref_sha: sha, rounds: { audit: r.audit || 0, tests: r.tests || 0, code: r.code || 0, ci: r.ci || 0 }, reviews: reviews || 0, seen: seen || {} };
 }
+// the counter that bounds each fingerprinted edge's rounds (one entry per round at most: the code edges share one)
+const FP_COUNTER = { "plan.audit": "audit", "tests.fix": "tests", "code.fix": "code", "code.tests": "code", "commit.hook": "code", "push.hook": "code", "ci.fix": "ci" };
 // the problem with a record, or null: exactly these keys, v 1, plan_ref_sha the expected one, every count an
-// integer from lo[k] (else 0) to hi[k] (else no bound)
-function loopProblem(x, sha, hi, lo) {
+// integer from lo[k] (else 0) to hi[k] (else no bound); 9.0.6: seen holds only the ids in ids (FP_EDGES), each a
+// list of [at, fpState, fpFindings]: at an integer from 0 up, increasing, up to its counter; each value 16 hex or
+// null, not both null; no value of a round equal to that of an earlier round (a repeat stops, it never joins);
+// no counter has more entries than rounds
+function loopProblem(x, sha, hi, lo, ids) {
   const keys = (o, k) => !!o && typeof o === "object" && !Array.isArray(o) && Object.keys(o).sort().join() === k;
-  if (!keys(x, "plan_ref_sha,reviews,rounds,v")) return "not a loop record";
+  if (!keys(x, "plan_ref_sha,reviews,rounds,seen,v")) return "not a loop record";
   if (x.v !== 1) return "v " + JSON.stringify(x.v);
   if (x.plan_ref_sha !== sha) return "plan_ref_sha " + JSON.stringify(x.plan_ref_sha) + " is not " + JSON.stringify(sha);
   if (!keys(x.rounds, "audit,ci,code,tests")) return "rounds " + JSON.stringify(x.rounds);
   const bad = (k, n) => !Number.isSafeInteger(n) || n < ((lo || {})[k] || 0) || n > (k in hi ? hi[k] : n);
   for (const k of ["audit", "tests", "code", "ci"]) if (bad(k, x.rounds[k])) return "rounds." + k + " " + JSON.stringify(x.rounds[k]) + " is out of range";
   if (bad("reviews", x.reviews)) return "reviews " + JSON.stringify(x.reviews) + " is out of range";
+  const sn = x.seen;
+  if (!keys(sn, Object.keys(Object(sn)).sort().join()) || Object.keys(sn).some((k) => (ids || []).indexOf(k) < 0)) return "seen " + JSON.stringify(sn === undefined ? null : sn);
+  const used = {};
+  const h = (v) => v === null || (typeof v === "string" && /^[0-9a-f]{16}$/.test(v));
+  for (const k of Object.keys(sn)) {
+    const c = FP_COUNTER[k];
+    const l = sn[k];
+    used[c] = (used[c] || 0) + (Array.isArray(l) ? l.length : 0);
+    const no = (y, j) => !Array.isArray(y) || y.length !== 3 || !Number.isSafeInteger(y[0]) || y[0] < (j ? l[j - 1][0] + 1 : 0) || y[0] > x.rounds[c] || !h(y[1]) || !h(y[2]) || (y[1] === null && y[2] === null) || l.slice(0, j).some((z) => (y[1] && z[1] === y[1]) || (y[2] && z[2] === y[2]));
+    if (!Array.isArray(l) || l.some(no) || used[c] > x.rounds[c]) return "seen." + k + " " + JSON.stringify(l);
+  }
   return null;
 }
 // a judgment class: 2-3 options built in script code from known values (never relayed text)
@@ -6775,11 +6816,6 @@ function afterRounds(ctx) {
   const n = ctx.auditRound || 0;
   return n ? " (after " + n + " re-plan round" + (n === 1 ? "" : "s") + ")" : "";
 }
-// 8.5.5 (#108 step 2, ADR-1397): a round's findings as one hash (kind, symbol or criterion, text; sorted)
-function findingsFp(what, findings) {
-  const n = (x) => String(x == null ? "" : x).toLowerCase().replace(/\s+/g, " ").trim();
-  return sha256Hex(JSON.stringify(findings.map((f) => JSON.stringify([n(what), n(f.symbol || f.criterion), n(f.finding)])).sort())).slice(0, 16);
-}
 // every plan-findings round ends here: a re-plan round, or a stop with options when a finding is
 // human_only (set by its script producer), the round repeats the one before, or the rounds are spent
 // 9.0.2 (#126 car 3): eid "plan.secret" for the secret-path round (ctx.secretRound stays set in later rounds)
@@ -6790,22 +6826,26 @@ function planFindingsStop(cls, ctx, planPath, what, findings, rawMap, plan, stop
   gate("plan findings fingerprint round " + r + ": " + fp);
   const human = findings.filter((f) => f.human_only === true);
   const same = ctx.lastFp === fp;
+  const end = (why) => {
+    noteRound(r, what, stripHeldOut(findings), roundSnapshot(plan), (ctx.priorRound && ctx.priorRound.symbols) || []);
+    const shown = findings.slice(0, 10).map((f) => (f.criterion ? f.criterion + ": " : "") + f.finding);
+    const syms = Array.from(new Set(human.map((f) => f.symbol).filter(Boolean)));
+    // PR #110 review M3: only identifier-shaped names (a plan-audit finding is LLM text)
+    const named = Array.from(new Set(findings.map((f) => f.symbol || f.criterion).filter((x) => typeof x === "string" && (SYMBOL_RE.test(x) || CRIT_ID_RE.test(x))))).slice(0, 5);
+    state.options = [
+      human.length ? "edit the task so the plan does not change " + (syms.join(", ") || "what the findings name") + " (narrower names or a smaller scope), then run plan again" : "edit the task text to settle these findings" + (named.length ? " (" + named.join(", ") + ")" : "") + ", then run plan again",
+      "make the change outside the fleet, as a direct reviewed PR",
+      "drop the task",
+    ];
+    halt(cls, "needs_human", what + why + ": " + (shown.join("; ") || fallback || what) + (findings.length > shown.length ? "; and " + (findings.length - shown.length) + " more" : "") + afterRounds(ctx), stopGate || "plan");
+  };
   if (!human.length && !same && r < ctx.maxRounds) {
-    edge(eid ? "plan.secret" : "plan.audit", eid ? 1 : r + 1);
+    // 9.0.6 (car 6): fpState is the draft (the plan JSON and the plan doc's plan_sha256), once plan_dsn hashed the
+    // doc this round (state.planDoc); fpFindings is this function's fingerprint. The old repeat check stays
+    edge(eid ? "plan.secret" : "plan.audit", eid ? 1 : r + 1, eid ? null : { at: r, hard: state.planDoc ? [sha256Hex(canonical(stripHeldOut(plan))), state.planDoc] : null, findings: fp, seen: ctx.seen, stop: (w) => end(": " + w) });
     return replanWithFindings(Object.assign({}, ctx, { lastFp: fp }), planPath, what, findings, fallback || what, rawMap, plan);
   }
-  noteRound(r, what, stripHeldOut(findings), roundSnapshot(plan), (ctx.priorRound && ctx.priorRound.symbols) || []);
-  const shown = findings.slice(0, 10).map((f) => (f.criterion ? f.criterion + ": " : "") + f.finding);
-  const syms = Array.from(new Set(human.map((f) => f.symbol).filter(Boolean)));
-  // PR #110 review M3: only identifier-shaped names (a plan-audit finding is LLM text)
-  const named = Array.from(new Set(findings.map((f) => f.symbol || f.criterion).filter((x) => typeof x === "string" && (SYMBOL_RE.test(x) || CRIT_ID_RE.test(x))))).slice(0, 5);
-  state.options = [
-    human.length ? "edit the task so the plan does not change " + (syms.join(", ") || "what the findings name") + " (narrower names or a smaller scope), then run plan again" : "edit the task text to settle these findings" + (named.length ? " (" + named.join(", ") + ")" : "") + ", then run plan again",
-    "make the change outside the fleet, as a direct reviewed PR",
-    "drop the task",
-  ];
-  const why = same ? ": no progress (round " + r + " repeats round " + (r - 1) + ")" : "";
-  halt(cls, "needs_human", what + why + ": " + (shown.join("; ") || fallback || what) + (findings.length > shown.length ? "; and " + (findings.length - shown.length) + " more" : "") + afterRounds(ctx), stopGate || "plan");
+  end(same ? ": no progress (round " + r + " repeats round " + (r - 1) + ")" : "");
 }
 function dsnFinding(planPath, lines) {
   const at = lines.length ? " at line " + lines.join(", ") : " (unread: over 8 MiB)";
@@ -6813,7 +6853,8 @@ function dsnFinding(planPath, lines) {
 }
 async function planAndAudit(ctx0) {
   enter("PLAN");
-  let ctx = Object.assign({ maxRounds: MAX_AUDIT_ROUNDS, auditRound: 0 }, ctx0);
+  // 9.0.6 (car 6): seen, the plan.audit fingerprints of this plan's earlier rounds (edge())
+  let ctx = Object.assign({ maxRounds: MAX_AUDIT_ROUNDS, auditRound: 0, seen: [] }, ctx0);
   if (ctx.baseSuffix === undefined) ctx.baseSuffix = ctx.suffix || "";
   const sfx = ctx.suffix || "";
   const plannerIn = Object.assign({}, ctx.common, {
@@ -6830,6 +6871,7 @@ async function planAndAudit(ctx0) {
   // 8.5.6 (#108 step 3, ADR-1397): a proven checkpoint replaces the planner (its draft back in the worktree) and the audit; every other check runs
   const rs = ctx.resume;
   state.audited = null;
+  state.planDoc = null;
   state.planRound = ctx.auditRound;
   state.planFp = ctx.lastFp || null;
   if (rs) {
@@ -7051,6 +7093,8 @@ async function planAndAudit(ctx0) {
   if (canonical(dc.args) !== canonical([ctx.common.worktree, planPath]))
     halt("s", "failed", fmtLabel + ": plan_dsn ran on other arguments (" + JSON.stringify(dc.args === undefined ? null : dc.args) + ")", "contract");
   if (dc.holds) return planFindingsStop("s", ctx, planPath, "plan doc holds a test DSN URL", [{ criterion: null, finding: dsnFinding(planPath, dc.lines) }], plan.changed_symbols, plan, "db");
+  // 9.0.6 (car 6): the draft's plan_sha256, a fact of this round's fpState
+  state.planDoc = dc.plan_sha256;
 
   // the audit runs the planner's test_cmd in a scratch worktree
   const aEnv = dbInputs("audit");
@@ -7091,7 +7135,7 @@ async function planAndAudit(ctx0) {
   }
   gate("plan-audit: approve" + (rs ? " (checkpoint of run " + rs.run + ")" : ""));
   // the audited checkpoint; the held-out examples and criteria stay in memory (parkOnStop stores the examples)
-  state.audited = { plan: raw, sha: dc.plan_sha256, path: planPath, round: ctx.auditRound || 0, prior: ctx.priorRound || null, fp: ctx.lastFp || null, ex: plan[HELD_OUT_KEY] || [], criteria, held: rs ? rs.held : undefined };
+  state.audited = { plan: raw, sha: dc.plan_sha256, path: planPath, round: ctx.auditRound || 0, prior: ctx.priorRound || null, fp: ctx.lastFp || null, seen: ctx.seen, ex: plan[HELD_OUT_KEY] || [], criteria, held: rs ? rs.held : undefined };
   for (const f of audit.routed_findings || [])
     if (f && typeof f.finding === "string") gate("plan-audit advisory finding (approve): " + (f.criterion || "-") + ": " + f.finding);
   // 7.4.0 (#60 step 3, Max Q3 (a)+(c)): a planned gate path or touches_gate: the sweep on the plan, before the seal
@@ -7813,7 +7857,7 @@ function resumeOf(pk, want, head, src) {
     ? "no parked checkpoint"
     : !want || want.run !== pk.run || want.sha256 !== sha256Hex(c0)
       ? "args.checkpoint does not name it"
-      : !c || typeof c.plan !== "string" || (c.held !== null && heldOutProblem(c.held)) || (c.v === FLEET_VERSION && (loopProblem(c.loop, null, { audit: MAX_AUDIT_ROUNDS, tests: 0, code: 0, ci: 0, reviews: 0 }) || c.loop.rounds.audit !== c.round))
+      : !c || typeof c.plan !== "string" || (c.held !== null && heldOutProblem(c.held)) || (c.v === FLEET_VERSION && (loopProblem(c.loop, null, { audit: MAX_AUDIT_ROUNDS, tests: 0, code: 0, ci: 0, reviews: 0 }, null, ["plan.audit"]) || c.loop.rounds.audit !== c.round))
         ? "unusable"
         : c.v !== FLEET_VERSION
           ? "parked by fleet " + c.v
@@ -7958,7 +8002,7 @@ async function planMode(input, date) {
     let ckpt = null;
     if (au) {
       const h = au.held !== undefined ? au.held : au.ex.length ? state.heldMeta || (await heldOutWrite({ heldOut: au.ex, worktree: lay.mainWt, fields: { taskId: names.taskId, planPath: au.path, criteria: au.criteria }, phaseName: "Plan" }, au.sha).catch(() => null)) : null;
-      if (h || !au.ex.length || au.held !== undefined) ckpt = JSON.stringify({ plan: au.plan, sha: au.sha, path: au.path, round: au.round, prior: au.prior, fp: au.fp, held: h, base: scan.head, src, v: FLEET_VERSION, loop: loopRecord(null, { audit: au.round }, 0) });
+      if (h || !au.ex.length || au.held !== undefined) ckpt = JSON.stringify({ plan: au.plan, sha: au.sha, path: au.path, round: au.round, prior: au.prior, fp: au.fp, held: h, base: scan.head, src, v: FLEET_VERSION, loop: loopRecord(null, { audit: au.round }, 0, { "plan.audit": au.seen }) });
     }
     const findings = {
       scratch: lay.scratch,
@@ -8021,6 +8065,7 @@ async function planMode(input, date) {
       resume: ck,
       auditRound: carry ? carry.round : 0,
       lastFp: carry ? carry.fp : null,
+      seen: ck ? (ck.loop.seen["plan.audit"] || []).slice() : [],
     });
     budgetStop("the plan commit");
     // 8.10.36 (yaadgaar #199): a test_cmd runner the repo's CI never runs is an advisory open decision
@@ -8881,7 +8926,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       if (mapsDigest(hr.hashes) !== st.maps_digest) mis("frozen maps changed since " + st.last_gate);
       // 9.0.4 (yaadgaar #126 car 5): the loop record of this ref; a committed state had a code round (car 3: push.hook
       // takes the edge at the resumed code round), and no count above its cap
-      const lp = loopProblem(st.loop, tiny.ref_sha256, { audit: 0, code: MAX_CODE_ROUNDS, ci: MAX_CI_FIX }, { code: 1 });
+      const lp = loopProblem(st.loop, tiny.ref_sha256, { audit: 0, code: MAX_CODE_ROUNDS, ci: MAX_CI_FIX }, { code: 1 }, FP_EDGES.slice(1));
       if (lp) mis("loop " + lp);
       // every body review is a review too: fewer reviews would give review.code a round below 1
       if (Number.isInteger(st.body_reviews) && st.loop.reviews < st.body_reviews) mis("loop reviews " + st.loop.reviews + " is below body_reviews " + st.body_reviews);
@@ -9311,7 +9356,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           template_used: pr ? pr.template_used || null : null,
           review: state.review,
           // 9.0.4 (yaadgaar #126 car 5): the counters, in place of the top-level rounds and reviews keys
-          loop: loopRecord(tiny.ref_sha256, state.rounds, reviews),
+          loop: loopRecord(tiny.ref_sha256, state.rounds, reviews, state.seen),
           suite_result: suiteResult,
           gates_not_run: state.gatesNotRun,
           // 8.9.17 (#133): absent when none (and in a run-state before 8.9.17)
@@ -9437,7 +9482,15 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
             halt("s", "failed", pushLabel + ": the relayed hook_rejected result is not the program's (exit_code " + JSON.stringify(push.exit_code === undefined ? null : push.exit_code) + ")");
           const tail = String(push.hook_tail || "").trim();
           gate("push of " + approvedSha + " rejected by a repo hook -> coder (fix_code)");
-          edge("push.hook", state.rounds.code);
+          // 9.0.6 (car 6): fpState: the pushed tree (each round's commit sha is new); no fpFindings (a hook's output
+          // tail is the same text for a new defect); the stop is the code rounds' (a push after update-branch is a
+          // code round after it: state.prUpdated)
+          const u = state.prUpdated;
+          edge("push.hook", state.rounds.code, {
+            hard: [shipTree],
+            findings: null,
+            stop: (why) => halt(u ? J_BASE : J_BUILD(state.branch), "needs_human", "code rounds exhausted (" + why + ") without code-judge approval" + (u ? " in the code rounds after update-branch" : "") + "; last round rejected by the push hook gate" + (u ? "; re-plan on the new base or fix by hand" : ""), u ? "review" : "rounds"),
+          });
           return {
             gate: "push hook",
             findings: [
@@ -9765,10 +9818,17 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         // 6.0.1 D1: never a CI-fix coder round after any update-branch (an overlap update moves approvedSha too)
         if (state.prUpdated) halt(J_CI, "needs_human", "CI red after update-branch, caused by the diff: " + rep + "; fix by hand: " + pr.pr_url, "ci");
         if ((state.rounds.ci || 0) >= MAX_CI_FIX) halt(J_CI, "needs_human", "CI still red after " + MAX_CI_FIX + " CI-fix rounds: " + rep, "ci");
-        state.rounds.ci = (state.rounds.ci || 0) + 1;
-        ci.fix_rounds = state.rounds.ci;
-        gate("CI red on " + approvedSha + ": " + rep + " -> coder (CI-fix round " + state.rounds.ci + ")");
-        edge("ci.fix", state.rounds.ci);
+        // 9.0.6 (car 6): the round counts once its edge is taken (a no-progress stop leaves the count at the rounds run)
+        const nci = (state.rounds.ci || 0) + 1;
+        gate("CI red on " + approvedSha + ": " + rep + " -> coder (CI-fix round " + nci + ")");
+        // 9.0.6 (car 6): fpState: the tree CI ran on and the failing checks (name, cause); no fpFindings: a log tail
+        // is CI output, the same text for a new defect (a check prints its summary line)
+        edge("ci.fix", nci, {
+          hard: [shipTree, failed.map((f) => [f.name, cause[f.name] || null]).sort()],
+          findings: null,
+          stop: (why) => halt(J_CI, "needs_human", "CI still red after " + (nci - 1) + " CI-fix round(s) (" + why + "): " + rep, "ci"),
+        });
+        state.rounds.ci = ci.fix_rounds = nci;
         return {
           gate: "ci",
           findings: byDiff.map((f) => ({
@@ -10042,6 +10102,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     // 9.0.4 (car 5): the counts continue from the loop record (no ci key until a CI-fix round, as in a run)
     const lr = resume.loop.rounds;
     reviews = resume.loop.reviews;
+    // 9.0.6 (car 6): and the fingerprints of the rounds before the resume
+    state.seen = resume.loop.seen;
     // 8.9.15 review of d9ae4c6 (B1): the body route's cap, findings and facts (an empty list is none)
     if (resume.body_fixes !== undefined) for (const [k, s, n] of BODY_KEYS) state[s] = n ? resume[k] : resume[k].length ? resume[k] : null;
     state.rounds = Object.assign({ tests: lr.tests, code: lr.code }, lr.ci ? { ci: lr.ci } : {});
@@ -10394,8 +10456,9 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           const hf = hookFail;
           const whole = hf.failures.filter((x) => x[0] === "").map((x) => x[1]);
           const listed = hf.failures.map((x) => (x[0] === "" ? "the whole tree" : logPath(x[0])) + " (" + x[1] + ")").join(", ");
-          if (i === maxTestRounds - 1)
-            halt(J_BUILD(state.branch), "needs_human", "infra:format-tests:r" + n + ": pre-freeze checks still fail after " + maxTestRounds + " test round(s): " + listed + "; a test file is never frozen while a checked hook fails on it. First output: " + hf.head, "rounds");
+          // 9.0.6 (car 6): why: "" (the rounds are spent) or a no-progress reason
+          const hfOut = (why) => halt(J_BUILD(state.branch), "needs_human", "infra:format-tests:r" + n + ": pre-freeze checks still fail after " + (why ? n + " test round(s) (" + why + ")" : maxTestRounds + " test round(s)") + ": " + listed + "; a test file is never frozen while a checked hook fails on it. First output: " + hf.head, "rounds");
+          if (i === maxTestRounds - 1) hfOut("");
           // review L3: each writer gets only the failures in its own test files
           const next = [];
           for (const p of pending) {
@@ -10417,7 +10480,9 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           if (!next.length) halt("s", "needs_human", "infra:format-tests:r" + n + ": pre-freeze checks fail on " + listed + ", which no pending writer owns", "ownership");
           pending = next;
           gate("infra:format-tests:r" + n + ": pre-freeze checks fail on " + listed + "; fix_tests round to " + pending.map((p) => p.criterion.id).join(", "));
-          edge("tests.fix", i + 1);
+          // 9.0.6 (car 6): fpState: the tree after the writers and the failing (path, hook) pairs; no fpFindings: the
+          // findings are a hook's first output, the same text for a new defect (a formatter names the file only)
+          edge("tests.fix", i + 1, { at: n, hard: [last.fingerprint.tree, "hooks", hf.failures.map((x) => x.join("\0")).sort()], findings: null, stop: hfOut });
           continue;
         }
       } else {
@@ -10470,9 +10535,14 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         jt = await judged("fleet-test-judge", tl, "test-judge:r" + n + ":again", Object.assign({}, judgeInputs, { retry_reason: w }), mainWt, "Tests", last, hashedFiles, { buildKeys: ["tjudge-r" + n] });
       }
       gate("test-judge r" + n + ": revise -> " + pending.map((p) => p.criterion.id).join(", "));
-      if (i + 1 < maxTestRounds) edge("tests.fix", i + 1);
+      // 9.0.6 (car 6): fpState: the judged tree, the verdict and the criteria it routed findings to
+      if (i + 1 < maxTestRounds) edge("tests.fix", i + 1, { at: n, hard: [last.fingerprint.tree, "revise", pending.map((p) => p.criterion.id).sort()], findings: [].concat(...pending.map((p) => p.findings)), stop: testsOut });
     }
-    halt(J_BUILD(state.branch), "needs_human", "test rounds exhausted (" + maxTestRounds + ") without test-judge approval", "rounds");
+    testsOut("");
+  }
+  // 9.0.6 (car 6): the test rounds' stop: the rounds are spent (why ""), or no progress
+  function testsOut(why) {
+    halt(J_BUILD(state.branch), "needs_human", "test rounds exhausted (" + (why || maxTestRounds) + ") without test-judge approval", "rounds");
   }
 
   // freeze
@@ -10602,18 +10672,22 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   // 8.7.0 (#108 step 4): the budget is checked before each later round of this loop until the first commit (a frozen
   // resume keeps the coder's edits; after a commit the run-state resume refuses them, and the review check bounds each cycle)
   const m0 = state.rounds.code;
+  // 9.0.6 (car 6): the code rounds' stop: the rounds are spent (why ""), or no progress
+  const codeOut = (why) =>
+    halt(updRound ? J_BASE : J_BUILD(state.branch),
+      "needs_human",
+      "code rounds exhausted (" + (why || MAX_CODE_ROUNDS) + ") without code-judge approval" +
+        // 6.1.0 review S1: after update-branch it is a review outcome (CI stop code review)
+        (updRound ? " in the code rounds after update-branch" : "") +
+        (lastRoundGate ? "; last round rejected by the " + lastRoundGate + " gate" : "") +
+        (updRound ? "; re-plan on the new base or fix by hand" : ""),
+      updRound ? "review" : "rounds",
+    );
+  // fpState: this round's post-coder tree and the cause (the gate, or the judge's verdict); fpFindings: the findings
+  const fpCode = (h, f, n) => ({ hard: n === null ? null : [h.fingerprint.tree, n || lastRoundGate || "fix_code"], findings: f, stop: codeOut });
   try {
     for (;;) {
-      if (state.rounds.code >= MAX_CODE_ROUNDS)
-        halt(updRound ? J_BASE : J_BUILD(state.branch),
-          "needs_human",
-          "code rounds exhausted (" + MAX_CODE_ROUNDS + ") without code-judge approval" +
-            // 6.1.0 review S1: after update-branch it is a review outcome (CI stop code review)
-            (updRound ? " in the code rounds after update-branch" : "") +
-            (lastRoundGate ? "; last round rejected by the " + lastRoundGate + " gate" : "") +
-            (updRound ? "; re-plan on the new base or fix by hand" : ""),
-          updRound ? "review" : "rounds",
-        );
+      if (state.rounds.code >= MAX_CODE_ROUNDS) codeOut("");
       if (state.rounds.code > m0 && !commitsMade) budgetStop("code round " + (state.rounds.code + 1));
       state.rounds.code++;
       const m = state.rounds.code;
@@ -10701,7 +10775,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         ];
         gate("code round " + m + ": " + coderDriftOk.msg + " -> coder output rejected; routed as a finding");
         judgePrior = judgePrior.concat(coderFindings);
-        edge("code.fix", m);
+        // 9.0.6 (car 6): the coder is told to change no code, so the tree is no progress fact: fpFindings only
+        edge("code.fix", m, fpCode(h, coderFindings, null));
         continue;
       }
       if (viol.length) {
@@ -10720,7 +10795,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         ];
         gate("code round " + m + ": hash violation on " + logPath(viol.join(", ")) + " -> coder output rejected");
         judgePrior = judgePrior.concat(coderFindings);
-        edge("code.fix", m);
+        edge("code.fix", m, fpCode(h, coderFindings));
         continue;
       }
       // 8.9.22 (#150, ADR-1490): a clippy lint in a frozen test file is a scripted fix_tests round: its writers
@@ -10828,13 +10903,13 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         coderFindings = routed.filter((f) => f.target === "code");
         judgePrior = coderFindings.slice();
         gate("code-judge r" + m + ": fix_code -> coder (" + coderFindings.length + " findings)");
-        edge("code.fix", m);
+        edge("code.fix", m, fpCode(h, coderFindings));
         continue;
       }
       if (cj.verdict === "fix_tests") {
         const tf = routed.filter((f) => f.target === "tests");
         gate("code-judge r" + m + ": fix_tests -> test-judge (" + tf.length + " findings)");
-        edge("code.tests", m);
+        edge("code.tests", m, fpCode(h, tf, "fix_tests"));
         phase("Tests");
         const tl = await testLoop([], tf);
         if (tl) return testJudgeReplan(tl);
@@ -10857,7 +10932,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         judgePrior = coderFindings.slice();
         lastRoundGate = "held_out";
         gate("code round " + m + ": held_out gate: approve -> fix_code (" + hoF.findings + ")");
-        edge("code.fix", m);
+        // 9.0.6 (car 6): no fpFindings: the coder learns the criterion only, the same text for a new failing example
+        edge("code.fix", m, fpCode(h, null));
         continue;
       }
       // 8.0.0 (G2, ADR-1316): an approve leaves no uncovered added line unexempted (routed as the obligations gate)
@@ -10867,7 +10943,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         judgePrior = coderFindings.slice();
         lastRoundGate = "coverage";
         gate("code round " + m + ": coverage gate: code-judge approve converted to fix_code (" + covLeft.length + " line(s): " + covLeft.map(capId).join(", ") + ")");
-        edge("code.fix", m);
+        edge("code.fix", m, fpCode(h, coderFindings));
         continue;
       }
       // 8.0.0 (G7, ADR-1315): every security finding line needs a reasoned exemption; a secret never has one
@@ -10878,7 +10954,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         judgePrior = coderFindings.slice();
         lastRoundGate = "security_scan";
         gate("code round " + m + ": security gate: code-judge approve converted to fix_code (" + secLeft.length + " line(s))");
-        edge("code.fix", m);
+        edge("code.fix", m, fpCode(h, coderFindings));
         continue;
       }
       // 8.0.0 (G5, ADR-1316): every survivor ruled; one ruled code goes to the coder
@@ -10928,7 +11004,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         judgePrior = coderFindings.slice();
         lastRoundGate = "mutation";
         gate("code round " + m + ": mutation gate: code-judge approve converted to fix_code (" + mutF.length + " finding(s))");
-        edge("code.fix", m);
+        edge("code.fix", m, fpCode(h, coderFindings));
         continue;
       }
       // 6.1.0: after update-branch the surface at d; obligations see the PR net diff (u1 review paths) and the delta
@@ -10963,7 +11039,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           "code round " + m + ": obligations gate: code-judge approve converted to fix_code (" +
             obFail.map((f) => f.finding).join("; ") + ")",
         );
-        edge("code.fix", m);
+        // 9.0.6 (car 6): no fpFindings: a check_cmd exit code is the same text for a new defect
+        edge("code.fix", m, fpCode(h, null));
         continue;
       }
       gate("code-judge r" + m + ": approve of tree " + codeTree);
@@ -11020,7 +11097,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         judgePrior = coderFindings.slice();
         lastRoundGate = "commit hook";
         gate("code round " + m + ": commit rejected by a repo hook -> coder (fix_code)");
-        edge("commit.hook", m);
+        // 9.0.6 (car 6): no fpFindings: a hook's output tail is the same text for a new defect
+        edge("commit.hook", m, fpCode(h, null));
         continue;
       }
       if (cs.commit_result !== "committed" || typeof cs.head !== "string" || !SHA_RE.test(cs.head))
@@ -11312,7 +11390,7 @@ async function replan(ctx) {
     // per run or per PR and stays: bodyFixes (one body update per run), bodyFixed and bodyCheck (the open PR's body
     // findings and their facts), bodyPending and bodyPendingFacts (a mixed review's body findings for the next PR
     // step), bodyDemoted (read only with state.review, which resets here)
-    Object.assign(state, { rounds: { tests: 0, code: 0 }, freezeDigest: null, gatesNotRun: null, advisories: null, gates: {}, review: null, bodyReviews: 0 });
+    Object.assign(state, { rounds: { tests: 0, code: 0 }, seen: {}, freezeDigest: null, gatesNotRun: null, advisories: null, gates: {}, review: null, bodyReviews: 0 });
     return { build: [ctx.input, date, pc.tiny, lay, ctx.ws, { rerunGates: false, intent: g.intent, agentsBase: state.agents, full: pc.full, prHead }] };
   }
   return { out: awaiting(who + " plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref", p, pc, Object.assign({
@@ -11909,7 +11987,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "b55983e61aba2c79313032caa978d0a89bb727bcea46e605539986f4cb91562f";
+const RUN_SHA256 = "bbd9cf3ca4cef181d52645933eb3dd545604a4c65569c2793fa776f31f709174";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

@@ -25,9 +25,10 @@ test("8.3.0 #100: the y116 shape (in the interface, named in a latest-round find
   const aa = AA(["Tier", "RoutingConfig", "RoutingConfigError", "RoutingConfig.resolve"]);
   s["role:scope-and-plan"] = planRound(s, { allowed_additions: aa });
   s["role:plan-audit"] = refuse({ finding: "r0" });
-  s["role:scope-and-plan:audit-fix"] = planRound(s, { allowed_additions: aa });
+  // 9.0.6 (yaadgaar #126 car 6): each re-plan round a new draft (the same draft again is a no-progress stop)
+  s["role:scope-and-plan:audit-fix"] = planRound(s, { allowed_additions: aa, plan_diff: ["new plan", "re-plan round 1"] });
   s["role:plan-audit:audit-fix"] = refuse({ symbol: "RoutingConfig", finding: "`RoutingConfig.resolve` of a value that is not a Tier value has no example" });
-  s["role:scope-and-plan:audit-fix-2"] = planRound(s, { allowed_additions: aa });
+  s["role:scope-and-plan:audit-fix-2"] = planRound(s, { allowed_additions: aa, plan_diff: ["new plan", "re-plan round 2"] });
   s["role:plan-audit:audit-fix-2"] = APPROVE;
   callers(s);
   const out = await runOne(s, ARGS);

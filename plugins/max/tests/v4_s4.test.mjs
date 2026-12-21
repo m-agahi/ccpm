@@ -354,6 +354,9 @@ const AUTO = { ...ARGS, confirm: "auto" };
 const DEFAULT = { ...ARGS, confirm: "default" };
 const REFUSE = (finding, criterion) => ({ status: "ok", reason: "defect", verdict: "plan_defect", routed_findings: [{ target: "plan", criterion: criterion || "AC1", finding }] });
 const APPROVE = { status: "ok", reason: "fine", verdict: "approve", routed_findings: [] };
+// 9.0.6 (yaadgaar #126 car 6): a re-plan round's planner returns a new draft (the round-0 stub with one more plan_diff
+// line); the same draft again is a no-progress stop (v906_fingerprint)
+const redraft = (s, n) => Object.assign({}, s["role:scope-and-plan"], { plan_diff: s["role:scope-and-plan"].plan_diff.concat(["re-plan round " + n]) });
 
 // happy plus the auto-confirm stubs (intent judge, its hashers, the hook ids)
 function gated(over = {}) {
@@ -396,6 +399,8 @@ test("4.0.0 1983 AC-2: three audit refusals stop after :audit-fix-2", async () =
     s["role:plan-audit"] = REFUSE("r0");
     s["role:plan-audit:audit-fix"] = REFUSE("r1");
     s["role:plan-audit:audit-fix-2"] = REFUSE("r2");
+    s["role:scope-and-plan:audit-fix"] = redraft(s, 1);
+    s["role:scope-and-plan:audit-fix-2"] = redraft(s, 2);
     const out = await runOne(s, args);
     assert.equal(out.result.status, "needs_human", args.confirm);
     assert.equal(out.result.stop_gate, "audit");
@@ -969,8 +974,8 @@ test("4.0.0 1983: a contract-drift retry is not a re-plan round", async () => {
   const good = s["role:scope-and-plan"];
   s["role:scope-and-plan"] = drift(s);
   s["role:scope-and-plan:retry"] = good;
-  s["role:scope-and-plan:audit-fix"] = good;
-  s["role:scope-and-plan:audit-fix-2"] = good;
+  s["role:scope-and-plan:audit-fix"] = Object.assign({}, good, { plan_diff: good.plan_diff.concat(["re-plan round 1"]) });
+  s["role:scope-and-plan:audit-fix-2"] = Object.assign({}, good, { plan_diff: good.plan_diff.concat(["re-plan round 2"]) });
   s["role:plan-audit"] = REFUSE("r0");
   s["role:plan-audit:audit-fix"] = REFUSE("r1");
   s["role:plan-audit:audit-fix-2"] = APPROVE;
@@ -982,7 +987,8 @@ test("4.0.0 1983: a contract-drift retry is not a re-plan round", async () => {
   // a drift inside a round retries that round's step; the round count is unchanged
   const t = happy();
   t["role:scope-and-plan:audit-fix"] = drift(t);
-  t["role:scope-and-plan:audit-fix:retry"] = t["role:scope-and-plan"];
+  t["role:scope-and-plan:audit-fix:retry"] = redraft(t, 1);
+  t["role:scope-and-plan:audit-fix-2"] = redraft(t, 2);
   t["role:plan-audit"] = REFUSE("r0");
   t["role:plan-audit:audit-fix"] = REFUSE("r1");
   t["role:plan-audit:audit-fix-2"] = APPROVE;

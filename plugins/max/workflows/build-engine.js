@@ -107,7 +107,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.5";
+const FLEET_VERSION="9.0.6";
 const PLUGIN_NAME="max";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -2994,6 +2994,7 @@ findings:[],
 followUps:[],
 rounds:{tests:0,code:0},
 loop:{replans:0},
+seen:{},
 path:null,
 branch:null,
 pr:null,
@@ -3112,7 +3113,12 @@ const EDGES={
 function enter(s){
 state.at=STATES.indexOf(s)>=0?s:null;
 }
-function edge(id,n){
+function findingsFp(what,findings){
+const n=(x)=>String(x==null?"":x).toLowerCase().replace(/\s+/g," ").trim();
+return sha256Hex(JSON.stringify(findings.map((f)=>JSON.stringify([n(what),n(f.symbol||f.criterion),n(f.finding)])).sort())).slice(0,16);
+}
+const FP_EDGES=["plan.audit","tests.fix","code.fix","code.tests","commit.hook","push.hook","ci.fix"];
+function edge(id,n,fp){
 const i=state.stopLog.indexOf("safety");
 if(i>=0){
 const s=state.safety||{};
@@ -3120,21 +3126,41 @@ throw new Stop(s.status||"failed",s.reason||"a safety stop is pending",{cls:"saf
 }
 const e=Object.prototype.hasOwnProperty.call(EDGES,id)?EDGES[id]:null;
 if(!e||!(n>=1&&n<=e[2]))halt("s","failed","internal: edge "+id+" round "+n+" is outside its cap "+(e?e[2]:"(no such edge)"));
+if(fp){
+if(FP_EDGES.indexOf(id)<0)halt("s","failed","internal: edge "+id+" is not in FP_EDGES");
+const s=fp.seen||(state.seen[id]=state.seen[id]||[]);
+const x=[fp.at===undefined?n:fp.at,fp.hard?sha256Hex(canonical([id,fp.hard])).slice(0,16):null,typeof fp.findings==="string"?fp.findings:fp.findings&&fp.findings.length?findingsFp(id,fp.findings):null];
+const k=s.find((y)=>(x[1]&&y[1]===x[1])||(x[2]&&y[2]===x[2]));
+if(k)fp.stop("no progress: round "+x[0]+" repeats round "+k[0]+" ("+(x[1]&&k[1]===x[1]?"the same script facts":"the same findings")+")");
+s.push(x);
+}
 log("edge "+id+" round "+n+": "+(state.at||"?")+" -> "+e[1]);
 state.at=e[1];
 }
-function loopRecord(sha,r,reviews){
-return{v:1,plan_ref_sha:sha,rounds:{audit:r.audit||0,tests:r.tests||0,code:r.code||0,ci:r.ci||0},reviews:reviews||0};
+function loopRecord(sha,r,reviews,seen){
+return{v:1,plan_ref_sha:sha,rounds:{audit:r.audit||0,tests:r.tests||0,code:r.code||0,ci:r.ci||0},reviews:reviews||0,seen:seen||{}};
 }
-function loopProblem(x,sha,hi,lo){
+const FP_COUNTER={"plan.audit":"audit","tests.fix":"tests","code.fix":"code","code.tests":"code","commit.hook":"code","push.hook":"code","ci.fix":"ci"};
+function loopProblem(x,sha,hi,lo,ids){
 const keys=(o,k)=>!!o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).sort().join()===k;
-if(!keys(x,"plan_ref_sha,reviews,rounds,v"))return"not a loop record";
+if(!keys(x,"plan_ref_sha,reviews,rounds,seen,v"))return"not a loop record";
 if(x.v!==1)return"v "+JSON.stringify(x.v);
 if(x.plan_ref_sha!==sha)return"plan_ref_sha "+JSON.stringify(x.plan_ref_sha)+" is not "+JSON.stringify(sha);
 if(!keys(x.rounds,"audit,ci,code,tests"))return"rounds "+JSON.stringify(x.rounds);
 const bad=(k,n)=>!Number.isSafeInteger(n)||n<((lo||{})[k]||0)||n>(k in hi?hi[k]:n);
 for(const k of["audit","tests","code","ci"])if(bad(k,x.rounds[k]))return"rounds."+k+" "+JSON.stringify(x.rounds[k])+" is out of range";
 if(bad("reviews",x.reviews))return"reviews "+JSON.stringify(x.reviews)+" is out of range";
+const sn=x.seen;
+if(!keys(sn,Object.keys(Object(sn)).sort().join())||Object.keys(sn).some((k)=>(ids||[]).indexOf(k)<0))return"seen "+JSON.stringify(sn===undefined?null:sn);
+const used={};
+const h=(v)=>v===null||(typeof v==="string"&&/^[0-9a-f]{16}$/.test(v));
+for(const k of Object.keys(sn)){
+const c=FP_COUNTER[k];
+const l=sn[k];
+used[c]=(used[c]||0)+(Array.isArray(l)?l.length:0);
+const no=(y,j)=>!Array.isArray(y)||y.length!==3||!Number.isSafeInteger(y[0])||y[0]<(j?l[j-1][0]+1:0)||y[0]>x.rounds[c]||!h(y[1])||!h(y[2])||(y[1]===null&&y[2]===null)||l.slice(0,j).some((z)=>(y[1]&&z[1]===y[1])||(y[2]&&z[2]===y[2]));
+if(!Array.isArray(l)||l.some(no)||used[c]>x.rounds[c])return"seen."+k+" "+JSON.stringify(l);
+}
 return null;
 }
 const J=(...o)=>({j:o});
@@ -4827,10 +4853,6 @@ function afterRounds(ctx){
 const n=ctx.auditRound||0;
 return n?" (after "+n+" re-plan round"+(n===1?"":"s")+")":"";
 }
-function findingsFp(what,findings){
-const n=(x)=>String(x==null?"":x).toLowerCase().replace(/\s+/g," ").trim();
-return sha256Hex(JSON.stringify(findings.map((f)=>JSON.stringify([n(what),n(f.symbol||f.criterion),n(f.finding)])).sort())).slice(0,16);
-}
 function planFindingsStop(cls,ctx,planPath,what,findings,rawMap,plan,stopGate,fallback,eid){
 const r=ctx.auditRound||0;
 const fp=(state.planFp=findingsFp(what,findings.length?findings:[{finding:fallback||what}]));
@@ -4838,10 +4860,7 @@ state.audited=null;
 gate("plan findings fingerprint round "+r+": "+fp);
 const human=findings.filter((f)=>f.human_only===true);
 const same=ctx.lastFp===fp;
-if(!human.length&&!same&&r<ctx.maxRounds){
-edge(eid?"plan.secret":"plan.audit",eid?1:r+1);
-return replanWithFindings(Object.assign({},ctx,{lastFp:fp}),planPath,what,findings,fallback||what,rawMap,plan);
-}
+const end=(why)=>{
 noteRound(r,what,stripHeldOut(findings),roundSnapshot(plan),(ctx.priorRound&&ctx.priorRound.symbols)||[]);
 const shown=findings.slice(0,10).map((f)=>(f.criterion?f.criterion+": ":"")+f.finding);
 const syms=Array.from(new Set(human.map((f)=>f.symbol).filter(Boolean)));
@@ -4851,8 +4870,13 @@ human.length?"edit the task so the plan does not change "+(syms.join(", ")||"wha
 "make the change outside the fleet, as a direct reviewed PR",
 "drop the task",
 ];
-const why=same?": no progress (round "+r+" repeats round "+(r-1)+")":"";
 halt(cls,"needs_human",what+why+": "+(shown.join("; ")||fallback||what)+(findings.length>shown.length?"; and "+(findings.length-shown.length)+" more":"")+afterRounds(ctx),stopGate||"plan");
+};
+if(!human.length&&!same&&r<ctx.maxRounds){
+edge(eid?"plan.secret":"plan.audit",eid?1:r+1,eid?null:{at:r,hard:state.planDoc?[sha256Hex(canonical(stripHeldOut(plan))),state.planDoc]:null,findings:fp,seen:ctx.seen,stop:(w)=>end(": "+w)});
+return replanWithFindings(Object.assign({},ctx,{lastFp:fp}),planPath,what,findings,fallback||what,rawMap,plan);
+}
+end(same?": no progress (round "+r+" repeats round "+(r-1)+")":"");
 }
 function dsnFinding(planPath,lines){
 const at=lines.length?" at line "+lines.join(", "):" (unread: over 8 MiB)";
@@ -4860,7 +4884,7 @@ return"the plan doc "+planPath+" holds a URL with the mysql scheme"+at+"; placeh
 }
 async function planAndAudit(ctx0){
 enter("PLAN");
-let ctx=Object.assign({maxRounds:MAX_AUDIT_ROUNDS,auditRound:0},ctx0);
+let ctx=Object.assign({maxRounds:MAX_AUDIT_ROUNDS,auditRound:0,seen:[]},ctx0);
 if(ctx.baseSuffix===undefined)ctx.baseSuffix=ctx.suffix||"";
 const sfx=ctx.suffix||"";
 const plannerIn=Object.assign({},ctx.common,{
@@ -4875,6 +4899,7 @@ if(ctx.priorRound)plannerIn.prior_round=priorRoundView(ctx.priorRound);
 if(ctx.planRs&&ctx.planRs.checks.length)plannerIn.required_checks=ctx.planRs.checks;
 const rs=ctx.resume;
 state.audited=null;
+state.planDoc=null;
 state.planRound=ctx.auditRound;
 state.planFp=ctx.lastFp||null;
 if(rs){
@@ -5061,6 +5086,7 @@ halt("s","failed",fmtLabel+": the relayed dsn_check"+NOT_DIGEST,"contract");
 if(canonical(dc.args)!==canonical([ctx.common.worktree,planPath]))
 halt("s","failed",fmtLabel+": plan_dsn ran on other arguments ("+JSON.stringify(dc.args===undefined?null:dc.args)+")","contract");
 if(dc.holds)return planFindingsStop("s",ctx,planPath,"plan doc holds a test DSN URL",[{criterion:null,finding:dsnFinding(planPath,dc.lines)}],plan.changed_symbols,plan,"db");
+state.planDoc=dc.plan_sha256;
 const aEnv=dbInputs("audit");
 await pathRecheck("plan-audit"+sfx,"Plan");
 if(rs&&dc.plan_sha256!==rs.sha)halt("s","needs_human",fmtLabel+": the resumed plan doc hashes "+dc.plan_sha256+", audited "+rs.sha,"scope");
@@ -5095,7 +5121,7 @@ audit.verdict?"needs_human":"failed",
 );
 }
 gate("plan-audit: approve"+(rs?" (checkpoint of run "+rs.run+")":""));
-state.audited={plan:raw,sha:dc.plan_sha256,path:planPath,round:ctx.auditRound||0,prior:ctx.priorRound||null,fp:ctx.lastFp||null,ex:plan[HELD_OUT_KEY]||[],criteria,held:rs?rs.held:undefined};
+state.audited={plan:raw,sha:dc.plan_sha256,path:planPath,round:ctx.auditRound||0,prior:ctx.priorRound||null,fp:ctx.lastFp||null,seen:ctx.seen,ex:plan[HELD_OUT_KEY]||[],criteria,held:rs?rs.held:undefined};
 for(const f of audit.routed_findings||[])
 if(f&&typeof f.finding==="string")gate("plan-audit advisory finding (approve): "+(f.criterion||"-")+": "+f.finding);
 const gt=planScopePaths(planFacts,criteria).filter((p)=>GATE_PATH_RE.test(p));
@@ -5709,7 +5735,7 @@ const why=!c0
 ?"no parked checkpoint"
 :!want||want.run!==pk.run||want.sha256!==sha256Hex(c0)
 ?"args.checkpoint does not name it"
-:!c||typeof c.plan!=="string"||(c.held!==null&&heldOutProblem(c.held))||(c.v===FLEET_VERSION&&(loopProblem(c.loop,null,{audit:MAX_AUDIT_ROUNDS,tests:0,code:0,ci:0,reviews:0})||c.loop.rounds.audit!==c.round))
+:!c||typeof c.plan!=="string"||(c.held!==null&&heldOutProblem(c.held))||(c.v===FLEET_VERSION&&(loopProblem(c.loop,null,{audit:MAX_AUDIT_ROUNDS,tests:0,code:0,ci:0,reviews:0},null,["plan.audit"])||c.loop.rounds.audit!==c.round))
 ?"unusable"
 :c.v!==FLEET_VERSION
 ?"parked by fleet "+c.v
@@ -5834,7 +5860,7 @@ const au=state.audited;
 let ckpt=null;
 if(au){
 const h=au.held!==undefined?au.held:au.ex.length?state.heldMeta||(await heldOutWrite({heldOut:au.ex,worktree:lay.mainWt,fields:{taskId:names.taskId,planPath:au.path,criteria:au.criteria},phaseName:"Plan"},au.sha).catch(()=>null)):null;
-if(h||!au.ex.length||au.held!==undefined)ckpt=JSON.stringify({plan:au.plan,sha:au.sha,path:au.path,round:au.round,prior:au.prior,fp:au.fp,held:h,base:scan.head,src,v:FLEET_VERSION,loop:loopRecord(null,{audit:au.round},0)});
+if(h||!au.ex.length||au.held!==undefined)ckpt=JSON.stringify({plan:au.plan,sha:au.sha,path:au.path,round:au.round,prior:au.prior,fp:au.fp,held:h,base:scan.head,src,v:FLEET_VERSION,loop:loopRecord(null,{audit:au.round},0,{"plan.audit":au.seen})});
 }
 const findings={
 scratch:lay.scratch,
@@ -5894,6 +5920,7 @@ priorRound:ck?ck.prior:parked?parked.priorRound:null,
 resume:ck,
 auditRound:carry?carry.round:0,
 lastFp:carry?carry.fp:null,
+seen:ck?(ck.loop.seen["plan.audit"]||[]).slice():[],
 });
 budgetStop("the plan commit");
 ciAdv=ciTestAdvice(state.ciTests,p.planFacts.test_cmd,ws.defaultBranch);
@@ -6189,7 +6216,7 @@ reserve(autoGateAgents(p.planFacts.commands),"the re-plan's auto gates");
 if(p.relaxed.length)state.relaxed=p.relaxed;
 const g=await autoGates({sfx:":replan",common,mainWt:lay.mainWt,planCommit:newHead,brief,callerRepo:brief.repo,branch:lay.branch,defaultBranch:common.default_branch,criteria:p.criteria,planPath:p.planPath,planDiff:p.planDiff,planFacts:p.planFacts,files:p.testable.reduce((a,c)=>a.concat(c.test_files),[]),relaxed:p.relaxed});
 if(!g.ok)return{out:autoFailResult(g,p.planPath,pc.tiny,pc.sections)};
-Object.assign(state,{rounds:{tests:0,code:0},freezeDigest:null,gatesNotRun:null,advisories:null,gates:{},review:null,bodyReviews:0});
+Object.assign(state,{rounds:{tests:0,code:0},seen:{},freezeDigest:null,gatesNotRun:null,advisories:null,gates:{},review:null,bodyReviews:0});
 return{build:[ctx.input,date,pc.tiny,lay,ctx.ws,{rerunGates:false,intent:g.intent,agentsBase:state.agents,full:pc.full,prHead}]};
 }
 return{out:awaiting(who+" plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref",p,pc,Object.assign({
@@ -6482,7 +6509,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "b55983e61aba2c79313032caa978d0a89bb727bcea46e605539986f4cb91562f";
+const RUN_SHA256 = "bbd9cf3ca4cef181d52645933eb3dd545604a4c65569c2793fa776f31f709174";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

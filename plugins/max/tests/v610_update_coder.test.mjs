@@ -296,12 +296,13 @@ test("6.1.0 T16: the obligations gate in the update round sees the PR net diff a
 });
 
 test("6.1.0 T17: no code round left at u1: stop review, not cap", async () => {
-  const fix = { status: "ok", reason: "again", verdict: "fix_code", routed_findings: [{ target: "code", criterion: null, finding: "again" }] };
-  const t = upd({ "role:fleet-code-judge:r1": fix });
+  // 9.0.6 (yaadgaar #126 car 6): new findings each round (the same findings again are a no-progress stop)
+  const fix = (n) => ({ status: "ok", reason: "again", verdict: "fix_code", routed_findings: [{ target: "code", criterion: null, finding: "again " + n }] });
+  const t = upd({ "role:fleet-code-judge:r1": fix(1) });
   Object.assign(t, {
     "role:fleet-coder:r2": { status: "ok", reason: "x", changed_paths: ["src/x.py"] },
     "hasher:post-coder:r2": { status: "ok", fingerprint: { head: PB, tree: "K2" }, hashes: HASHES },
-    "role:fleet-code-judge:r2": fix,
+    "role:fleet-code-judge:r2": fix(2),
     "hasher:fp-post:code-judge:r2": { status: "ok", fingerprint: { head: PB, tree: "K2" } },
     "role:fleet-coder:r3": { status: "ok", reason: "x", changed_paths: ["src/x.py"] },
     "hasher:post-coder:r3": { status: "ok", fingerprint: { head: PB, tree: "K3" }, hashes: HASHES },
@@ -552,8 +553,9 @@ test("6.1.0 review B3: pr_state.py fetch runs no repo hook; a base-added hook un
 });
 
 test("6.1.0 review S1: code rounds run out inside the update round: stop review (CI stop code review), not cap", async () => {
-  const fix = { status: "ok", reason: "again", verdict: "fix_code", routed_findings: [{ target: "code", criterion: null, finding: "again" }] };
-  const t = upd({ "role:fleet-code-judge:r2": fix, "role:fleet-coder:r3": { status: "ok", reason: "x", changed_paths: ["src/x.py"] }, "hasher:post-coder:r3": { status: "ok", fingerprint: { head: D, tree: "K3" }, hashes: HASHES, changed: ["src/x.py"] }, "role:fleet-code-judge:r3": fix, "hasher:fp-post:code-judge:r3": { status: "ok", fingerprint: { head: D, tree: "K3" } } });
+  // 9.0.6 (yaadgaar #126 car 6): new findings each round (the same findings again are a no-progress stop)
+  const fix = (n) => ({ status: "ok", reason: "again", verdict: "fix_code", routed_findings: [{ target: "code", criterion: null, finding: "again " + n }] });
+  const t = upd({ "role:fleet-code-judge:r2": fix(2), "role:fleet-coder:r3": { status: "ok", reason: "x", changed_paths: ["src/x.py"] }, "hasher:post-coder:r3": { status: "ok", fingerprint: { head: D, tree: "K3" }, hashes: HASHES, changed: ["src/x.py"] }, "role:fleet-code-judge:r3": fix(3), "hasher:fp-post:code-judge:r3": { status: "ok", fingerprint: { head: D, tree: "K3" } } });
   const out = await run(t, ARGS);
   assert.equal(out.result.status, "needs_human", out.result.reason);
   assert.equal(out.result.stop_gate, "review", out.result.reason);

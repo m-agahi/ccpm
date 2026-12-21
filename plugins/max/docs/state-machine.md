@@ -16,12 +16,19 @@ is stale, and when a loop-back site has no `edge()` call.
    the table is an internal safety stop. The site's own check stops first, with its own class and
    text, so this stop never fires while the table and the site agree (a test pins each cap to its
    constant).
-3. The edge is taken: one `edge <id> round <n>: <from> -> <to>` log line. The line is a `log()` line
+3. The progress fingerprint (car 6, 9.0.6), on the edges of `FP_EDGES` only: the site passes the
+   round's script facts (fpState: trees, program values, enums) and its findings (fpFindings, the
+   findings hash of ADR-1397). Either one equal to that value of any earlier round of the same edge
+   under the current plan ref is no progress: the site's own "exhausted" stop (same class, gate and
+   options), with "no progress: round N repeats round M" in its reason. A repeat is never a safety
+   stop, and it never takes the edge. Else the round joins the list (`state.seen`, persisted in the
+   `loop` record; a re-plan resets it).
+4. The edge is taken: one `edge <id> round <n>: <from> -> <to>` log line. The line is a `log()` line
    only, never a `gate()` line, so the gate log and the PR stats block do not change.
 
 Car 3 adds one behaviour: a safety stop that a catch swallowed, followed by a loop-back, now stops at
-that `edge()` (step 1; before, the run looped back). No scenario of the suite reaches it. Later cars add
-the progress fingerprint (car 6) and the budgets (car 7) between the round cap and the log line.
+that `edge()` (step 1; before, the run looped back). No scenario of the suite reaches it. Car 7 adds
+the budgets between the fingerprint and the log line.
 
 ## The parent loop drive()
 
@@ -63,61 +70,61 @@ order.
 The round cap is the bound of the site that takes the edge; `edge()` checks it again.
 
 <!-- prettier-ignore -->
-| Edge | From | To | Round cap | Trigger and bound |
-| --- | --- | --- | --- | --- |
-| `plan.audit` | PLAN | PLAN | 2 (`MAX_AUDIT_ROUNDS`) | a plan finding (none human_only, not a repeat of the round before) re-plans: planFindingsStop, round < ctx.maxRounds |
-| `plan.secret` | PLAN | PLAN | 1 | a secret-like path in the plan scope re-plans once (ADR-1482): a second one is the scope stop |
-| `tests.fix` | TESTS | TESTS | 3 (`MAX_TEST_ROUNDS`) | test judge revise, or a pre-freeze hook failure: the next test round of this testLoop (short path: 2 rounds) |
-| `code.fix` | CODE | CODE | 3 (`MAX_CODE_ROUNDS`) | code judge fix_code, or a gate finding (contract, hash, held_out, coverage, security, mutation, obligations): the next code round (the shared code counter state.rounds.code) |
-| `code.tests` | CODE | TESTS | 3 (`MAX_CODE_ROUNDS`) | code judge fix_tests: a testLoop, then a re-freeze, then the next code round |
-| `code.aug` | CODE | TESTS | 1 | surviving mutants ruled tests: the augmentation round, once per run (augAt) |
-| `code.clippy` | CODE | TESTS | 1 | a clippy lint on a frozen test line (ADR-1490): one clippy round per run (clippyAt) |
-| `commit.hook` | COMMIT | CODE | 3 (`MAX_CODE_ROUNDS`) | the commit was rejected by a repo commit hook: the next code round (shared code counter) |
-| `push.hook` | PUSH | CODE | 3 (`MAX_CODE_ROUNDS`) | the push was rejected by a repo pre-push hook: back to the coder (shared code counter) |
-| `review.code` | REVIEW | CODE | 2 (`MAX_REVIEWS`) | review findings routed to the coder: MAX_REVIEWS reviews (body-only reviews not counted) |
-| `review.update` | REVIEW | CODE | 2 (`MAX_UPDATE_REVIEWS`) | the re-review of an update-branch merge routed findings to the coder (R1-R5 pass): MAX_UPDATE_REVIEWS |
-| `review.body` | REVIEW | REVIEW | 1 (`MAX_BODY_FIXES`) | PR body findings only (ADR-1438, ADR-1447): one pr-opener body update and a re-review (MAX_BODY_FIXES) |
-| `ci.fix` | CI | CODE | 2 (`MAX_CI_FIX`) | CI red, caused by the diff, no update-branch yet: a CI-fix coder round (MAX_CI_FIX) |
-| `ci.update` | CI | REVIEW | 1 | update-branch, the base change overlaps PR files: the new head goes through the review again (once per run) |
-| `ci.rewatch` | CI | CI | 1 | update-branch, no overlap: CI is watched again on the new head (once per run) |
-| `ci.rerun` | CI | CI | 1 | CI red, not caused by the diff, every failure an Actions run: one rerun of the failed jobs per CI step |
-| `replan.judge` | TESTS, CODE, REVIEW | REPLAN | 1 | a plan_wrong verdict or a plan-target finding: the re-plan; drive() (the parent's buildFromRef) builds at most one re-plan per run (unattended, state.autoReplanned), else it returns awaiting_confirmation |
-| `replan.build` | REPLAN | LOAD | 1 | unattended: the re-plan passed its auto gates and builds in this run, once per run (state.autoReplanned); 9.0.3: taken in drive(), the parent's buildFromRef loop (replan no longer calls buildFromRef; drive() loops); 9.0.4: its round is the run's count of re-plan builds (state.loop.replans), so edge() caps the loop itself |
+| Edge | From | To | Round cap | Fingerprint | Trigger and bound |
+| --- | --- | --- | --- | --- | --- |
+| `plan.audit` | PLAN | PLAN | 2 (`MAX_AUDIT_ROUNDS`) | yes | a plan finding (none human_only, not a repeat of the round before) re-plans: planFindingsStop, round < ctx.maxRounds |
+| `plan.secret` | PLAN | PLAN | 1 | no | a secret-like path in the plan scope re-plans once (ADR-1482): a second one is the scope stop |
+| `tests.fix` | TESTS | TESTS | 3 (`MAX_TEST_ROUNDS`) | yes | test judge revise, or a pre-freeze hook failure: the next test round of this testLoop (short path: 2 rounds) |
+| `code.fix` | CODE | CODE | 3 (`MAX_CODE_ROUNDS`) | yes | code judge fix_code, or a gate finding (contract, hash, held_out, coverage, security, mutation, obligations): the next code round (the shared code counter state.rounds.code) |
+| `code.tests` | CODE | TESTS | 3 (`MAX_CODE_ROUNDS`) | yes | code judge fix_tests: a testLoop, then a re-freeze, then the next code round |
+| `code.aug` | CODE | TESTS | 1 | no | surviving mutants ruled tests: the augmentation round, once per run (augAt) |
+| `code.clippy` | CODE | TESTS | 1 | no | a clippy lint on a frozen test line (ADR-1490): one clippy round per run (clippyAt) |
+| `commit.hook` | COMMIT | CODE | 3 (`MAX_CODE_ROUNDS`) | yes | the commit was rejected by a repo commit hook: the next code round (shared code counter) |
+| `push.hook` | PUSH | CODE | 3 (`MAX_CODE_ROUNDS`) | yes | the push was rejected by a repo pre-push hook: back to the coder (shared code counter) |
+| `review.code` | REVIEW | CODE | 2 (`MAX_REVIEWS`) | no | review findings routed to the coder: MAX_REVIEWS reviews (body-only reviews not counted) |
+| `review.update` | REVIEW | CODE | 2 (`MAX_UPDATE_REVIEWS`) | no | the re-review of an update-branch merge routed findings to the coder (R1-R5 pass): MAX_UPDATE_REVIEWS |
+| `review.body` | REVIEW | REVIEW | 1 (`MAX_BODY_FIXES`) | no | PR body findings only (ADR-1438, ADR-1447): one pr-opener body update and a re-review (MAX_BODY_FIXES) |
+| `ci.fix` | CI | CODE | 2 (`MAX_CI_FIX`) | yes | CI red, caused by the diff, no update-branch yet: a CI-fix coder round (MAX_CI_FIX) |
+| `ci.update` | CI | REVIEW | 1 | no | update-branch, the base change overlaps PR files: the new head goes through the review again (once per run) |
+| `ci.rewatch` | CI | CI | 1 | no | update-branch, no overlap: CI is watched again on the new head (once per run) |
+| `ci.rerun` | CI | CI | 1 | no | CI red, not caused by the diff, every failure an Actions run: one rerun of the failed jobs per CI step |
+| `replan.judge` | TESTS, CODE, REVIEW | REPLAN | 1 | no | a plan_wrong verdict or a plan-target finding: the re-plan; drive() (the parent's buildFromRef) builds at most one re-plan per run (unattended, state.autoReplanned), else it returns awaiting_confirmation |
+| `replan.build` | REPLAN | LOAD | 1 | no | unattended: the re-plan passed its auto gates and builds in this run, once per run (state.autoReplanned); 9.0.3: taken in drive(), the parent's buildFromRef loop (replan no longer calls buildFromRef; drive() loops); 9.0.4: its round is the run's count of re-plan builds (state.loop.replans), so edge() caps the loop itself |
 
 ## Edge sites
 
 Every `edge()` call, in source order, with the round the site passes.
 
 <!-- prettier-ignore -->
-| # | Function | Edge | Round |
-| --- | --- | --- | --- |
-| 1 | `planFindingsStop` | `plan.secret|plan.audit` | `eid ? 1 : r + 1` |
-| 2 | `shipSteps` | `push.hook` | `state.rounds.code` |
-| 3 | `shipSteps` | `replan.judge` | `1` |
-| 4 | `shipSteps` | `review.update` | `upd.reviews` |
-| 5 | `shipSteps` | `review.body` | `state.bodyFixes` |
-| 6 | `shipSteps` | `review.code` | `reviews - (state.bodyReviews \|\| 0)` |
-| 7 | `shipSteps` | `ci.update` | `1` |
-| 8 | `ciStep` | `ci.rewatch` | `1` |
-| 9 | `ciStep` | `ci.fix` | `state.rounds.ci` |
-| 10 | `ciStep` | `ci.rerun` | `1` |
-| 11 | `testLoop` | `tests.fix` | `i + 1` |
-| 12 | `testLoop` | `replan.judge` | `1` |
-| 13 | `testLoop` | `tests.fix` | `i + 1` |
-| 14 | `buildFromRef` | `code.fix` | `m` |
-| 15 | `buildFromRef` | `code.fix` | `m` |
-| 16 | `buildFromRef` | `code.clippy` | `1` |
-| 17 | `buildFromRef` | `replan.judge` | `1` |
-| 18 | `buildFromRef` | `code.fix` | `m` |
-| 19 | `buildFromRef` | `code.tests` | `m` |
-| 20 | `buildFromRef` | `code.fix` | `m` |
-| 21 | `buildFromRef` | `code.fix` | `m` |
-| 22 | `buildFromRef` | `code.fix` | `m` |
-| 23 | `buildFromRef` | `code.aug` | `1` |
-| 24 | `buildFromRef` | `code.fix` | `m` |
-| 25 | `buildFromRef` | `code.fix` | `m` |
-| 26 | `buildFromRef` | `commit.hook` | `m` |
-| 27 | `buildFromRef` | `replan.build` | `++state.loop.replans` |
+| # | Function | Edge | Round | Fingerprint |
+| --- | --- | --- | --- | --- |
+| 1 | `planFindingsStop` | `plan.secret|plan.audit` | `eid ? 1 : r + 1` | yes |
+| 2 | `shipSteps` | `push.hook` | `state.rounds.code` | yes |
+| 3 | `shipSteps` | `replan.judge` | `1` | no |
+| 4 | `shipSteps` | `review.update` | `upd.reviews` | no |
+| 5 | `shipSteps` | `review.body` | `state.bodyFixes` | no |
+| 6 | `shipSteps` | `review.code` | `reviews - (state.bodyReviews \|\| 0)` | no |
+| 7 | `shipSteps` | `ci.update` | `1` | no |
+| 8 | `ciStep` | `ci.rewatch` | `1` | no |
+| 9 | `ciStep` | `ci.fix` | `nci` | yes |
+| 10 | `ciStep` | `ci.rerun` | `1` | no |
+| 11 | `testLoop` | `tests.fix` | `i + 1` | yes |
+| 12 | `testLoop` | `replan.judge` | `1` | no |
+| 13 | `testLoop` | `tests.fix` | `i + 1` | yes |
+| 14 | `buildFromRef` | `code.fix` | `m` | yes |
+| 15 | `buildFromRef` | `code.fix` | `m` | yes |
+| 16 | `buildFromRef` | `code.clippy` | `1` | no |
+| 17 | `buildFromRef` | `replan.judge` | `1` | no |
+| 18 | `buildFromRef` | `code.fix` | `m` | yes |
+| 19 | `buildFromRef` | `code.tests` | `m` | yes |
+| 20 | `buildFromRef` | `code.fix` | `m` | yes |
+| 21 | `buildFromRef` | `code.fix` | `m` | yes |
+| 22 | `buildFromRef` | `code.fix` | `m` | yes |
+| 23 | `buildFromRef` | `code.aug` | `1` | no |
+| 24 | `buildFromRef` | `code.fix` | `m` | yes |
+| 25 | `buildFromRef` | `code.fix` | `m` | yes |
+| 26 | `buildFromRef` | `commit.hook` | `m` | yes |
+| 27 | `buildFromRef` | `replan.build` | `++state.loop.replans` | no |
 
 ## Round loops and what is not an edge
 

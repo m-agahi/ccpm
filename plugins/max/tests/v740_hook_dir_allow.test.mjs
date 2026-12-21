@@ -252,10 +252,13 @@ test("7.4.0 #15 F3: the hash check refuses that edit in every code round after f
   assert.ok(out.labels.includes("infra:format-code:r1"), out.labels.join(", "));
   assert.ok(out.logs.includes("code round 1: hash violation on scripts/tests/helpers.py -> coder output rejected"), out.logs.join("\n"));
   assert.ok(!out.labels.includes("infra:commit:r1"));
-  for (const m of [1, 2, 3]) assert.ok(out.logs.includes("code round " + m + ": hash violation on scripts/tests/helpers.py -> coder output rejected"), "round " + m);
+  // 9.0.6 (yaadgaar #126 car 6): round 2 keeps the same edit on the same tree, so it repeats round 1: the code
+  // rounds' stop (stop_gate rounds, the hash gate named) comes at round 2 as no progress; no round 3
+  for (const m of [1, 2]) assert.ok(out.logs.includes("code round " + m + ": hash violation on scripts/tests/helpers.py -> coder output rejected"), "round " + m);
+  assert.ok(!out.labels.includes("role:fleet-coder:r3"), out.labels.join(", "));
   assert.equal(out.result.status, "needs_human", out.result.reason);
   assert.equal(out.result.stop_gate, "rounds", out.result.reason);
-  assert.match(out.result.reason, /last round rejected by the hash gate/);
+  assert.match(out.result.reason, /^code rounds exhausted \(no progress: round 2 repeats round 1 \(the same script facts\)\) without code-judge approval; last round rejected by the hash gate$/);
 });
 
 // security review of car 2: the ruling covers plain selected files only. A selected file that
