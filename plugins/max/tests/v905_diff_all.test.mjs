@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { compareRecords, compareRuns, exitCode, formatReport, lineDiffs, LCS_CELL_LIMIT } from "./diff_harness.mjs";
+import { compareRecords, compareRuns, exitCode, formatReport, lineDiffs, LCS_CELL_LIMIT, main } from "./diff_harness.mjs";
 
 const CALL = { label: "preflight", prompt: "p\nq\nr", phase: "Plan", agentType: "max:judge", child: null, model: "sonnet", schema: "s1", opts: { digest: "x" } };
 const R = (over) =>
@@ -91,4 +91,47 @@ test("9.0.5 #234: lines past the LCS size limit fall back to an index compare an
   assert.ok(Date.now() - t0 < 5000);
   const rep = compareRecords([R({ logs: la })], [R({ logs: lb })]);
   assert.ok(details(rep).some((d) => /compared by line index, not by LCS/.test(d)));
+});
+
+// ---- --max-lines is validated ----
+
+test("9.0.5 #234 review: --max-lines accepts only an integer >= 0; NaN, empty, negative, fraction and trailing junk give exit 2", () => {
+  const w = process.stderr.write;
+  let msgs = "";
+  process.stderr.write = (m) => ((msgs += m), true);
+  try {
+    for (const v of ["abc", "", "20x", "-3", "1.5", " 5"]) assert.equal(main(["--a", "x", "--b", "y", "--max-lines", v]), 2, JSON.stringify(v));
+  } finally {
+    process.stderr.write = w;
+  }
+  assert.match(msgs, /--max-lines needs an integer >= 0/);
+});
+
+test("9.0.5 #234 review: a programmatic max lines that is NaN, negative or a fraction is an error, never a default", () => {
+  for (const v of [NaN, -3, 1.5, "5", null, Infinity]) {
+    assert.throws(() => compareRuns(R(), R({ logs: ["z"] }), v), /max lines must be an integer >= 0/, String(v));
+    assert.throws(() => compareRecords([R()], [R()], { maxLines: v }), /max lines must be an integer >= 0/, String(v));
+  }
+});
+
+test("9.0.5 #234 review: max lines 0 lists no line, only a summary entry that counts them, and the exit code is 1", () => {
+  const rep = compareRecords([R()], [R({ logs: ["l1", "X2", "l3", "X4"] })], { maxLines: 0 });
+  assert.equal(rep.differences.length, 1);
+  assert.match(rep.differences[0].detail, /and 2 more differing lines not shown/);
+  assert.match(formatReport(rep), /^RESULT: 2 differences$/m);
+  assert.equal(exitCode(rep), 1);
+  assert.equal(compareRecords([R()], [R()], { maxLines: 0 }).differences.length, 0);
+});
+
+test("9.0.5 #234 review: the fallback notice is no difference (weight 0), and a note above RESULT says a field fell back", () => {
+  const n = Math.ceil(Math.sqrt(LCS_CELL_LIMIT)) + 50;
+  const la = Array.from({ length: n }, (_, i) => "a" + i);
+  const lb = Array.from({ length: n }, (_, i) => "b" + i);
+  const rep = compareRecords([R({ logs: la })], [R({ logs: lb })], { maxLines: 3 });
+  const note = rep.differences.filter((d) => d.fallback);
+  assert.equal(note.length, 1);
+  assert.equal(note[0].weight, 0);
+  const txt = formatReport(rep);
+  assert.match(txt, new RegExp("^RESULT: " + n + " differences$", "m"));
+  assert.match(txt, /^note: 1 field too long for the LCS.*\n.*RESULT/m);
 });

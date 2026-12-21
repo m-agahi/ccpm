@@ -11,6 +11,7 @@ max 9.0.5 (yaadgaar `#234`): the differential harness reports every differing li
 - At most 20 lines per field and run are listed (flag `--max-lines N`). The rest is one entry that counts them, and `RESULT:` counts them too.
 - Above 4,000,000 LCS table cells (after the common head and tail are cut off) the compare falls back to a line-index compare, and the report says so.
 - Non-string fields and the outcome list up to the same bound of differences (the cap was 1 for text fields and 50 for the outcome).
+- `--max-lines` takes an integer 0 or more; anything else is exit 2. `compareRuns`, `compareRecords` and `diffTrees` throw on a bad value. The fallback notice has weight 0 and a note above `RESULT:` names it.
 - Exit codes and the `RESULT:` format are unchanged: 0, 1, 2.
 
 ### Tests

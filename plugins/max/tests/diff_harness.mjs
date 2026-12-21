@@ -572,6 +572,12 @@ const showJ = (v) => (v === undefined ? "(none)" : clip(v));
 
 // Reports stay readable: at most this many differing lines per field and run (--max-lines); the rest is counted.
 export const DEFAULT_MAX_LINES = 20;
+const FALLBACK_NOTE = "(more than " + 4_000_000 + " table cells: compared by line index, not by LCS)";
+// max lines must be an integer >= 0; anything else is an error, never a default
+export function checkMaxLines(n) {
+  if (typeof n !== "number" || !Number.isInteger(n) || n < 0) throw new Error("max lines must be an integer >= 0, got " + JSON.stringify(n));
+  return n;
+}
 // The LCS table has (lines of A) x (lines of B) cells after the common head and tail are cut off. Above this
 // many cells the alignment falls back to a plain index-by-index compare, and the report says so.
 export const LCS_CELL_LIMIT = 4_000_000;
@@ -637,8 +643,7 @@ function textDiffs(a, b, max = DEFAULT_MAX_LINES, prefix = "") {
     const where = x.ia === x.ib ? prefix + "line " + (x.ia + 1) : prefix + "line " + (x.ia === null ? "-" : x.ia + 1) + " (B line " + (x.ib === null ? "-" : x.ib + 1) + ")";
     return where + ": A " + show(x.a) + " | B " + show(x.b);
   });
-  if (all.capped) items.unshift("(more than " + LCS_CELL_LIMIT + " table cells: compared by line index, not by LCS)");
-  return { items, more: Math.max(0, all.length - max) };
+  return { items, more: Math.max(0, all.length - max), capped: !!all.capped };
 }
 
 // The two call lists aligned by label (a longest common subsequence; on a tie a call of B is left out first):
@@ -661,14 +666,19 @@ function alignCalls(a, b) {
 
 // Every difference of one pair: [{field, call, label, detail}].
 export function compareRuns(a, b, max = DEFAULT_MAX_LINES) {
+  checkMaxLines(max);
   const out = [];
+  // the fallback notice is no difference: weight 0
+  const note = (field, call = null, label = null, pre = "") => out.push({ field, call, label, detail: pre + FALLBACK_NOTE, weight: 0, fallback: true });
   const d = (field, detail, call = null, label = null) => detail && out.push({ field, call, label, detail });
   // one difference per differing line; lines past max are one entry that counts them
   const dd = (field, x, call = null, label = null, pre = "") => {
+    if (x.capped) note(field, call, label, pre);
     for (const it of x.items) d(field, pre + it, call, label);
     if (x.more) out.push({ field, call, label, detail: "... and " + x.more + " more differing line" + (x.more === 1 ? "" : "s") + " not shown (" + (x.items.length + x.more) + " in this field; raise --max-lines)", weight: x.more });
   };
   dd("args", textDiffs(a.args, b.args, max));
+  // (a fallback in args is not possible: not a long text)
   const pairs = alignCalls(a.calls, b.calls);
   const onlyA = pairs.filter(([i, j]) => j === null).map(([i]) => i);
   const onlyB = pairs.filter(([i]) => i === null).map(([, j]) => j);
@@ -690,6 +700,7 @@ export function compareRuns(a, b, max = DEFAULT_MAX_LINES) {
     for (const k of ["prompt", "phase", "agentType", "child", "model", "schema", "opts"]) {
       const x = textDiffs(ca[k] === undefined ? null : ca[k], cb[k] === undefined ? null : cb[k], max);
       const pre = i !== j ? "(B call " + j + ") " : "";
+      if (x.capped) callDiffs.push({ at: i, field: k, call: i, label: ca.label, detail: pre + FALLBACK_NOTE, weight: 0, fallback: true });
       for (const it of x.items) callDiffs.push({ at: i, field: k, call: i, label: ca.label, detail: pre + it });
       if (x.more) callDiffs.push({ at: i, field: k, call: i, label: ca.label, detail: pre + "... and " + x.more + " more differing line" + (x.more === 1 ? "" : "s") + " not shown (raise --max-lines)", weight: x.more });
     }
@@ -697,13 +708,14 @@ export function compareRuns(a, b, max = DEFAULT_MAX_LINES) {
   callDiffs.sort((x, y) => x.at - y.at);
   for (const c of callDiffs) {
     d(c.field, c.detail, c.call, c.label);
-    if (c.weight) out[out.length - 1].weight = c.weight;
+    if (c.weight !== undefined) out[out.length - 1].weight = c.weight;
+    if (c.fallback) out[out.length - 1].fallback = true;
   }
   {
     // the log lines, aligned by an LCS: one inserted line is one difference
     const all = lineDiffs(a.logs, b.logs);
     const show = (v) => clip(v === undefined ? "(none)" : v);
-    if (all.capped) d("logs", "(more than " + LCS_CELL_LIMIT + " table cells: compared by line index, not by LCS)");
+    if (all.capped) note("logs");
     for (const x of all.slice(0, max)) d("logs", "log line " + (x.ia === x.ib ? x.ia : (x.ia === null ? "-" : x.ia) + " (B line " + (x.ib === null ? "-" : x.ib) + ")") + ": A " + show(x.a) + " | B " + show(x.b));
     if (all.length > max) {
       const more = all.length - max;
@@ -724,6 +736,7 @@ const keyOf = (r) => JSON.stringify([r.file, r.scenario, r.idx]);
 
 // Pair and compare two record sets. Returns the report object.
 export function compareRecords(runsA, runsB, { normsA = [], normsB = [], masks = [], maxLines = DEFAULT_MAX_LINES } = {}) {
+  checkMaxLines(maxLines);
   const stats = { A: {}, B: {} };
   const A = new Map(runsA.map((r) => [keyOf(r), prepareRun(r, normsA, masks, stats.A)]));
   const B = new Map(runsB.map((r) => [keyOf(r), prepareRun(r, normsB, masks, stats.B)]));
@@ -819,7 +832,9 @@ export function formatReport(rep) {
     const at = x.field === "pin" ? x.file + " " + x.scenario + "." + x.label : x.file + " > " + x.scenario + " > run " + x.run;
     L.push("  " + (i + 1) + ". " + at + ": " + (x.field === "pin" ? "" : where + ": ") + x.detail);
   });
-  const total = rep.differences.reduce((n, x) => n + (x.weight || 1), 0);
+  const fb = rep.differences.filter((x) => x.fallback).length;
+  if (fb) L.push("note: " + fb + " field" + (fb === 1 ? "" : "s") + " too long for the LCS (more than " + LCS_CELL_LIMIT + " table cells) were compared by line index; counts there can be too high");
+  const total = rep.differences.reduce((n, x) => n + (x.weight ?? 1), 0);
   L.push("RESULT: " + total + " difference" + (total === 1 ? "" : "s"));
   return L.join("\n");
 }
@@ -827,6 +842,7 @@ export function formatReport(rep) {
 // ---- the whole tool ----
 
 export function diffTrees({ a, b, files = null, repo = process.cwd(), jobs = null, keep = false, scratch = null, align = true, extraMasks = null, maxLines = DEFAULT_MAX_LINES }) {
+  checkMaxLines(maxLines);
   const dir = scratch || mkdtempSync(join(tmpdir(), "max-diff-"));
   try {
     const ra = prepareTree(a, join(dir, "a"), repo);
@@ -887,6 +903,10 @@ export function main(argv) {
       return 2;
     }
   }
+  if ("max-lines" in opt && !/^\d+$/.test(opt["max-lines"])) {
+    process.stderr.write("diff_harness: --max-lines needs an integer >= 0, got " + JSON.stringify(opt["max-lines"]) + "\n");
+    return 2;
+  }
   if (!opt.a || !opt.b) {
     process.stderr.write("usage: diff_harness.mjs --a <tree> --b <tree> [--files f,...] [--json out] [--jobs N] [--repo dir] [--keep] [--no-align] [--extra-masks file] [--max-lines N]\n");
     return 2;
@@ -902,7 +922,7 @@ export function main(argv) {
       keep: !!opt.keep,
       align: !opt.noAlign,
       extraMasks: opt["extra-masks"] || null,
-      maxLines: opt["max-lines"] ? Number(opt["max-lines"]) : DEFAULT_MAX_LINES,
+      maxLines: "max-lines" in opt ? Number(opt["max-lines"]) : DEFAULT_MAX_LINES,
     });
   } catch (e) {
     process.stderr.write("diff_harness: " + e.message + "\n");
