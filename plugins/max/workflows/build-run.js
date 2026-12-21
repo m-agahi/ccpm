@@ -106,7 +106,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.1";
+const FLEET_VERSION="9.0.2";
 const PLUGIN_NAME="max";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -2933,6 +2933,7 @@ function stop(cls,status,reason){
 state.stopClass=cls&&cls.j?"judgment":(typeof cls==="string"&&Object.prototype.hasOwnProperty.call(STOP_CLASS,cls)&&STOP_CLASS[cls])||"safety";
 if(cls&&cls.j)state.options=cls.j;
 state.stopLog.push(state.stopClass);
+if(state.stopClass==="safety"&&!state.safety)state.safety={status,reason,gate:state.stopGate};
 throw new Stop(status,reason);
 }
 const state={
@@ -2993,6 +2994,8 @@ dbTarget:null,
 tail:0,
 unattended:null,
 autoDecisions:[],
+at:null,
+safety:null,
 };
 function gate(msg){
 state.gateLog.push(msg);
@@ -3020,6 +3023,61 @@ function halt(cls,status,msg,stopGate){
 state.stopGate=STOP_GATES.indexOf(stopGate)>=0?stopGate:null;
 gate(msg);
 stop(cls,status,msg);
+}
+const STATES=[
+"INTAKE",
+"PLAN",
+"SEAL",
+"CONFIRM",
+"LOAD",
+"TESTS",
+"FREEZE",
+"CODE",
+"COMMIT",
+"PUSH",
+"PR",
+"REVIEW",
+"WRITEBACK",
+"STATS",
+"READY",
+"CI",
+"REPLAN",
+"DONE",
+"STOP",
+];
+const EDGES={
+"plan.audit":["PLAN","PLAN",2],
+"plan.secret":["PLAN","PLAN",1],
+"tests.fix":["TESTS","TESTS",3],
+"code.fix":["CODE","CODE",3],
+"code.tests":["CODE","TESTS",3],
+"code.aug":["CODE","TESTS",1],
+"code.clippy":["CODE","TESTS",1],
+"commit.hook":["COMMIT","CODE",3],
+"push.hook":["PUSH","CODE",3],
+"review.code":["REVIEW","CODE",2],
+"review.update":["REVIEW","CODE",2],
+"review.body":["REVIEW","REVIEW",1],
+"ci.fix":["CI","CODE",2],
+"ci.update":["CI","REVIEW",1],
+"ci.rewatch":["CI","CI",1],
+"ci.rerun":["CI","CI",1],
+"replan.judge":["TESTS CODE REVIEW","REPLAN",1],
+"replan.build":["REPLAN","LOAD",1],
+};
+function enter(s){
+state.at=STATES.indexOf(s)>=0?s:null;
+}
+function edge(id,n){
+const i=state.stopLog.indexOf("safety");
+if(i>=0){
+const s=state.safety||{};
+throw new Stop(s.status||"failed",s.reason||"a safety stop is pending",{cls:"safety",gate:s.gate||null,options:null,seq:i});
+}
+const e=Object.prototype.hasOwnProperty.call(EDGES,id)?EDGES[id]:null;
+if(!e||!(n>=1&&n<=e[2]))halt("s","failed","internal: edge "+id+" round "+n+" is outside its cap "+(e?e[2]:"(no such edge)"));
+log("edge "+id+" round "+n+": "+(state.at||"?")+" -> "+e[1]);
+state.at=e[1];
 }
 const J=(...o)=>({j:o});
 const O_DIRECT="make the change outside the fleet, as a direct reviewed PR";
@@ -5089,6 +5147,7 @@ return{joined,partOk,countOf,readParts};
 }
 async function buildFromRef(input,date,tiny,lay,ws,opt){
 state.mode="build";
+enter("LOAD");
 state.buildRef=tiny;
 state.pendingReplanRef=null;
 state.sealedRelaxed=null;
@@ -5777,6 +5836,7 @@ if(from!=="stats")await statsStep("resume");
 for(let i=steps.indexOf(from);i<steps.length;i++){
 const step=steps[i];
 if(step==="push"){
+enter("PUSH");
 phase("PR");
 pushes++;
 const scanDiff=await fleetScan("infra:fleet-scan:push"+(pushes>1?":p"+pushes:""));
@@ -5805,6 +5865,7 @@ if(push.exit_code!==1||typeof push.hook_tail!=="string")
 halt("s","failed",pushLabel+": the relayed hook_rejected result is not the program's (exit_code "+JSON.stringify(push.exit_code===undefined?null:push.exit_code)+")");
 const tail=String(push.hook_tail||"").trim();
 gate("push of "+approvedSha+" rejected by a repo hook -> coder (fix_code)");
+edge("push.hook",state.rounds.code);
 return{
 gate:"push hook",
 findings:[
@@ -5825,6 +5886,7 @@ halt("s","needs_human","push: origin/"+branch+" is at "+push.remote_head+", not 
 gate("pushed "+branch+" at "+approvedSha);
 await saveState("pushed","infra:state:pushed:p"+pushes);
 }else if(step==="pr"){
+enter("PR");
 prOpens++;
 if(state.bodyPending){
 state.bodyFixed=(state.bodyFixed||[]).concat(state.bodyPending);
@@ -5838,6 +5900,7 @@ if(upd)await statsStep();
 await saveState("pr_open","infra:state:pr_open:p"+prOpens);
 if(!upd)await statsStep("open"+(prOpens>1?":p"+prOpens:""));
 }else if(step==="review"){
+enter("REVIEW");
 if(!pr||!pr.pr_url||pr.pr_number==null)halt("s","needs_human","review: no PR to review (pr-opener returned no pr_url/pr_number)","review");
 budgetStop("the review v"+(reviews+1));
 reviews++;
@@ -5861,6 +5924,7 @@ halt(J_BASE,"needs_human","review v"+reviews+": a finding targets the plan after
 if(planF.length){
 gate("review v"+reviews+": changes_requested ("+planF.length+" plan-target) -> re-plan");
 await statsStep("review:v"+reviews);
+edge("replan.judge",1);
 return{gate:"review",plan:planF.map((f)=>({target:"plan",criterion:null,finding:reviewFindingText(f)}))};
 }
 const cand=rv.blocking.filter(isBody);
@@ -5880,6 +5944,7 @@ halt(J_BASE,"needs_human","re-review after update-branch requested changes: "+rv
 upd.pr=rv.changed;
 if(bodyF.length)[state.bodyPending,state.bodyPendingFacts]=[bodyF,bfacts];
 gate("review u"+upd.reviews+": changes_requested ("+codeF.length+" blocking); R1-R5 pass -> code rounds on the update merge "+upd.head+" (within the code-round cap)");
+edge("review.update",upd.reviews);
 return{gate:"review",update:true,findings:codeF.map((f)=>({target:"code",criterion:null,finding:reviewFindingText(f)}))};
 }
 if(!codeF.length&&!bodyF.length)
@@ -5895,6 +5960,7 @@ pr=await openPr("role:fleet-pr-opener:body-v"+reviews,{body_findings:state.bodyF
 await saveState("pr_open","infra:state:pr_open:body-v"+reviews);
 await statsStep(upd?undefined:"body-v"+reviews);
 gate("review v"+reviews+": changes_requested ("+bodyF.length+" PR body finding(s)) -> pr-opener body update");
+edge("review.body",state.bodyFixes);
 i--;
 continue;
 }
@@ -5908,6 +5974,7 @@ halt(J_FIX,
 reviewNotes=rv.nits;
 gate("review v"+reviews+": changes_requested ("+codeF.length+" blocking) -> coder (fix_code)");
 await statsStep("review:v"+reviews);
+edge("review.code",reviews-(state.bodyReviews||0));
 return{gate:"review",findings:codeF.map((f)=>({target:"code",criterion:null,finding:reviewFindingText(f)}))};
 }
 if(rv.nits.length&&!upd){
@@ -5917,15 +5984,20 @@ pr=await openPr("role:fleet-pr-opener:notes",state.bodyFixed?{body_findings:stat
 await saveState("reviewed","infra:state:reviewed:v"+reviews);
 if(rv.nits.length&&!upd)await statsStep("notes:v"+reviews);
 }else if(step==="writeback"){
+enter("WRITEBACK");
 if(skipWb)continue;
 phase("Write-back");
 wb=await writeBack({ref,brief,project:input.project||null,remoteSlug,branch,prUrl:pr?pr.pr_url:null});
 await saveState("written_back","infra:state:written_back"+(pushes>1?":p"+pushes:""));
-}else if(step==="stats")await statsStep();
-else if(step==="ready"){
+}else if(step==="stats"){
+enter("STATS");
+await statsStep();
+}else if(step==="ready"){
+enter("READY");
 await readyStep();
 if(!state.prUpdated)await saveState("ready","infra:state:ready"+(pushes>1?":p"+pushes:""));
 }else{
+enter("CI");
 const f=await ciGuard(async()=>{
 const r=await ciStep();
 if(r&&r.gate==="update")await adoptUpdate(r);
@@ -5934,6 +6006,7 @@ return r;
 if(f&&f.gate==="update"){
 skipWb=true;
 i=steps.indexOf("review")-1;
+edge("ci.update",1);
 continue;
 }
 if(f)return f;
@@ -6044,6 +6117,7 @@ gate("infra:pr-update: "+pr.pr_url+" updated to "+u.head+"; the base change touc
 head=u.head;
 o=await orchScan(head,"u1");
 judge();
+edge("ci.rewatch",1);
 continue;
 }
 halt("s","needs_human","green, merge blocked: "+(m.error||m.blocked||"not merged")+" ("+pr.pr_url+")","merge");
@@ -6072,6 +6146,7 @@ if((state.rounds.ci||0)>=MAX_CI_FIX)halt(J_CI,"needs_human","CI still red after 
 state.rounds.ci=(state.rounds.ci||0)+1;
 ci.fix_rounds=state.rounds.ci;
 gate("CI red on "+approvedSha+": "+rep+" -> coder (CI-fix round "+state.rounds.ci+")");
+edge("ci.fix",state.rounds.ci);
 return{
 gate:"ci",
 findings:byDiff.map((f)=>({
@@ -6087,6 +6162,7 @@ reran=true;
 const rr=await prState("infra:ci-rerun",["rerun",g,remoteSlug,JSON.stringify(ids)],"rerun the failed jobs of the fleet's own PR once","ci");
 if(rr.error===null){
 gate("CI red, not caused by the diff: "+rep+"; reran the failed jobs once");
+edge("ci.rerun",1);
 continue;
 }
 gate("warning: rerun failed: "+rr.error);
@@ -6274,6 +6350,7 @@ if(bad)halt("s","needs_human",label+bad,"stats");
 gate(label+": stats block "+(r.replaced?"replaced":"added")+" in "+pr.pr_url);
 }
 function finishOk(resumedAt){
+enter("DONE");
 history.agents+=state.agents-opt.agentsBase;
 gate("cumulative: run "+history.runs+", re-plans "+history.replans+", agents "+history.agents);
 const out=finish("ok",resumedAt==="done"?"resumed: the run had already finished; recorded result":(state.prReady?"PR ready for review":mergeAfter!==null?"draft PR (merge after: "+mergeAfter+")":"draft PR (policy pr_ready false)")+(state.ciNote?"; "+state.ciNote:""));
@@ -6593,6 +6670,7 @@ if(frozen)for(const e of refs)if(e&&typeof e.name==="string"&&e.tag_sha)frozen.g
 }
 const testJudgeReplan=(tl)=>planWrong("test-judge",tl.plan,tl.fp.head,tl.fp.tree);
 async function testLoop(pending,codeFindings){
+enter("TESTS");
 for(let i=0;i<maxTestRounds;i++){
 state.rounds.tests++;
 const n=state.rounds.tests;
@@ -6627,6 +6705,7 @@ next.push({criterion:p.criterion,findings:[{target:"tests",criterion:p.criterion
 if(!next.length)halt("s","needs_human","infra:format-tests:r"+n+": pre-freeze checks fail on "+listed+", which no pending writer owns","ownership");
 pending=next;
 gate("infra:format-tests:r"+n+": pre-freeze checks fail on "+listed+"; fix_tests round to "+pending.map((p)=>p.criterion.id).join(", "));
+edge("tests.fix",i+1);
 continue;
 }
 }else{
@@ -6653,6 +6732,7 @@ const routed=tj.routed_findings||[];
 const planF=routed.filter((f)=>f.target==="plan");
 if(planF.length){
 gate("test-judge raised a plan finding: "+planF.map((f)=>(f.criterion||"-")+": "+f.finding).join("; ")+"; re-plan");
+edge("replan.judge",1);
 return{plan:planF,fp:jt.state.fingerprint};
 }
 if(tj.verdict==="approve"){
@@ -6674,6 +6754,7 @@ tl+=":again";
 jt=await judged("fleet-test-judge",tl,"test-judge:r"+n+":again",Object.assign({},judgeInputs,{retry_reason:w}),mainWt,"Tests",last,hashedFiles,{buildKeys:["tjudge-r"+n]});
 }
 gate("test-judge r"+n+": revise -> "+pending.map((p)=>p.criterion.id).join(", "));
+if(i+1<maxTestRounds)edge("tests.fix",i+1);
 }
 halt(J_BUILD(state.branch),"needs_human","test rounds exhausted ("+maxTestRounds+") without test-judge approval","rounds");
 }
@@ -6681,6 +6762,7 @@ let freezes=0;
 let freezeRef=null;
 let codeBaseRef=null;
 async function freeze(refreeze){
+enter("FREEZE");
 if(refreeze)reserve(3,"re-freeze");
 freezes++;
 await purgeBytecode("infra:purge-bytecode:freeze-f"+freezes,mainWt,"Freeze");
@@ -6794,6 +6876,7 @@ updRound?"review":"rounds",
 if(state.rounds.code>m0&&!commitsMade)budgetStop("code round "+(state.rounds.code+1));
 state.rounds.code++;
 const m=state.rounds.code;
+enter("CODE");
 lastRoundGate=null;
 reserve(11+(planFacts.changed_symbols?1:0)+(scriptPathsOf(planFacts.repo_obligations).length?1:0),"code round "+m);
 const codeInputs=Object.assign({},common,planCtx,planFacts,{
@@ -6870,6 +6953,7 @@ finding:coderDriftOk.msg+" -- return every required key with its frozen type; fi
 ];
 gate("code round "+m+": "+coderDriftOk.msg+" -> coder output rejected; routed as a finding");
 judgePrior=judgePrior.concat(coderFindings);
+edge("code.fix",m);
 continue;
 }
 if(viol.length){
@@ -6888,6 +6972,7 @@ freezeTree+
 ];
 gate("code round "+m+": hash violation on "+logPath(viol.join(", "))+" -> coder output rejected");
 judgePrior=judgePrior.concat(coderFindings);
+edge("code.fix",m);
 continue;
 }
 if(ca&&(coder.status==="ok"||tc)){
@@ -6911,6 +6996,7 @@ clippyAt=m;
 lastRoundGate="clippy";
 coderFindings=[];
 judgePrior=[];
+edge("code.clippy",1);
 phase("Tests");
 clipRound={findings:[].concat(...ids.map((id)=>by[id])),rule:"narrow lint fix on the cited lines; a weakened or removed assertion means revise"};
 const tl=await testLoop(ids.map((id)=>({criterion:testable.find((t)=>t.id===id),findings:[{target:"tests",criterion:id,finding:"cargo clippy (-D warnings), run by the workflow after the coder, reports lint(s) in your frozen test file(s): "+by[id].join(", ")+". Fix these lines and keep what each test checks. Change only the cited lines (and at most 2 lines around each); the workflow refuses any other edit."}]})),null);
@@ -6971,16 +7057,21 @@ halt(updRound?J_BASE:J_BUILD(state.branch),
 );
 if(updRound&&(cj.verdict==="plan_wrong"||cj.verdict==="fix_tests"))
 halt(J_BASE,"needs_human","code judge returned "+cj.verdict+" in a code round after update-branch: no test writer, re-freeze or re-plan runs on the forge's merge "+upd.head+"; re-plan on the new base or fix by hand","review");
-if(cj.verdict==="plan_wrong")return planWrong("code-judge",routed.filter((f)=>f.target==="plan"),jc.state.fingerprint.head,codeTree,!!tc);
+if(cj.verdict==="plan_wrong"){
+edge("replan.judge",1);
+return planWrong("code-judge",routed.filter((f)=>f.target==="plan"),jc.state.fingerprint.head,codeTree,!!tc);
+}
 if(cj.verdict==="fix_code"){
 coderFindings=routed.filter((f)=>f.target==="code");
 judgePrior=coderFindings.slice();
 gate("code-judge r"+m+": fix_code -> coder ("+coderFindings.length+" findings)");
+edge("code.fix",m);
 continue;
 }
 if(cj.verdict==="fix_tests"){
 const tf=routed.filter((f)=>f.target==="tests");
 gate("code-judge r"+m+": fix_tests -> test-judge ("+tf.length+" findings)");
+edge("code.tests",m);
 phase("Tests");
 const tl=await testLoop([],tf);
 if(tl)return testJudgeReplan(tl);
@@ -7001,6 +7092,7 @@ coderFindings=hoF.findings.map((c)=>({target:"code",criterion:c,finding:"criteri
 judgePrior=coderFindings.slice();
 lastRoundGate="held_out";
 gate("code round "+m+": held_out gate: approve -> fix_code ("+hoF.findings+")");
+edge("code.fix",m);
 continue;
 }
 const covLeft=gateLeft("coverage",cj.exemptions,m);
@@ -7009,6 +7101,7 @@ coderFindings=[{target:"code",criterion:null,finding:"coverage gate: added produ
 judgePrior=coderFindings.slice();
 lastRoundGate="coverage";
 gate("code round "+m+": coverage gate: code-judge approve converted to fix_code ("+covLeft.length+" line(s): "+covLeft.map(capId).join(", ")+")");
+edge("code.fix",m);
 continue;
 }
 const secX=gateLeft("security_scan",cj.exemptions,m);
@@ -7018,6 +7111,7 @@ coderFindings=[{target:"code",criterion:null,finding:"security gate: findings no
 judgePrior=coderFindings.slice();
 lastRoundGate="security_scan";
 gate("code round "+m+": security gate: code-judge approve converted to fix_code ("+secLeft.length+" line(s))");
+edge("code.fix",m);
 continue;
 }
 const mutF=mutantsLeft(cj.mutant_rulings,m);
@@ -7042,6 +7136,7 @@ frozenFiles.push(...(state.augFiles=files));
 state.augMut=aug.mut.map((v)=>({path:v.path,line:v.line,op:v.op,site:v.site}));
 gate("code round "+m+": mutation gate: augmentation round for "+aug.mut.map((v)=>v.id).join(", ")+" -> "+files.join(", "));
 const prev=writerOut[c0.id];
+edge("code.aug",1);
 phase("Tests");
 const tl=await testLoop([{criterion:aug.c,findings:mutT.map((f)=>({target:"tests",criterion:c0.id,finding:f.finding}))}],null);
 if(tl)return testJudgeReplan(tl);
@@ -7057,6 +7152,7 @@ coderFindings=mutF.filter((f)=>mutT.indexOf(f)<0).map((f)=>({target:"code",crite
 judgePrior=coderFindings.slice();
 lastRoundGate="mutation";
 gate("code round "+m+": mutation gate: code-judge approve converted to fix_code ("+mutF.length+" finding(s))");
+edge("code.fix",m);
 continue;
 }
 const surfL="infra:surfaces:r"+m;
@@ -7087,6 +7183,7 @@ gate(
 "code round "+m+": obligations gate: code-judge approve converted to fix_code ("+
 obFail.map((f)=>f.finding).join("; ")+")",
 );
+edge("code.fix",m);
 continue;
 }
 gate("code-judge r"+m+": approve of tree "+codeTree);
@@ -7104,6 +7201,7 @@ got.end();
 const subject=commitsMade?subj.fix(m):subj.main;
 const prParent=!commitsMade&&opt.prHead?opt.prHead:null;
 if(prParent)reserve(OPEN_PR_SHIP_AGENTS,"the rebuilt commit on the open PR (commit, push, PR update, review)");
+enter("COMMIT");
 await resetBuild("commit:r"+m,["commit-r"+m],"Code");
 const cs=await infra(
 "infra:commit:r"+m,
@@ -7137,6 +7235,7 @@ finding:
 judgePrior=coderFindings.slice();
 lastRoundGate="commit hook";
 gate("code round "+m+": commit rejected by a repo hook -> coder (fix_code)");
+edge("commit.hook",m);
 continue;
 }
 if(cs.commit_result!=="committed"||typeof cs.head!=="string"||!SHA_RE.test(cs.head))
@@ -7723,7 +7822,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "4091af711bf90d13a1985700a5f570d58335b33cc00570950c471faf7e90977b";
+const RUN_SHA256 = "3d21f76fc36e9dcabc78a820a641d562ab5a3e390f091565893751c4ee03d7c3";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
