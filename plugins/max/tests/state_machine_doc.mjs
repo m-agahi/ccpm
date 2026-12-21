@@ -23,7 +23,9 @@
 // - every loop of a scanned function is in exactly one list, ROUND_LOOPS, INNER (inside a round loop) or PLAIN
 //   (no loop-back, with a reason), with its count, so a new loop is classified before it ships;
 // - every edge() names an EDGES id and every enter() a STATES name; every id and every state has a site;
-// - each cap of EDGES is the value of the constant that bounds the site (CAP_CONST).
+// - each cap of EDGES is the value of the constant that bounds the site (CAP_CONST);
+// - 9.0.6 (car 6): every FP_EDGES id is an EDGES id with a cap from a constant (more than one round); its edge()
+//   sites pass a third argument (the fingerprint), and a site of no FP_EDGES id passes none.
 // The doc is built from the tables, the comments above their entries (the source's comments never reach a
 // dist, so no doc text ships), and the sites, in source order. It carries no line numbers and no version.
 
@@ -207,6 +209,7 @@ export function scan(source) {
   const consts = {};
   let statesNode = null;
   let edgesNode = null;
+  let fpNode = null;
   for (const st of top)
     if (st.type === "VariableDeclaration" && st.kind === "const")
       for (const d of st.declarations) {
@@ -214,6 +217,7 @@ export function scan(source) {
         if (d.init.type === "Literal" && typeof d.init.value === "number") consts[d.id.name] = d.init.value;
         if (d.id.name === "STATES") statesNode = d.init;
         if (d.id.name === "EDGES") edgesNode = d.init;
+        if (d.id.name === "FP_EDGES") fpNode = d.init;
       }
   const states = [];
   if (!statesNode || statesNode.type !== "ArrayExpression") problems.push("no top-level `const STATES = [...]`");
@@ -249,6 +253,9 @@ export function scan(source) {
     if (consts[c] !== edges[id].cap) problems.push("EDGES " + id + ": cap " + edges[id].cap + " is not " + c + " (" + consts[c] + ")");
   }
   for (const [id, e] of Object.entries(edges)) if (!CAP_CONST[id] && e.cap !== 1) problems.push("EDGES " + id + ": a once-only edge has cap " + e.cap + ", not 1");
+  const fpIds = fpNode && fpNode.type === "ArrayExpression" ? fpNode.elements.map(lit) : [];
+  if (!fpIds.length) problems.push("no top-level `const FP_EDGES = [...]` of string literals");
+  for (const id of fpIds) if (typeof id !== "string" || !edges[id] || !CAP_CONST[id]) problems.push("FP_EDGES " + id + ": no EDGES id with a cap from a constant");
 
   // ---- the walk: the nearest named function, the loops of that function, the block siblings before a statement
   const sites = [];
@@ -348,8 +355,10 @@ export function scan(source) {
       const a0 = n.arguments[0];
       const ids = a0 && a0.type === "ConditionalExpression" ? [lit(a0.consequent), lit(a0.alternate)] : [lit(a0)];
       for (const id of ids) if (typeof id !== "string" || !edges[id]) problems.push(where(n, ctx.fn) + ": edge() names " + (typeof id === "string" ? id : "no literal id") + ", which is no EDGES id");
-      if (n.arguments.length !== 2) problems.push(where(n, ctx.fn) + ": edge() takes (id, round)");
-      sites.push({ fn: ctx.fn, id: ids.join("|"), ids, round: n.arguments[1] ? text(n.arguments[1]) : null });
+      if (n.arguments.length !== 2 && n.arguments.length !== 3) problems.push(where(n, ctx.fn) + ": edge() takes (id, round) or (id, round, fingerprint)");
+      const fp = ids.some((id) => fpIds.indexOf(id) >= 0);
+      if (fp !== (n.arguments.length === 3)) problems.push(where(n, ctx.fn) + ": edge() of " + ids.join("|") + (fp ? " passes no fingerprint (FP_EDGES)" : " passes a fingerprint, but it is no FP_EDGES id"));
+      sites.push({ fn: ctx.fn, id: ids.join("|"), ids, round: n.arguments[1] ? text(n.arguments[1]) : null, fp });
     }
     if (isCall(n, "enter")) {
       const s = lit(n.arguments[0]);
@@ -372,7 +381,7 @@ export function scan(source) {
   }
   for (const id of Object.keys(edges)) if (!sites.some((s) => s.ids.indexOf(id) >= 0)) problems.push("EDGES " + id + ": no edge() site");
   for (const s of stateNames) if (!enters.some((e) => e.state === s)) problems.push("STATES " + s + ": no enter() site");
-  return { states, edges, sites, enters, problems };
+  return { states, edges, sites, enters, problems, fpIds };
 }
 
 // ---------------------------------------------------------------- the document
@@ -401,12 +410,20 @@ export function render(source) {
     "   the table is an internal safety stop. The site's own check stops first, with its own class and",
     "   text, so this stop never fires while the table and the site agree (a test pins each cap to its",
     "   constant).",
-    "3. The edge is taken: one `edge <id> round <n>: <from> -> <to>` log line. The line is a `log()` line",
+    "3. The progress fingerprint (car 6, 9.0.6), on the edges of `FP_EDGES` only: the site passes the",
+    "   round's script facts (fpState: trees, program values, enums) and its findings (fpFindings, the",
+    "   findings hash of ADR-1397). Either one equal to that value of any earlier round of the same edge",
+    "   under the current plan ref is no progress: the site's own \"exhausted\" stop (same class, gate and",
+    "   options), with \"no progress: round N repeats round M\" in its reason. The stop keeps the site's",
+    "   own class (judgment at every build site; a plan-findings site keeps the class it passes): the",
+    "   fingerprint adds no class. A repeat never takes the edge. Else the round joins the list",
+    "   (`state.seen`, persisted in the `loop` record; a re-plan resets it).",
+    "4. The edge is taken: one `edge <id> round <n>: <from> -> <to>` log line. The line is a `log()` line",
     "   only, never a `gate()` line, so the gate log and the PR stats block do not change.",
     "",
     "Car 3 adds one behaviour: a safety stop that a catch swallowed, followed by a loop-back, now stops at",
-    "that `edge()` (step 1; before, the run looped back). No scenario of the suite reaches it. Later cars add",
-    "the progress fingerprint (car 6) and the budgets (car 7) between the round cap and the log line.",
+    "that `edge()` (step 1; before, the run looped back). No scenario of the suite reaches it. Car 7 adds",
+    "the budgets between the fingerprint and the log line.",
     "",
     "## The parent loop drive()",
     "",
@@ -430,18 +447,18 @@ export function render(source) {
     "The round cap is the bound of the site that takes the edge; `edge()` checks it again.",
     "",
     "<!-- prettier-ignore -->",
-    "| Edge | From | To | Round cap | Trigger and bound |",
-    "| --- | --- | --- | --- | --- |",
-    ...Object.entries(s.edges).map(([id, e]) => "| `" + id + "` | " + e.from.join(", ") + " | " + e.to + " | " + e.cap + (CAP_CONST[id] ? " (`" + CAP_CONST[id] + "`)" : "") + " | " + cell(e.why) + " |"),
+    "| Edge | From | To | Round cap | Fingerprint | Trigger and bound |",
+    "| --- | --- | --- | --- | --- | --- |",
+    ...Object.entries(s.edges).map(([id, e]) => "| `" + id + "` | " + e.from.join(", ") + " | " + e.to + " | " + e.cap + (CAP_CONST[id] ? " (`" + CAP_CONST[id] + "`)" : "") + " | " + (s.fpIds.indexOf(id) >= 0 ? "yes" : "no") + " | " + cell(e.why) + " |"),
     "",
     "## Edge sites",
     "",
     "Every `edge()` call, in source order, with the round the site passes.",
     "",
     "<!-- prettier-ignore -->",
-    "| # | Function | Edge | Round |",
-    "| --- | --- | --- | --- |",
-    ...s.sites.map((x, i) => "| " + (i + 1) + " | `" + x.fn + "` | `" + x.id + "` | `" + cell(x.round) + "` |"),
+    "| # | Function | Edge | Round | Fingerprint |",
+    "| --- | --- | --- | --- | --- |",
+    ...s.sites.map((x, i) => "| " + (i + 1) + " | `" + x.fn + "` | `" + x.id + "` | `" + cell(x.round) + "` | " + (x.fp ? "yes" : "no") + " |"),
     "",
     "## Round loops and what is not an edge",
     "",

@@ -1008,7 +1008,15 @@ const READS = {
     "o array": PARSED_LOOP,
     "x.v number-literal": PARSED_LOOP,
     "n integer": PARSED_LOOP,
+    // 9.0.6 (yaadgaar #126 car 6): seen, the round fingerprints: each list and entry, its round and its 16-hex values
+    "v string": PARSED_LOOP,
+    "l array": [PARSED_LOOP, 2],
+    "y array": PARSED_LOOP,
+    "y.length number-literal": PARSED_LOOP,
+    "y[0] integer": PARSED_LOOP,
   },
+  // 9.0.6 (car 6): the fingerprint a site passes: a findingsFp value (planFindingsStop's) or a findings list
+  edge: { "fp.findings string": "parsed: a site's own argument to edge(), never relayed (a findingsFp value or a findings list)" },
   // 5.0.0 (R1): buildMode no longer reads fresh_preflight (main still type-checks it)
   buildMode: { "input.plan_ref object": PARSED_ARGS, "input.freeze_digest string": PARSED_ARGS },
   // 6.0.0 (ledger 2044): the token counter reads the runtime's budget; the wall time comes from policy.py
@@ -1594,7 +1602,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.5\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.5\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.6\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.6\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);

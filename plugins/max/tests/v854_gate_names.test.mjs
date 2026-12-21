@@ -36,7 +36,9 @@ test("8.5.4: a plan-audit refusal after the re-plan rounds stops at gate audit",
 
 test("8.5.4: code rounds exhausted stops at gate rounds", async () => {
   const t = happy();
-  for (const m of [1, 2, 3]) t["role:fleet-coder:r" + m] = Object.assign({}, t["role:fleet-coder:r1"], { added_symbols: "[]" });
+  // 9.0.6 (yaadgaar #126 car 6): a new contract drift each round (the same drift again is a no-progress stop)
+  const drift = { 1: "[]", 2: 1, 3: true };
+  for (const m of [1, 2, 3]) t["role:fleet-coder:r" + m] = Object.assign({}, t["role:fleet-coder:r1"], { added_symbols: drift[m] });
   t["hasher:post-coder:r2"] = { status: "ok", fingerprint: FP_K2 };
   t["hasher:post-coder:r3"] = { status: "ok", fingerprint: FP_M3 };
   const out = await run(t, ARGS);

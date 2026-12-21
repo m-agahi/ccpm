@@ -1,5 +1,79 @@
 # Changelog
 
+## [9.0.6] - 2026-12-21
+
+max 9.0.6 (yaadgaar `#126` car 6, design 3.1): the progress fingerprint. Every loop-back round of
+a fingerprinted edge has two fingerprints: `fpState` (script facts) and `fpFindings` (the findings
+hash of ADR-1397). A round whose `fpState` or `fpFindings` equals that value of any earlier round
+of the same edge under the current plan ref is no progress: the loop ends with the stop that "rounds
+exhausted" gives at that site (same class, gate and options), and the reason says "no progress:
+round N repeats round M". A fingerprint can only end a loop earlier; it never extends one past its
+cap. `fpState` holds trees, hashes and enums that script code or a program computes (for
+`plan.audit`: the hash of the planner's draft, its JSON and the plan doc). A judge's wording can
+make `fpFindings` differ, and then the loop runs to its cap as before.
+
+### Changed
+
+- `edge(id, n, fp)`: after the pending safety stop and the round cap, the fingerprint. `fp` is
+  `{at, hard, findings, seen, stop}`: `fpState` is the first 16 hex of the sha256 of the canonical
+  `[id, hard]`; `fpFindings` is `findingsFp(id, findings)` (kind, symbol or criterion, text; case and
+  spacing ignored; sorted), or a `findingsFp` value. A repeat calls the site's `stop(why)` and takes
+  no edge; a new round joins `seen`. `findingsFp` moved to the shared part of the source.
+- `FP_EDGES`: `plan.audit`, `tests.fix`, `code.fix`, `code.tests`, `commit.hook`, `push.hook`,
+  `ci.fix`. Every other edge is taken at most once per plan ref (cap 1; `review.code` and
+  `review.update`: the site stops before round 2), so it has no earlier round. `ci.rerun` is a retry,
+  not a fix round: no fingerprint. `tests/state_machine_doc.mjs` checks that every site of a
+  `FP_EDGES` edge passes a fingerprint and no other site does; `docs/state-machine.md` lists it.
+- The facts per edge:
+  - `plan.audit`: the draft's `plan_sha256` (plan_dsn) and the sha256 of the planner's plan JSON,
+    once the doc is hashed in the round (the audit verdict and the sweep). The JSON is a fact too
+    (the design names `plan_sha256` only): a planner that fixes a criterion in the JSON and leaves
+    the doc as it was makes progress, and the doc hash alone would call that a repeat. `fpFindings`
+    is the round's existing fingerprint. The old stop (the round before, `ctx.lastFp`) and its text
+    stay. A park with no checkpoint carries `lastFp` only, as before, not `seen`.
+  - `tests.fix`: the tree after the writers or the judge, `revise` and the criteria the judge routed
+    findings to; `fpFindings` the routed findings. A pre-freeze hook failure: the tree, `hooks` and
+    the failing (path, hook) pairs; no `fpFindings`.
+  - `code.fix`, `code.tests`, `commit.hook`: this round's post-coder tree and the cause (the gate, or
+    `fix_code` / `fix_tests`); `fpFindings` the findings. No `fpState` for a contract drift round
+    (the coder is told to change no code). No `fpFindings` for the held_out and obligations gates
+    and a commit hook (the coder learns a criterion only; an exit code or a hook's tail is the same
+    text for a new defect).
+  - `push.hook`: the pushed tree (each round's commit sha is new); no `fpFindings`. Its stop is the
+    code rounds' stop (`J_BASE` and gate `review` after update-branch).
+  - `ci.fix`: the tree CI ran on and the sorted (check name, cause) pairs; no `fpFindings` (a CI log
+    tail). The CI-fix round counts once its edge is taken, so a no-progress stop reports the rounds
+    that ran.
+- The loop record gains `seen` (`{<edge id>: [[at, fpState, fpFindings], ...]}`), in the run-state
+  (this ref's build edges), the plan checkpoint (`plan.audit`) and a re-plan ref's history (`{}`).
+  `loopProblem` checks it: only the carrier's edge ids, 16-hex or null values (not both null), `at`
+  increasing up to its counter, no repeat inside a list, and no counter with more entries than
+  rounds. A resume restores `state.seen`; a frozen resume starts empty, as the code counters do;
+  the in-run re-plan resets it with the counters.
+- The "exhausted" texts take the no-progress reason in place of the cap: `code rounds exhausted
+(no progress: ...)`, `test rounds exhausted (no progress: ...)`, `pre-freeze checks still fail
+after <n> test round(s) (no progress: ...)`, `CI still red after <n> CI-fix round(s) (no
+progress: ...)`. `docs/stop-classes.md`: two new judgment sites (the push.hook and ci.fix stops)
+  and one internal safety site (a fingerprint on an edge outside `FP_EDGES`).
+- Tests whose stubs repeated a tree or findings across rounds to reach a cap get a new tree or new
+  findings per round, so they still test the cap (`build_task_run`, `v4_s2`, `v4_s4`, `v610_update_coder`,
+  `v622_fixes`, `v633_body_rounds`, `v800_augment`, `v830_changed_symbols_kept`,
+  `v854_gate_names`, `v8921_fmt_default`, `v8923_prefreeze_nits`). `v740_hook_dir_allow` F3 (the
+  coder keeps the same edit on the same tree) now pins the no-progress stop at round 2.
+  `v902_state_machine` pins the new site arguments, `v904_*` the record's `seen`, and
+  `v403_schema_types` maps the new reads.
+
+### Added
+
+- `tests/v906_fingerprint.test.mjs`: the codec, the guard order (R5), the compare against every
+  earlier round, the scan, and per edge: an unchanged tree with reworded findings stops, a changed
+  tree with new findings goes on, the same findings stop (judge and gate findings); the resume and
+  the checkpoint carry `seen`; a malformed `seen` is a run-state mismatch; a re-plan resets it.
+
+### Sizes
+
+- `workflows/build-engine.js`: 349,858 B (+1,913 B). `workflows/build-run.js`: 416,453 B (+3,163 B).
+
 ## [9.0.5] - 2026-12-21
 
 max 9.0.5 (yaadgaar `#234`): the differential harness reports every differing line. The tool in

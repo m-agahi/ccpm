@@ -26,10 +26,11 @@ function bodyReview(script) {
 }
 
 test("AC5 ex1: a body update after all 3 code rounds uses no code round", async () => {
-  const fix = { status: "ok", reason: "x", verdict: "fix_code", routed_findings: [{ target: "code", criterion: "AC1", finding: "x" }], hash_check: { match: true, mismatched: [] }, suite_result: { command: "pytest", exit_code: 1 } };
+  // 9.0.6 (yaadgaar #126 car 6): new findings each round (the same findings again are a no-progress stop)
+  const fix = (n) => ({ status: "ok", reason: "x", verdict: "fix_code", routed_findings: [{ target: "code", criterion: "AC1", finding: "x" + n }], hash_check: { match: true, mismatched: [] }, suite_result: { command: "pytest", exit_code: 1 } });
   const script = {
-    "role:fleet-code-judge:r1": fix,
-    "role:fleet-code-judge:r2": fix,
+    "role:fleet-code-judge:r1": fix(1),
+    "role:fleet-code-judge:r2": fix(2),
     "role:fleet-code-judge:r3": { status: "ok", reason: "good", verdict: "approve", routed_findings: [], hash_check: { match: true, mismatched: [] }, suite_result: { command: "pytest", exit_code: 0 } },
   };
   for (const m of [2, 3]) {

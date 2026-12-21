@@ -212,7 +212,7 @@ test("5.0.0 R1 (was preflight unreachable yadgar): a missing roles dir stops in 
   s.preflight = { scripts_probe: scriptsProbe({ hits: [{ hit: SCRIPTS_DIR, roles_real: "" }] }), scripts_dir: SCRIPTS_DIR };
   const out = await run(s, ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /roles dir .* resolves to "".*install max 9\.0\.5 from the marketplace/);
+  assert.match(out.result.reason, /roles dir .* resolves to "".*install max 9\.0\.6 from the marketplace/);
   assert.deepEqual(out.labels, ["preflight"]);
 });
 
@@ -399,16 +399,19 @@ test("test-judge revise routes only the listed criteria back to their writers", 
 });
 
 test("three revise rounds end in needs_human without freezing", async () => {
-  const revise = {
+  // 9.0.6 (yaadgaar #126 car 6): each round a new tree and new findings, so the rounds make progress and run to the
+  // cap (a repeat of either is a no-progress stop: v906_fingerprint)
+  const revise = (n) => ({
     status: "ok",
     verdict: "revise",
-    routed_findings: [{ target: "tests", criterion: "AC1", finding: "x" }],
-  };
+    routed_findings: [{ target: "tests", criterion: "AC1", finding: "x" + n }],
+  });
   const extra = {};
   for (const n of [1, 2, 3]) {
-    extra["role:fleet-test-judge:r" + n] = revise;
-    extra["hasher:post-writers:r" + n] = { status: "ok", fingerprint: FP_PLAN };
-    extra["hasher:fp-post:test-judge:r" + n] = { status: "ok", fingerprint: FP_PLAN };
+    const fp = { head: FP_PLAN.head, tree: "TW" + n };
+    extra["role:fleet-test-judge:r" + n] = revise(n);
+    extra["hasher:post-writers:r" + n] = { status: "ok", fingerprint: fp };
+    extra["hasher:fp-post:test-judge:r" + n] = { status: "ok", fingerprint: fp };
     extra["role:fleet-test-writer:AC1:r" + n] = { status: "ok", criterion_id: "AC1" };
   }
   const out = await run(happy({ script: extra }), ARGS);
@@ -556,17 +559,19 @@ test("plan_wrong without a plan finding stops before the PR", async () => {
 });
 
 test("three fix_code rounds end in needs_human", async () => {
-  const fix = {
+  // 9.0.6 (yaadgaar #126 car 6): each round a new tree and new findings (progress), so the rounds run to the cap
+  const fix = (n) => ({
     status: "ok",
     verdict: "fix_code",
-    routed_findings: [{ target: "code", criterion: "AC1", finding: "x" }],
-  };
+    routed_findings: [{ target: "code", criterion: "AC1", finding: "x" + n }],
+  });
   const extra = {};
   for (const n of [1, 2, 3]) {
+    const fp = { head: FP_K1.head, tree: "K" + n };
     extra["role:fleet-coder:r" + n] = { status: "ok", changed_paths: ["src/x.py"] };
-    extra["hasher:post-coder:r" + n] = { status: "ok", fingerprint: FP_K1, hashes: HASHES };
-    extra["role:fleet-code-judge:r" + n] = fix;
-    extra["hasher:fp-post:code-judge:r" + n] = { status: "ok", fingerprint: FP_K1 };
+    extra["hasher:post-coder:r" + n] = { status: "ok", fingerprint: fp, hashes: HASHES };
+    extra["role:fleet-code-judge:r" + n] = fix(n);
+    extra["hasher:fp-post:code-judge:r" + n] = { status: "ok", fingerprint: fp };
   }
   const out = await run(happy({ script: extra }), ARGS);
   noUnscripted(out);
@@ -611,28 +616,31 @@ test("a dead agent (null result) fails the run instead of passing a gate", async
 
 test("agent cap stops the run with needs_human before exceeding 100 agents", async () => {
   const crit = criteria(15);
-  const reviseAll = {
+  // 9.0.6 (yaadgaar #126 car 6): each test round new findings on a new tree (progress), so the rounds go on to the cap
+  const reviseAll = (n) => ({
     status: "ok",
     verdict: "revise",
-    routed_findings: crit.map((c) => ({ target: "tests", criterion: c.id, finding: "x" })),
-  };
+    routed_findings: crit.map((c) => ({ target: "tests", criterion: c.id, finding: "x" + n })),
+  });
   const extra = {
-    "role:fleet-test-judge:r1": reviseAll,
-    "role:fleet-test-judge:r2": reviseAll,
+    "role:fleet-test-judge:r1": reviseAll(1),
+    "role:fleet-test-judge:r2": reviseAll(2),
     "role:fleet-test-judge:r3": { status: "ok", verdict: "approve", routed_findings: [] },
     "role:fleet-code-judge:r1": {
       status: "ok",
       verdict: "fix_tests",
       routed_findings: [{ target: "tests", criterion: "AC1", finding: "y" }],
     },
-    "role:fleet-test-judge:r4": reviseAll,
-    "role:fleet-test-judge:r5": reviseAll,
-    "role:fleet-test-judge:r6": reviseAll,
+    "role:fleet-test-judge:r4": reviseAll(4),
+    "role:fleet-test-judge:r5": reviseAll(5),
+    "role:fleet-test-judge:r6": reviseAll(6),
   };
   for (let n = 1; n <= 6; n++) {
-    extra["hasher:post-writers:r" + n] = { status: "ok", fingerprint: FP_PLAN };
+    // r3 approves: the freeze hashes its tree
+    const fp = n === 3 ? FP_PLAN : { head: FP_PLAN.head, tree: "TW" + n };
+    extra["hasher:post-writers:r" + n] = { status: "ok", fingerprint: fp };
     // r4 is the judge-first re-entry round: it judges the code judge's state
-    extra["hasher:fp-post:test-judge:r" + n] = { status: "ok", fingerprint: n === 4 ? FP_K1 : FP_PLAN };
+    extra["hasher:fp-post:test-judge:r" + n] = { status: "ok", fingerprint: n === 4 ? FP_K1 : fp };
     for (const c of crit)
       extra["role:fleet-test-writer:" + c.id + ":r" + n] = { status: "ok", criterion_id: c.id };
   }
@@ -3876,13 +3884,15 @@ test("2.0.3 B3: a clean coder needs_human reports the role's reason; contract dr
   assert.match(out.result.reason, /test AC1 contradicts the plan/);
   assert.equal(out.result.stop_gate, "role");
   // 4.0.0 (1984): coder drift alone is a finding each round; the cap names the contract gate
+  // 9.0.6 (yaadgaar #126 car 6): a new drift each round (the same drift again is a no-progress stop)
   const t = happy();
-  for (const m of [1, 2, 3]) t["role:fleet-coder:r" + m] = Object.assign({}, t["role:fleet-coder:r1"], { added_symbols: "[]" });
+  const drift = { 1: "[]", 2: 1, 3: true };
+  for (const m of [1, 2, 3]) t["role:fleet-coder:r" + m] = Object.assign({}, t["role:fleet-coder:r1"], { added_symbols: drift[m] });
   t["hasher:post-coder:r2"] = { status: "ok", fingerprint: FP_K2 };
   t["hasher:post-coder:r3"] = { status: "ok", fingerprint: FP_M3 };
   const outT = await run(t, ARGS);
   assert.equal(outT.result.stop_gate, "rounds");
-  assert.match(outT.result.reason, /last round rejected by the contract gate/);
+  assert.match(outT.result.reason, /^code rounds exhausted \(3\).*last round rejected by the contract gate/);
 });
 
 test("2.0.3 B3: a role's needs_human beats a version mismatch (contract drift is last)", async () => {
@@ -4682,19 +4692,20 @@ test("2.1.0 review: a second blocking review stops with the findings; a review f
   assert.equal(out.result.stop_gate, "review");
   assert.ok(out.labels.includes("infra:review-cleanup:v2"));
   // review fixes count as code rounds
-  const fix = { status: "ok", verdict: "fix_code", routed_findings: [{ target: "code", criterion: null, finding: "x" }] };
+  // 9.0.6 (yaadgaar #126 car 6): new findings each round (the same findings again are a no-progress stop)
+  const fix = (t) => ({ status: "ok", verdict: "fix_code", routed_findings: [{ target: "code", criterion: null, finding: t }] });
   out = await run(
     blockingReview({
-      "role:fleet-code-judge:r2": fix,
+      "role:fleet-code-judge:r2": fix("x"),
       "role:fleet-coder:r3": { status: "ok", changed_paths: [] },
       "hasher:post-coder:r3": { status: "ok", fingerprint: { head: CSHA(1), tree: "K3" } },
-      "role:fleet-code-judge:r3": fix,
+      "role:fleet-code-judge:r3": fix("y"),
       "hasher:fp-post:code-judge:r3": { status: "ok", fingerprint: { head: CSHA(1), tree: "K3" } },
     }),
     ARGS,
   );
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /code rounds exhausted/);
+  assert.match(out.result.reason, /^code rounds exhausted \(3\)/);
 });
 
 test("2.1.0 review: nits go to the pr-opener as review_notes", async () => {
@@ -6374,7 +6385,7 @@ test("5.0.0 R1 (was 2.1.5 contract mismatch reload hint): an unusable scripts or
   const out = await runOne(s, ARGS);
   assert.equal(out.result.status, "needs_human");
   assert.match(out.result.reason, /roles dir .* resolves to ""/);
-  assert.match(out.result.reason, /this workflow is max 9\.0\.5; if the plugin was updated after this session started, run \/reload-plugins or start a new session/);
+  assert.match(out.result.reason, /this workflow is max 9\.0\.6; if the plugin was updated after this session started, run \/reload-plugins or start a new session/);
 });
 
 // 2.1.4 trial bug #7: a criterion about NBSP was written with a raw or
@@ -6466,7 +6477,8 @@ test("2.1.5 confirm auto: a third plan-audit refusal stops (4.0.0: 2 rounds); co
   s["role:plan-audit"] = { status: "ok", reason: "defect", verdict: "plan_defect", routed_findings: [] };
   s["role:plan-audit:audit-fix"] = { status: "ok", reason: "still", verdict: "untestable_criteria", routed_findings: [] };
   s["role:plan-audit:audit-fix-2"] = s["role:plan-audit:audit-fix"];
-  s["role:scope-and-plan:audit-fix"] = s["role:scope-and-plan"];
+  // 9.0.6 (yaadgaar #126 car 6): each re-plan round a new draft (the same draft again is a no-progress stop)
+  for (const n of [1, 2]) s["role:scope-and-plan:audit-fix" + (n > 1 ? "-" + n : "")] = Object.assign({}, s["role:scope-and-plan"], { plan_diff: s["role:scope-and-plan"].plan_diff.concat(["re-plan round " + n]) });
   const out = await runOne(s, AUTO);
   assert.equal(out.result.status, "needs_human");
   assert.match(out.result.reason, /plan-audit verdict untestable_criteria.*\(after 2 re-plan rounds\)/);
@@ -7086,7 +7098,7 @@ test("2.1.6 review: a symbol over the cap stays flagged; narrower symbols only i
 test("5.0.0 R1 (was 2.1.6 page below pin): a role file off its pin names the file, the hashes and the install", async () => {
   const out = await runOne(offPin(happy(), "scope-and-plan"), ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /the shipped fleet role files were changed: \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.5\/roles\/scope-and-plan\.md hashes 1{64}, not [0-9a-f]{64}; install max 9\.0\.5 from the marketplace/);
+  assert.match(out.result.reason, /the shipped fleet role files were changed: \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.6\/roles\/scope-and-plan\.md hashes 1{64}, not [0-9a-f]{64}; install max 9\.0\.6 from the marketplace/);
 });
 
 test("2.1.6 review: a ref sealed before 2.1.6 still builds, and the run says it has no caller coverage", async () => {
@@ -8800,7 +8812,7 @@ test("5.0.0 R1 (was 4.0.0 pins): ROLE_SHA256 holds the sha256 of every shipped r
 test("5.0.0 R1 (was 4.0.0 pins deploy order): a role file off its pin names the install, not a deploy order", async () => {
   const out = await runOne(offPin(happy(), "fleet-code-judge"), ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /fleet-code-judge\.md hashes .*install max 9\.0\.5/);
+  assert.match(out.result.reason, /fleet-code-judge\.md hashes .*install max 9\.0\.6/);
   assert.doesNotMatch(out.result.reason, /deploy order|agent_prompt_get/);
 });
 

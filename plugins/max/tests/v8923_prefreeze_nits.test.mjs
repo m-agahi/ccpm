@@ -257,6 +257,9 @@ test("8.9.23 #151 (N1): the texts fit default ids: the unknown-hook stop names t
   assert.match(u.result.reason, /: the policy's pre_freeze_hooks id\(s\) cannot run at the pre-commit stage: nope: not in \.pre-commit-config\.yaml; fix the policy file or the config/);
   const FAIL = fmtOut([["tests/test_a.py", "cargo-fmt"]], ["cargo-fmt"], ["cargo-fmt"]);
   const s = happy({ script: Object.assign({ "infra:policy": policyWith(undefined), "infra:format-tests:r1": FAIL, "infra:format-tests:r2": FAIL, "infra:format-tests:r3": FAIL }, round(2, ["AC1"]), round(3, ["AC1"])) });
+  // 9.0.6 (yaadgaar #126 car 6): each round's writers leave a new tree (an unchanged tree is a no-progress stop), so
+  // the hook failure runs to the last round
+  for (const n of [2, 3]) s["hasher:post-writers:r" + n].fingerprint = { head: FP_TESTS.head, tree: "TW" + n };
   const out = await run(s, ARGS);
   noUnscripted(out);
   assert.equal(out.result.stop_gate, "rounds");

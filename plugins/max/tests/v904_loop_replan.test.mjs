@@ -51,7 +51,7 @@ test("9.0.4 #126 car 5: the re-plan's sealed history carries the superseded buil
   assert.equal(first.history.loop, undefined, "a first plan's ref has no loop record");
   const ref = JSON.parse(s.__store[PC2]);
   // the superseded build's record: the first ref's sha256 (its sealed message), one test and one code round
-  assert.deepEqual(ref.history.loop, { v: 1, plan_ref_sha: sha256(s.__store[PC]), rounds: { audit: 0, tests: 1, code: 1, ci: 0 }, reviews: 0 });
+  assert.deepEqual(ref.history.loop, { v: 1, plan_ref_sha: sha256(s.__store[PC]), rounds: { audit: 0, tests: 1, code: 1, ci: 0 }, reviews: 0, seen: {} });
   assert.equal(out.result.rounds.code, 1);
   assert.ok(out.logs.includes(EDGE), out.logs.filter((l) => /^edge /.test(l)).join("\n"));
 });

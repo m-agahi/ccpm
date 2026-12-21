@@ -290,12 +290,13 @@ test("8.0.0 G6-3: a tests ruling in the code round after update-branch stops at 
 });
 
 test("8.0.0 G6-4: the round counts against MAX_CODE_ROUNDS: an augmentation in round 3 ends at the cap", async () => {
-  const fix = { status: "ok", reason: "x", verdict: "fix_code", routed_findings: [{ target: "code", criterion: null, finding: "tidy" }], hash_check: { match: true, mismatched: [] }, suite_result: { command: "pytest", exit_code: 0 } };
+  // 9.0.6 (yaadgaar #126 car 6): new findings each round (the same findings again are a no-progress stop)
+  const fix = (n) => ({ status: "ok", reason: "x", verdict: "fix_code", routed_findings: [{ target: "code", criterion: null, finding: "tidy " + n }], hash_check: { match: true, mismatched: [] }, suite_result: { command: "pytest", exit_code: 0 } });
   const s = aug({
-    "role:fleet-code-judge:r1": fix,
+    "role:fleet-code-judge:r1": fix(1),
     "role:fleet-coder:r2": { status: "ok", reason: "x", changed_paths: ["src/x.py"] },
     "hasher:post-coder:r2": { status: "ok", fingerprint: FP_K2, hashes: HASHES },
-    "role:fleet-code-judge:r2": fix,
+    "role:fleet-code-judge:r2": fix(2),
     "role:fleet-coder:r3": { status: "ok", reason: "x", changed_paths: ["src/x.py"] },
     "hasher:post-coder:r3": { status: "ok", fingerprint: FP_M3, hashes: HASHES },
     "infra:gates:r3": gates(SURV),
@@ -444,11 +445,17 @@ test("8.9.37 #180: a later round that deletes a covering test: the judge gets th
   const gone = { status: "ok", reason: "gone", verdict: "revise", routed_findings: [{ target: "tests", criterion: "AC1", finding: "test_equal_inputs is listed but missing from the file" }], checked: [] };
   const s = aug2([CTRL], { "role:fleet-test-judge:r3": gone });
   // MAX_TEST_ROUNDS (3) per test loop: the augmentation's rounds are test rounds 2, 3 and 4
+  // 9.0.6 (yaadgaar #126 car 6): rounds 3 and 4 write new trees and round 4 gets a new finding (a repeat of an
+  // earlier round is a no-progress stop), so the augmentation's rounds run to the cap
+  const fp3 = { head: FP_A.head, tree: "A3" };
+  const fp4 = { head: FP_A.head, tree: "A4" };
   Object.assign(s, {
+    "hasher:post-writers:r3": Object.assign({}, s["hasher:post-writers:r3"], { fingerprint: fp3 }),
+    "hasher:fp-post:test-judge:r3": { status: "ok", fingerprint: fp3 },
     "role:fleet-test-writer:AC1:r4": { status: "ok", reason: "x", criterion_id: "AC1", tests: [CTRL], files: [NEW] },
-    "hasher:post-writers:r4": { status: "ok", fingerprint: FP_A, changed: [NEW], hashes: AUG },
-    "role:fleet-test-judge:r4": gone,
-    "hasher:fp-post:test-judge:r4": { status: "ok", fingerprint: FP_A },
+    "hasher:post-writers:r4": { status: "ok", fingerprint: fp4, changed: [NEW], hashes: AUG },
+    "role:fleet-test-judge:r4": Object.assign({}, gone, { routed_findings: [{ target: "tests", criterion: "AC1", finding: "test_equal_inputs is still missing from the file" }] }),
+    "hasher:fp-post:test-judge:r4": { status: "ok", fingerprint: fp4 },
   });
   const out = await run(s, ARGS);
   noUnscripted(out);

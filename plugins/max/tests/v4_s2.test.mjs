@@ -257,19 +257,20 @@ test("AC-1984-3: the coder is never re-run on drift; round 2 gets the drift as a
 });
 
 test("1984: coder drift in every round ends at the code round cap", async () => {
-  const bad = { status: "ok", reason: "done", changed_paths: ["src/x.py"], added_symbols: null, frozen_tests_red_at_start: true, suite_result: { command: "pytest", exit_code: 0 } };
+  // 9.0.6 (yaadgaar #126 car 6): a new drift each round (the same drift again is a no-progress stop)
+  const bad = (v) => ({ status: "ok", reason: "done", changed_paths: ["src/x.py"], added_symbols: v, frozen_tests_red_at_start: true, suite_result: { command: "pytest", exit_code: 0 } });
   const s = happy({
     script: {
-      "role:fleet-coder:r1": bad,
-      "role:fleet-coder:r2": bad,
-      "role:fleet-coder:r3": bad,
+      "role:fleet-coder:r1": bad(null),
+      "role:fleet-coder:r2": bad(1),
+      "role:fleet-coder:r3": bad("x"),
       "hasher:post-coder:r2": { status: "ok", fingerprint: { head: "b0de1234567", tree: "K2" } },
       "hasher:post-coder:r3": { status: "ok", fingerprint: { head: "b0de1234567", tree: "K3" } },
     },
   });
   const out = await run(s, ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /code rounds exhausted/);
+  assert.match(out.result.reason, /^code rounds exhausted \(3\)/);
   assert.ok(!out.labels.includes("role:fleet-coder:r4"));
 });
 

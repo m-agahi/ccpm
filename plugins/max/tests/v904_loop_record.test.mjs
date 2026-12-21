@@ -29,7 +29,8 @@ const LIM = { audit: 2, code: 3, ci: 2 };
 test("9.0.4 #126 car 5: the loop record is a JSON fixed point, and the codec reads back what it wrote", () => {
   const codec = codecOf();
   const r = codec.loopRecord(SHA, { tests: 2, code: 3, ci: 1 }, 4);
-  assert.deepEqual(r, { v: 1, plan_ref_sha: SHA, rounds: { audit: 0, tests: 2, code: 3, ci: 1 }, reviews: 4 });
+  // 9.0.6 (car 6): and seen, the round fingerprints ({} when none)
+  assert.deepEqual(r, { v: 1, plan_ref_sha: SHA, rounds: { audit: 0, tests: 2, code: 3, ci: 1 }, reviews: 4, seen: {} });
   assert.ok(isJsonFixed(r));
   const back = JSON.parse(JSON.stringify(r));
   assert.equal(codec.loopProblem(back, SHA, LIM), null);
@@ -111,7 +112,7 @@ test("9.0.4 #126 car 5: every run-state write carries the loop record of this pl
   for (const [g, reviews] of Object.entries(want)) {
     const st = states[g];
     assert.ok(st, g);
-    assert.deepEqual(st.loop, { v: 1, plan_ref_sha: sha, rounds: { audit: 0, tests: 1, code: 1, ci: 0 }, reviews }, g);
+    assert.deepEqual(st.loop, { v: 1, plan_ref_sha: sha, rounds: { audit: 0, tests: 1, code: 1, ci: 0 }, reviews, seen: {} }, g);
     assert.ok(!("rounds" in st) && !("reviews" in st), g + ": " + Object.keys(st).join(", "));
   }
 });
@@ -183,7 +184,7 @@ test("9.0.4 #126 car 5: a missing, malformed or foreign loop record in the run-s
   const { s, st, bargs, plan } = await stoppedAtPr();
   const cases = [
     ["missing", (x) => delete x.loop, /^not a loop record/],
-    ["an unknown key", (x) => (x.loop.seen = {}), /^not a loop record/],
+    ["an unknown key", (x) => (x.loop.extra = {}), /^not a loop record/],
     ["another version", (x) => (x.loop.v = 2), /^v 2/],
     ["another plan ref", (x) => (x.loop.plan_ref_sha = "b".repeat(64)), /^plan_ref_sha /],
     ["no code round (car 3: push.hook would see round 0)", (x) => (x.loop.rounds.code = 0), /^rounds\.code 0 /],
@@ -252,7 +253,7 @@ test("9.0.4 #126 car 5: the plan checkpoint carries the plan group's loop record
   const out = await runOne(s, ARGS);
   const findings = PARK_WRITES.get(NONCE);
   const c = JSON.parse(JSON.parse(findings).ckpt);
-  assert.deepEqual(c.loop, { v: 1, plan_ref_sha: null, rounds: { audit: c.round, tests: 0, code: 0, ci: 0 }, reviews: 0 });
+  assert.deepEqual(c.loop, { v: 1, plan_ref_sha: null, rounds: { audit: c.round, tests: 0, code: 0, ci: 0 }, reviews: 0, seen: { "plan.audit": [] } });
   const go = async (x) => {
     const t = withDraft(happy());
     t["infra:load-parked"] = parkedStub(x.findings);

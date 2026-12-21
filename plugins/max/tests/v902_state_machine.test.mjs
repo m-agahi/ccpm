@@ -66,7 +66,7 @@ test("9.0.2 #126 car 3: the edge sites are pinned, in source order (R3)", () => 
       "shipSteps review.code reviews - (state.bodyReviews || 0)",
       "shipSteps ci.update 1",
       "ciStep ci.rewatch 1",
-      "ciStep ci.fix state.rounds.ci",
+      "ciStep ci.fix nci",
       "ciStep ci.rerun 1",
       "testLoop tests.fix i + 1",
       "testLoop replan.judge 1",
@@ -112,12 +112,13 @@ const has = (s, re) => s.problems.some((p) => re.test(p));
 test("9.0.2 #126 car 3: an edge() call removed from a continue site is a scan problem", () => {
   const s = scanOf(mutate('          edge("ci.rerun", 1);\n', ""));
   assert.ok(has(s, /ciStep .*a continue of a round loop with no edge\(\) call/), s.problems.join("\n"));
-  const s2 = scanOf(mutate('        edge("commit.hook", m);\n', ""));
+  // 9.0.6 (car 6): the site passes its fingerprint
+  const s2 = scanOf(mutate('        edge("commit.hook", m, fpCode(h, null));\n', ""));
   assert.ok(has(s2, /buildFromRef .*a continue of a round loop with no edge\(\) call/), s2.problems.join("\n"));
 });
 
 test("9.0.2 #126 car 3: an edge() call removed from a {findings}, {plan} or {update} return is a scan problem", () => {
-  const f = scanOf(mutate('        edge("ci.fix", state.rounds.ci);\n', ""));
+  const f = scanOf(mutate('        edge("ci.fix", nci, {\n          hard: [shipTree, failed.map((f) => [f.name, cause[f.name] || null]).sort()],\n          findings: null,\n          stop: (why) => halt(J_CI, "needs_human", "CI still red after " + (nci - 1) + " CI-fix round(s) (" + why + "): " + rep, "ci"),\n        });\n', ""));
   assert.ok(has(f, /ciStep .*a return of \{gate, findings\} in a round loop with no edge\(\) call/), f.problems.join("\n"));
   const p = scanOf(mutate('          edge("replan.judge", 1);\n          return { plan: planF', "          return { plan: planF"));
   assert.ok(has(p, /testLoop .*a return of \{plan, fp\} in a round loop/), p.problems.join("\n"));
@@ -128,12 +129,12 @@ test("9.0.2 #126 car 3: an edge() call removed from a {findings}, {plan} or {upd
 test("9.0.2 #126 car 3: an edge() call removed from a planWrong() or replanWithFindings() return is a scan problem", () => {
   const w = scanOf(mutate('        edge("replan.judge", 1);\n        return planWrong("code-judge"', '        return planWrong("code-judge"'));
   assert.ok(has(w, /buildFromRef .*a call of planWrong\(\) with no edge\(\) call/), w.problems.join("\n"));
-  const r = scanOf(mutate('    edge(eid ? "plan.secret" : "plan.audit", eid ? 1 : r + 1);\n', ""));
+  const r = scanOf(mutate('    edge(eid ? "plan.secret" : "plan.audit", eid ? 1 : r + 1, eid ? null : { at: r, hard: state.planDoc ? [sha256Hex(canonical(stripHeldOut(plan))), state.planDoc] : null, findings: fp, seen: ctx.seen, stop: (w) => end(": " + w) });\n', ""));
   assert.ok(has(r, /planFindingsStop .*a call of replanWithFindings\(\) with no edge\(\) call/), r.problems.join("\n"));
 });
 
 test("9.0.2 #126 car 3: a round loop whose body falls through with no edge() at its end is a scan problem", () => {
-  const s = scanOf(mutate('      if (i + 1 < maxTestRounds) edge("tests.fix", i + 1);\n', ""));
+  const s = scanOf(mutate('      if (i + 1 < maxTestRounds) edge("tests.fix", i + 1, { at: n, hard: [last.fingerprint.tree, "revise", pending.map((p) => p.criterion.id).sort()], findings: [].concat(...pending.map((p) => p.findings)), stop: testsOut });\n', ""));
   assert.ok(has(s, /testLoop .*falls through to its next round with no edge\(\) call/), s.problems.join("\n"));
 });
 
