@@ -1980,7 +1980,7 @@ const PROGRAM_SHA256 = {
   "script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
   "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
   "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
-  "state_write": "15d33564f62c3fae82e39f2b21ac5b62c1e049fb462710e3bba5dc92649af1a9",
+  "state_write": "34be7002b7fa4628a76d263631a919e1f57a2d542990afdae669f7338f9620d3",
   "test_db_decl": "a2e9e87d71a13626643b95306ae89b643f4e8fb46c5d40a39f380b9ac587ed15",
   "tf_gate": "99c838f6117073d7bb135db85ac7fccd86435d247d15f222ee5c664fa232b439",
   "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -4407,13 +4407,15 @@ function edge(id, n, fp) {
   }
   const e = Object.prototype.hasOwnProperty.call(EDGES, id) ? EDGES[id] : null;
   if (!e || !(n >= 1 && n <= e[2])) halt("s", "failed", "internal: edge " + id + " round " + n + " is outside its cap " + (e ? e[2] : "(no such edge)"));
+  let join = null;
   if (fp) {
     if (FP_EDGES.indexOf(id) < 0) halt("s", "failed", "internal: edge " + id + " is not in FP_EDGES");
     const s = fp.seen || (state.seen[id] = state.seen[id] || []);
     const x = [fp.at === undefined ? n : fp.at, fp.hard ? sha256Hex(canonical([id, fp.hard])).slice(0, 16) : null, typeof fp.findings === "string" ? fp.findings : fp.findings && fp.findings.length ? findingsFp(id, fp.findings) : null];
     const k = s.find((y) => (x[1] && y[1] === x[1]) || (x[2] && y[2] === x[2]));
     if (k) fp.stop("no progress: round " + x[0] + " repeats round " + k[0] + " (" + (x[1] && k[1] === x[1] ? "the same script facts" : "the same findings") + ")");
-    s.push(x);
+    // 9.0.7: the round joins seen only when the edge is taken (after the budgets)
+    join = () => s.push(x);
   }
   // 9.0.7 (car 7): the budgets: the run cap, the loop-back cap, then the report-only group and wall caps
   budgetStop("the loop-back " + id + " round " + n);
@@ -4422,6 +4424,7 @@ function edge(id, n, fp) {
     halt("s", "needs_human", "loop-back cap " + MAX_LOOPBACKS + " reached: the loop-back " + id + " round " + n + " would be this run's " + (MAX_LOOPBACKS + 1) + "th", "budget");
   }
   state.loop.loopbacks++;
+  if (join) join();
   budgetWarn(GROUP[state.at]);
   log("edge " + id + " round " + n + ": " + (state.at || "?") + " -> " + e[1]);
   state.at = e[1];
@@ -4585,14 +4588,15 @@ async function agentT(prompt, opts) {
   if (!opts || AGENT_TYPES.indexOf(opts.agentType) < 0) halt("s", "failed", "agent " + (opts && opts.label) + " has no max agent type (" + JSON.stringify(opts && opts.agentType) + ")", "contract");
   if (tokOn() && tokAt === null) tokAt = budget.spent();
   const r = await agent(prompt, opts);
+  let t = 0;
   if (tokOn()) {
     const s = budget.spent();
     const m = (opts && opts.model) || "default";
-    const t = Math.max(0, s - tokAt);
+    t = Math.max(0, s - tokAt);
     TOK[m] = (TOK[m] || 0) + t;
     tokAt = s;
-    spend(t);
   }
+  spend(t);
   gitdirStop(opts.label, r);
   return r;
 }
@@ -12045,7 +12049,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "cf7724ea64edfa86ab88789add129845b2fb44351a586e3368d90ed0e373f7a4";
+const RUN_SHA256 = "8d5bb3a177154c241607601106b34078e0e59bb7cf4e488b040e64330c8d09f8";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

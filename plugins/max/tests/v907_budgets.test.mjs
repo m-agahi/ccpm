@@ -130,6 +130,27 @@ test("9.0.7 #126 car 7: state_write.py prints claimed_at and elapsed_s from the 
   }
 });
 
+test("9.0.7 #126 car 7: state_write.py in a fleet worktree reads the lock of the repo's common git dir", () => {
+  const t = repo();
+  try {
+    const wt = join(t.repo, ".claude", "worktrees", "fleet-y44-x", "main");
+    t.git("worktree", "add", "-q", "-b", "fleet/y44-x", wt);
+    mkdirSync(join(dirname(wt), "scratch"));
+    assert.equal(prog("parked", "claim", t.repo, "y44", "n1-aaaaaa", "build").status, 0);
+    const msg = '{"a":1}\n';
+    const b64 = Buffer.from(msg, "utf8").toString("base64");
+    const dir = join(dirname(wt), "scratch", "c");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "0.b64"), b64);
+    const w = prog("state_write", wt, "refs/fleet/y44/state", dir, "1", sha256(msg), JSON.stringify([{ i: 0, sha256: sha256(b64) }]));
+    assert.equal(w.status, 0, w.stderr);
+    assert.equal(w.out.claimed_at, JSON.parse(readFileSync(t.lock("y44"), "utf8")).started);
+    assert.ok(Number.isSafeInteger(w.out.elapsed_s) && w.out.elapsed_s >= 0 && w.out.elapsed_s < 120, String(w.out.elapsed_s));
+  } finally {
+    t.done();
+  }
+});
+
 // ---------------------------------------------------------------- the guard: enter(), edge(), reserve()
 
 const pick = (head, end) => {
@@ -214,6 +235,13 @@ test("9.0.7 #126 car 7: edge() checks the run cap after the fingerprint, and a r
   assert.equal(m.halts()[0][4], "budget");
   assert.equal(m.state.at, "CODE", "the edge is not taken");
   assert.equal(m.state.loop.loopbacks, 0);
+  // a round the budget stopped never joins seen (no edge line, so no earlier round for a resume to repeat)
+  m.state.seen = {};
+  throwsHalt(() => m.edge("code.fix", 2, { at: 2, hard: ["T2"], findings: null, stop: () => assert.fail("no repeat") }), /^halt: run budget: /);
+  assert.deepEqual(m.state.seen, { "code.fix": [] });
+  const ok = machine({ at: "CODE" });
+  ok.edge("code.fix", 1, { at: 1, hard: ["T1"], findings: null, stop: () => assert.fail("no repeat") });
+  assert.equal(ok.state.seen["code.fix"].length, 1);
   // a pending safety stop is thrown again before anything else
   const s = machine({ TOK: { opus: 1600000 }, stopLog: ["safety"], safety: { status: "failed", reason: "x", gate: null } });
   assert.throws(() => s.edge("code.fix", 9), (e) => e instanceof TStop && e.reason === "x" && e.cls === "safety");

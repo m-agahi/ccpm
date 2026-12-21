@@ -171,10 +171,14 @@ shutil.rmtree(real, ignore_errors=True)
 # malformed one, or a start over 5 min ahead: both null (never a guess). Read only; the write above stands.
 def wall():
     import calendar, time
-    common = git('rev-parse', '--path-format=absolute', '--git-common-dir')
+    r = subprocess.run(G + ['rev-parse', '--git-common-dir'], capture_output=True)
+    if r.returncode != 0:
+        return None, None
+    common = r.stdout.decode('utf-8', 'surrogateescape').strip()
+    common = common if os.path.isabs(common) else os.path.join(wt, common)
     try:
         fd = os.open(os.path.join(common, 'fleet', 'locks', target.split('/')[2] + '.json'), os.O_RDONLY | os.O_NOFOLLOW)
-    except OSError:
+    except (OSError, ValueError):
         return None, None
     try:
         data = os.read(fd, 4097)

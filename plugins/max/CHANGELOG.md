@@ -12,7 +12,8 @@ report-only: a loop-back over one logs one `warning:` line and the run goes on. 
 
 - `enter(state)` checks the run cap (`RUN_BUDGET` 1,500,000, policy `run_budget`) at every state
   entry but `CONFIRM`, `DONE` and `STOP`; the stop reads "spent before the <STATE> state". `edge()`
-  checks it after the fingerprint ("spent before the loop-back <id> round <n>"). Both are safety
+  checks it after the fingerprint ("spent before the loop-back <id> round <n>"); a round that a
+  budget stops never joins `seen` (it joins only when the edge is taken). Both are safety
   stops at gate `budget`, as before. The five named checks of 8.5.6/8.7.0 stay; where an edge or a
   state entry comes first with no agent between, its text is the one the stop now gives (the stop
   point is the same). New stop points: a loop-back before the freeze (`tests.fix`: no
@@ -26,7 +27,8 @@ report-only: a loop-back over one logs one `warning:` line and the run goes on. 
 - `GROUP` maps each state to its budget group: plan (`INTAKE`, `PLAN`, `SEAL`, `CONFIRM`,
   `REPLAN`), build (`LOAD` to `COMMIT`), ship (`PUSH` to `CI`). `spend()` (in `agentT`, next to
   `TOK`) books each agent's output tokens and the growth of `capped()` to the group of the state
-  the run is in. A tail agent (ADR-1291) is outside `capped()`, so outside the group counts.
+  the run is in (the agents also when the runtime has no `budget`). A tail agent (ADR-1291) is
+  outside `capped()`, so outside the group counts.
 - Report-only on a loop-back edge, for the group of its source state: `GROUP_TOKENS` (plan 500,000,
   build 1,000,000, ship 500,000), `GROUP_AGENTS` (plan 40, build 80, ship 40) and
   `RUN_WALL_MINUTES` 360. Over one: a `warning: budget (report-only): ...` gate line, once per cap
@@ -35,8 +37,9 @@ report-only: a loop-back over one logs one `warning:` line and the run goes on. 
 - The wall time. `parked.py claim` prints `claimed_at` (the claimed lock's `started`; a re-claim
   keeps it). `state_write.py` prints `claimed_at` and `elapsed_s`: it reads the run lock
   `<git-common-dir>/fleet/locks/<task>.json` (the task from the state ref; no new argument), and
-  `elapsed_s` is now minus its `started`, in whole seconds. No lock, a symlink, a malformed lock or a
-  start over 5 minutes ahead: both null. Both keys are under the program digest: an `elapsed_s`
+  `elapsed_s` is now minus its `started`, in whole seconds. No lock, a symlink, a malformed lock, a
+  start over 5 minutes ahead or a failed `git rev-parse --git-common-dir`: both null (never an exit
+  after the ref moved). Both keys are under the program digest: an `elapsed_s`
   off its digest is the digest safety stop, and one that is not whole non-negative seconds is a
   safety stop. The script uses `elapsed_s` only when `claimed_at` is this run's claim.
 - The per-run counters live in `state.loop` (they cross the seam with `state`); the persisted
@@ -44,9 +47,10 @@ report-only: a loop-back over one logs one `warning:` line and the run goes on. 
 
 ### Tests
 
-- `v907_budgets` (new, 16 tests): the two programs; the run cap at every state entry; no group cap
+- `v907_budgets` (new, 17 tests): the two programs (and `state_write.py` in a linked fleet
+  worktree); the run cap at every state entry; no group cap
   on a forward entry; the guard order in `edge()` (safety, round cap, fingerprint, then the
-  budgets); the loop-back cap; the report-only warnings (once per cap, the source state's group);
+  budgets; a round a budget stops never joins `seen`); the loop-back cap; the report-only warnings (once per cap, the source state's group);
   `spend()`; the agent cap of 100 still stops a run whose groups are each under their own cap; the
   `elapsed_s` digest and shape stops; a run over its wall time warns once and ends ok with the same
   PR stats prompts; a forward run over a group token cap neither warns nor stops; a loop-back over
