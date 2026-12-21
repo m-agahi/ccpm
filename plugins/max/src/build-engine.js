@@ -166,7 +166,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "9.0.3";
+const FLEET_VERSION = "9.0.4";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "max";
 // ONLY_ENGINE_BEGIN
@@ -4151,6 +4151,8 @@ const state = {
   // the coder's follow_ups (followUpsOf)
   followUps: [],
   rounds: { tests: 0, code: 0 },
+  // 9.0.4 (yaadgaar #126 car 5): the run's re-plan builds (edge replan.build); per run, like autoReplanned: never persisted
+  loop: { replans: 0 },
   path: null,
   branch: null,
   pr: null,
@@ -4349,7 +4351,8 @@ const EDGES = {
   // (unattended, state.autoReplanned), else it returns awaiting_confirmation
   "replan.judge": ["TESTS CODE REVIEW", "REPLAN", 1],
   // unattended: the re-plan passed its auto gates and builds in this run, once per run (state.autoReplanned);
-  // 9.0.3: taken in drive(), the parent's buildFromRef loop (replan no longer calls buildFromRef; drive() loops)
+  // 9.0.3: taken in drive(), the parent's buildFromRef loop (replan no longer calls buildFromRef; drive() loops);
+  // 9.0.4: its round is the run's count of re-plan builds (state.loop.replans), so edge() caps the loop itself
   "replan.build": ["REPLAN", "LOAD", 1],
 };
 function enter(s) {
@@ -4368,6 +4371,26 @@ function edge(id, n) {
   if (!e || !(n >= 1 && n <= e[2])) halt("s", "failed", "internal: edge " + id + " round " + n + " is outside its cap " + (e ? e[2] : "(no such edge)"));
   log("edge " + id + " round " + n + ": " + (state.at || "?") + " -> " + e[1]);
   state.at = e[1];
+}
+// 9.0.4 (yaadgaar #126 car 5, design 3.3): the loop record: the run's loop counters in one record, one codec. The
+// audit round is the plan group's (the plan checkpoint); tests, code, ci and reviews are a build's (the run-state,
+// and the history of a ref a re-plan sealed: the superseded build's counts). The loop sites keep their counters
+// (state.rounds, reviews); the carriers write this record and a resume reads it back
+function loopRecord(sha, r, reviews) {
+  return { v: 1, plan_ref_sha: sha, rounds: { audit: r.audit || 0, tests: r.tests || 0, code: r.code || 0, ci: r.ci || 0 }, reviews: reviews || 0 };
+}
+// the problem with a record, or null: exactly these keys, v 1, plan_ref_sha the expected one, every count an
+// integer from lo[k] (else 0) to hi[k] (else no bound)
+function loopProblem(x, sha, hi, lo) {
+  const keys = (o, k) => !!o && typeof o === "object" && !Array.isArray(o) && Object.keys(o).sort().join() === k;
+  if (!keys(x, "plan_ref_sha,reviews,rounds,v")) return "not a loop record";
+  if (x.v !== 1) return "v " + JSON.stringify(x.v);
+  if (x.plan_ref_sha !== sha) return "plan_ref_sha " + JSON.stringify(x.plan_ref_sha) + " is not " + JSON.stringify(sha);
+  if (!keys(x.rounds, "audit,ci,code,tests")) return "rounds " + JSON.stringify(x.rounds);
+  const bad = (k, n) => !Number.isSafeInteger(n) || n < ((lo || {})[k] || 0) || n > (k in hi ? hi[k] : n);
+  for (const k of ["audit", "tests", "code", "ci"]) if (bad(k, x.rounds[k])) return "rounds." + k + " " + JSON.stringify(x.rounds[k]) + " is out of range";
+  if (bad("reviews", x.reviews)) return "reviews " + JSON.stringify(x.reviews) + " is out of range";
+  return null;
 }
 // a judgment class: 2-3 options built in script code from known values (never relayed text)
 const J = (...o) => ({ j: o });
@@ -7343,6 +7366,8 @@ function preflightRecordProblem(p) {
 function countsOf(h) {
   const o = Object.assign({}, h);
   delete o.preflight;
+  // 9.0.4 (car 5): the superseded build's loop record is no count of the run result
+  delete o.loop;
   return o;
 }
 
@@ -7788,7 +7813,7 @@ function resumeOf(pk, want, head, src) {
     ? "no parked checkpoint"
     : !want || want.run !== pk.run || want.sha256 !== sha256Hex(c0)
       ? "args.checkpoint does not name it"
-      : !c || typeof c.plan !== "string" || (c.held !== null && heldOutProblem(c.held))
+      : !c || typeof c.plan !== "string" || (c.held !== null && heldOutProblem(c.held)) || (c.v === FLEET_VERSION && (loopProblem(c.loop, null, { audit: MAX_AUDIT_ROUNDS, tests: 0, code: 0, ci: 0, reviews: 0 }) || c.loop.rounds.audit !== c.round))
         ? "unusable"
         : c.v !== FLEET_VERSION
           ? "parked by fleet " + c.v
@@ -7933,7 +7958,7 @@ async function planMode(input, date) {
     let ckpt = null;
     if (au) {
       const h = au.held !== undefined ? au.held : au.ex.length ? state.heldMeta || (await heldOutWrite({ heldOut: au.ex, worktree: lay.mainWt, fields: { taskId: names.taskId, planPath: au.path, criteria: au.criteria }, phaseName: "Plan" }, au.sha).catch(() => null)) : null;
-      if (h || !au.ex.length || au.held !== undefined) ckpt = JSON.stringify({ plan: au.plan, sha: au.sha, path: au.path, round: au.round, prior: au.prior, fp: au.fp, held: h, base: scan.head, src, v: FLEET_VERSION });
+      if (h || !au.ex.length || au.held !== undefined) ckpt = JSON.stringify({ plan: au.plan, sha: au.sha, path: au.path, round: au.round, prior: au.prior, fp: au.fp, held: h, base: scan.head, src, v: FLEET_VERSION, loop: loopRecord(null, { audit: au.round }, 0) });
     }
     const findings = {
       scratch: lay.scratch,
@@ -8154,6 +8179,10 @@ function planRefProblem(r) {
   if (!r.history || typeof r.history !== "object") return "history missing";
   const pre = preflightRecordProblem(r.history.preflight);
   if (pre) return pre;
+  // 9.0.4 (yaadgaar #126 car 5): a re-plan's ref: the superseded build's loop record (absent in a first plan's ref)
+  const hl = r.history.loop;
+  const hp = hl === undefined ? null : loopProblem(hl, hl && SHA256_RE.test(hl.plan_ref_sha) ? hl.plan_ref_sha : "a sha256", { audit: 0, code: MAX_CODE_ROUNDS, ci: MAX_CI_FIX });
+  if (hp) return "history.loop " + hp;
   // 8.0.0 (G3): absent before 8.0.0; null when no store was written
   if ("held_out" in r && r.held_out !== null && heldOutProblem(r.held_out)) return "held_out is malformed";
   // 6.3.0: the plan-mode policy seal (absent before 6.3.0)
@@ -8850,6 +8879,12 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       if (bk.length && (bk.length !== BODY_KEYS.length || BODY_KEYS.some(([k]) => bodyKeyBad(k, st[k])))) mis("body route state");
       const hr = await hasher("hasher:resume", mainWt, hashedFiles, "Verify");
       if (mapsDigest(hr.hashes) !== st.maps_digest) mis("frozen maps changed since " + st.last_gate);
+      // 9.0.4 (yaadgaar #126 car 5): the loop record of this ref; a committed state had a code round (car 3: push.hook
+      // takes the edge at the resumed code round), and no count above its cap
+      const lp = loopProblem(st.loop, tiny.ref_sha256, { audit: 0, code: MAX_CODE_ROUNDS, ci: MAX_CI_FIX }, { code: 1 });
+      if (lp) mis("loop " + lp);
+      // every body review is a review too: fewer reviews would give review.code a round below 1
+      if (Number.isInteger(st.body_reviews) && st.loop.reviews < st.body_reviews) mis("loop reviews " + st.loop.reviews + " is below body_reviews " + st.body_reviews);
       resume = st;
       resumeState = hr;
     }
@@ -9275,8 +9310,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           pr_created: pr ? pr.created : null,
           template_used: pr ? pr.template_used || null : null,
           review: state.review,
-          reviews,
-          rounds: state.rounds,
+          // 9.0.4 (yaadgaar #126 car 5): the counters, in place of the top-level rounds and reviews keys
+          loop: loopRecord(tiny.ref_sha256, state.rounds, reviews),
           suite_result: suiteResult,
           gates_not_run: state.gatesNotRun,
           // 8.9.17 (#133): absent when none (and in a run-state before 8.9.17)
@@ -10004,10 +10039,12 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     if (resume.held_out_seen === true) state.gates.held_out = { status: "not_run", reason: null, findings: [], round: 0, seen: true };
     for (const [g, n] of Object.entries(Object(resume.gates_seen))) if (GATES3.includes(g) && n === (n & 7)) state.gates[g] = { status: "not_run", reason: null, findings: [], round: 0, seen: n };
     state.review = resume.review || null;
-    reviews = resume.reviews || 0;
+    // 9.0.4 (car 5): the counts continue from the loop record (no ci key until a CI-fix round, as in a run)
+    const lr = resume.loop.rounds;
+    reviews = resume.loop.reviews;
     // 8.9.15 review of d9ae4c6 (B1): the body route's cap, findings and facts (an empty list is none)
     if (resume.body_fixes !== undefined) for (const [k, s, n] of BODY_KEYS) state[s] = n ? resume[k] : resume[k].length ? resume[k] : null;
-    if (resume.rounds && typeof resume.rounds === "object") state.rounds = resume.rounds;
+    state.rounds = Object.assign({ tests: lr.tests, code: lr.code }, lr.ci ? { ci: lr.ci } : {});
     state.testsWritten = resume.tests_written || 0;
     iacTouched = resume.iac_touched === true;
     if (resume.ci && typeof resume.ci === "object") state.ci = resume.ci;
@@ -11217,7 +11254,7 @@ async function replan(ctx) {
       planFacts: sealedFacts(p),
       relaxed: p.relaxed,
       // 8.10.2 (#113 PR4): this run's preflight record, so the build of a re-planned ref finds its fleet version
-      history: { runs: history.runs, replans: n, agents: history.agents, audits: history.audits, preflight: state.preflightRecord },
+      history: { runs: history.runs, replans: n, agents: history.agents, audits: history.audits, preflight: state.preflightRecord, loop: loopRecord(state.buildRef.ref_sha256, state.rounds, state.review ? state.review.rounds : 0) },
       project: ctx.project,
       // review H1: the build's policy (already never looser than the plan ref's seal)
       policy: state.policy,
@@ -11270,7 +11307,12 @@ async function replan(ctx) {
     if (p.relaxed.length) state.relaxed = p.relaxed;
     const g = await autoGates({ sfx: ":replan", common, mainWt: lay.mainWt, planCommit: newHead, brief, callerRepo: brief.repo, branch: lay.branch, defaultBranch: common.default_branch, criteria: p.criteria, planPath: p.planPath, planDiff: p.planDiff, planFacts: p.planFacts, files: p.testable.reduce((a, c) => a.concat(c.test_files), []), relaxed: p.relaxed });
     if (!g.ok) return { out: autoFailResult(g, p.planPath, pc.tiny, pc.sections) };
-    Object.assign(state, { rounds: { tests: 0, code: 0 }, freezeDigest: null, gatesNotRun: null, advisories: null, gates: {}, review: null });
+    // 9.0.4 (review of #201): bodyReviews counts the body-only reviews inside this build's reviews (each build counts
+    // from 0), so it resets with them; else review.code took round 0 in the new build. The rest of the body route is
+    // per run or per PR and stays: bodyFixes (one body update per run), bodyFixed and bodyCheck (the open PR's body
+    // findings and their facts), bodyPending and bodyPendingFacts (a mixed review's body findings for the next PR
+    // step), bodyDemoted (read only with state.review, which resets here)
+    Object.assign(state, { rounds: { tests: 0, code: 0 }, freezeDigest: null, gatesNotRun: null, advisories: null, gates: {}, review: null, bodyReviews: 0 });
     return { build: [ctx.input, date, pc.tiny, lay, ctx.ws, { rerunGates: false, intent: g.intent, agentsBase: state.agents, full: pc.full, prHead }] };
   }
   return { out: awaiting(who + " plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref", p, pc, Object.assign({
@@ -11867,7 +11909,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "b2e6650ae30cad871a57087788519d8f09c0ce9010c80978cb88cdf4fec508ce";
+const RUN_SHA256 = "b53723e2391a6458b96251b99fa452636d4e9bc2a5ffe4ca3cd7f4d03095402f";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));
@@ -12027,7 +12069,9 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     const p = await replan(r.replan);
     if (!p.build) return p.out;
     [input, date, tiny, lay, ws, opt] = p.build;
-    edge("replan.build", 1);
+    // 9.0.4 (car 5): the source is REPLAN (replan ended in its SEAL step); the round is the run's own count
+    enter("REPLAN");
+    edge("replan.build", ++state.loop.replans);
   }
 }
 // probe mode: the child resolves, refuses nothing and carries this file's version and pin tables

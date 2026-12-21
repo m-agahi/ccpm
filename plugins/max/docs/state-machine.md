@@ -54,7 +54,7 @@ order.
 | `STATS` | the stats block | `shipSteps` |
 | `READY` | mark ready | `shipSteps` |
 | `CI` | CI watch, classifier, merge, update-branch | `shipSteps` |
-| `REPLAN` | replan: the re-plan up to its new sealed ref | `replan` |
+| `REPLAN` | replan: the re-plan up to its new sealed ref | `replan`, `buildFromRef` |
 | `DONE` | finishOk | `finishOk` |
 | `STOP` | finishStop | `finishStop` |
 
@@ -82,7 +82,7 @@ The round cap is the bound of the site that takes the edge; `edge()` checks it a
 | `ci.rewatch` | CI | CI | 1 | update-branch, no overlap: CI is watched again on the new head (once per run) |
 | `ci.rerun` | CI | CI | 1 | CI red, not caused by the diff, every failure an Actions run: one rerun of the failed jobs per CI step |
 | `replan.judge` | TESTS, CODE, REVIEW | REPLAN | 1 | a plan_wrong verdict or a plan-target finding: the re-plan; drive() (the parent's buildFromRef) builds at most one re-plan per run (unattended, state.autoReplanned), else it returns awaiting_confirmation |
-| `replan.build` | REPLAN | LOAD | 1 | unattended: the re-plan passed its auto gates and builds in this run, once per run (state.autoReplanned); 9.0.3: taken in drive(), the parent's buildFromRef loop (replan no longer calls buildFromRef; drive() loops) |
+| `replan.build` | REPLAN | LOAD | 1 | unattended: the re-plan passed its auto gates and builds in this run, once per run (state.autoReplanned); 9.0.3: taken in drive(), the parent's buildFromRef loop (replan no longer calls buildFromRef; drive() loops); 9.0.4: its round is the run's count of re-plan builds (state.loop.replans), so edge() caps the loop itself |
 
 ## Edge sites
 
@@ -117,7 +117,7 @@ Every `edge()` call, in source order, with the round the site passes.
 | 24 | `buildFromRef` | `code.fix` | `m` |
 | 25 | `buildFromRef` | `code.fix` | `m` |
 | 26 | `buildFromRef` | `commit.hook` | `m` |
-| 27 | `buildFromRef` | `replan.build` | `1` |
+| 27 | `buildFromRef` | `replan.build` | `++state.loop.replans` |
 
 ## Round loops and what is not an edge
 

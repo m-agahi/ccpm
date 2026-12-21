@@ -1,5 +1,71 @@
 # Changelog
 
+## [9.0.4] - 2026-12-21
+
+max 9.0.4 (yaadgaar `#126` car 5, design 3.3): the `loop` record. The run's loop counters travel as
+one record with one codec, in the run-state, in the plan checkpoint and in the history of a plan ref
+that a re-plan sealed. A resume reads it: a resumed run continues the counts.
+
+### Changed
+
+- The record: `{v: 1, plan_ref_sha, rounds: {audit, tests, code, ci}, reviews}`. `loopRecord` writes
+  it and `loopProblem` checks it: exactly these keys, `v` 1, the expected `plan_ref_sha`, and every
+  count a safe integer in its range. The loop sites keep their counters (`state.rounds`, `reviews`).
+- Run-state: the record replaces the top-level `rounds` and `reviews` keys. Its `plan_ref_sha` is
+  the ref's `ref_sha256`. A resume restores `state.rounds` and `reviews` from it. A record that is
+  missing, malformed or of another plan ref is a run-state mismatch (`mis`: safety, gate `resume`).
+  The ranges: `code` 1 to `MAX_CODE_ROUNDS` (a committed state had a code round, so `push.hook` never
+  takes its edge at round 0), `ci` 0 to `MAX_CI_FIX`, `audit` 0, `tests` and `reviews` 0 or more (an
+  overcount only stops a run earlier). `reviews` below the run-state's `body_reviews` is a mismatch
+  too (every body review is a review; fewer would give `review.code` a round below 1).
+  A run-state that carries only the 9.0.3 keys stops (D5 already refuses a 9.0.3 ref).
+- Plan checkpoint: the record of the plan group (`plan_ref_sha` null, `audit` = the checkpoint's
+  round, every build count 0). A missing or malformed record, or one whose audit round is not the
+  checkpoint's, makes the checkpoint "unusable": a full plan, as for every other checkpoint problem
+  (ADR-1420 option A).
+- Plan ref history: a ref that a re-plan sealed carries `history.loop`, the superseded build's record
+  (that ref's `ref_sha256` and its counts), for the record only (the design drops them; nothing reads
+  them yet). The new build counts from zero, as before. A first plan's ref has none. A malformed
+  record stops the load (`plan ref missing or changed`). The run result's `cumulative` counts leave
+  it out.
+- `drive()` passes the run's count of re-plan builds (`state.loop.replans`, per run, never
+  persisted, like `state.autoReplanned`) to `edge("replan.build", n)`, so `edge()` caps the loop.
+  `replan` returns `{build}` only on the branch that sets `state.autoReplanned`, so `n` is 1 at
+  every reachable edge, as before; a second `{build}` in one run is the internal edge stop.
+- `drive()` enters `REPLAN` before that edge, so its log line names the table's source:
+  `edge replan.build round 1: REPLAN -> LOAD` (9.0.3: `SEAL -> LOAD`). `edge()` still does not check
+  the source, so no path gets a new stop.
+- Tests that edit or read a run-state's counters use the record: `v600_s1` (code rounds used up),
+  `v508_gh_identity` (the 5.0.7-shaped keys, the record aside). `v903_replan_paths` and
+  `v903_drive` pin the new edge line and the new round. `v403_schema_types` maps the codec's reads.
+
+### Fixed
+
+- The in-run re-plan reset now resets `state.bodyReviews` with the build's `reviews` (each build
+  counts its reviews from 0). Before, after a body update and then a review re-plan, the re-planned
+  build's code-change review took `edge("review.code", 0)`: an internal safety stop (on master since
+  9.0.2). With 9.0.4's resume check the same leak also refused a resume of the re-planned build's
+  run-state (`reviews 0 is below body_reviews 1`). The rest of the body route stays: `bodyFixes`
+  (one body update per run), `bodyFixed` and `bodyCheck` (the open PR's body findings and facts),
+  `bodyPending` and `bodyPendingFacts` (a mixed review's body findings for the next PR step), and
+  `bodyDemoted` (read only with `state.review`, which the reset clears).
+
+### Added
+
+- `tests/v904_loop_record.test.mjs`: the codec (JSON fixed point, refusals), the run-state record,
+  a resumed run that continues the review and code counts to the cap, every resume refusal, and the
+  checkpoint record.
+- `tests/v904_loop_replan.test.mjs`: the re-plan history record and its load check, the drive()
+  cap, and the round-2 seam failure (car 4 review: bad pins from the child only on the build after a
+  re-plan; passes on 9.0.3 unchanged).
+- Review of #201: a reviewed resume with CI red on the diff (CI-fix rounds at 2: the CI-fix cap;
+  code rounds at 3: the code-round cap; no coder either way), the body-update-then-re-plan case in
+  one run, and the three-run resume chain through it (ends ok).
+
+### Sizes
+
+- `workflows/build-engine.js`: 347,945 B (+1,272 B). `workflows/build-run.js`: 413,290 B (+1,480 B).
+
 ## [9.0.3] - 2026-12-21
 
 max 9.0.3 (yaadgaar `#126` car 4): the parent `drive()` loop. `replan` no longer calls

@@ -271,7 +271,8 @@ test("6.0.0 2043: resumed at pr_open with no freeze ref -> the old resume stop",
 
 test("6.0.0 2043: resumed at pr_open with the code rounds used up -> stop rounds (cap before 8.5.4), no coder", async () => {
   const { s, st, bargs } = await stoppedAtPr();
-  rerun(s, Object.assign({}, st, { rounds: Object.assign({}, st.rounds, { code: 3 }) }));
+  // 9.0.4 (yaadgaar #126 car 5): the code rounds are in the loop record
+  rerun(s, Object.assign({}, st, { loop: Object.assign({}, st.loop, { rounds: Object.assign({}, st.loop.rounds, { code: 3 }) }) }));
   const out = await runOne(s, bargs);
   assert.equal(out.result.status, "needs_human");
   assert.equal(out.result.stop_gate, "rounds");

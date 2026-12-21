@@ -21,7 +21,7 @@ test("8.0.0 R (#38) B1: the marketplace entry is max at ./plugins/max; no fleet 
   const e = mk.plugins.filter((p) => p.name === "max");
   assert.equal(e.length, 1);
   assert.equal(e[0].source, "./plugins/max");
-  assert.equal(e[0].version, "9.0.3");
+  assert.equal(e[0].version, "9.0.4");
   assert.equal(mk.plugins.filter((p) => p.name === "fleet").length, 0);
 });
 
@@ -30,7 +30,7 @@ test("8.0.0 R (#38) B2, B3: the manifest names max; plugins/max exists and plugi
   assert.ok(P.endsWith(join("plugins", "max")), P);
   assert.ok(!existsSync(join(REPO, "plugins", "fleet")), "plugins/fleet is gone");
   const readme = readFileSync(join(REPO, "README.md"), "utf8");
-  assert.match(readme, /^### max \(v9\.0\.3\)$/m);
+  assert.match(readme, /^### max \(v9\.0\.4\)$/m);
   assert.doesNotMatch(readme, /^### fleet /m);
   assert.match(read("README.md"), /\/plugin install max@maxagahi-marketplace/);
 });
@@ -89,15 +89,15 @@ test("8.0.0 R (#38) B7, B8: the internals keep their names (refs/fleet/*, fleet/
 });
 
 test("8.0.0 R (#38) probe: the preflight globs .../cache/*/max/<version>/scripts and finds the scripts and roles dirs there", async () => {
-  assert.equal(SCRIPTS_DIR, "/home/u/.claude/plugins/cache/mkt/max/9.0.3/scripts");
+  assert.equal(SCRIPTS_DIR, "/home/u/.claude/plugins/cache/mkt/max/9.0.4/scripts");
   const s = happy();
   delete s.__dispatch;
   const out = await runOne(s, { mode: "probe", repo: "/r", date: ARGS.date });
   assert.equal(out.result.status, "ok", out.result.reason);
   assert.equal(out.result.probe.scripts_dir, SCRIPTS_DIR);
-  assert.equal(out.result.probe.roles_dir, "/home/u/.claude/plugins/cache/mkt/max/9.0.3/roles");
-  assert.ok(out.calls[0].prompt.includes('for d in "$HOME"/.claude/plugins/cache/*/max/9.0.3/scripts;'));
-  assert.ok(!out.calls[0].prompt.includes("/fleet/9.0.3/"));
+  assert.equal(out.result.probe.roles_dir, "/home/u/.claude/plugins/cache/mkt/max/9.0.4/roles");
+  assert.ok(out.calls[0].prompt.includes('for d in "$HOME"/.claude/plugins/cache/*/max/9.0.4/scripts;'));
+  assert.ok(!out.calls[0].prompt.includes("/fleet/9.0.4/"));
 });
 
 test("8.0.0 R (#38) probe: a scripts dir of the old fleet install is refused, and the reason names max", async () => {
@@ -107,6 +107,6 @@ test("8.0.0 R (#38) probe: a scripts dir of the old fleet install is refused, an
   const out = await runOne(s, ARGS);
   assert.equal(out.result.status, "needs_human");
   assert.equal(out.result.stop_gate, "contract");
-  assert.match(out.result.reason, /install max 9\.0\.3 from the marketplace/);
+  assert.match(out.result.reason, /install max 9\.0\.4 from the marketplace/);
   assert.deepEqual(out.labels, ["preflight"]);
 });

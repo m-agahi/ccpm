@@ -407,7 +407,9 @@ test("5.0.8 2030: a build stopped at the PR step (5.0.7-shaped run-state at push
   // 8.9.3 (#117 d): every run-state holds pr_ready (false before ready); a 5.0.7 one has none
   assert.equal(st.pr_ready, false);
   delete st.pr_ready;
-  assert.deepEqual(Object.keys(st).sort(), STATE_507_KEYS.filter((k) => k in st).sort());
+  // 9.0.4 (yaadgaar #126 car 5): the loop record holds a 5.0.7 one's rounds and reviews; a resume needs it, so it stays
+  assert.equal(st.loop.v, 1);
+  assert.deepEqual(Object.keys(st).filter((k) => k !== "loop").sort(), STATE_507_KEYS.filter((k) => k in st).sort());
   assert.ok(!JSON.stringify(st).includes("gh"), "no gh value in the run-state");
   // the re-run (as docs-74 does: same plan_ref)
   s["role:fleet-pr-opener"] = opener;

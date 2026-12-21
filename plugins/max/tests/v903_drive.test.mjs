@@ -60,7 +60,7 @@ test("9.0.3 #126 car 4: drive() is the parent buildFromRef's loop: one child bui
   assert.equal(calls(b, "workflow"), 1, "one child call per round: workflow() nests one level");
   assert.equal(calls(b, "replan"), 1);
   assert.equal(calls(b, "buildFromRef"), 1, "the head only: no recursion");
-  assert.match(b, /\nif\(!r\.replan\)return r\.out;\nconst p=await replan\(r\.replan\);\nif\(!p\.build\)return p\.out;\n\[input,date,tiny,lay,ws,opt\]=p\.build;\nedge\("replan\.build",1\);\n\}\n\}\n$/);
+  assert.match(b, /\nif\(!r\.replan\)return r\.out;\nconst p=await replan\(r\.replan\);\nif\(!p\.build\)return p\.out;\n\[input,date,tiny,lay,ws,opt\]=p\.build;\nenter\("REPLAN"\);\nedge\("replan\.build",\+\+state\.loop\.replans\);\n\}\n\}\n$/);
   // the child has no loop over builds: its replan hands the context back
   const c = fnText(CHILD, "async function replan(ctx){");
   assert.equal(calls(c, "buildFromRef"), 0);
