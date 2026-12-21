@@ -170,20 +170,25 @@ shutil.rmtree(real, ignore_errors=True)
 # claim's time: claimed_at is it, elapsed_s is now minus it in whole seconds. No lock, a symlink, an unreadable or
 # malformed one, or a start over 5 min ahead: both null (never a guess). Read only; the write above stands.
 def wall():
-    import calendar, time
+    import calendar, stat, time
     r = subprocess.run(G + ['rev-parse', '--git-common-dir'], capture_output=True)
     if r.returncode != 0:
         return None, None
     common = r.stdout.decode('utf-8', 'surrogateescape').strip()
     common = common if os.path.isabs(common) else os.path.join(wt, common)
+    # O_NONBLOCK: a FIFO never blocks; only a regular file is read; any OSError is null
     try:
-        fd = os.open(os.path.join(common, 'fleet', 'locks', target.split('/')[2] + '.json'), os.O_RDONLY | os.O_NOFOLLOW)
+        fd = os.open(os.path.join(common, 'fleet', 'locks', target.split('/')[2] + '.json'), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except (OSError, ValueError):
         return None, None
     try:
-        data = os.read(fd, 4097)
+        data = os.read(fd, 4097) if stat.S_ISREG(os.fstat(fd).st_mode) else None
+    except OSError:
+        data = None
     finally:
         os.close(fd)
+    if data is None:
+        return None, None
     try:
         started = json.loads(data.decode('utf-8')).get('started') if len(data) <= 4096 else None
         t0 = calendar.timegm(time.strptime(started, '%Y-%m-%dT%H:%M:%SZ'))

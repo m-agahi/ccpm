@@ -1534,18 +1534,19 @@ names at most 5 findings by an identifier-shaped symbol or criterion id, and lea
   returns `freeze_digest` and `plan_ref` (frozen resume at the coder; a stop before a review
   resumes from the run-state at the review). A resume after a fix_tests re-freeze is refused as
   for any other stop ("re-frozen after fix_tests"). Up to 9.0.6 the test rounds before the first
-  freeze were not checked: no saved state resumes them (the writers' files are uncommitted).
+  freeze are not checked: no saved state resumes them (the writers' files are uncommitted).
 - Budgets (9.0.7, yaadgaar #126 car 7). Every state entry (but `CONFIRM`, `DONE` and `STOP`) and
   every loop-back edge also checks the run budget ("spent before the <STATE> state", "spent before
-  the loop-back <id> round <n>"). A stop before the first freeze, a test round's loop-back
-  included, has no handle: the re-run builds from the plan ref again. A run takes at most 12
-  loop-backs (`MAX_LOOPBACKS`; the 13th stops `needs_human` at gate `budget`). Report-only, with a
-  `warning: budget (report-only): ...` gate line once per cap and never a stop, checked on a
-  loop-back edge for the group of its source state: output tokens per group (plan 500000, build
-  1000000, ship 500000), capped agents per group (plan 40, build 80, ship 40; 160 in total) and the
-  wall time (360 min, from `elapsed_s` of the last run-state write, which `state_write.py` reads
-  from the run lock). The agent cap that stops is still 100 per run. A forward step never checks a
-  group cap. The group and wall caps get their stop values from real runs (car 11).
+  the loop-back <id> round <n>"), but only where the stop has a handle (the test `recover` uses): a
+  dirty tree before the freeze, or after a run-state milestone, is not checked; the next check with
+  a handle stops the run (before the coder after the freeze, or an entry after the next run-state
+  write), and the round caps bound the overshoot. Report-only, with a `warning: budget
+(report-only): ...` gate line once per cap and never a stop: the loop-backs of a run (12,
+  `MAX_LOOPBACKS`) and, for the group of a loop-back's source state, output tokens per group (plan
+  500000, build 1000000, ship 500000), capped agents per group (plan 40, build 80, ship 40; 160 in
+  total) and the wall time (360 min, from `elapsed_s` of the last run-state write, which
+  `state_write.py` reads from the run lock). They are checked on loop-back edges only. The agent
+  cap that stops is still 100 per run. The report-only caps get their values from real runs (car 11).
 
 ### Mechanical repairs and transient retries (8.7.0, yaadgaar #108 step 4, ADR-1397)
 

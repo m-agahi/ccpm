@@ -28,7 +28,7 @@ const PY = spawnSync("sh", ["-c", "command -v python3"], { encoding: "utf8" }).s
 const GITBIN = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
 const ENV = { PATH: dirname(GITBIN) + ":/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
 const prog = (name, ...a) => {
-  const r = spawnSync(PY, ["-I", join(SCRIPTS_SRC, name + ".py")].concat(a), { encoding: "utf8", env: ENV });
+  const r = spawnSync(PY, ["-I", join(SCRIPTS_SRC, name + ".py")].concat(a), { encoding: "utf8", env: ENV, timeout: 20000 });
   return { status: r.status, stderr: r.stderr, out: r.status === 0 && r.stdout.trim() ? JSON.parse(r.stdout.trim().split("\n").pop()) : null };
 };
 const stamp = (t) => new Date(t * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -119,6 +119,17 @@ test("9.0.7 #126 car 7: state_write.py prints claimed_at and elapsed_s from the 
     const m = stateWrite(t, "y42");
     assert.equal(m.status, 0, m.stderr);
     assert.deepEqual([m.out.claimed_at, m.out.elapsed_s], [null, null]);
+    // a directory or a FIFO at the lock path: null, never an exit after the ref moved, never a block
+    rmSync(t.lock("y42"));
+    mkdirSync(t.lock("y42"));
+    const d = stateWrite(t, "y42");
+    assert.equal(d.status, 0, d.stderr);
+    assert.deepEqual([d.out.claimed_at, d.out.elapsed_s], [null, null]);
+    rmSync(t.lock("y42"), { recursive: true });
+    assert.equal(spawnSync("mkfifo", [t.lock("y42")]).status, 0);
+    const f = stateWrite(t, "y42");
+    assert.equal(f.status, 0, f.stderr);
+    assert.deepEqual([f.out.claimed_at, f.out.elapsed_s], [null, null]);
     rmSync(t.lock("y42"));
     writeFileSync(join(t.root, "elsewhere.json"), JSON.stringify(Object.assign(j, { started: stamp(t0) })));
     symlinkSync(join(t.root, "elsewhere.json"), t.lock("y42"));
@@ -174,7 +185,7 @@ function machine(st) {
   const log = (m) => calls.push(["log", m]);
   const src =
     pick("\nconst STATES = [", "\n];\n") + pick("\nconst EDGES = {", "\n};\n") + pick("\nconst GROUP = {", "\n};\n") + pick("\nconst GROUP_TOKENS = ", ";\n") + pick("\nconst GROUP_AGENTS = ", ";\n") +
-    pick("\nconst RUN_WALL_MINUTES = ", ";\n") + pick("\nconst MAX_LOOPBACKS = ", ";\n") + pick("\nfunction enter(", "\n}\n") + pick("\nfunction findingsFp(", "\n}\n") + pick("\nconst FP_EDGES = ", ";\n") +
+    pick("\nconst RUN_WALL_MINUTES = ", ";\n") + pick("\nconst MAX_LOOPBACKS = ", ";\n") + pick("\nconst budgetHandle = ", ";\n") + pick("\nfunction enter(", "\n}\n") + pick("\nfunction findingsFp(", "\n}\n") + pick("\nconst FP_EDGES = ", ";\n") +
     pick("\nfunction edge(", "\n}\n") + pick("\nfunction budgetWarn(", "\n}\n") + pick("\nfunction spend(", "\n}\n") + pick("\nfunction capped(", "\n}\n") + pick("\nconst RUN_BUDGET = ", ";\n") +
     pick("\nfunction budgetStop(", "\n}\n") + pick("\nfunction reserve(", "\n}\n") + pick("\nconst O_DIRECT = ", ";\n") + pick("\nconst O_DROP = ", ";\n");
   const f = new Function("state", "TOK", "Stop", "halt", "gate", "log", "sha256Hex", "canonical", "MAX_AGENTS", src + "\nreturn { enter, edge, reserve, spend, capped };");
@@ -215,6 +226,26 @@ test("9.0.7 #126 car 7: the run cap stops at every state entry but DONE, STOP an
   assert.deepEqual(p.halts(), []);
 });
 
+// review of #204 (main ruled): a new run-cap check (enter(), edge()) runs only where the stop has a handle, the test
+// recoverOf uses: not with a run-state milestone and a dirty tree, not before the freeze with a dirty tree
+test("9.0.7 #126 car 7: the new run-cap checks skip a dirty tree with no handle (recoverOf's test)", () => {
+  const cases = [
+    [{ dirty: null, milestone: null, freezeDigest: null }, true],
+    [{ dirty: "tests", milestone: null, freezeDigest: null }, false],
+    [{ dirty: "code", milestone: null, freezeDigest: "f".repeat(64) }, true],
+    [{ dirty: "code", milestone: "pr_open", freezeDigest: "f".repeat(64) }, false],
+    [{ dirty: null, milestone: "pr_open", freezeDigest: "f".repeat(64) }, true],
+  ];
+  for (const [st, stops] of cases) {
+    for (const go of [(m) => m.enter("FREEZE"), (m) => m.edge("code.fix", 1)]) {
+      const m = machine(Object.assign({ TOK: { opus: 1600000 }, at: "CODE" }, st));
+      if (stops) throwsHalt(() => go(m), /^halt: run budget: /);
+      else go(m);
+      assert.equal(m.halts().length, stops ? 1 : 0, JSON.stringify(st));
+    }
+  }
+});
+
 test("9.0.7 #126 car 7: a forward state entry never checks a group cap, nor the wall time", () => {
   const m = machine({ TOK: { opus: 100 } });
   Object.assign(m.state.loop, { tok: { plan: 900000, build: 2000000, ship: 900000 }, agents: { plan: 99, build: 99, ship: 99 }, elapsed: 99999 });
@@ -248,7 +279,8 @@ test("9.0.7 #126 car 7: edge() checks the run cap after the fingerprint, and a r
   assert.deepEqual(s.halts(), []);
 });
 
-test("9.0.7 #126 car 7: 12 loop-backs per run; the 13th stops at gate budget, whatever the edge", () => {
+// review of #204 (main ruled): the loop-back cap ships report-only, like the group caps, until car 11 calibrates it
+test("9.0.7 #126 car 7: 12 loop-backs per run; the 13th logs one warning: line and is taken (report-only), whatever the edge", () => {
   const m = machine({ at: "CODE" });
   const ids = ["code.fix", "code.fix", "tests.fix", "code.tests", "ci.rerun", "review.body", "ci.rewatch", "ci.update", "code.aug", "code.clippy", "replan.build", "review.code"];
   for (const id of ids) {
@@ -257,13 +289,16 @@ test("9.0.7 #126 car 7: 12 loop-backs per run; the 13th stops at gate budget, wh
   }
   assert.equal(m.state.loop.loopbacks, 12);
   assert.equal(m.calls.filter((c) => c[0] === "log").length, 12);
+  assert.deepEqual(m.warns(), []);
   m.state.at = "CI";
-  throwsHalt(() => m.edge("ci.fix", 1), /^halt: loop-back cap 12 reached: the loop-back ci\.fix round 1 would be this run's 13th$/);
-  const h = m.halts()[0];
-  assert.deepEqual([h[1], h[2], h[4]], ["s", "needs_human", "budget"]);
-  assert.ok(Array.isArray(m.state.options) && m.state.options.length >= 2);
-  assert.equal(m.state.loop.loopbacks, 12);
-  assert.equal(m.state.at, "CI");
+  m.edge("ci.fix", 1);
+  m.state.at = "CI";
+  m.edge("ci.fix", 2);
+  assert.deepEqual(m.halts(), []);
+  assert.equal(m.state.loop.loopbacks, 14);
+  assert.equal(m.state.at, "CODE", "the edge is taken");
+  assert.deepEqual(m.warns(), ["warning: budget (report-only): the loop-back ci.fix round 1 is this run's 13th, over its cap of 12"]);
+  assert.doesNotMatch(SOURCE, /loop-back cap " \+ MAX_LOOPBACKS/);
 });
 const EDGE_FROM = (id) => JSON.parse(pick("\nconst EDGES = {", "\n};\n").match(new RegExp('"' + id.replace(".", "\\.") + '": \\[("[A-Z ]+")'))[1]).split(" ")[0];
 

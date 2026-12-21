@@ -255,9 +255,7 @@ test("9.0.7 budget: a review's loop-back to the coder after the first commit is 
   assert.ok(r.labels.includes("role:fleet-coder:r2"), r.labels.join(", "));
 });
 
-// 9.0.7 (yaadgaar #126 car 7): was "the first test round before the freeze is not checked". The loop-back tests.fix
-// checks the run cap now: before the freeze no state resumes, so the re-run builds from the plan ref again
-test("9.0.7 budget: a test round before the freeze is checked on its loop-back: no freeze_digest yet; the re-run builds from the plan ref", async () => {
+test("8.7.0 budget: the first test round before the freeze is not checked (no resumable state before the freeze)", async () => {
   const s = happy({
     script: {
       "role:fleet-test-judge:r1": { status: "ok", verdict: "revise", routed_findings: [{ target: "tests", criterion: "AC2", finding: "weak assert" }] },
@@ -273,16 +271,56 @@ test("9.0.7 budget: a test round before the freeze is checked on its loop-back: 
   s.__budget = ls.budget;
   const b = await runOne(s, buildArgs(plan));
   assert.equal(b.result.stop_gate, "budget", b.result.reason);
-  assert.equal(b.result.stop_class, "safety");
-  assert.match(b.result.reason, /before the loop-back tests\.fix round 1(;|$)/);
-  assert.ok(!b.labels.includes("role:fleet-test-writer:AC2:r2"), b.labels.join(", "));
-  // no handle: no freeze_digest, no checkpoint; the re-run is the same build args (its plan_ref) again
-  assert.equal(b.result.freeze_digest, undefined);
-  assert.equal(b.result.checkpoint, undefined);
-  delete s.__budget;
-  const r = await runOne(s, buildArgs(plan));
-  assert.equal(r.result.status, "ok", r.result.reason);
-  assert.ok(r.labels.includes("role:fleet-test-writer:AC2:r2"));
+  assert.match(b.result.reason, /before the coder(;|$)/);
+  assert.ok(b.labels.includes("role:fleet-test-writer:AC2:r2"));
+});
+
+// review of #204 (main ruled): a run-cap check with no handle is skipped (recoverOf's test). The first freeze's entry
+// follows the approved, uncommitted tests: the stop waits for the freeze and comes before the coder, with freeze_digest
+test("9.0.7 budget: the first FREEZE entry is not checked (the tests are uncommitted, no handle); the stop comes before the coder with freeze_digest", async () => {
+  const s = happy();
+  const plan = await runOne(s, ARGS);
+  const ls = lateSpend();
+  after(s, "role:fleet-test-judge:r1", ls.on);
+  s.__budget = ls.budget;
+  const b = await runOne(s, buildArgs(plan));
+  assert.equal(b.result.stop_gate, "budget", b.result.reason);
+  assert.match(b.result.reason, /before the coder(;|$)/);
+  assert.ok(b.labels.some((l) => /^hasher:freeze:f1/.test(l)), b.labels.join(", "));
+  assert.ok(!b.labels.includes("role:fleet-coder:r1"));
+  assert.match(b.result.freeze_digest, /^[0-9a-f]{64}$/);
+});
+
+// review of #204 (main ruled): after the first commit, a code.fix loop-back with the coder's edits uncommitted has no
+// handle (the run-state resume refuses a dirty tree): no stop until the next run-state write, then the PUSH entry stops
+test("9.0.7 budget: a post-commit code.fix loop-back on a dirty tree is not checked; the run stops at the PUSH entry after the committed run-state", async () => {
+  const CODE = { id: "R2", severity: "blocking", category: "correctness", file: "src/x.py", line: 3, summary: "empty input passes", evidence: "ran x" };
+  const REV = (v, fs) => ({ status: "ok", reason: "x", verdict: v, findings: fs, touches_gate: false, checked: [] });
+  const s = happy();
+  const rs = s["hasher:pre-review:v1"];
+  Object.assign(s, {
+    "role:pr-review:v1": REV("changes_requested", [CODE]),
+    "role:fleet-coder:r2": { status: "ok", reason: "done", changed_paths: ["src/x.py"], frozen_tests_red_at_start: true, suite_result: { command: "pytest", exit_code: 0 } },
+    "hasher:post-coder:r2": { status: "ok", fingerprint: { head: CSHA(1), tree: "K2" }, hashes: HASHES },
+    "role:fleet-code-judge:r2": { status: "ok", reason: "x", verdict: "fix_code", routed_findings: [{ target: "code", criterion: "AC1", finding: "still empty input" }], hash_check: { match: true, mismatched: [] }, suite_result: { exit_code: 0 } },
+    "hasher:fp-post:code-judge:r2": { status: "ok", fingerprint: { head: CSHA(1), tree: "K2" } },
+    "role:fleet-coder:r3": { status: "ok", reason: "done", changed_paths: ["src/x.py"], frozen_tests_red_at_start: true, suite_result: { command: "pytest", exit_code: 0 } },
+    "hasher:post-coder:r3": { status: "ok", fingerprint: { head: CSHA(1), tree: "K3" }, hashes: HASHES },
+    "role:fleet-code-judge:r3": { status: "ok", reason: "good", verdict: "approve", routed_findings: [], hash_check: { match: true, mismatched: [] }, suite_result: { exit_code: 0 } },
+    "hasher:fp-post:code-judge:r3": { status: "ok", fingerprint: { head: CSHA(1), tree: "K3" } },
+    "infra:review-paths:v2": { status: "ok", reason: "listed", changed_paths: ["src/x.py"] },
+    "hasher:pre-review:v2": rs,
+    "hasher:fp-post:pr-review:v2": rs,
+  });
+  const plan = await runOne(s, ARGS);
+  const ls = lateSpend();
+  after(s, "role:fleet-code-judge:r2", ls.on);
+  s.__budget = ls.budget;
+  const b = await runOne(s, buildArgs(plan));
+  assert.equal(b.result.stop_gate, "budget", b.result.reason);
+  assert.match(b.result.reason, /before the PUSH state(;|$)/);
+  assert.ok(b.labels.includes("role:fleet-coder:r3"), b.labels.join(", "));
+  assert.ok(b.labels.some((l) => /^infra:state:committed/.test(l) && l !== "infra:state:committed:r1"), b.labels.join(", "));
 });
 
 // the build's run-state writes, recorded per last_gate (as v600_s1)

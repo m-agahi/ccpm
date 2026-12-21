@@ -1433,7 +1433,7 @@ const PROGRAM_SHA256 = {
 "script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
-"state_write": "34be7002b7fa4628a76d263631a919e1f57a2d542990afdae669f7338f9620d3",
+"state_write": "16a7acb9755f646396e0d4d3646a3bb82e65a2d3d6b82da67d540f3298aad637",
 "test_db_decl": "a2e9e87d71a13626643b95306ae89b643f4e8fb46c5d40a39f380b9ac587ed15",
 "tf_gate": "99c838f6117073d7bb135db85ac7fccd86435d247d15f222ee5c664fa232b439",
 "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -3120,9 +3120,10 @@ const GROUP_TOKENS={plan:500000,build:1000000,ship:500000};
 const GROUP_AGENTS={plan:40,build:80,ship:40};
 const RUN_WALL_MINUTES=360;
 const MAX_LOOPBACKS=12;
+const budgetHandle=()=>!state.dirty||(!state.milestone&&!!state.freezeDigest);
 function enter(s){
 state.at=STATES.indexOf(s)>=0?s:null;
-if(GROUP[s]&&s!=="CONFIRM")budgetStop("the "+s+" state");
+if(GROUP[s]&&s!=="CONFIRM"&&budgetHandle())budgetStop("the "+s+" state");
 }
 function findingsFp(what,findings){
 const n=(x)=>String(x==null?"":x).toLowerCase().replace(/\s+/g," ").trim();
@@ -3146,20 +3147,17 @@ const k=s.find((y)=>(x[1]&&y[1]===x[1])||(x[2]&&y[2]===x[2]));
 if(k)fp.stop("no progress: round "+x[0]+" repeats round "+k[0]+" ("+(x[1]&&k[1]===x[1]?"the same script facts":"the same findings")+")");
 join=()=>s.push(x);
 }
-budgetStop("the loop-back "+id+" round "+n);
-if(state.loop.loopbacks>=MAX_LOOPBACKS){
-state.options=["run again with the result's checkpoint or freeze_digest (when it has one): it resumes there",O_DIRECT,O_DROP];
-halt("s","needs_human","loop-back cap "+MAX_LOOPBACKS+" reached: the loop-back "+id+" round "+n+" would be this run's "+(MAX_LOOPBACKS+1)+"th","budget");
-}
+if(budgetHandle())budgetStop("the loop-back "+id+" round "+n);
 state.loop.loopbacks++;
 if(join)join();
-budgetWarn(GROUP[state.at]);
+budgetWarn(GROUP[state.at],"the loop-back "+id+" round "+n);
 log("edge "+id+" round "+n+": "+(state.at||"?")+" -> "+e[1]);
 state.at=e[1];
 }
-function budgetWarn(g){
+function budgetWarn(g,what){
 const l=state.loop;
 const w=(k,msg)=>l.warned.indexOf(k)<0&&(l.warned.push(k),gate("warning: budget (report-only): "+msg));
+if(l.loopbacks>MAX_LOOPBACKS)w("loopbacks",what+" is this run's "+l.loopbacks+"th, over its cap of "+MAX_LOOPBACKS);
 if(g&&l.tok[g]>GROUP_TOKENS[g])w("tok:"+g,"the "+g+" group spent "+l.tok[g]+" output tokens, over its cap of "+GROUP_TOKENS[g]);
 if(g&&l.agents[g]>GROUP_AGENTS[g])w("agents:"+g,"the "+g+" group ran "+l.agents[g]+" capped agents, over its cap of "+GROUP_AGENTS[g]);
 if(l.elapsed!==null&&l.elapsed>=RUN_WALL_MINUTES*60)w("wall","the run is "+Math.floor(l.elapsed/60)+" min old at its last run-state write, at or over its wall time cap of "+RUN_WALL_MINUTES+" min");
@@ -6549,7 +6547,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "8d5bb3a177154c241607601106b34078e0e59bb7cf4e488b040e64330c8d09f8";
+const RUN_SHA256 = "ea0b251a87dd9d3c2db92bb72747934d35133e5e1c5c122ae3a8e423c5e21a5c";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

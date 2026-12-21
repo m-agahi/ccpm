@@ -3,27 +3,33 @@
 ## [9.0.7] - 2026-12-21
 
 max 9.0.7 (yaadgaar `#126` car 7, design 3.2): the budgets. The run cap of output tokens is
-checked at every state entry and on every loop-back edge; a run takes at most 12 loop-backs. The
-group caps (output tokens and capped agents per plan, build and ship group) and the wall time ship
-report-only: a loop-back over one logs one `warning:` line and the run goes on. The agent cap of
-100 is unchanged and is still the only agent stop.
+checked at every state entry and on every loop-back edge, where the stop has a resume handle. The
+loop-back cap (12 per run), the group caps (output tokens and capped agents per plan, build and
+ship group) and the wall time ship report-only: a loop-back over one logs one `warning:` line and
+the run goes on. The agent cap of 100 is unchanged and is still the only agent stop.
 
 ### Changed
 
 - `enter(state)` checks the run cap (`RUN_BUDGET` 1,500,000, policy `run_budget`) at every state
   entry but `CONFIRM`, `DONE` and `STOP`; the stop reads "spent before the <STATE> state". `edge()`
   checks it after the fingerprint ("spent before the loop-back <id> round <n>"); a round that a
-  budget stops never joins `seen` (it joins only when the edge is taken). Both are safety
-  stops at gate `budget`, as before. The five named checks of 8.5.6/8.7.0 stay; where an edge or a
-  state entry comes first with no agent between, its text is the one the stop now gives (the stop
-  point is the same). New stop points: a loop-back before the freeze (`tests.fix`: no
-  `freeze_digest` yet, so the re-run builds from the plan ref), a loop-back after the first commit
-  (`review.code`: the re-run resumes from the last run-state), and every other state entry (for
-  example `PUSH`, after the committed run-state).
-- `MAX_LOOPBACKS` 12: `edge()` stops the 13th loop-back of a run (every edge counts, `replan.build`
-  and `ci.rerun` too), safety at gate `budget`. No scenario of the suite takes more than 5 edges in
-  one run. The count is per run (`state.loop.loopbacks`), like the token count: a resumed run
-  starts it again; the round caps in the persisted `loop` record still bound each edge.
+  budget stops never joins `seen` (it joins only when the edge is taken). Both are safety stops at
+  gate `budget`, as before. The five named checks of 8.5.6/8.7.0 stay; where an edge or a state
+  entry comes first with no agent between, its text is the one the stop now gives (the stop point
+  is the same).
+- Review of #204 (main ruled): the two new checks run only where the stop has a handle
+  (`budgetHandle`, the test `recoverOf` uses). They skip a dirty tree before the freeze (the first
+  `FREEZE` entry, a pre-freeze `tests.fix` or `replan.judge`) and a dirty tree after a run-state
+  milestone (a fix cycle's `code.fix`, `code.tests`, `commit.hook`, the `COMMIT` entry). The next
+  point with a handle stops the run: before the coder after the freeze, or an entry after the next
+  run-state write. The round caps bound the overshoot, as in 8.7.0. New stop points, each with a
+  handle: a clean `review.code` loop-back after the first commit (the re-run resumes at the
+  review), an entry after a run-state write (for example `PUSH` after the committed run-state), and
+  a plan run's `PLAN` entry before the planner (a fresh plan run).
+- `MAX_LOOPBACKS` 12, report-only (review of #204, main ruled; design table row 7 has it as a
+  stop): the 13th loop-back of a run (every edge counts, `replan.build` and `ci.rerun` too) logs
+  one `warning:` line and is taken. A legitimate run can take 14 edges with no re-plan; car 11
+  calibrates the cap. The count is per run (`state.loop.loopbacks`), like the token count.
 - `GROUP` maps each state to its budget group: plan (`INTAKE`, `PLAN`, `SEAL`, `CONFIRM`,
   `REPLAN`), build (`LOAD` to `COMMIT`), ship (`PUSH` to `CI`). `spend()` (in `agentT`, next to
   `TOK`) books each agent's output tokens and the growth of `capped()` to the group of the state
@@ -38,31 +44,38 @@ report-only: a loop-back over one logs one `warning:` line and the run goes on. 
   keeps it). `state_write.py` prints `claimed_at` and `elapsed_s`: it reads the run lock
   `<git-common-dir>/fleet/locks/<task>.json` (the task from the state ref; no new argument), and
   `elapsed_s` is now minus its `started`, in whole seconds. No lock, a symlink, a malformed lock, a
-  start over 5 minutes ahead or a failed `git rev-parse --git-common-dir`: both null (never an exit
-  after the ref moved). Both keys are under the program digest: an `elapsed_s`
-  off its digest is the digest safety stop, and one that is not whole non-negative seconds is a
-  safety stop. The script uses `elapsed_s` only when `claimed_at` is this run's claim.
+  start over 5 minutes ahead, a lock that is not a regular file (a directory, a FIFO: opened with
+  `O_NONBLOCK`, checked with `fstat`), a read error or a failed `git rev-parse --git-common-dir`:
+  both null (never an exit after the ref moved, never a block). Both keys are under the program
+  digest: an `elapsed_s` off its digest is the digest safety stop, and one that is not whole
+  non-negative seconds is a safety stop. The script uses `elapsed_s` only when `claimed_at` is this
+  run's claim.
 - The per-run counters live in `state.loop` (they cross the seam with `state`); the persisted
   `loop` record is unchanged.
 
 ### Tests
 
-- `v907_budgets` (new, 17 tests): the two programs (and `state_write.py` in a linked fleet
-  worktree); the run cap at every state entry; no group cap
-  on a forward entry; the guard order in `edge()` (safety, round cap, fingerprint, then the
-  budgets; a round a budget stops never joins `seen`); the loop-back cap; the report-only warnings (once per cap, the source state's group);
+- `v907_budgets` (new, 18 tests): the two programs (and `state_write.py` in a linked fleet
+  worktree, and over a directory or a FIFO at the lock path); the run cap at every state entry;
+  the handle test; no report-only cap on a forward entry; the guard order in `edge()` (safety,
+  round cap, fingerprint, then the budgets; a round a budget stops never joins `seen`); the
+  report-only loop-back cap; the report-only warnings (once per cap, the source state's group);
   `spend()`; the agent cap of 100 still stops a run whose groups are each under their own cap; the
   `elapsed_s` digest and shape stops; a run over its wall time warns once and ends ok with the same
   PR stats prompts; a forward run over a group token cap neither warns nor stops; a loop-back over
   the build token cap warns and ends ok; the run cap at the `PUSH` entry, resumed from the
   committed run-state.
-- `v870`: the two "is not checked" tests now assert the new stop points and their re-runs; three
-  stop texts move to the edge or entry text. `v856`: the budget scenarios spend from the audit or
-  the freeze, so each still reaches its named check; a new test pins the `PLAN` entry stop.
+- `v870`: "the first test round before the freeze is not checked" is 8.7.0's again. "A code round
+  after the first commit is not checked" becomes the clean `review.code` loop-back stop and its
+  re-run at the review. New: the first `FREEZE` entry is not checked (the stop comes before the
+  coder, with `freeze_digest`); a post-commit `code.fix` on a dirty tree is not checked (the run
+  stops at the `PUSH` entry after the committed run-state). Three stop texts move to the edge or
+  entry text.
+- `v856`: the budget scenarios spend from the audit or the freeze, so each still reaches its named
+  check; a new test pins the `PLAN` entry stop.
 - `v902`, `v906`: the `edge()` sandboxes carry the budget pieces; `v840`: the `agentT` sandbox
-  carries a `spend()` stub. `v403`: READS for `claimed_at`
-  and `elapsed_s`. `v5010`: the three plan/build pins move for the two programs only (checked by a
-  revert in a scratch copy).
+  carries a `spend()` stub. `v403`: READS for `claimed_at` and `elapsed_s`. `v5010`: the three
+  plan/build pins move for the two programs only (checked by a revert in a scratch copy).
 
 ## [9.0.6] - 2026-12-21
 

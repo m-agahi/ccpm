@@ -1980,7 +1980,7 @@ const PROGRAM_SHA256 = {
   "script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
   "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
   "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
-  "state_write": "34be7002b7fa4628a76d263631a919e1f57a2d542990afdae669f7338f9620d3",
+  "state_write": "16a7acb9755f646396e0d4d3646a3bb82e65a2d3d6b82da67d540f3298aad637",
   "test_db_decl": "a2e9e87d71a13626643b95306ae89b643f4e8fb46c5d40a39f380b9ac587ed15",
   "tf_gate": "99c838f6117073d7bb135db85ac7fccd86435d247d15f222ee5c664fa232b439",
   "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -4375,12 +4375,16 @@ const GROUP = {
 const GROUP_TOKENS = { plan: 500000, build: 1000000, ship: 500000 };
 const GROUP_AGENTS = { plan: 40, build: 80, ship: 40 };
 const RUN_WALL_MINUTES = 360;
-// a stop (safety, gate budget): the loop-backs (edge() calls taken) of one run
+// report-only too (review of #204, main ruled; car 11 calibrates it): the loop-backs (edge() calls taken) of one run
 const MAX_LOOPBACKS = 12;
+// review of #204 (main ruled): a new run-cap check runs only where its stop has a handle, the test recoverOf uses: a
+// dirty tree after a run-state milestone (the run-state resume refuses it), or before the freeze, has none. The next
+// point with a handle catches the run (the "before the coder" check, an entry after a run-state write)
+const budgetHandle = () => !state.dirty || (!state.milestone && !!state.freezeDigest);
 // 9.0.7: a state entry checks the run cap (CONFIRM, DONE and STOP: a sealed plan and the finish never stop on it)
 function enter(s) {
   state.at = STATES.indexOf(s) >= 0 ? s : null;
-  if (GROUP[s] && s !== "CONFIRM") budgetStop("the " + s + " state");
+  if (GROUP[s] && s !== "CONFIRM" && budgetHandle()) budgetStop("the " + s + " state");
 }
 // 8.5.5 (#108 step 2, ADR-1397): a round's findings as one hash (kind, symbol or criterion, text; sorted)
 function findingsFp(what, findings) {
@@ -4417,23 +4421,20 @@ function edge(id, n, fp) {
     // 9.0.7: the round joins seen only when the edge is taken (after the budgets)
     join = () => s.push(x);
   }
-  // 9.0.7 (car 7): the budgets: the run cap, the loop-back cap, then the report-only group and wall caps
-  budgetStop("the loop-back " + id + " round " + n);
-  if (state.loop.loopbacks >= MAX_LOOPBACKS) {
-    state.options = ["run again with the result's checkpoint or freeze_digest (when it has one): it resumes there", O_DIRECT, O_DROP];
-    halt("s", "needs_human", "loop-back cap " + MAX_LOOPBACKS + " reached: the loop-back " + id + " round " + n + " would be this run's " + (MAX_LOOPBACKS + 1) + "th", "budget");
-  }
+  // 9.0.7 (car 7): the budgets: the run cap (where its stop has a handle), then the report-only caps
+  if (budgetHandle()) budgetStop("the loop-back " + id + " round " + n);
   state.loop.loopbacks++;
   if (join) join();
-  budgetWarn(GROUP[state.at]);
+  budgetWarn(GROUP[state.at], "the loop-back " + id + " round " + n);
   log("edge " + id + " round " + n + ": " + (state.at || "?") + " -> " + e[1]);
   state.at = e[1];
 }
 // 9.0.7 (car 7): the report-only caps of a loop-back from a state of group g: one warning: gate line per cap and run
 // (the PR stats gates row counts none), never a stop
-function budgetWarn(g) {
+function budgetWarn(g, what) {
   const l = state.loop;
   const w = (k, msg) => l.warned.indexOf(k) < 0 && (l.warned.push(k), gate("warning: budget (report-only): " + msg));
+  if (l.loopbacks > MAX_LOOPBACKS) w("loopbacks", what + " is this run's " + l.loopbacks + "th, over its cap of " + MAX_LOOPBACKS);
   if (g && l.tok[g] > GROUP_TOKENS[g]) w("tok:" + g, "the " + g + " group spent " + l.tok[g] + " output tokens, over its cap of " + GROUP_TOKENS[g]);
   if (g && l.agents[g] > GROUP_AGENTS[g]) w("agents:" + g, "the " + g + " group ran " + l.agents[g] + " capped agents, over its cap of " + GROUP_AGENTS[g]);
   if (l.elapsed !== null && l.elapsed >= RUN_WALL_MINUTES * 60) w("wall", "the run is " + Math.floor(l.elapsed / 60) + " min old at its last run-state write, at or over its wall time cap of " + RUN_WALL_MINUTES + " min");
@@ -12049,7 +12050,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "8d5bb3a177154c241607601106b34078e0e59bb7cf4e488b040e64330c8d09f8";
+const RUN_SHA256 = "ea0b251a87dd9d3c2db92bb72747934d35133e5e1c5c122ae3a8e423c5e21a5c";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));
