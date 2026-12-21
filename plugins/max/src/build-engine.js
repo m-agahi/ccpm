@@ -4348,6 +4348,8 @@ const EDGES = {
   // a plan_wrong verdict or a plan-target finding: the re-plan; replan() builds at most one re-plan per run
   // (unattended, state.autoReplanned), else it returns awaiting_confirmation
   "replan.judge": ["TESTS CODE REVIEW", "REPLAN", 1],
+  // unattended: the re-plan passed its auto gates and builds in this run, once per run (state.autoReplanned)
+  "replan.build": ["REPLAN", "LOAD", 1],
 };
 function enter(s) {
   state.at = STATES.indexOf(s) >= 0 ? s : null;
@@ -11264,6 +11266,7 @@ async function replan(ctx) {
     const g = await autoGates({ sfx: ":replan", common, mainWt: lay.mainWt, planCommit: newHead, brief, callerRepo: brief.repo, branch: lay.branch, defaultBranch: common.default_branch, criteria: p.criteria, planPath: p.planPath, planDiff: p.planDiff, planFacts: p.planFacts, files: p.testable.reduce((a, c) => a.concat(c.test_files), []), relaxed: p.relaxed });
     if (!g.ok) return autoFailResult(g, p.planPath, pc.tiny, pc.sections);
     Object.assign(state, { rounds: { tests: 0, code: 0 }, freezeDigest: null, gatesNotRun: null, advisories: null, gates: {}, review: null });
+    edge("replan.build", 1);
     return buildFromRef(ctx.input, date, pc.tiny, lay, ctx.ws, { rerunGates: false, intent: g.intent, agentsBase: state.agents, full: pc.full, prHead });
   }
   return awaiting(who + " plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref", p, pc, Object.assign({
@@ -11860,7 +11863,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "62fcee78b37776de83d44fa1ab1ae2add2198f264af84b08e629666d6f4aeabd";
+const RUN_SHA256 = "3d21f76fc36e9dcabc78a820a641d562ab5a3e390f091565893751c4ee03d7c3";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

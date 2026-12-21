@@ -3,13 +3,14 @@
 ## [9.0.2] - 2026-12-21
 
 max 9.0.2 (yaadgaar `#126` car 3): the engine's loops are an explicit state machine. `STATES` and
-`EDGES` are tables in the source, and every loop-back site calls one guard, `edge(id, round)`. No
-behaviour change: the guard adds one `log()` line per loop-back and stops nothing that the site
-lets loop.
+`EDGES` are tables in the source, and every loop-back site calls one guard, `edge(id, round)`. The
+guard adds one `log()` line per loop-back and stops nothing that the site lets loop. One behaviour
+is new: a safety stop that a catch swallowed, followed by a loop-back, now stops at that `edge()`
+(design risk R5). No scenario of the suite reaches it.
 
 ### Added
 
-- `STATES` (19 states, `INTAKE` to `STOP`) and `EDGES` (17 loop-back edges, each
+- `STATES` (19 states, `INTAKE` to `STOP`) and `EDGES` (18 loop-back edges, each
   `[from, to, round cap]`) in `src/build-engine.js`. `enter(state)` marks where a state starts and
   sets `state.at`. In `buildFromRef`, `enter("LOAD")` comes after the `state.mode` line, because the
   seam tests anchor their fixtures on the function's first line.
@@ -22,6 +23,8 @@ lets loop.
      stop comes first and this stop never fires while the two agree.
   3. One `edge <id> round <n>: <from> -> <to>` line through `log()` only. It never goes through
      `gate()`, so the gate log and the "gates" row of the PR stats block do not change.
+- `replan.build` (`REPLAN -> LOAD`): the unattended re-plan that builds in the same run calls
+  `edge()` before it calls `buildFromRef` again.
 - Two edges that the design table did not name: `ci.rerun` (the one rerun of failed CI jobs per CI
   step) and `review.update` (the update-branch re-review that routes findings to the coder, bounded
   by `MAX_UPDATE_REVIEWS`). `plan.secret` and `plan.audit` are told apart by a new last argument of
@@ -31,8 +34,12 @@ lets loop.
   loop of an object with a `findings`, `update` or `plan` key, or a return of `planWrong()` or
   `replanWithFindings()` has no earlier `edge()` call in its block; when a round loop that falls
   through has no `edge()` at its end; when a loop inside a round loop is not classified; and when a
-  cap is not its constant. Forward skips and the returns whose edge was taken at their source are
-  listed by name.
+  cap is not its constant. Review of #199: every loop of the scanned functions (`planFindingsStop`,
+  `replanWithFindings`, `planAndAudit`, `buildFromRef` with its closures, `replan`) must be in
+  exactly one list (round loop, inner loop, or a loop with no loop-back and a reason), with its
+  count. Every call of `planAndAudit`, `buildFromRef`, `replan`, `planWrong` or
+  `replanWithFindings` there needs an earlier `edge()`, unless it is listed with the edge it took
+  before. Forward skips are listed by name.
 - `tests/v902_state_machine.test.mjs`: the scan and the doc, the pinned edge-site inventory,
   mutations of each kind of site, the guard order, and a run whose edge line is in its log and not
   in its gate log.

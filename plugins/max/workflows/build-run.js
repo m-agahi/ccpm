@@ -3063,6 +3063,7 @@ const EDGES={
 "ci.rewatch":["CI","CI",1],
 "ci.rerun":["CI","CI",1],
 "replan.judge":["TESTS CODE REVIEW","REPLAN",1],
+"replan.build":["REPLAN","LOAD",1],
 };
 function enter(s){
 state.at=STATES.indexOf(s)>=0?s:null;
@@ -7821,7 +7822,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "62fcee78b37776de83d44fa1ab1ae2add2198f264af84b08e629666d6f4aeabd";
+const RUN_SHA256 = "3d21f76fc36e9dcabc78a820a641d562ab5a3e390f091565893751c4ee03d7c3";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

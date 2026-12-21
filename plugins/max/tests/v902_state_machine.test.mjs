@@ -84,11 +84,12 @@ test("9.0.2 #126 car 3: the edge sites are pinned, in source order (R3)", () => 
       "buildFromRef code.fix m",
       "buildFromRef code.fix m",
       "buildFromRef commit.hook m",
+      "replan replan.build 1",
     ],
   );
   // every state is entered somewhere, and every edge has a site
   assert.deepEqual(SCAN.states.map((s) => s.name), ["INTAKE", "PLAN", "SEAL", "CONFIRM", "LOAD", "TESTS", "FREEZE", "CODE", "COMMIT", "PUSH", "PR", "REVIEW", "WRITEBACK", "STATS", "READY", "CI", "REPLAN", "DONE", "STOP"]);
-  assert.deepEqual(Object.keys(SCAN.edges).sort(), ["ci.fix", "ci.rerun", "ci.rewatch", "ci.update", "code.aug", "code.clippy", "code.fix", "code.tests", "commit.hook", "plan.audit", "plan.secret", "push.hook", "replan.judge", "review.body", "review.code", "review.update", "tests.fix"]);
+  assert.deepEqual(Object.keys(SCAN.edges).sort(), ["ci.fix", "ci.rerun", "ci.rewatch", "ci.update", "code.aug", "code.clippy", "code.fix", "code.tests", "commit.hook", "plan.audit", "plan.secret", "push.hook", "replan.build", "replan.judge", "review.body", "review.code", "review.update", "tests.fix"]);
 });
 
 test("9.0.2 #126 car 3: each cap of EDGES is the constant its site checks; a once-only edge has cap 1", () => {
@@ -102,7 +103,7 @@ test("9.0.2 #126 car 3: each cap of EDGES is the constant its site checks; a onc
   assert.equal(E["review.update"].cap, c("MAX_UPDATE_REVIEWS"));
   assert.equal(E["review.body"].cap, c("MAX_BODY_FIXES"));
   assert.equal(E["ci.fix"].cap, c("MAX_CI_FIX"));
-  for (const id of ["plan.secret", "code.aug", "code.clippy", "ci.update", "ci.rewatch", "ci.rerun", "replan.judge"]) assert.equal(E[id].cap, 1, id);
+  for (const id of ["plan.secret", "code.aug", "code.clippy", "ci.update", "ci.rewatch", "ci.rerun", "replan.judge", "replan.build"]) assert.equal(E[id].cap, 1, id);
 });
 
 // ---------------------------------------------------------------- 3: mutations
@@ -126,9 +127,9 @@ test("9.0.2 #126 car 3: an edge() call removed from a {findings}, {plan} or {upd
 
 test("9.0.2 #126 car 3: an edge() call removed from a planWrong() or replanWithFindings() return is a scan problem", () => {
   const w = scanOf(mutate('        edge("replan.judge", 1);\n        return planWrong("code-judge"', '        return planWrong("code-judge"'));
-  assert.ok(has(w, /buildFromRef .*a return of planWrong\(\) with no edge\(\) call/), w.problems.join("\n"));
+  assert.ok(has(w, /buildFromRef .*a call of planWrong\(\) with no edge\(\) call/), w.problems.join("\n"));
   const r = scanOf(mutate('    edge(eid ? "plan.secret" : "plan.audit", eid ? 1 : r + 1);\n', ""));
-  assert.ok(has(r, /planFindingsStop .*a return of replanWithFindings\(\) with no edge\(\) call/), r.problems.join("\n"));
+  assert.ok(has(r, /planFindingsStop .*a call of replanWithFindings\(\) with no edge\(\) call/), r.problems.join("\n"));
 });
 
 test("9.0.2 #126 car 3: a round loop whose body falls through with no edge() at its end is a scan problem", () => {
@@ -237,4 +238,24 @@ test("9.0.2 #126 car 3: a run's edge lines are log() lines: in its log, never in
   const edges = out.logs.filter((l) => /^edge /.test(l));
   assert.deepEqual(edges, ["edge code.fix round 1: CODE -> CODE"]);
   assert.deepEqual(out.result.gate_log.filter((l) => /^edge /.test(l)), []);
+});
+
+// ---------------------------------------------------------------- review of #199: every loop and every re-entry
+
+test("9.0.2 #126 car 3 review m3: a new function-level loop in a scanned function, with a continue and no edge, is a scan problem", () => {
+  const s = scanOf(mutate("  const m0 = state.rounds.code;\n", "  const m0 = state.rounds.code;\n  while (m0 > 9) {\n    if (m0 > 10) continue;\n  }\n"));
+  assert.ok(has(s, /buildFromRef .*the loop `while \(m0 > 9\)` is in no list/), s.problems.join("\n"));
+  // a second copy of a listed loop is a problem too (each listed loop has its count)
+  const d = scanOf(mutate("  const m0 = state.rounds.code;\n", "  const m0 = state.rounds.code;\n  for (const p of pending) gate(p);\n"));
+  assert.ok(has(d, /buildFromRef .*the loop `for \(const p of pending\)` is in no list/), d.problems.join("\n"));
+  // and a copy inside its own function breaks the count of a PLAIN entry
+  const c = scanOf(mutate("    for (const p of uniq) if", "    for (const p of pending) gate(p);\n    for (const p of uniq) if"));
+  assert.ok(has(c, /PLAIN afterWriters `for \(const p of pending\)`: found 4 times, not 3/), c.problems.join("\n"));
+});
+
+test("9.0.2 #126 car 3 review m6: a self-call of planAndAudit (and any call of buildFromRef, replan or planAndAudit) with no edge is a scan problem", () => {
+  const s = scanOf(mutate('  if (ctx.baseSuffix === undefined) ctx.baseSuffix = ctx.suffix || "";\n', '  if (ctx.baseSuffix === undefined) ctx.baseSuffix = ctx.suffix || "";\n  if (ctx.again) return planAndAudit(Object.assign({}, ctx, { auditRound: 1 }));\n'));
+  assert.ok(has(s, /planAndAudit .*a call of planAndAudit\(\) with no edge\(\) call/), s.problems.join("\n"));
+  const b = scanOf(mutate("  const m0 = state.rounds.code;\n", "  const m0 = state.rounds.code;\n  if (m0 > 9) await buildFromRef(input, date, tiny, lay, ws, opt);\n"));
+  assert.ok(has(b, /buildFromRef .*a call of buildFromRef\(\) with no edge\(\) call/), b.problems.join("\n"));
 });

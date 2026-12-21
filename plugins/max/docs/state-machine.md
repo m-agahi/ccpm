@@ -19,8 +19,9 @@ is stale, and when a loop-back site has no `edge()` call.
 3. The edge is taken: one `edge <id> round <n>: <from> -> <to>` log line. The line is a `log()` line
    only, never a `gate()` line, so the gate log and the PR stats block do not change.
 
-Car 3 changes no behaviour. Later cars add the progress fingerprint (car 6) and the budgets (car 7)
-between the round cap and the log line.
+Car 3 adds one behaviour: a safety stop that a catch swallowed, followed by a loop-back, now stops at
+that `edge()` (step 1; before, the run looped back). No scenario of the suite reaches it. Later cars add
+the progress fingerprint (car 6) and the budgets (car 7) between the round cap and the log line.
 
 ## States
 
@@ -71,6 +72,7 @@ The round cap is the bound of the site that takes the edge; `edge()` checks it a
 | `ci.rewatch` | CI | CI | 1 | update-branch, no overlap: CI is watched again on the new head (once per run) |
 | `ci.rerun` | CI | CI | 1 | CI red, not caused by the diff, every failure an Actions run: one rerun of the failed jobs per CI step |
 | `replan.judge` | TESTS, CODE, REVIEW | REPLAN | 1 | a plan_wrong verdict or a plan-target finding: the re-plan; replan() builds at most one re-plan per run (unattended, state.autoReplanned), else it returns awaiting_confirmation |
+| `replan.build` | REPLAN | LOAD | 1 | unattended: the re-plan passed its auto gates and builds in this run, once per run (state.autoReplanned) |
 
 ## Edge sites
 
@@ -105,12 +107,15 @@ Every `edge()` call, in source order, with the round the site passes.
 | 24 | `buildFromRef` | `code.fix` | `m` |
 | 25 | `buildFromRef` | `code.fix` | `m` |
 | 26 | `buildFromRef` | `commit.hook` | `m` |
+| 27 | `replan` | `replan.build` | `1` |
 
 ## Round loops and what is not an edge
 
-The scan checks these loops. A `continue` of a round loop, a return inside one of an object with a
-`findings`, `update` or `plan` key, and a return of `planWrong()` or `replanWithFindings()` each need an
-earlier `edge()` call in the same block, unless they are listed below.
+The scan covers `planFindingsStop`, `replanWithFindings`, `planAndAudit`, `buildFromRef`, `replan`, with every closure inside them. Every loop there is
+in exactly one list below. A `continue` of a round loop and a return inside one of an object with a
+`findings`, `update` or `plan` key each need an earlier `edge()` call in the same block. A call of
+`planAndAudit()`, `buildFromRef()`, `replan()`, `planWrong()`, `replanWithFindings()` needs an earlier `edge()` call in the block of its
+statement, unless it is listed below.
 
 <!-- prettier-ignore -->
 | Round loop | In | End of the body |
@@ -128,12 +133,65 @@ Loops inside a round loop that are not round loops:
 - `buildFromRef`: `for (const f of x.status === "ran" ? x.findings : [])`: the clippy findings of one round.
 - `ciStep`: `for (const c of cl.checks)`: the classified causes of the failed checks.
 
+Loops with no loop-back (PLAIN):
+
+- `replanWithFindings`: `for (const e of map || [])`: the symbols of the caller map: a pass over a list: it calls no role and goes back to no earlier step.
+- `replanWithFindings`: `for (const f of findings)`: the symbols the findings name: a pass over a list: it calls no role and goes back to no earlier step.
+- `planAndAudit`: `for (const f of state.findings)`: drops the held-out notes: a pass over a list: it calls no role and goes back to no earlier step.
+- `planAndAudit`: `for (const x of relaxedReasons(prior, roundSnapshot(plan)))`: the relaxed reasons of this round: a pass over a list: it calls no role and goes back to no earlier step.
+- `planAndAudit`: `for (const x of rx)`: the relaxed warnings: a pass over a list: it calls no role and goes back to no earlier step.
+- `planAndAudit`: `for (const c of plan.criteria)`: the command allowlist of each criterion: a pass over a list: it calls no role and goes back to no earlier step.
+- `planAndAudit`: `for (const f of audit.routed_findings || [])`: the audit's findings into the memory notes: a pass over a list: it calls no role and goes back to no earlier step.
+- `buildFromRef`: `for (let i = 1; i <= MAX_CHUNK_RETRIES && got.parts.some((r, k) => !partOk(r, k, got.count)); i++)`: an in-place re-read of the plan-ref parts that failed their check, at most MAX_CHUNK_RETRIES times; a re-read, not a round (car 8 territory).
+- `buildFromRef`: `for (let k = 0; k < got.count; k++)`: the parts of one re-read pass.
+- `buildFromRef`: `for (const o of pf.repo_obligations)`: the sealed obligations: a pass over a list: it calls no role and goes back to no earlier step.
+- `buildFromRef`: `for (const x of [subj.main, subj.fix(1)])`: the two commit subjects: a pass over a list: it calls no role and goes back to no earlier step.
+- `buildFromRef`: `for (const c of v.commits_since || [])`: the commits since the plan: a pass over a list: it calls no role and goes back to no earlier step.
+- `buildFromRef`: `for (const c of testable)`: the test files of each criterion: a pass over a list: it calls no role and goes back to no earlier step.
+- `buildFromRef`: `for (const f of c.test_files)`: the test files of one criterion.
+- `buildFromRef`: `for (const [g, n] of Object.entries(Object(resume.gates_seen)))`: the resumed gate records: a pass over a list: it calls no role and goes back to no earlier step.
+- `buildFromRef`: `for (const [k, s, n] of BODY_KEYS)`: the resumed body-route keys: a pass over a list: it calls no role and goes back to no earlier step.
+- `fleetScan`: `for (const c of r.commits)`: the scanned commits: a pass over a list: it calls no role and goes back to no earlier step.
+- `fleetScan`: `for (const q of fleetInternalPaths(c.files))`: the fleet-internal paths of one commit.
+- `routeFacts`: `for (const c of r.checks)`: the body-fact checks: a pass over a list: it calls no role and goes back to no earlier step.
+- `updRefusal`: `for (const x of [npmTargetOf(tc)].concat([tc].concat(cmds).map(shTargetOf), [tc].concat(cmds).map(pyTargetOf)))`: the script targets of the test and check commands: a pass over a list: it calls no role and goes back to no earlier step.
+- `updRefusal`: `for (const x of syms)` (3 loops): the sealed symbols (R5 checks): a pass over a list: it calls no role and goes back to no earlier step.
+- `updRefusal`: `for (const p of sealedPaths[x.symbol])`: the sealed paths of one symbol.
+- `updRefusal`: `for (const n of Object.keys(g.occurrences))`: the occurrences of the base change: a pass over a list: it calls no role and goes back to no earlier step.
+- `updRefusal`: `for (const k of g.occurrences[n])`: the occurrences in one file.
+- `updRefusal`: `for (const n of Object.keys(g.paths))`: the paths of the base change: a pass over a list: it calls no role and goes back to no earlier step.
+- `updRefusal`: `for (const p of g.paths[n])`: the paths of one name.
+- `orchScan`: `for (let k = 2; orchLabels.indexOf(ol) >= 0; k++)`: finds a label not used yet; no agent call in the loop.
+- `writerRc`: `for (const k of Object.keys(state.rc || {}))`: the runner-config keys: a pass over a list: it calls no role and goes back to no earlier step.
+- `shortWriter`: `for (const p of pending)` (3 loops): the pending criteria of one writer call: a pass over a list: it calls no role and goes back to no earlier step.
+- `shortWriter`: `for (const f of p.criterion.test_files)` (2 loops): the test files of one criterion.
+- `shortWriter`: `for (const f of out.files)`: the files the writer reports.
+- `shortWriter`: `for (const id of ids)`: the criterion ids of the writer's result.
+- `shortWriter`: `for (const t of out.tests)`: the tests the writer reports.
+- `fullWriters`: `for (let idx = 0; idx < results.length; idx++)`: the results of the parallel writers of one round, in order; each null result stops, and retryOnDrift re-asks at most once.
+- `afterWriters`: `for (const p of pending)` (3 loops): the pending writers of one round: a pass over a list: it calls no role and goes back to no earlier step.
+- `afterWriters`: `for (const f of writerOut[p.criterion.id].files)`: the files one writer reports.
+- `afterWriters`: `for (const x of fmt.check_notes)`: the format notes.
+- `afterWriters`: `for (const f of p.criterion.test_files)`: the test files of one criterion.
+- `afterWriters`: `for (const f of writerOut[cid].files)`: the files of one writer.
+- `afterWriters`: `for (const k of keys)`: the changed hash keys: each stops or is recorded.
+- `afterWriters`: `for (const p of uniq)`: the unreported paths: each stops.
+- `onPlanRefs`: `for (const e of refs)`: the new plan refs into the frozen git map: a pass over a list: it calls no role and goes back to no earlier step.
+- `freeze`: `for (const c of testable)`: the test files of each criterion: a pass over a list: it calls no role and goes back to no earlier step.
+- `freeze`: `for (const f of c.test_files)`: the test files of one criterion.
+- `freeze`: `for (const f of refreeze.files || refreeze.only || [])`: the files a re-freeze may change.
+- `freeze`: `for (const k of keys)`: the changed hash keys of a re-freeze: each stops or is recorded.
+
 Continues of a round loop that go forward:
 
 - `shipSteps`, `if (await tfGate("infra:tf-gate:push" + (pushes > 1 ? ":p" + pushes : ""), scanDiff))`: PUSH -> PR: Max pushed the IaC diff himself (ADR-1175).
 - `shipSteps`, `if (skipWb)`: WRITEBACK -> STATS: the update-branch re-review keeps the run's write-back.
 
-Returns whose edge was taken where their value was returned:
+Re-entries whose edge was taken before:
 
-- `buildFromRef`: `return planWrong("pr-review", ...)`: replan.judge was taken at the {plan} return of shipSteps.
-- `buildFromRef`: `return testJudgeReplan(tl)`: replan.judge was taken at the {plan} return of testLoop.
+- `buildFromRef`: `planWrong("pr-review", ...)`: replan.judge was taken at the {plan} return of shipSteps (a resumed run's ship() too).
+- `testJudgeReplan`: `planWrong("test-judge", ...)`: replan.judge was taken at the {plan} return of testLoop.
+- `planWrong`: `replan(...)`: every caller of planWrong took replan.judge (or is listed here).
+- `replanWithFindings`: `planAndAudit(...)`: planFindingsStop took plan.audit or plan.secret before its only call of replanWithFindings.
+- `buildFromRef`: `replan(...)`: the engine's seam stub of buildFromRef: the child took replan.judge before it returned {replan}.
+- `replan`: `planAndAudit(...)`: the re-plan's own plan (maxRounds 0, no audit round): the REPLAN state, entered by replan.judge.

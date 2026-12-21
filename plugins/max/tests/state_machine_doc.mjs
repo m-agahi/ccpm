@@ -14,11 +14,14 @@
 // it checks the loop-back rule (design risk R3: a loop-back site with no bound):
 // - every `continue` whose loop is a round loop (ROUND_LOOPS) has an earlier edge() call in its own block,
 //   unless it is a forward skip (FORWARD);
-// - every return inside a round loop of an object literal with a findings, update or plan key, and every
-//   return of a planWrong() or replanWithFindings() call, has an earlier edge() call in its own block, unless
-//   its edge was taken where its value was returned (TAKEN);
+// - every return inside a round loop of an object literal with a findings, update or plan key has an earlier
+//   edge() call in its own block;
+// - in a scanned function (SCANNED, with its closures), every call of planAndAudit, buildFromRef, replan,
+//   planWrong or replanWithFindings has an earlier edge() call in the block of its statement, unless its edge
+//   was taken before (TAKEN);
 // - a round loop whose body falls through to its next round ends with an edge() call (tail "edge");
-// - every loop inside a round loop is listed (INNER), so a new loop is classified before it ships;
+// - every loop of a scanned function is in exactly one list, ROUND_LOOPS, INNER (inside a round loop) or PLAIN
+//   (no loop-back, with a reason), with its count, so a new loop is classified before it ships;
 // - every edge() names an EDGES id and every enter() a STATES name; every id and every state has a site;
 // - each cap of EDGES is the value of the constant that bounds the site (CAP_CONST).
 // The doc is built from the tables, the comments above their entries (the source's comments never reach a
@@ -58,17 +61,75 @@ export const INNER = [
   { fn: "buildFromRef", head: 'for (const f of x.status === "ran" ? x.findings : [])', why: "the clippy findings of one round" },
   { fn: "ciStep", head: "for (const c of cl.checks)", why: "the classified causes of the failed checks" },
 ];
+const PLAIN_LOOPS = [
+  { fn: "replanWithFindings", head: "for (const e of map || [])", why: "the symbols of the caller map: a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "replanWithFindings", head: "for (const f of findings)", why: "the symbols the findings name: a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "planAndAudit", head: "for (const f of state.findings)", why: "drops the held-out notes: a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "planAndAudit", head: "for (const x of relaxedReasons(prior, roundSnapshot(plan)))", why: "the relaxed reasons of this round: a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "planAndAudit", head: "for (const x of rx)", why: "the relaxed warnings: a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "planAndAudit", head: "for (const c of plan.criteria)", why: "the command allowlist of each criterion: a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "planAndAudit", head: "for (const f of audit.routed_findings || [])", why: "the audit's findings into the memory notes: a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "buildFromRef", head: "for (let i = 1; i <= MAX_CHUNK_RETRIES && got.parts.some((r, k) => !partOk(r, k, got.count)); i++)", why: "an in-place re-read of the plan-ref parts that failed their check, at most MAX_CHUNK_RETRIES times; a re-read, not a round (car 8 territory)" },
+  { fn: "buildFromRef", head: "for (let k = 0; k < got.count; k++)", why: "the parts of one re-read pass" },
+  { fn: "buildFromRef", head: "for (const o of pf.repo_obligations)", why: "the sealed obligations: a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "buildFromRef", head: "for (const x of [subj.main, subj.fix(1)])", why: "the two commit subjects: a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "buildFromRef", head: "for (const c of v.commits_since || [])", why: "the commits since the plan: a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "buildFromRef", head: "for (const c of testable)", why: "the test files of each criterion: a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "buildFromRef", head: "for (const f of c.test_files)", why: "the test files of one criterion" },
+  { fn: "buildFromRef", head: "for (const [g, n] of Object.entries(Object(resume.gates_seen)))", why: "the resumed gate records: a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "buildFromRef", head: "for (const [k, s, n] of BODY_KEYS)", why: "the resumed body-route keys: a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "fleetScan", head: "for (const c of r.commits)", why: "the scanned commits: a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "fleetScan", head: "for (const q of fleetInternalPaths(c.files))", why: "the fleet-internal paths of one commit" },
+  { fn: "routeFacts", head: "for (const c of r.checks)", why: "the body-fact checks: a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "updRefusal", head: "for (const x of [npmTargetOf(tc)].concat([tc].concat(cmds).map(shTargetOf), [tc].concat(cmds).map(pyTargetOf)))", why: "the script targets of the test and check commands: a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "updRefusal", head: "for (const x of syms)", count: 3, why: "the sealed symbols (R5 checks): a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "updRefusal", head: "for (const p of sealedPaths[x.symbol])", why: "the sealed paths of one symbol" },
+  { fn: "updRefusal", head: "for (const n of Object.keys(g.occurrences))", why: "the occurrences of the base change: a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "updRefusal", head: "for (const k of g.occurrences[n])", why: "the occurrences in one file" },
+  { fn: "updRefusal", head: "for (const n of Object.keys(g.paths))", why: "the paths of the base change: a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "updRefusal", head: "for (const p of g.paths[n])", why: "the paths of one name" },
+  { fn: "orchScan", head: "for (let k = 2; orchLabels.indexOf(ol) >= 0; k++)", why: "finds a label not used yet; no agent call in the loop" },
+  { fn: "writerRc", head: "for (const k of Object.keys(state.rc || {}))", why: "the runner-config keys: a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "shortWriter", head: "for (const p of pending)", count: 3, why: "the pending criteria of one writer call: a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "shortWriter", head: "for (const f of p.criterion.test_files)", count: 2, why: "the test files of one criterion" },
+  { fn: "shortWriter", head: "for (const f of out.files)", why: "the files the writer reports" },
+  { fn: "shortWriter", head: "for (const id of ids)", why: "the criterion ids of the writer's result" },
+  { fn: "shortWriter", head: "for (const t of out.tests)", why: "the tests the writer reports" },
+  { fn: "fullWriters", head: "for (let idx = 0; idx < results.length; idx++)", why: "the results of the parallel writers of one round, in order; each null result stops, and retryOnDrift re-asks at most once" },
+  { fn: "afterWriters", head: "for (const p of pending)", count: 3, why: "the pending writers of one round: a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "afterWriters", head: "for (const f of writerOut[p.criterion.id].files)", why: "the files one writer reports" },
+  { fn: "afterWriters", head: "for (const x of fmt.check_notes)", why: "the format notes" },
+  { fn: "afterWriters", head: "for (const f of p.criterion.test_files)", why: "the test files of one criterion" },
+  { fn: "afterWriters", head: "for (const f of writerOut[cid].files)", why: "the files of one writer" },
+  { fn: "afterWriters", head: "for (const k of keys)", why: "the changed hash keys: each stops or is recorded" },
+  { fn: "afterWriters", head: "for (const p of uniq)", why: "the unreported paths: each stops" },
+  { fn: "onPlanRefs", head: "for (const e of refs)", why: "the new plan refs into the frozen git map: a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "freeze", head: "for (const c of testable)", why: "the test files of each criterion: a pass over a list: it calls no role and goes back to no earlier step" },
+  { fn: "freeze", head: "for (const f of c.test_files)", why: "the test files of one criterion" },
+  { fn: "freeze", head: "for (const f of refreeze.files || refreeze.only || [])", why: "the files a re-freeze may change" },
+  { fn: "freeze", head: "for (const k of keys)", why: "the changed hash keys of a re-freeze: each stops or is recorded" },
+];
 // the continues of a round loop that go forward, never back: {fn, test (the enclosing if's test), why}
 export const FORWARD = [
   { fn: "shipSteps", test: 'await tfGate("infra:tf-gate:push" + (pushes > 1 ? ":p" + pushes : ""), scanDiff)', why: "PUSH -> PR: Max pushed the IaC diff himself (ADR-1175)" },
   { fn: "shipSteps", test: "skipWb", why: "WRITEBACK -> STATS: the update-branch re-review keeps the run's write-back" },
 ];
-// the returns whose edge was taken where their value was returned: {fn, callee, arg (its first argument), why}
+// the functions whose loops and re-entries the scan checks (with every closure inside them)
+export const SCANNED = ["planFindingsStop", "replanWithFindings", "planAndAudit", "buildFromRef", "replan"];
+// the loops in a scanned function that are neither a round loop nor inside one: {fn, head, count, why}
+export const PLAIN = PLAIN_LOOPS;
+// the calls that enter a plan or a build again: in a scanned function, each needs an earlier edge() call in the
+// block of its statement, unless TAKEN lists it
+export const REENTRY = ["planAndAudit", "buildFromRef", "replan", "planWrong", "replanWithFindings"];
+// the re-entries whose edge was taken before: {fn, callee, arg (its first argument; null: any), why}
 export const TAKEN = [
-  { fn: "buildFromRef", callee: "planWrong", arg: "pr-review", why: "replan.judge was taken at the {plan} return of shipSteps" },
+  { fn: "buildFromRef", callee: "planWrong", arg: "pr-review", why: "replan.judge was taken at the {plan} return of shipSteps (a resumed run's ship() too)" },
+  { fn: "testJudgeReplan", callee: "planWrong", arg: "test-judge", why: "replan.judge was taken at the {plan} return of testLoop" },
+  { fn: "planWrong", callee: "replan", arg: null, why: "every caller of planWrong took replan.judge (or is listed here)" },
+  { fn: "replanWithFindings", callee: "planAndAudit", arg: null, why: "planFindingsStop took plan.audit or plan.secret before its only call of replanWithFindings" },
+  { fn: "buildFromRef", callee: "replan", arg: null, why: "the engine's seam stub of buildFromRef: the child took replan.judge before it returned {replan}" },
+  { fn: "replan", callee: "planAndAudit", arg: null, why: "the re-plan's own plan (maxRounds 0, no audit round): the REPLAN state, entered by replan.judge" },
 ];
-// the calls that re-plan: a return of one needs an edge
-const REPLAN_CALLS = ["planWrong", "replanWithFindings"];
 // the keys of a returned object literal that make the return a loop-back inside a round loop
 const LOOP_KEYS = ["findings", "update", "plan"];
 // each cap of EDGES and the constant that bounds its site; an id not listed is once per run or per entry (cap 1)
@@ -171,6 +232,7 @@ export function scan(source) {
   const sites = [];
   const enters = [];
   const loopsSeen = [];
+  const takenSeen = new Set();
   const where = (n, fn) => fn + " (line " + lineOf(n) + ")";
   const roundOf = (fn, node) => ROUND_LOOPS.find((r) => r.fn === fn && r.head === text(node).slice(0, node.body.start - node.start).trim());
   const innerOf = (fn, node) => INNER.find((r) => r.fn === fn && r.head === text(node).slice(0, node.body.start - node.start).trim());
@@ -184,7 +246,7 @@ export function scan(source) {
     let c = ctx;
     if (FUNCS.has(n.type)) {
       const name = n.id ? n.id.name : ctx.pendingName || ctx.fn;
-      c = { fn: name, loops: [], prev: null, ifTest: null, pendingName: null };
+      c = { fn: name, top: ctx.top === "(top)" ? name : ctx.top, loops: [], prev: null, ifTest: null, pendingName: null };
       visit(n.params, c);
       visit(n.body, c);
       return;
@@ -205,6 +267,14 @@ export function scan(source) {
       const head = text(n).slice(0, n.body.start - n.start).trim();
       if (round) loopsSeen.push(round);
       else if (inRound && !innerOf(ctx.fn, n)) problems.push(where(n, ctx.fn) + ": the loop `" + head + "` inside a round loop is neither a round loop nor listed in INNER");
+      if (SCANNED.indexOf(ctx.top) >= 0) {
+        const hits = [ROUND_LOOPS, INNER, PLAIN].map((l) => l.filter((r) => r.fn === ctx.fn && r.head === head));
+        const k = hits.reduce((a, h) => a + h.length, 0);
+        if (!k) problems.push(where(n, ctx.fn) + ": the loop `" + head + "` is in no list (ROUND_LOOPS, INNER, PLAIN)");
+        else if (k > 1) problems.push(where(n, ctx.fn) + ": the loop `" + head + "` is in more than one list");
+        else if (hits[2].length && inRound) problems.push(where(n, ctx.fn) + ": the PLAIN loop `" + head + "` is inside a round loop");
+        else if (!hits[0].length) loopsSeen.push(hits[1][0] || hits[2][0]);
+      }
       if (round && round.tail === "edge") {
         const b = n.body.type === "BlockStatement" ? n.body.body : [];
         const last = b[b.length - 1];
@@ -243,10 +313,11 @@ export function scan(source) {
       const inRound = ctx.loops.some((l) => l.round);
       if (inRound && a.type === "ObjectExpression" && a.properties.some((p) => p.key && LOOP_KEYS.indexOf(p.key.name || p.key.value) >= 0) && !edged())
         problems.push(where(n, ctx.fn) + ": a return of {" + a.properties.map((p) => (p.key ? p.key.name || p.key.value : "...")).join(", ") + "} in a round loop with no edge() call before it in its block");
-      if (a.type === "CallExpression" && a.callee.type === "Identifier" && REPLAN_CALLS.indexOf(a.callee.name) >= 0 && !edged()) {
-        const t = TAKEN.find((x) => x.fn === ctx.fn && x.callee === a.callee.name && x.arg === lit(a.arguments[0]));
-        if (!t) problems.push(where(n, ctx.fn) + ": a return of " + a.callee.name + "() with no edge() call before it in its block");
-      }
+    }
+    if (n.type === "CallExpression" && n.callee.type === "Identifier" && REENTRY.indexOf(n.callee.name) >= 0 && SCANNED.indexOf(ctx.top) >= 0 && !edged()) {
+      const t = TAKEN.find((x) => x.fn === ctx.fn && x.callee === n.callee.name && (x.arg === null || x.arg === lit(n.arguments[0])));
+      if (!t) problems.push(where(n, ctx.fn) + ": a call of " + n.callee.name + "() with no edge() call before it in the block of its statement");
+      else takenSeen.add(t);
     }
     if (isCall(n, "edge")) {
       // the id: a string literal, or a conditional of two (planFindingsStop: plan.secret or plan.audit)
@@ -261,14 +332,17 @@ export function scan(source) {
       if (typeof s !== "string" || stateNames.indexOf(s) < 0) problems.push(where(n, ctx.fn) + ": enter() names " + (typeof s === "string" ? s : "no literal state") + ", which is no STATES name");
       enters.push({ fn: ctx.fn, state: s });
     }
-    for (const k of Object.keys(n)) if (k !== "type" && k !== "loc") visit(n[k], Object.assign({}, ctx, { prev: null }));
+    // an expression keeps the siblings before its statement (a call's edge() is checked against them)
+    for (const k of Object.keys(n)) if (k !== "type" && k !== "loc") visit(n[k], ctx);
   }
-  visit(top, { fn: "(top)", loops: [], prev: null, ifTest: null, pendingName: null });
+  visit(top, { fn: "(top)", top: "(top)", loops: [], prev: null, ifTest: null, pendingName: null });
 
-  for (const r of ROUND_LOOPS) {
-    const k = loopsSeen.filter((x) => x === r).length;
-    if (k !== 1) problems.push("ROUND_LOOPS " + r.fn + " `" + r.head + "`: found " + k + " times, not once");
-  }
+  for (const [name, list] of [["ROUND_LOOPS", ROUND_LOOPS], ["INNER", INNER], ["PLAIN", PLAIN]])
+    for (const r of list) {
+      const k = loopsSeen.filter((x) => x === r).length;
+      if (k !== (r.count || 1)) problems.push(name + " " + r.fn + " `" + r.head + "`: found " + k + " times, not " + (r.count || 1));
+    }
+  for (const t of TAKEN) if (!takenSeen.has(t)) problems.push("TAKEN " + t.fn + " " + t.callee + ": no such call");
   for (const id of Object.keys(edges)) if (!sites.some((s) => s.ids.indexOf(id) >= 0)) problems.push("EDGES " + id + ": no edge() site");
   for (const s of stateNames) if (!enters.some((e) => e.state === s)) problems.push("STATES " + s + ": no enter() site");
   return { states, edges, sites, enters, problems };
@@ -303,8 +377,9 @@ export function render(source) {
     "3. The edge is taken: one `edge <id> round <n>: <from> -> <to>` log line. The line is a `log()` line",
     "   only, never a `gate()` line, so the gate log and the PR stats block do not change.",
     "",
-    "Car 3 changes no behaviour. Later cars add the progress fingerprint (car 6) and the budgets (car 7)",
-    "between the round cap and the log line.",
+    "Car 3 adds one behaviour: a safety stop that a catch swallowed, followed by a loop-back, now stops at",
+    "that `edge()` (step 1; before, the run looped back). No scenario of the suite reaches it. Later cars add",
+    "the progress fingerprint (car 6) and the budgets (car 7) between the round cap and the log line.",
     "",
     "## States",
     "",
@@ -333,9 +408,11 @@ export function render(source) {
     "",
     "## Round loops and what is not an edge",
     "",
-    "The scan checks these loops. A `continue` of a round loop, a return inside one of an object with a",
-    "`findings`, `update` or `plan` key, and a return of `planWrong()` or `replanWithFindings()` each need an",
-    "earlier `edge()` call in the same block, unless they are listed below.",
+    "The scan covers " + SCANNED.map((f) => "`" + f + "`").join(", ") + ", with every closure inside them. Every loop there is",
+    "in exactly one list below. A `continue` of a round loop and a return inside one of an object with a",
+    "`findings`, `update` or `plan` key each need an earlier `edge()` call in the same block. A call of",
+    REENTRY.map((f) => "`" + f + "()`").join(", ") + " needs an earlier `edge()` call in the block of its",
+    "statement, unless it is listed below.",
     "",
     "<!-- prettier-ignore -->",
     "| Round loop | In | End of the body |",
@@ -346,14 +423,17 @@ export function render(source) {
     "",
     ...INNER.map((r) => "- `" + r.fn + "`: `" + r.head + "`: " + r.why + "."),
     "",
+    "Loops with no loop-back (PLAIN):",
+    "",
+    ...PLAIN.map((r) => "- `" + r.fn + "`: `" + r.head + "`" + (r.count ? " (" + r.count + " loops)" : "") + ": " + r.why + "."),
+    "",
     "Continues of a round loop that go forward:",
     "",
     ...FORWARD.map((r) => "- `" + r.fn + "`, `if (" + r.test + ")`: " + r.why + "."),
     "",
-    "Returns whose edge was taken where their value was returned:",
+    "Re-entries whose edge was taken before:",
     "",
-    ...TAKEN.map((r) => "- `" + r.fn + "`: `return " + r.callee + '("' + r.arg + '", ...)`: ' + r.why + "."),
-    "- `buildFromRef`: `return testJudgeReplan(tl)`: replan.judge was taken at the {plan} return of testLoop.",
+    ...TAKEN.map((r) => "- `" + r.fn + "`: `" + r.callee + "(" + (r.arg === null ? "..." : '"' + r.arg + '", ...') + ")`: " + r.why + "."),
     "",
   ].join("\n");
 }
