@@ -64,6 +64,9 @@ longer carries a handle that cannot resume.
   and that a stop after the rebuilt commit gives `none` (a re-run meets the superseded commit).
 - `v4_review.test.mjs`: a stop after a fix_tests re-freeze returns no `freeze_digest`; the digest
   9.0.8 returned is still refused ("re-frozen after fix_tests").
+- `v904_loop_replan.test.mjs`: the resume chain's run 3 listed only the rebuilt commit in
+  `commits_since` and shipped (a harness-only green). With the superseded build's commit under the
+  PR head, as on a real branch, verify refuses it; run 2's stop now returns no handle.
 
 ## [9.0.8] - 2026-12-22
 

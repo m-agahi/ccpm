@@ -120,6 +120,13 @@ test("9.0.9 #239: a stop in the re-plan window after the old freeze returns no f
     assert.equal(out.result.freeze_digest, undefined, label);
     assert.equal(out.result.plan_ref, undefined, label + ": " + JSON.stringify(out.result.plan_ref));
     assert.deepEqual(out.result.recover, { class: "transient", action: "none", why: UNADOPTED }, label);
+    // the handle 9.0.8 returned: the superseded ref (and its freeze); the plan ref moved to the re-plan's seal, so a
+    // build of it stops at load
+    const old = { branch: "fleet/y42-add-thing", plan_commit: PC, plan_ref: "refs/fleet/y42/plan", ref_sha256: sha256(s.__store[PC]), repo: "/r" };
+    s[label] = happy()[label] || INTENT_OK;
+    const r = await runOne(s, { mode: "build", plan_ref: old, date: ARGS.date, project: "o/r" });
+    assert.equal(r.result.status, "needs_human", label + ": " + r.result.reason);
+    assert.match(r.result.reason, /^plan ref missing or changed; re-run plan \(refs\/fleet\/y42\/plan /, label);
   }
 });
 

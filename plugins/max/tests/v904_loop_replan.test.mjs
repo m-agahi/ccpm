@@ -155,7 +155,10 @@ const verifyAt = (head) => Object.assign({}, happy()["infra:verify-plan"], { hea
 const readState = (st) => ({ status: "ok", reason: "read", exists: true, target: st.approved_sha, message: JSON.stringify(st), head: st.approved_sha, head_tree: st.code_tree, clean: true });
 const NO_STATE = { status: "ok", reason: "no run-state", exists: false };
 
-test("9.0.4 #201 review: resume chain: body update, a resumed review re-plans, the re-planned build's committed state resumes and ships", async () => {
+// 9.0.9 (main ruled on #238): the re-planned build of an open PR committed on the PR head (the superseded build's commit),
+// so a re-run of its committed state meets that commit under the PR head, whose subject is the old plan's: verify
+// refuses it. Up to 9.0.8 run 3 listed only the rebuilt commit in commits_since and shipped (a harness-only green)
+test("9.0.4 #201 review: resume chain: body update, a resumed review re-plans; the re-planned build's committed state of the open PR does not resume (9.0.9)", async () => {
   const s = stubs();
   const rs = s["hasher:pre-review:v1"];
   Object.assign(s, {
@@ -190,9 +193,15 @@ test("9.0.4 #201 review: resume chain: body update, a resumed review re-plans, t
   assert.equal(st2.loop.reviews, 0);
   assert.equal(st2.body_reviews, 0);
   assert.equal(st2.body_fixes, 1);
-  // run 3: resume build 2's committed state (the re-planned ref); the review approves; the run ships
+  // 9.0.9: run 2's stop (the push, safety, in the rebuilt build of the open PR's re-plan) returns no handle
+  assert.deepEqual(r2.result.recover, { class: "safety", action: "none" });
+  assert.equal(r2.result.plan_ref, undefined);
+  assert.equal(r2.result.freeze_digest, undefined);
+  // run 3: a hand re-run of build 2's committed state (the re-planned ref): the branch holds the superseded build's
+  // commit (the PR head, the old plan's subject) under the rebuilt commit
   const commit2 = r2.calls.filter((c) => c.label === "infra:commit:r1").pop();
-  s["infra:verify-plan"] = Object.assign(verifyAt(st2.approved_sha), { commits_since: [{ sha: st2.approved_sha, subject: inputsOf(commit2.prompt).subject }] });
+  assert.equal(inputsOf(commit2.prompt).parent, st1.approved_sha);
+  s["infra:verify-plan"] = Object.assign(verifyAt(st2.approved_sha), { commits_since: [{ sha: st1.approved_sha, subject: "feat(thing): add thing" }, { sha: st2.approved_sha, subject: inputsOf(commit2.prompt).subject }] });
   s["infra:read-state"] = readState(st2);
   s["hasher:resume"] = { status: "ok", fingerprint: { head: st2.approved_sha, tree: st2.code_tree }, hashes: HASHES };
   s["infra:push"] = (prompt) => ({ status: "ok", reason: "pushed", push_result: "ok", remote_head: inputsOf(prompt).approved_sha });
@@ -200,5 +209,6 @@ test("9.0.4 #201 review: resume chain: body update, a resumed review re-plans, t
   // the re-planned ref's handle: the sealed ref the run-state names
   const ref2 = Object.assign({}, plan.result.plan_ref, { plan_commit: st2.plan_commit, ref_sha256: st2.ref_sha256 });
   const r3 = await runOne(s, Object.assign({}, bargs, { plan_ref: ref2 }));
-  assert.equal(r3.result.status, "ok", r3.result.reason);
+  assert.equal(r3.result.status, "needs_human", r3.result.reason);
+  assert.equal(r3.result.reason, "plan changed since approval: branch moved by a non-fleet commit " + st1.approved_sha + " " + JSON.stringify("feat(thing): add thing"));
 });
