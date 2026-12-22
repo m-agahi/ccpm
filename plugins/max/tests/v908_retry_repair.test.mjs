@@ -144,3 +144,216 @@ test("9.0.8 car 8 retry.read: EDGES has the row, cap MAX_READ_RETRIES 3, no fing
   assert.match(SOURCE, /halt\(t \? "t" : "s", "needs_human", "hook surface cannot be computed/);
   assert.match(SOURCE, /if \(!why\.length\) halt\("t", "needs_human", t \+ "; nothing merged: "/);
 });
+
+// ---------------------------------------------------------------- repair.judgment
+
+const PC2 = "0123456789ab";
+const UB = { unattended: true };
+const J_BUILD_OPTS = ["finish the change by hand on branch fleet/y42-add-thing, then open the PR yourself", "run plan again with the judge findings in the task text", "drop the task"];
+const decisions = (out) => (out.result.auto_decisions || []).map((d) => d.gate + ": " + d.decision + " (" + d.reason + ")");
+const REPAIR_EDGE = /^edge repair\.judgment round 1: \S+ -> REPLAN$/;
+const revise = (t) => ({ status: "ok", verdict: "revise", routed_findings: [{ target: "tests", criterion: "AC1", finding: t }] });
+const NO_PROGRESS = "test rounds exhausted (no progress: round 2 repeats round 1 (the same script facts)) without test-judge approval";
+// happy, the auto gates and the re-plan's steps (v903's stubs); the build's test rounds 1 and 2 revise on the same
+// tree (a J_BUILD stop at round 2: no progress), the rebuilt build's test round 1 approves
+function stubs(over) {
+  const s = happy();
+  const ok = s["role:fleet-test-judge:r1"];
+  Object.assign(s, INTENT, {
+    "infra:precommit-ids": { status: "ok", reason: "read", present: true, ids: ["prettier", "check-json"], parser: "yaml" },
+    "infra:replan-worktree": (p) => ({ status: "ok", reason: "ok", head: inputsOf(p).plan_commit }),
+    "role:scope-and-plan:replan": Object.assign({}, s["role:scope-and-plan"], { tldr: "re-planned" }),
+    "role:plan-audit:replan": { status: "ok", reason: "fine", verdict: "approve", routed_findings: [] },
+    "infra:stage-plan:replan": { status: "ok", reason: "staged", plan_sha256: PSHA },
+    "infra:commit-plan:replan": [commitStub(s.__store, PC2, PSHA), commitStub(s.__store, "0123456789cd", PSHA)],
+    "infra:replan-reset": (p) => ({ status: "ok", reason: "reset", head: PB, superseded_head: inputsOf(p).expected_head }),
+    "hasher:pre-intent:replan": { status: "ok", fingerprint: { head: PB, tree: "P0" } },
+    "hasher:fp-post:intent:replan": { status: "ok", fingerprint: { head: PB, tree: "P0" } },
+    "role:fleet-intent-judge:replan": INTENT["role:fleet-intent-judge"],
+    "hasher:repair": { status: "ok", fingerprint: { head: PB, tree: "T1" } },
+    "role:fleet-test-judge:r1": [revise("weak assertion"), ok],
+    "role:fleet-test-judge:r2": revise("weak assertion !"),
+    "role:fleet-test-writer:AC1:r2": { status: "ok", criterion_id: "AC1" },
+    "hasher:post-writers:r2": { status: "ok", fingerprint: { head: PB, tree: "T1" } },
+    "hasher:fp-post:test-judge:r2": { status: "ok", fingerprint: { head: PB, tree: "T1" } },
+  });
+  return Object.assign(s, over || {});
+}
+
+test("9.0.8 car 8 repair.judgment: unattended, a J_BUILD stop re-plans once with its reason as the finding, and the run builds the new plan", async () => {
+  const out = await run(stubs(), ARGS, UB);
+  assert.equal(out.result.status, "ok", out.result.reason);
+  assert.ok(out.logs.some((l) => REPAIR_EDGE.test(l)), out.logs.join("\n"));
+  assert.ok(decisions(out).some((d) => d.indexOf("repair.judgment: re-plan (the rounds stop") === 0), decisions(out).join("\n"));
+  assert.ok(out.result.gate_log.includes("repair verdict plan_wrong: " + NO_PROGRESS), out.result.gate_log.join("\n"));
+  assert.ok(decisions(out).some((d) => d.indexOf("plan_wrong: build (repair re-plan 1: the auto gates, then the build in this run") === 0), decisions(out).join("\n"));
+  const L = out.build.labels;
+  assert.ok(L.indexOf("hasher:repair") < L.indexOf("infra:replan-reset"), L.join(", "));
+  assert.ok(L.slice(L.indexOf("infra:replan-reset")).includes("infra:load-ref"), L.join(", "));
+  // the finding reaches the planner as a brief source
+  assert.ok(out.build.calls.find((c) => c.label === "role:scope-and-plan:replan").prompt.includes(NO_PROGRESS));
+});
+
+test("9.0.8 car 8 repair.judgment: attended, the same stop returns the 8.10.9 options, with no repair step and no decision", async () => {
+  const out = await run(stubs(), ARGS);
+  assert.equal(out.result.status, "needs_human", out.result.reason);
+  assert.equal(out.result.reason, NO_PROGRESS);
+  assert.equal(out.result.stop_class, "judgment");
+  assert.deepEqual(out.result.options, J_BUILD_OPTS);
+  assert.deepEqual(out.result.recover, { class: "judgment", action: "ask", options: J_BUILD_OPTS });
+  assert.ok(!out.labels.includes("hasher:repair"));
+  assert.ok(!decisions(out).some((d) => /^repair\.judgment/.test(d)));
+});
+
+// the stop stands (as attended); unattended, one ask decision names why
+function refused(out, why) {
+  assert.equal(out.result.status, "needs_human", out.result.reason);
+  assert.equal(out.result.stop_class, "judgment");
+  assert.ok(Array.isArray(out.result.options) && out.result.options.length === 3, JSON.stringify(out.result.options));
+  assert.ok(!out.labels.includes("hasher:repair"), out.labels.join(", "));
+  assert.ok(!out.logs.some((l) => REPAIR_EDGE.test(l)));
+  assert.deepEqual(decisions(out).filter((d) => /^repair\.judgment/.test(d)), ["repair.judgment: ask (" + why + ")"]);
+}
+
+test("9.0.8 car 8 repair.judgment: refused after a re-plan of this run (once per run, shared with replan.judge)", async () => {
+  const CODE_PLAN = { status: "ok", reason: "plan wrong", verdict: "plan_wrong", routed_findings: [{ target: "plan", criterion: "AC1", finding: "AC1 is wrong -- Proposed plan change: fix AC1" }], hash_check: { match: true, mismatched: [] }, suite_result: { command: "pytest", exit_code: 1 }, gates_not_run: [], obligations_check: [] };
+  const s = stubs();
+  const ok = happy()["role:fleet-test-judge:r1"];
+  // build 1: tests approve, the code judge's plan_wrong re-plans; build 2: the J_BUILD stop
+  s["role:fleet-test-judge:r1"] = [ok, revise("weak assertion")];
+  s["role:fleet-code-judge:r1"] = [CODE_PLAN, happy()["role:fleet-code-judge:r1"]];
+  const out = await run(s, ARGS, UB);
+  refused(out, "the plan was re-planned already");
+  assert.equal(out.result.reason, NO_PROGRESS);
+  assert.ok(decisions(out).some((d) => d.indexOf("plan_wrong: build (code-judge re-plan 1") === 0));
+});
+
+test("9.0.8 car 8 repair.judgment: refused on a plan that touches an IaC path", async () => {
+  const s = stubs();
+  s["role:scope-and-plan"] = Object.assign({}, s["role:scope-and-plan"], { allowed_additions: { files: ["infra/main.tf"], symbols: [], deps: [], settings: [] } });
+  const out = await run(s, ARGS, UB);
+  refused(out, "the plan touches an IaC path");
+});
+
+test("9.0.8 car 8 repair.judgment: refused after a coder test conflict", async () => {
+  const CONFLICT = { test: "tests/test_a.py", findings: ["S1"], why: "the test expects 3 but AC1's example says 4" };
+  const f = { target: "tests", criterion: "AC1", finding: "wrong expectation" };
+  const FP_K = { head: PB, tree: "K1" };
+  const s = stubs({
+    "role:fleet-test-judge:r1": happy()["role:fleet-test-judge:r1"],
+    "role:fleet-coder:r1": { status: "needs_human", reason: "frozen test contradicts AC1", changed_paths: null, suite_result: null, added_symbols: null, frozen_tests_red_at_start: null, obligations_done: null, test_conflict: CONFLICT },
+    "role:fleet-code-judge:r1": { status: "ok", verdict: "fix_tests", routed_findings: [f] },
+    "role:fleet-test-judge:r2": { status: "ok", verdict: "revise", routed_findings: [f] },
+    "hasher:fp-post:test-judge:r2": { status: "ok", fingerprint: FP_K },
+    "role:fleet-test-judge:r3": { status: "ok", verdict: "revise", routed_findings: [f] },
+    "hasher:fp-post:test-judge:r3": { status: "ok", fingerprint: FP_K },
+    "role:fleet-test-writer:AC1:r3": { status: "ok", criterion_id: "AC1" },
+    "hasher:post-writers:r3": { status: "ok", fingerprint: FP_K },
+  });
+  const out = await run(s, ARGS, UB);
+  refused(out, "the coder named a test conflict");
+  assert.match(out.result.reason, /^test rounds exhausted /);
+});
+
+// v610's update-branch fixture (personal profile; the PR is behind; update-branch moves it to D, the re-review
+// requests changes, one coder round on D, the re-review approves), built unattended
+const D = "d".repeat(40);
+const C = "c".repeat(40);
+const DEFAULT_CAPS = { pr_ready: true, ci_watch: true, ci_watch_minutes: 60, stats: true, merge: "never", update_branch: "never", ci_trigger: false, review_post: "none" };
+const PERSONAL = Object.assign({}, DEFAULT_CAPS, { merge: "auto", update_branch: "once", ci_trigger: true });
+const polOut = (over) => (p) => Object.assign({ status: "ok", reason: "read", profile: null, file: "/h/p.json", policy_sha256: null, caps: Object.assign({}, DEFAULT_CAPS), matched: "x", error: null, now: 1000, args: inputsOf(p).args }, over);
+const BEHIND = (p) => {
+  const a = inputsOf(p).args;
+  return { status: "ok", reason: "b", mode: "merge", merged: false, auto_enabled: false, method: "squash", merge_sha: null, blocked: "behind", merge_state: "BEHIND", head: a[4], branch_deleted: null, error: null, args: a };
+};
+const RED = (p) => {
+  const a = inputsOf(p).args;
+  const u = "https://github.com/o/r/actions/runs/77/job/88";
+  return { status: "ok", reason: "w", state: "red", checks: [{ name: "test", state: "FAILURE", bucket: "fail", url: u }], failed: [{ name: "test", url: u, run_id: "77", verified: true }], required: true, head: a[3], elapsed_s: 60, error: null, args: a };
+};
+const F1 = { id: "F1", severity: "blocking", category: "correctness", file: "src/x.py", line: 1, summary: "the merge broke x", evidence: "e" };
+function upd(over) {
+  const t = happy();
+  t["infra:policy"] = polOut({ profile: "personal", caps: PERSONAL });
+  t["infra:pr-merge"] = BEHIND;
+  t["infra:pr-update"] = (p) => ({ status: "ok", reason: "u", mode: "update", updated: true, head: D, base: C, overlap: ["src/x.py"], error: null, args: inputsOf(p).args });
+  Object.assign(t, {
+    "hasher:update:u1": { status: "ok", fingerprint: { head: D, tree: "KU" }, hashes: HASHES, changed: ["src/x.py"] },
+    "infra:review-paths:v2": { status: "ok", reason: "listed", changed_paths: ["src/x.py", "tests/test_a.py"] },
+    "hasher:pre-review:v2": { status: "ok", fingerprint: { head: D, tree: "KU" } },
+    "role:pr-review:v2": { status: "ok", reason: "broken", verdict: "changes_requested", findings: [F1], touches_gate: false, checked: [] },
+    "hasher:fp-post:pr-review:v2": { status: "ok", fingerprint: { head: D, tree: "KU" } },
+    "infra:review-cleanup:v2": { status: "ok", reason: "clean" },
+    "role:fleet-coder:r2": { status: "ok", reason: "fixed", changed_paths: ["src/x.py"], suite_result: { command: "pytest", exit_code: 0 } },
+    "hasher:post-coder:r2": { status: "ok", fingerprint: { head: D, tree: "K2" }, hashes: HASHES, changed: ["src/x.py"] },
+    "role:fleet-code-judge:r2": { status: "ok", reason: "good", verdict: "approve", routed_findings: [], suite_result: { command: "pytest", exit_code: 0 } },
+    "hasher:fp-post:code-judge:r2": { status: "ok", fingerprint: { head: D, tree: "K2" } },
+    "infra:push:p2": (p) => ({ status: "ok", reason: "pushed", push_result: "ok", remote_head: inputsOf(p).approved_sha }),
+    "role:fleet-pr-opener:p2": { status: "ok", reason: "updated", pr_url: "https://github.com/o/r/pull/7", pr_number: 7, created: false, template_used: null, gates_not_run_stated: true },
+    "infra:review-paths:v3": { status: "ok", reason: "listed", changed_paths: ["src/x.py", "tests/test_a.py"] },
+    "hasher:pre-review:v3": { status: "ok", fingerprint: { head: CSHA(2), tree: "K2" } },
+    "role:pr-review:v3": { status: "ok", reason: "clean", verdict: "approve", findings: [], touches_gate: false, checked: [] },
+    "hasher:fp-post:pr-review:v3": { status: "ok", fingerprint: { head: CSHA(2), tree: "K2" } },
+    "infra:review-cleanup:v3": { status: "ok", reason: "clean" },
+  });
+  return Object.assign(t, over || {});
+}
+
+test("9.0.8 car 8 repair.judgment: refused after update-branch (a J_CI stop: CI red after update-branch)", async () => {
+  const s = upd({ "infra:ci-watch:w2": RED, "role:fleet-ci-classifier:w2": { status: "ok", reason: "c", checks: [{ name: "test", cause: "diff" }] } });
+  const out = await run(s, ARGS, UB);
+  refused(out, "the PR branch was updated in this run");
+  assert.match(out.result.reason, /^CI red after update-branch, caused by the diff/);
+  assert.equal(out.result.stop_gate, "ci");
+});
+
+test("9.0.8 car 8 repair.judgment: only a class with r (J_BUILD, J_FIX, J_CI): an unattended J_BASE stop stands with no decision", async () => {
+  const out = await run(upd({ "role:pr-review:v3": { status: "ok", reason: "broken", verdict: "changes_requested", findings: [F1], touches_gate: false, checked: [] } }), ARGS, UB);
+  assert.equal(out.result.status, "needs_human", out.result.reason);
+  assert.equal(out.result.stop_class, "judgment");
+  assert.match(out.result.reason, /review round u2 after update-branch requested changes again/);
+  assert.deepEqual(out.result.options, ["run plan again on the new base", "fix the PR by hand", "drop the task"]);
+  assert.ok(!decisions(out).some((d) => /^repair\.judgment/.test(d)), decisions(out).join("\n"));
+  assert.ok(!out.labels.includes("hasher:repair"));
+  // the consts: J_BUILD, J_FIX and J_CI carry r (repairable); no other judgment const does
+  const defs = SOURCE.split("\n").filter((l) => /^const J_[A-Z0-9_]+ = /.test(l));
+  assert.deepEqual(defs.filter((l) => /, \{ r: true \}\);$/.test(l)).map((l) => l.split(" ")[1]), ["J_BUILD", "J_FIX", "J_CI"]);
+  assert.equal((SOURCE.match(/\{ r: true \}/g) || []).length, 3);
+});
+
+// review v1 and v2 request code changes; MAX_REVIEWS is 2, so review 2 stops J_FIX (the PR is open)
+function reviewStop(over) {
+  const h = happy();
+  const OPEN7 = { status: "ok", reason: "updated", pr_url: "https://github.com/o/r/pull/7", pr_number: 7, created: false, template_used: null, gates_not_run_stated: true };
+  const REV = (f) => ({ status: "ok", reason: "x", verdict: "changes_requested", findings: [f], touches_gate: false, checked: [] });
+  const s0 = stubs();
+  const s = Object.assign(s0, {
+    "role:fleet-test-judge:r1": h["role:fleet-test-judge:r1"],
+    "infra:review-paths:v2": { status: "ok", reason: "listed", changed_paths: ["src/x.py"] },
+    "hasher:pre-review:v2": s0["hasher:pre-review:v1"],
+    "hasher:fp-post:pr-review:v2": s0["hasher:pre-review:v1"],
+    "infra:review-cleanup:v2": { status: "ok", reason: "clean" },
+    "role:fleet-coder:r2": { status: "ok", reason: "done", changed_paths: ["src/x.py"], frozen_tests_red_at_start: true, suite_result: { command: "pytest", exit_code: 0 } },
+    "hasher:post-coder:r2": { status: "ok", fingerprint: { head: CSHA(1), tree: "K2" }, hashes: HASHES },
+    "role:fleet-code-judge:r2": { status: "ok", reason: "good", verdict: "approve", routed_findings: [], hash_check: { match: true, mismatched: [] }, suite_result: { command: "pytest", exit_code: 0 } },
+    "hasher:fp-post:code-judge:r2": { status: "ok", fingerprint: { head: CSHA(1), tree: "K2" } },
+    "infra:push:p2": (p) => ({ status: "ok", reason: "pushed", push_result: "ok", remote_head: inputsOf(p).approved_sha }),
+    "role:fleet-pr-opener:p2": OPEN7,
+    "role:pr-review:v1": REV({ id: "R2", severity: "blocking", category: "correctness", file: "src/x.py", line: 3, summary: "empty input passes", evidence: "ran x" }),
+    "role:pr-review:v2": REV({ id: "R5", severity: "blocking", category: "correctness", file: "src/x.py", line: 7, summary: "still wrong", evidence: "e" }),
+  });
+  return Object.assign(s, over || {});
+}
+
+test("9.0.8 car 8 repair.judgment: a J_FIX stop is repairable, but refused with no agent headroom for a re-plan and a build of this size", async () => {
+  const a = await run(reviewStop(), ARGS);
+  assert.equal(a.result.reason, "review round 2 requested changes again: R5 src/x.py: still wrong");
+  assert.deepEqual(a.result.options, ["fix the findings on the PR by hand", "run plan again with the findings in the task text", "drop the task"]);
+  const out = await run(reviewStop(), ARGS, UB);
+  assert.equal(out.result.reason, a.result.reason);
+  assert.deepEqual(out.result.options, a.result.options);
+  const d = decisions(out).filter((x) => /^repair\.judgment/.test(x));
+  assert.equal(d.length, 1, d.join("\n"));
+  assert.match(d[0], /^repair\.judgment: ask \(no agent headroom for a re-plan and a build of this size \(\d+ of 100 capped agents used\)\)$/);
+  assert.ok(!out.labels.includes("hasher:repair"));
+});

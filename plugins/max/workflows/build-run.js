@@ -2933,6 +2933,7 @@ const STOP_CLASS={s:"safety",m:"mechanical",t:"transient",j:"judgment"};
 function stop(cls,status,reason){
 state.stopClass=cls&&cls.j?"judgment":(typeof cls==="string"&&Object.prototype.hasOwnProperty.call(STOP_CLASS,cls)&&STOP_CLASS[cls])||"safety";
 if(cls&&cls.j)state.options=cls.j;
+if(cls&&cls.r)state.repairSeq=state.stopLog.length;
 state.stopLog.push(state.stopClass);
 if(state.stopClass==="safety"&&!state.safety)state.safety={status,reason,gate:state.stopGate};
 throw new Stop(status,reason);
@@ -2999,6 +3000,7 @@ unattended:null,
 autoDecisions:[],
 at:null,
 safety:null,
+repairSeq:null,
 };
 function gate(msg){
 state.gateLog.push(msg);
@@ -3067,6 +3069,7 @@ const EDGES={
 "ci.rerun":["CI","CI",1],
 "replan.judge":["TESTS CODE REVIEW","REPLAN",1],
 "replan.build":["REPLAN","LOAD",1],
+"repair.judgment":["TESTS CODE COMMIT PUSH REVIEW CI","REPLAN",1],
 "retry.read":["*","*",3],
 };
 const MAX_READ_RETRIES=3;
@@ -3127,7 +3130,7 @@ state.at=to;
 }
 function readRetry(label){
 const l=state.loop;
-if(l.retries>=MAX_READ_RETRIES||l.read.indexOf(label)>=0||capped()+1>MAX_AGENTS)return false;
+if(state.stopLog.indexOf("safety")>=0||l.retries>=MAX_READ_RETRIES||l.read.indexOf(label)>=0||capped()+1>MAX_AGENTS)return false;
 l.read.push(label);
 edge("retry.read",++l.retries);
 return true;
@@ -3182,11 +3185,11 @@ const O_DROP="drop the task";
 const O_REPLAN="edit the task text to settle this, then run plan again";
 const J_TASK=J(O_REPLAN,O_DIRECT,O_DROP);
 const J_SYMS=(s)=>J("edit the task so the plan does not change "+([].concat(s).filter((x)=>SYMBOL_RE.test(x)).slice(0,5).join(", ")||"these symbols")+" (narrower names or a smaller scope), then run plan again",O_DIRECT,O_DROP);
-const J_BUILD=(b)=>J("finish the change by hand on branch "+b+", then open the PR yourself","run plan again with the judge findings in the task text",O_DROP);
+const J_BUILD=(b)=>Object.assign(J("finish the change by hand on branch "+b+", then open the PR yourself","run plan again with the judge findings in the task text",O_DROP),{r:true});
 const J_PR=J("fix the PR title or body by hand, then "+SAME_PLAN_REF,"close the PR, then "+SAME_PLAN_REF,O_DROP);
-const J_FIX=J("fix the findings on the PR by hand","run plan again with the findings in the task text",O_DROP);
+const J_FIX=Object.assign(J("fix the findings on the PR by hand","run plan again with the findings in the task text",O_DROP),{r:true});
 const J_BASE=J("run plan again on the new base","fix the PR by hand",O_DROP);
-const J_CI=J("fix the failing checks on the PR by hand","run plan again with the CI failure in the task text",O_DROP);
+const J_CI=Object.assign(J("fix the failing checks on the PR by hand","run plan again with the CI failure in the task text",O_DROP),{r:true});
 function capped(){
 return state.agents-state.pathChecks-state.census-state.buildResets-state.tail-!!state.lock;
 }
@@ -4550,6 +4553,17 @@ const rcOf=(ref)=>((sealedRs(ref.plan_facts.ruleset_surface)||{}).checks||[]);
 function rulesetGaps(rs){
 return rs&&rs.unreadable.length?[{gate:"org-rulesets",reason:rs.unreadable.join("; ")}]:[];
 }
+function planScopePaths(pf,criteria){
+const out=planScopeFiles(pf);
+for(const c of criteria||[])for(const f of(c&&Array.isArray(c.test_files)?c.test_files:[]))out.push(String(f));
+for(const e of(pf&&Array.isArray(pf.changed_symbols)?pf.changed_symbols:[]))
+for(const o of(e&&Array.isArray(e.occurrences)?e.occurrences:[]))
+if(o&&o.criterion&&typeof o.at==="string"){
+const m=OCCURRENCE_RE.exec(o.at);
+if(m)out.push(m[1]);
+}
+return out;
+}
 function makeTargets(obligations){
 const out=[];
 for(const o of obligations||[]){
@@ -5259,6 +5273,9 @@ return{joined,partOk,countOf,readParts};
 async function buildFromRef(input,date,tiny,lay,ws,opt){
 state.mode="build";
 enter("LOAD");
+if(opt.hold)opt.hold.repair=repairJ;
+let tcSeen=false;
+const capped0=capped();
 state.buildRef=tiny;
 state.pendingReplanRef=null;
 state.sealedRelaxed=null;
@@ -6795,6 +6812,34 @@ if(frozen)for(const e of refs)if(e&&typeof e.name==="string"&&e.tag_sha)frozen.g
 },
 });
 }
+async function repairJ(e){
+if(!state.unattended||e.cls!=="judgment"||e.seq!==state.repairSeq)return null;
+const iac=planScopePaths(planFacts,criteria).map((q)=>normPath(String(q))).filter(isIacPath);
+const why=state.stopLog.indexOf("safety")>=0
+?"a safety stop is pending"
+:state.prUpdated
+?"the PR branch was updated in this run"
+:state.autoReplanned||state.loop.replans||history.replans
+?"the plan was re-planned already"
+:iacTouched||iac.length
+?"the plan touches an IaC path"
+:tcSeen
+?"the coder named a test conflict"
+:(state.gates.held_out||{}).seen
+?"this build already ran the held-out gate"
+:capped()+6+(capped()-capped0)>MAX_AGENTS
+?"no agent headroom for a re-plan and a build of this size ("+capped()+" of "+MAX_AGENTS+" capped agents used)"
+:null;
+if(why){
+autoDecide("repair.judgment","ask",why);
+return null;
+}
+edge("repair.judgment",1);
+autoDecide("repair.judgment","re-plan","the "+(e.gate||"judgment")+" stop: one re-plan, its reason as the plan finding");
+const h=await hasher("hasher:repair",mainWt,hashedFiles,"Code");
+Object.assign(state,{stopClass:null,stopGate:null,options:null});
+return planWrong("repair",[{criterion:null,finding:e.reason}],h.fingerprint.head,h.fingerprint.tree);
+}
 const testJudgeReplan=(tl)=>planWrong("test-judge",tl.plan,tl.fp.head,tl.fp.tree);
 async function testLoop(pending,codeFindings){
 enter("TESTS");
@@ -7064,6 +7109,7 @@ if(coderFile)halt("s","needs_human","code round "+m+": "+coderFile,coder.status!
 const coderDriftOk=!viol.length&&coder.status==="ok"?driftOf("fleet-coder",coder):null;
 const tc=!viol.length&&!updRound&&coder.status==="needs_human"?testConflictOf(coder.test_conflict):null;
 if(tc)checkRole("fleet-coder",coder);
+if(tc)tcSeen=true;
 if(tc)gate("code round "+m+": the coder names a test conflict in "+logPath(tc.test)+" ("+logPath(tc.findings.join(", "))+") -> code judge");
 else if(!viol.length&&!coderDriftOk){
 checkRole("fleet-coder",coder);
@@ -7954,7 +8000,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "9ecbedff2b74f36852e77f6ab6b27aaa91b10d205f0dbf1b626ec8454d83babe";
+const RUN_SHA256 = "89bac9831aba069342974a4c896948ae2650427a8f60ec800fa6151e607211c4";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
@@ -8045,8 +8091,15 @@ const a=env.a;
 seamAdopt(env.g);
 log((state.tag=runTag()));
 let res;
+const hold={};
 try{
-const out=await buildFromRef(a.input,a.date,a.tiny,a.lay,a.ws,a.opt);
+let out;
+try{
+out=await buildFromRef(a.input,a.date,a.tiny,a.lay,a.ws,Object.assign({},a.opt,{hold}));
+}catch(e){
+out=e instanceof Stop&&hold.repair?await hold.repair(e):null;
+if(!out)throw e;
+}
 res=out&&typeof out==="object"&&Object.prototype.hasOwnProperty.call(out,"__fleet_replan")?{replan:out.__fleet_replan}:{out};
 }catch(e){
 res=

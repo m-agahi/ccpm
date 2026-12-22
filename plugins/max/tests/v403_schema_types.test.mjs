@@ -1039,6 +1039,8 @@ const READS = {
   // 8.7.0: and the null retry's TAIL_RE count; 8.9.5 (yaadgaar #112): AUTO_READ_RE is gone (no auto reads)
   dispatch: { "label string-re": ["parsed: the script's own step label", 2] },
   callRole: { "label string-re": "parsed: the script's own step label" },
+  // 9.0.8 (yaadgaar #126 car 8): retry.read of a judge-type role: the TAIL_RE count of its retry
+  roleRetry: { "label string-re": "parsed: the script's own step label" },
   fmtDur: { "s number": "prog:pr_body_block:wall_s" },
   buildFromRef: {
     // 8.10.21 (review of #178): the open-decisions ask of a confirm auto build

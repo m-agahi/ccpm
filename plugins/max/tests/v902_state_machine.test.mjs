@@ -58,6 +58,8 @@ test("9.0.2 #126 car 3: the edge sites are pinned, in source order (R3)", () => 
   assert.deepEqual(
     SCAN.sites.map((s) => s.fn + " " + s.id + " " + s.round),
     [
+      // 9.0.8 (car 8): retry.read, taken in readRetry (dispatch, callRole, retryOnDrift)
+      "readRetry retry.read ++l.retries",
       "planFindingsStop plan.secret|plan.audit eid ? 1 : r + 1",
       "shipSteps push.hook state.rounds.code",
       "shipSteps replan.judge 1",
@@ -68,6 +70,8 @@ test("9.0.2 #126 car 3: the edge sites are pinned, in source order (R3)", () => 
       "ciStep ci.rewatch 1",
       "ciStep ci.fix nci",
       "ciStep ci.rerun 1",
+      // 9.0.8 (car 8): repair.judgment, taken in the child's repairJ
+      "repairJ repair.judgment 1",
       "testLoop tests.fix i + 1",
       "testLoop replan.judge 1",
       "testLoop tests.fix i + 1",
@@ -89,7 +93,7 @@ test("9.0.2 #126 car 3: the edge sites are pinned, in source order (R3)", () => 
   );
   // every state is entered somewhere, and every edge has a site
   assert.deepEqual(SCAN.states.map((s) => s.name), ["INTAKE", "PLAN", "SEAL", "CONFIRM", "LOAD", "TESTS", "FREEZE", "CODE", "COMMIT", "PUSH", "PR", "REVIEW", "WRITEBACK", "STATS", "READY", "CI", "REPLAN", "DONE", "STOP"]);
-  assert.deepEqual(Object.keys(SCAN.edges).sort(), ["ci.fix", "ci.rerun", "ci.rewatch", "ci.update", "code.aug", "code.clippy", "code.fix", "code.tests", "commit.hook", "plan.audit", "plan.secret", "push.hook", "replan.build", "replan.judge", "review.body", "review.code", "review.update", "tests.fix"]);
+  assert.deepEqual(Object.keys(SCAN.edges).sort(), ["ci.fix", "ci.rerun", "ci.rewatch", "ci.update", "code.aug", "code.clippy", "code.fix", "code.tests", "commit.hook", "plan.audit", "plan.secret", "push.hook", "repair.judgment", "replan.build", "replan.judge", "retry.read", "review.body", "review.code", "review.update", "tests.fix"]);
 });
 
 test("9.0.2 #126 car 3: each cap of EDGES is the constant its site checks; a once-only edge has cap 1", () => {
@@ -103,7 +107,9 @@ test("9.0.2 #126 car 3: each cap of EDGES is the constant its site checks; a onc
   assert.equal(E["review.update"].cap, c("MAX_UPDATE_REVIEWS"));
   assert.equal(E["review.body"].cap, c("MAX_BODY_FIXES"));
   assert.equal(E["ci.fix"].cap, c("MAX_CI_FIX"));
-  for (const id of ["plan.secret", "code.aug", "code.clippy", "ci.update", "ci.rewatch", "ci.rerun", "replan.judge", "replan.build"]) assert.equal(E[id].cap, 1, id);
+  for (const id of ["plan.secret", "code.aug", "code.clippy", "ci.update", "ci.rewatch", "ci.rerun", "replan.judge", "replan.build", "repair.judgment"]) assert.equal(E[id].cap, 1, id);
+  // 9.0.8 (car 8)
+  assert.equal(E["retry.read"].cap, c("MAX_READ_RETRIES"));
 });
 
 // ---------------------------------------------------------------- 3: mutations

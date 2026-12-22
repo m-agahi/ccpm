@@ -4133,6 +4133,8 @@ const STOP_CLASS = { s: "safety", m: "mechanical", t: "transient", j: "judgment"
 function stop(cls, status, reason) {
   state.stopClass = cls && cls.j ? "judgment" : (typeof cls === "string" && Object.prototype.hasOwnProperty.call(STOP_CLASS, cls) && STOP_CLASS[cls]) || "safety";
   if (cls && cls.j) state.options = cls.j;
+  // 9.0.8 (car 8): the seq of a stop that repair.judgment may repair (a class with r: J_BUILD, J_FIX, J_CI)
+  if (cls && cls.r) state.repairSeq = state.stopLog.length;
   state.stopLog.push(state.stopClass);
   // 9.0.2 (yaadgaar #126 car 3): the first safety stop, for edge() to throw again when a catch swallowed it
   if (state.stopClass === "safety" && !state.safety) state.safety = { status, reason, gate: state.stopGate };
@@ -4241,6 +4243,8 @@ const state = {
   // ({status, reason, gate}) that stop() raised
   at: null,
   safety: null,
+  // 9.0.8 (car 8): the seq of the last stop raised with a class that carries r (repair.judgment), or null
+  repairSeq: null,
 };
 
 function gate(msg) {
@@ -4363,6 +4367,11 @@ const EDGES = {
   // 9.0.3: taken in drive(), the parent's buildFromRef loop (replan no longer calls buildFromRef; drive() loops);
   // 9.0.4: its round is the run's count of re-plan builds (state.loop.replans), so edge() caps the loop itself
   "replan.build": ["REPLAN", "LOAD", 1],
+  // 9.0.8 (car 8, design 4): unattended, a J_BUILD, J_FIX or J_CI stop re-plans once per run, its reason the plan
+  // finding (the consts' second option, taken by the script); refused after update-branch, after a re-plan (this run
+  // or the loaded ref's), on IaC, after a coder test conflict, after the held-out gate, with no agent headroom.
+  // Taken in the child's repairJ (runChild calls it with the stop); drive() then runs replan as for plan_wrong
+  "repair.judgment": ["TESTS CODE COMMIT PUSH REVIEW CI", "REPLAN", 1],
   // 9.0.8 (car 8, design 4): a null result of a read-only step (judge agent type: dispatch, callRole, retryOnDrift)
   // runs once more in place, one model tier up (ADR-1364): once per label, MAX_READ_RETRIES per run (readRetry).
   // Any state, back to the same state (*). A second null stops as before (transient); a write step's null stays safety
@@ -4457,7 +4466,8 @@ function edge(id, n, fp) {
 // cap's internal stop). Yes takes the edge retry.read (a pending safety stop and the run cap first)
 function readRetry(label) {
   const l = state.loop;
-  if (l.retries >= MAX_READ_RETRIES || l.read.indexOf(label) >= 0 || capped() + 1 > MAX_AGENTS) return false;
+  // a pending safety stop (one a catch swallowed): no retry; the site's stop stands, and the class is the 8.10.9 one
+  if (state.stopLog.indexOf("safety") >= 0 || l.retries >= MAX_READ_RETRIES || l.read.indexOf(label) >= 0 || capped() + 1 > MAX_AGENTS) return false;
   l.read.push(label);
   edge("retry.read", ++l.retries);
   return true;
@@ -4532,11 +4542,13 @@ const J_SYMS = (s) => J("edit the task so the plan does not change " + ([].conca
 const J_GATE = (g) => J("run again with unattended: the " + g + " gate is then listed in gates_not_run", "edit the task text so it does not require the " + g + " gate, then run plan again", O_DROP);
 // ONLY_ENGINE_END
 // ONLY_RUN_BEGIN
-const J_BUILD = (b) => J("finish the change by hand on branch " + b + ", then open the PR yourself", "run plan again with the judge findings in the task text", O_DROP);
+// 9.0.8 (yaadgaar #126 car 8): J_BUILD, J_FIX and J_CI carry r: a judgment class that repair.judgment may repair,
+// unattended (design 4)
+const J_BUILD = (b) => Object.assign(J("finish the change by hand on branch " + b + ", then open the PR yourself", "run plan again with the judge findings in the task text", O_DROP), { r: true });
 const J_PR = J("fix the PR title or body by hand, then " + SAME_PLAN_REF, "close the PR, then " + SAME_PLAN_REF, O_DROP);
-const J_FIX = J("fix the findings on the PR by hand", "run plan again with the findings in the task text", O_DROP);
+const J_FIX = Object.assign(J("fix the findings on the PR by hand", "run plan again with the findings in the task text", O_DROP), { r: true });
 const J_BASE = J("run plan again on the new base", "fix the PR by hand", O_DROP);
-const J_CI = J("fix the failing checks on the PR by hand", "run plan again with the CI failure in the task text", O_DROP);
+const J_CI = Object.assign(J("fix the failing checks on the PR by hand", "run plan again with the CI failure in the task text", O_DROP), { r: true });
 // ONLY_RUN_END
 function capped() {
   // 8.0.1 (#76): the run lock claim sits outside the cap too
@@ -6888,7 +6900,7 @@ function rulesetGaps(rs) {
   return rs && rs.unreadable.length ? [{ gate: "org-rulesets", reason: rs.unreadable.join("; ") }] : [];
 }
 // ONLY_RUN_END
-// ONLY_ENGINE_BEGIN
+// 9.0.8 (car 8): shared (repair.judgment's IaC check)
 function planScopePaths(pf, criteria) {
   const out = planScopeFiles(pf);
   // review of #135 (N1): every entry, as normCriteria keeps it (normPath(String(x)))
@@ -6901,7 +6913,6 @@ function planScopePaths(pf, criteria) {
       }
   return out;
 }
-// ONLY_ENGINE_END
 // ONLY_RUN_BEGIN
 function makeTargets(obligations) {
   const out = [];
@@ -8742,6 +8753,10 @@ function partReader(o) {
 async function buildFromRef(input, date, tiny, lay, ws, opt) {
   state.mode = "build";
   enter("LOAD");
+  // 9.0.8 (car 8): runChild's handle on repairJ (repair.judgment, opt.hold); tcSeen: a coder named a test conflict
+  if (opt.hold) opt.hold.repair = repairJ;
+  let tcSeen = false;
+  const capped0 = capped();
   state.buildRef = tiny;
   state.pendingReplanRef = null;
   // 8.9.2 (#116 a): the relaxed list sealed in this ref (null until it loads, and for a ref sealed before 8.9.2)
@@ -10551,6 +10566,39 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       },
     });
   }
+  // 9.0.8 (yaadgaar #126 car 8, design 4, ADR-1397): repair.judgment. An unattended stop of a class with r (J_BUILD,
+  // J_FIX, J_CI; state.repairSeq is its seq) re-plans once: its reason is the plan finding, and the re-plan passes
+  // the plan audit and the auto gates again (replan, as plan_wrong). Null keeps the stop as it is (attended: no
+  // decision; unattended: an ask decision names the refusal)
+  async function repairJ(e) {
+    if (!state.unattended || e.cls !== "judgment" || e.seq !== state.repairSeq) return null;
+    // the re-plan (its worktree, planner, audit, commit, reset: 5, and this hasher), then a build as large as this one
+    const iac = planScopePaths(planFacts, criteria).map((q) => normPath(String(q))).filter(isIacPath);
+    const why = state.stopLog.indexOf("safety") >= 0
+      ? "a safety stop is pending"
+      : state.prUpdated
+      ? "the PR branch was updated in this run"
+      : state.autoReplanned || state.loop.replans || history.replans
+        ? "the plan was re-planned already"
+        : iacTouched || iac.length
+          ? "the plan touches an IaC path"
+          : tcSeen
+            ? "the coder named a test conflict"
+            : (state.gates.held_out || {}).seen
+              ? "this build already ran the held-out gate"
+              : capped() + 6 + (capped() - capped0) > MAX_AGENTS
+                ? "no agent headroom for a re-plan and a build of this size (" + capped() + " of " + MAX_AGENTS + " capped agents used)"
+                : null;
+    if (why) {
+      autoDecide("repair.judgment", "ask", why);
+      return null;
+    }
+    edge("repair.judgment", 1);
+    autoDecide("repair.judgment", "re-plan", "the " + (e.gate || "judgment") + " stop: one re-plan, its reason as the plan finding");
+    const h = await hasher("hasher:repair", mainWt, hashedFiles, "Code");
+    Object.assign(state, { stopClass: null, stopGate: null, options: null });
+    return planWrong("repair", [{ criterion: null, finding: e.reason }], h.fingerprint.head, h.fingerprint.tree);
+  }
   const testJudgeReplan = (tl) => planWrong("test-judge", tl.plan, tl.fp.head, tl.fp.tree);
   async function testLoop(pending, codeFindings) {
     enter("TESTS");
@@ -10868,6 +10916,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       // 7.4.0 (#61): a well-formed test conflict goes to the code judge this round (no hash change, role file checked)
       const tc = !viol.length && !updRound && coder.status === "needs_human" ? testConflictOf(coder.test_conflict) : null;
       if (tc) checkRole("fleet-coder", coder);
+      if (tc) tcSeen = true;
       if (tc) gate("code round " + m + ": the coder names a test conflict in " + logPath(tc.test) + " (" + logPath(tc.findings.join(", ")) + ") -> code judge");
       else if (!viol.length && !coderDriftOk) {
         checkRole("fleet-coder", coder);
@@ -12101,7 +12150,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "9ecbedff2b74f36852e77f6ab6b27aaa91b10d205f0dbf1b626ec8454d83babe";
+const RUN_SHA256 = "89bac9831aba069342974a4c896948ae2650427a8f60ec800fa6151e607211c4";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));
@@ -12319,8 +12368,16 @@ async function runChild(env) {
   // 8.10.10 (#192): the child's narrator lines start with its run tag
   log((state.tag = runTag()));
   let res;
+  const hold = {};
   try {
-    const out = await buildFromRef(a.input, a.date, a.tiny, a.lay, a.ws, a.opt);
+    let out;
+    try {
+      out = await buildFromRef(a.input, a.date, a.tiny, a.lay, a.ws, Object.assign({}, a.opt, { hold }));
+    } catch (e) {
+      // 9.0.8 (car 8): repair.judgment: a repaired stop answers {replan}; else the stop stands
+      out = e instanceof Stop && hold.repair ? await hold.repair(e) : null;
+      if (!out) throw e;
+    }
     res = out && typeof out === "object" && Object.prototype.hasOwnProperty.call(out, "__fleet_replan") ? { replan: out.__fleet_replan } : { out };
   } catch (e) {
     res =

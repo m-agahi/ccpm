@@ -2980,6 +2980,7 @@ const STOP_CLASS={s:"safety",m:"mechanical",t:"transient",j:"judgment"};
 function stop(cls,status,reason){
 state.stopClass=cls&&cls.j?"judgment":(typeof cls==="string"&&Object.prototype.hasOwnProperty.call(STOP_CLASS,cls)&&STOP_CLASS[cls])||"safety";
 if(cls&&cls.j)state.options=cls.j;
+if(cls&&cls.r)state.repairSeq=state.stopLog.length;
 state.stopLog.push(state.stopClass);
 if(state.stopClass==="safety"&&!state.safety)state.safety={status,reason,gate:state.stopGate};
 throw new Stop(status,reason);
@@ -3048,6 +3049,7 @@ unattended:null,
 autoDecisions:[],
 at:null,
 safety:null,
+repairSeq:null,
 };
 function gate(msg){
 state.gateLog.push(msg);
@@ -3110,6 +3112,7 @@ const EDGES={
 "ci.rerun":["CI","CI",1],
 "replan.judge":["TESTS CODE REVIEW","REPLAN",1],
 "replan.build":["REPLAN","LOAD",1],
+"repair.judgment":["TESTS CODE COMMIT PUSH REVIEW CI","REPLAN",1],
 "retry.read":["*","*",3],
 };
 const MAX_READ_RETRIES=3;
@@ -3170,7 +3173,7 @@ state.at=to;
 }
 function readRetry(label){
 const l=state.loop;
-if(l.retries>=MAX_READ_RETRIES||l.read.indexOf(label)>=0||capped()+1>MAX_AGENTS)return false;
+if(state.stopLog.indexOf("safety")>=0||l.retries>=MAX_READ_RETRIES||l.read.indexOf(label)>=0||capped()+1>MAX_AGENTS)return false;
 l.read.push(label);
 edge("retry.read",++l.retries);
 return true;
@@ -6577,7 +6580,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "9ecbedff2b74f36852e77f6ab6b27aaa91b10d205f0dbf1b626ec8454d83babe";
+const RUN_SHA256 = "89bac9831aba069342974a4c896948ae2650427a8f60ec800fa6151e607211c4";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

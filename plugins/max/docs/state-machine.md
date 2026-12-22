@@ -99,6 +99,7 @@ The round cap is the bound of the site that takes the edge; `edge()` checks it a
 | `ci.rerun` | CI | CI | 1 | no | CI red, not caused by the diff, every failure an Actions run: one rerun of the failed jobs per CI step |
 | `replan.judge` | TESTS, CODE, REVIEW | REPLAN | 1 | no | a plan_wrong verdict or a plan-target finding: the re-plan; drive() (the parent's buildFromRef) builds at most one re-plan per run (unattended, state.autoReplanned), else it returns awaiting_confirmation |
 | `replan.build` | REPLAN | LOAD | 1 | no | unattended: the re-plan passed its auto gates and builds in this run, once per run (state.autoReplanned); 9.0.3: taken in drive(), the parent's buildFromRef loop (replan no longer calls buildFromRef; drive() loops); 9.0.4: its round is the run's count of re-plan builds (state.loop.replans), so edge() caps the loop itself |
+| `repair.judgment` | TESTS, CODE, COMMIT, PUSH, REVIEW, CI | REPLAN | 1 | no | 9.0.8 (car 8, design 4): unattended, a J_BUILD, J_FIX or J_CI stop re-plans once per run, its reason the plan finding (the consts' second option, taken by the script); refused after update-branch, after a re-plan (this run or the loaded ref's), on IaC, after a coder test conflict, after the held-out gate, with no agent headroom. Taken in the child's repairJ (runChild calls it with the stop); drive() then runs replan as for plan_wrong |
 | `retry.read` | any | the same state | 3 (`MAX_READ_RETRIES`) | no | 9.0.8 (car 8, design 4): a null result of a read-only step (judge agent type: dispatch, callRole, retryOnDrift) runs once more in place, one model tier up (ADR-1364): once per label, MAX_READ_RETRIES per run (readRetry). Any state, back to the same state (*). A second null stops as before (transient); a write step's null stays safety |
 
 ## Edge sites
@@ -119,23 +120,24 @@ Every `edge()` call, in source order, with the round the site passes.
 | 9 | `ciStep` | `ci.rewatch` | `1` | no |
 | 10 | `ciStep` | `ci.fix` | `nci` | yes |
 | 11 | `ciStep` | `ci.rerun` | `1` | no |
-| 12 | `testLoop` | `tests.fix` | `i + 1` | yes |
-| 13 | `testLoop` | `replan.judge` | `1` | no |
-| 14 | `testLoop` | `tests.fix` | `i + 1` | yes |
-| 15 | `buildFromRef` | `code.fix` | `m` | yes |
+| 12 | `repairJ` | `repair.judgment` | `1` | no |
+| 13 | `testLoop` | `tests.fix` | `i + 1` | yes |
+| 14 | `testLoop` | `replan.judge` | `1` | no |
+| 15 | `testLoop` | `tests.fix` | `i + 1` | yes |
 | 16 | `buildFromRef` | `code.fix` | `m` | yes |
-| 17 | `buildFromRef` | `code.clippy` | `1` | no |
-| 18 | `buildFromRef` | `replan.judge` | `1` | no |
-| 19 | `buildFromRef` | `code.fix` | `m` | yes |
-| 20 | `buildFromRef` | `code.tests` | `m` | yes |
-| 21 | `buildFromRef` | `code.fix` | `m` | yes |
+| 17 | `buildFromRef` | `code.fix` | `m` | yes |
+| 18 | `buildFromRef` | `code.clippy` | `1` | no |
+| 19 | `buildFromRef` | `replan.judge` | `1` | no |
+| 20 | `buildFromRef` | `code.fix` | `m` | yes |
+| 21 | `buildFromRef` | `code.tests` | `m` | yes |
 | 22 | `buildFromRef` | `code.fix` | `m` | yes |
 | 23 | `buildFromRef` | `code.fix` | `m` | yes |
-| 24 | `buildFromRef` | `code.aug` | `1` | no |
-| 25 | `buildFromRef` | `code.fix` | `m` | yes |
+| 24 | `buildFromRef` | `code.fix` | `m` | yes |
+| 25 | `buildFromRef` | `code.aug` | `1` | no |
 | 26 | `buildFromRef` | `code.fix` | `m` | yes |
-| 27 | `buildFromRef` | `commit.hook` | `m` | yes |
-| 28 | `buildFromRef` | `replan.build` | `++state.loop.replans` | no |
+| 27 | `buildFromRef` | `code.fix` | `m` | yes |
+| 28 | `buildFromRef` | `commit.hook` | `m` | yes |
+| 29 | `buildFromRef` | `replan.build` | `++state.loop.replans` | no |
 
 ## Round loops and what is not an edge
 
