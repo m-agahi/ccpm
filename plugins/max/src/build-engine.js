@@ -5093,7 +5093,8 @@ async function relayPaged(label, v, key, worktree, phaseName, item) {
     const pg = r.page;
     const why =
       r.status !== "ok" ? "returned " + r.status + ": " + String(r.reason || "no reason").slice(0, 300)
-      : programProblem(r, "hasher") || (!relayDigestOk(r, progKeys("hasher:page"), "hasher") ? "the relayed page" + NOT_DIGEST
+      // (relayDigestOk refuses another program first)
+      : (!relayDigestOk(r, progKeys("hasher:page"), "hasher") ? "the relayed page" + NOT_DIGEST
       : canonical(r.args) !== canonical(args) ? OTHER_ARGS + " (" + String(JSON.stringify(r.args)).slice(0, 300) + ")"
       : !pg || pg.index !== k || pg.count !== v.pages || typeof r.text !== "string" ? "the page is not page " + k + " of " + v.pages : null);
     if (why) halt("s", "failed", pl + ": " + why);
@@ -12381,7 +12382,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "a2700c5e0e8a66ea611c31baf13dcabd5472e4d0981e68b0542f6efe040753c3";
+const RUN_SHA256 = "b7ce640c322e2fe679337f517d81eaf3d916f2cf81e5d6a72e3f876cc1a82237";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

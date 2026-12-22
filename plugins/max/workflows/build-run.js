@@ -3615,7 +3615,7 @@ const r=await dispatch(pl,pagePrompt({file,page:k}),{schema:PAGE_SCHEMA,agentTyp
 const pg=r.page;
 const why=
 r.status!=="ok"?"returned "+r.status+": "+String(r.reason||"no reason").slice(0,300)
-:programProblem(r,"hasher")||(!relayDigestOk(r,progKeys("hasher:page"),"hasher")?"the relayed page"+NOT_DIGEST
+:(!relayDigestOk(r,progKeys("hasher:page"),"hasher")?"the relayed page"+NOT_DIGEST
 :canonical(r.args)!==canonical(args)?OTHER_ARGS+" ("+String(JSON.stringify(r.args)).slice(0,300)+")"
 :!pg||pg.index!==k||pg.count!==v.pages||typeof r.text!=="string"?"the page is not page "+k+" of "+v.pages:null);
 if(why)halt("s","failed",pl+": "+why);
@@ -8136,7 +8136,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "a2700c5e0e8a66ea611c31baf13dcabd5472e4d0981e68b0542f6efe040753c3";
+const RUN_SHA256 = "b7ce640c322e2fe679337f517d81eaf3d916f2cf81e5d6a72e3f876cc1a82237";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

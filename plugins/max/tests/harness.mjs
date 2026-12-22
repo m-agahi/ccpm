@@ -529,6 +529,8 @@ async function runOneCore(script, args0, sink) {
     if (mut && r && typeof r === "object" && (mut.label instanceof RegExp ? mut.label.test(base) : mut.label === base)) r = mut.fn(r, prompt, label);
     // 7.3.0 (#42): a load-parked stub in the 7.2.0 shape becomes the meta relay (after any mutation)
     if (base === "infra:load-parked" && r && r.parked && Array.isArray(r.parked.draft_chunks)) r = parkedMeta(r);
+    // 9.0.11 (#118, the ADR-0645 sweep): MAX_PAGE_ALL=1 relays every non-empty path list as page 0 (after any mutation)
+    if (PAGE_ALL && r && typeof r === "object" && !rawResults.has(r)) r = pageAll(base, r, prompt);
     return r;
   };
   // 8.0.0 (#62 B2): an unscripted surfaces step relays, in each program's slot, what that program's own
@@ -1371,6 +1373,37 @@ export function pagedOf(key, xs, scratch) {
   const file = scratch + "/pages/" + key + "-" + sum + ".json";
   PAGE_STORE.set(file, text);
   return { count: xs.length, sha256: sum, pages: Math.ceil(Array.from(text).length / 32000), file };
+}
+// 9.0.11 (#118): the non-weakening sweep's mode: every non-empty path list a program step relays travels as page 0,
+// and its digest is recomputed only when it held before (a broken relay stays broken)
+export const PAGE_ALL = process.env.MAX_PAGE_ALL === "1";
+const PAGE_LISTS = [
+  [/^hasher:/, null, ["changed", "added"]],
+  [/^hasher:/, "hashes", ["suspicious"]],
+  [/^infra:verify-plan$/, null, ["changed_since"]],
+  [/^infra:fleet-scan:/, null, ["diff", "commits"]],
+  [/^infra:tf-gate:/, null, ["iac_files"]],
+  [/^infra:review-paths:/, null, ["changed_paths"]],
+  [/^infra:surfaces:/, "changed_defs", ["excluded", "unclassified", "unattributed", "unproven", "generated"]],
+];
+function pageAll(label, r, prompt) {
+  const hits = PAGE_LISTS.filter(([re]) => re.test(label));
+  if (!hits.length || r.status !== "ok") return r;
+  const i = inputsOf(prompt);
+  const scratch = i.scratch_dir || String(i.main_worktree || i.worktree).replace(/\/+[^/]+\/*$/, "") + "/scratch";
+  const was = JSON.stringify(redigest(label, JSON.parse(JSON.stringify(r)), prompt));
+  const valid = was === JSON.stringify(r);
+  let moved = false;
+  for (const [, slot, keys] of hits) {
+    const o = slot ? r[slot] : r;
+    if (!o || typeof o !== "object") continue;
+    for (const k of keys)
+      if (Array.isArray(o[k]) && o[k].length) {
+        o[k] = pagedOf(k, o[k], scratch);
+        moved = true;
+      }
+  }
+  return moved && valid ? redigest(label, r, prompt) : r;
 }
 // hasher.py page <file> <k> over PAGE_STORE: a file whose text does not hash to its name fails as the program does
 export function pageOut(prompt) {

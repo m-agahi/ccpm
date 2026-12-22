@@ -41,8 +41,11 @@ path lists. A big `changed` list (or any path list below) no longer stops the ru
   mode and its refusals, review_paths, verify_since and fleet_scan), and the workflow (a 200 KB
   `changed` builds; each of the three mismatches and a failed page stops safety with one dispatch; a
   null page gets one retry, two stop transient; 21 pages stop at relay-size, 20 are read; a run at
-  its exact agent cap still reads its pages; verify-plan and review-paths pages).
-  `v9010_foreign_refs.test.mjs` reads the new log line.
+  its exact agent cap still reads its pages; verify-plan and review-paths pages), one mutation check
+  per new guard, and two non-weakening pairs (a paged `suspicious` list and a paged `fleet_scan`
+  list give the inline verdict). `v9010_foreign_refs.test.mjs` reads the new log line.
+- `harness.mjs`: `MAX_PAGE_ALL=1` relays every non-empty path list of a program step as page 0
+  (the ADR-0645 sweep runs the whole suite in that mode against the inline mode).
 
 ## [9.0.10] - 2026-12-22
 

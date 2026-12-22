@@ -379,7 +379,8 @@ test("9.0.11 #118 guard: page 0 not under the scratch pages dir, or not {count, 
     ["file of another key", (x) => Object.assign(x, { file: x.file.replace("/changed-", "/added-") })],
     ["extra key", (x) => Object.assign(x, { sample: [] })],
     ["pages 0", (x) => Object.assign(x, { pages: 0 })],
-    ["sha not hex", (x) => Object.assign(x, { sha256: "Z".repeat(64) })],
+    // the file named by the same non-hex text: only the hex check stops it before a page read
+    ["sha not hex", (x) => Object.assign(x, { sha256: "Z".repeat(64), file: x.file.replace(x.sha256, "Z".repeat(64)) })],
   ]) {
     const { s } = bigChanged();
     const base = s[PC1];
@@ -481,4 +482,15 @@ test("9.0.11 #21 non-weakening: a paged fleet_scan list still refuses the plan d
   assert.equal(a.result.stop_gate, "scope", a.result.reason);
   assert.deepEqual([b.result.status, b.result.stop_gate, b.result.reason], [a.result.status, a.result.stop_gate, a.result.reason]);
   assert.ok(pageCalls(b).length >= 2, b.labels.join(", "));
+});
+
+test("9.0.11 #118 ruling 1 guard: readRetry gives a page read its retry with no agent headroom, and no other label", () => {
+  const i = SOURCE.indexOf("\nfunction readRetry(");
+  const body = SOURCE.slice(i, SOURCE.indexOf("\n}\n", i) + 3);
+  const mk = new Function("state", "capped", "edge", "MAX_AGENTS", "MAX_READ_RETRIES", "PAGE_RE", body + "\nreturn readRetry;");
+  const PAGE_RE = new RegExp(/const PAGE_RE = \/(.*)\/;/.exec(SOURCE)[1].replace(/\\\//g, "/"));
+  const at = (cap) => mk({ stopLog: [], loop: { retries: 0, read: [] } }, () => cap, () => {}, 100, 3, PAGE_RE);
+  assert.equal(at(100)(pl(3)), true, "a page read at the cap");
+  assert.equal(at(100)("infra:branch-scan"), false, "another read at the cap");
+  assert.equal(at(99)("infra:branch-scan"), true, "another read with headroom");
 });
