@@ -3228,7 +3228,7 @@ function budgetStop(at){
 const n=Object.values(TOK).reduce((a,b)=>a+b,0);
 const cap=state.runBudget||RUN_BUDGET;
 if(n<cap)return;
-state.options=["run again with the result's checkpoint or freeze_digest (when it has one): it resumes there","raise run_budget in the policy file","drop the task"];
+state.options=["run again with the result's checkpoint, freeze_digest or plan_ref (when it has one): it resumes there","raise run_budget in the policy file","drop the task"];
 halt("s","needs_human","run budget: "+n+" output tokens of "+cap+" spent before "+at,"budget");
 }
 function reserve(n,what){
@@ -3745,6 +3745,7 @@ if(state.freezeDigest&&status!=="ok"&&status!=="awaiting_confirmation"){
 out.freeze_digest=state.freezeDigest;
 if(!out.plan_ref&&state.freezePlanRef)out.plan_ref=state.freezePlanRef;
 }
+if(!out.plan_ref&&state.buildRef&&state.buildRef!==state.launchRef&&status!=="ok"&&status!=="awaiting_confirmation")out.plan_ref=state.buildRef;
 return out;
 }
 function cleanRepo(r){
@@ -6553,7 +6554,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "60eb7982bb7d4d5af1db7bdada47054516e3207a362124f055ee882d8ad27c1f";
+const RUN_SHA256 = "383abd865013b091f98782a5ffc1690b5b39542e3d454df5ff136bc6bceb529d";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

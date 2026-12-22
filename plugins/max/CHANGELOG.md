@@ -57,6 +57,17 @@ the run goes on. The agent cap of 100 is unchanged and is still the only agent s
   run's claim.
 - The per-run counters live in `state.loop` (they cross the seam with `state`); the persisted
   `loop` record is unchanged.
+- The run-budget stop's first option reads "run again with the result's checkpoint, freeze_digest or
+  plan_ref (when it has one): it resumes there".
+
+### Fixed
+
+- A stop of a build that adopted a ref this run sealed (an in-run re-plan, or a plan launch that
+  built in the same run) returns that ref as `plan_ref` when no other handle set one (delta review 3
+  of #204, Max ruled). Before, a stop before the rebuilt build's freeze (any safety stop there, on
+  master too, and car 7's run cap at the `TESTS` entry) returned no `freeze_digest` and no `plan_ref`:
+  no handle. `finishStop` adds `state.buildRef` when it is not `state.launchRef`. `state.milestone`
+  is still not cleared on a re-plan (main files it).
 
 ### Tests
 
@@ -74,6 +85,9 @@ the run goes on. The agent cap of 100 is unchanged and is still the only agent s
   the committed run-state); after update-branch no stop at `ci.rewatch` (the run merges); the
   first `FREEZE` entry's stop re-runs as a frozen resume past a workspace that refuses any other
   re-run. `v740`: no stop at a review-sourced re-plan's `REPLAN` entry or `replan.build` edge.
+- `v740`: the rebuilt build of a review-sourced re-plan stops at its `TESTS` entry with the new
+  sealed ref as `plan_ref`, and the re-run with it builds the new ref to `ok`. `v903`: a write
+  step's null result before the rebuilt build's freeze returns the re-plan's ref as `plan_ref`.
 - `v870`: "the first test round before the freeze is not checked" is 8.7.0's again. "A code round
   after the first commit is not checked" becomes the clean `review.code` loop-back stop and its
   re-run at the review. New: the first `FREEZE` entry is not checked (the stop comes before the

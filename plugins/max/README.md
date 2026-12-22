@@ -1541,7 +1541,9 @@ names at most 5 findings by an identifier-shaped symbol or criterion id, and lea
   not after update-branch, not with an unadopted re-plan ref, not with changed frozen tests, not on
   a dirty tree before the freeze or after a run-state milestone); the next check with
   a handle stops the run (before the coder after the freeze, or an entry after the next run-state
-  write), and the round caps bound the overshoot. Report-only, with a `warning: budget
+  write), and the round caps bound the overshoot. A stop of a build that adopted a ref the run sealed
+  (a re-plan, or a plan launch that built in the same run) returns that ref as `plan_ref` when no
+  other handle set one (9.0.7). Report-only, with a `warning: budget
 (report-only): ...` gate line once per cap and never a stop: the loop-backs of a run (12,
   `MAX_LOOPBACKS`) and, for the group of a loop-back's source state, output tokens per group (plan
   500000, build 1000000, ship 500000), capped agents per group (plan 40, build 80, ship 40; 160 in

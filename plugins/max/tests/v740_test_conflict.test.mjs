@@ -217,7 +217,7 @@ async function resumedQ4(over) {
   s["hasher:freeze:f1"] = { status: "ok", fingerprint: FP_TESTS };
   s["hasher:post-coder:r1"] = { status: "ok", fingerprint: FP_K1 };
   Object.assign(s, over || {});
-  return { out: await runOne(s, { ...bargs, unattended: true }), head: x.approved_sha };
+  return { out: await runOne(s, { ...bargs, unattended: true }), head: x.approved_sha, s, bargs };
 }
 
 test("7.4.0 #61 Q4 (b): a resumed unattended run at pr_open: the plan-target review re-plans, and the rebuilt commit goes on the open PR's head", async () => {
@@ -367,4 +367,34 @@ test("9.0.7 budget: a review-sourced re-plan's REPLAN entry and replan.build edg
   });
   assert.doesNotMatch(String(out.result.reason), /before the REPLAN state|before the loop-back replan\.build/);
   assert.ok(out.logs.some((l) => /^edge replan\.build round 1: /.test(l)), out.logs.join("\n"));
+});
+
+// 9.0.7 (delta review 3 of #204, Max ruled (a)): a stop of a build that adopted a re-plan's new sealed ref returns that
+// ref as plan_ref (finishStop): before, a stop before the rebuilt build's freeze returned no handle at all
+test("9.0.7: a stop in the rebuilt build of a review-sourced re-plan returns the new sealed ref as plan_ref; the re-run builds it", async () => {
+  let n = 0;
+  let live = false;
+  const INTENT = { status: "ok", reason: "matches the task", verdict: "approve", deviations: [], coverage: { covered: true, missing: [] }, classification: { change_kind: "approve", new_behaviour: "approve", quote: "add a thing" } };
+  const { out, s, bargs } = await resumedQ4({
+    __budget: { total: null, spent: () => (live ? (n += 1600000) : n), remaining: () => Infinity },
+    "role:fleet-intent-judge:replan": () => ((live = true), INTENT),
+  });
+  assert.equal(out.result.stop_gate, "budget", out.result.reason);
+  assert.equal(out.result.freeze_digest, undefined);
+  assert.ok(out.result.plan_ref, "a handle: the new sealed ref");
+  assert.notEqual(out.result.plan_ref.plan_commit, bargs.plan_ref.plan_commit);
+  assert.equal(out.result.plan_ref.plan_ref, bargs.plan_ref.plan_ref);
+  assert.match(out.result.plan_ref.ref_sha256, /^[0-9a-f]{64}$/);
+  delete s.__budget;
+  live = false;
+  // the re-plan reset the branch to the plan base: verify-plan sees no commit since; the run-state read finds the
+  // first build's state, the re-run's ref check follows
+  s["infra:verify-plan"] = happy()["infra:verify-plan"];
+  s["infra:read-state"] = happy()["infra:read-state"];
+  s["role:pr-review:v1"] = happy()["role:pr-review:v1"];
+  const r = await runOne(s, { ...bargs, plan_ref: out.result.plan_ref, unattended: true });
+  assert.equal(r.result.status, "ok", r.result.reason);
+  assert.equal(r.result.plan_ref ? r.result.plan_ref.plan_commit : out.result.plan_ref.plan_commit, out.result.plan_ref.plan_commit);
+  assert.ok(r.labels.includes("infra:load-ref") && r.labels.includes("role:fleet-coder:r1"), r.labels.join(", "));
+  assert.ok(!r.labels.includes("infra:replan-reset"), r.labels.join(", "));
 });

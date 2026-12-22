@@ -4539,7 +4539,7 @@ function budgetStop(at) {
   const n = Object.values(TOK).reduce((a, b) => a + b, 0);
   const cap = state.runBudget || RUN_BUDGET;
   if (n < cap) return;
-  state.options = ["run again with the result's checkpoint or freeze_digest (when it has one): it resumes there", "raise run_budget in the policy file", "drop the task"];
+  state.options = ["run again with the result's checkpoint, freeze_digest or plan_ref (when it has one): it resumes there", "raise run_budget in the policy file", "drop the task"];
   halt("s", "needs_human", "run budget: " + n + " output tokens of " + cap + " spent before " + at, "budget");
 }
 function reserve(n, what) {
@@ -5157,6 +5157,9 @@ function finishStop(e) {
     out.freeze_digest = state.freezeDigest;
     if (!out.plan_ref && state.freezePlanRef) out.plan_ref = state.freezePlanRef;
   }
+  // 9.0.7 (delta review 3 of #204, Max ruled): a build that adopted a ref this run sealed (a re-plan, or a plan
+  // launch that built in the same run) returns that ref when nothing else did: a stop before its freeze had no handle
+  if (!out.plan_ref && state.buildRef && state.buildRef !== state.launchRef && status !== "ok" && status !== "awaiting_confirmation") out.plan_ref = state.buildRef;
   return out;
 }
 // ONLY_ENGINE_END
@@ -12061,7 +12064,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "60eb7982bb7d4d5af1db7bdada47054516e3207a362124f055ee882d8ad27c1f";
+const RUN_SHA256 = "383abd865013b091f98782a5ffc1690b5b39542e3d454df5ff136bc6bceb529d";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));
