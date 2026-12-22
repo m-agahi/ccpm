@@ -32,7 +32,12 @@ path lists. A big `changed` list (or any path list below) no longer stops the ru
   caps as any agent's.
 - A null page gets `retry.read` once, one tier up (also when the agent cap is full), then the
   transient stop. A failed page (the file changed after page 0), a page digest or args mismatch and
-  a joined text that does not match page 0 stop as safety, with no re-read.
+  a joined text that does not match page 0 stop as safety, with no re-read. At `fleet_scan` and
+  `tf_gate` the stop keeps the site's own class (`needs_human` at `scope` or `iac`, as its digest
+  stop); elsewhere it is `failed`, as the site's digest stop.
+- `scratch/` exists before any paging program runs: the workspace step runs `mkdir -p
+<scratch_dir>` in plan and build mode. A program that finds no scratch dir stops (`FLEET_PAGES`);
+  it never writes elsewhere.
 - A list of more than 20 pages stops at `relay-size` before any page read.
 
 ### Tests

@@ -3634,11 +3634,12 @@ PRINTS_ONE+printsKeys("hasher:page")+'. Return {status: "ok", reason, '+returnKe
 'If the command exits non-zero, return {status: "failed", reason: <its stderr>}.'
 );
 }
-async function relayPaged(label,v,key,worktree,phaseName,item){
+async function relayPaged(label,v,key,worktree,phaseName,item,sg){
+const bad=(msg)=>halt("s",sg?"needs_human":"failed",msg,sg);
 if(Array.isArray(v))return v;
 const file=scratchOf(worktree)+"/pages/"+key+"-"+(v&&v.sha256)+".json";
 if(!v||typeof v!=="object"||Object.keys(v).sort().join()!=="count,file,pages,sha256"||!Number.isSafeInteger(v.count)||v.count<0||!SHA256_RE.test(v.sha256)||!Number.isSafeInteger(v.pages)||v.pages<1||v.file!==file)
-halt("s","failed",label+": the "+key+" list "+String(JSON.stringify(v)).slice(0,300)+" is not a list nor {count, sha256, pages, file} under "+scratchOf(worktree)+"/pages/");
+bad(label+": the "+key+" list "+String(JSON.stringify(v)).slice(0,300)+" is not a list nor {count, sha256, pages, file} under "+scratchOf(worktree)+"/pages/");
 if(v.pages>PAGES_MAX)
 halt("s","needs_human",label+": the "+key+" list ("+v.count+" entries) is "+v.pages+" pages of "+PAGE_CP+" characters, over the cap of "+PAGES_MAX+"; the run cannot relay it","relay-size");
 let text="";
@@ -3653,7 +3654,7 @@ r.status!=="ok"?"returned "+r.status+": "+String(r.reason||"no reason").slice(0,
 :(!relayDigestOk(r,progKeys("hasher:page"),"hasher")?"the relayed page"+NOT_DIGEST
 :canonical(r.args)!==canonical(args)?OTHER_ARGS+" ("+String(JSON.stringify(r.args)).slice(0,300)+")"
 :!pg||pg.index!==k||pg.count!==v.pages||typeof r.text!=="string"?"the page is not page "+k+" of "+v.pages:null);
-if(why)halt("s","failed",pl+": "+why);
+if(why)bad(pl+": "+why);
 text+=r.text;
 }
 let xs=null;
@@ -3663,7 +3664,7 @@ xs=sha256Hex(text)===v.sha256?JSON.parse(text):null;
 xs=null;
 }
 if(!Array.isArray(xs)||xs.length!==v.count||!xs.every(item||((x)=>typeof x==="string")))
-halt("s","failed",label+": the joined pages of the "+key+" list do not hash to page 0's sha256 "+v.sha256.slice(0,12)+" or do not hold its "+v.count+" entries; no re-read");
+bad(label+": the joined pages of the "+key+" list do not hash to page 0's sha256 "+v.sha256.slice(0,12)+" or do not hold its "+v.count+" entries; no re-read");
 gate(label+": the "+key+" list read in "+v.pages+" page(s) ("+v.count+" entries, sha256 "+v.sha256.slice(0,12)+")");
 return xs;
 }
@@ -6675,7 +6676,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "b7ce640c322e2fe679337f517d81eaf3d916f2cf81e5d6a72e3f876cc1a82237";
+const RUN_SHA256 = "d3aef458075510ff4ae2fecaf9fe6d36549edeeec6afa56fbe3ce8f5183517bc";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

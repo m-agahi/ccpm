@@ -494,3 +494,19 @@ test("9.0.11 #118 ruling 1 guard: readRetry gives a page read its retry with no 
   assert.equal(at(100)("infra:branch-scan"), false, "another read at the cap");
   assert.equal(at(99)("infra:branch-scan"), true, "another read with headroom");
 });
+
+test("9.0.11 #118: a bad page at fleet_scan or tf_gate keeps the site's stop (needs_human at scope or iac); elsewhere failed", async () => {
+  const s = happy();
+  s.__mutate = {
+    label: /^infra:fleet-scan:|^infra:page:infra:fleet-scan:/,
+    fn: (r, prompt, label) => {
+      if (/^infra:page:/.test(label)) return Object.assign(r, { text: r.text + " " });
+      const i = inputsOf(prompt);
+      return redigest(label, Object.assign(r, { diff: pagedOf("diff", paths(150, "docs/d_"), i.main_worktree.replace(/\/+[^/]+\/*$/, "") + "/scratch") }), prompt);
+    },
+  };
+  const out = await run(s, ARGS);
+  assert.deepEqual([out.result.status, out.result.stop_gate, out.result.stop_class], ["needs_human", "scope", "safety"], out.result.reason);
+  assert.match(out.result.reason, /^infra:page:infra:fleet-scan:[^ ]*:diff:1: the relayed page does not match/);
+  assert.match(SOURCE, /r\.iac_files = await relayPaged\(label, r\.iac_files, "iac_files", mainWt, "PR", null, "iac"\);/);
+});
