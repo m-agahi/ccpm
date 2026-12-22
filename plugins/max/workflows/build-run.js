@@ -106,7 +106,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.8";
+const FLEET_VERSION="9.0.9";
 const PLUGIN_NAME="max";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -2959,6 +2959,7 @@ gateTools:null,
 models:{},
 roleSha:null,
 refreezeLog:[],
+refreezeBase:0,
 stopGate:null,
 stopClass:null,
 stopLog:[],
@@ -2966,6 +2967,10 @@ launch:null,
 launchRef:null,
 buildRef:null,
 pendingReplanRef:null,
+prHead:null,
+subjects:null,
+prHeadSame:false,
+updUnsaved:false,
 milestone:null,
 dirty:null,
 parkDirty:false,
@@ -2993,6 +2998,7 @@ ownRefs:null,
 foreignRefs:null,
 gh:null,
 freezePlanRef:null,
+freezeRefrozen:false,
 db:null,
 dbTarget:null,
 tail:0,
@@ -3083,15 +3089,20 @@ const GROUP_TOKENS={plan:500000,build:1000000,ship:500000};
 const GROUP_AGENTS={plan:40,build:80,ship:40};
 const RUN_WALL_MINUTES=360;
 const MAX_LOOPBACKS=12;
-function resumeBlock(mid){
-if(state.prUpdated)return"the PR branch was updated in this run; a re-run cannot resume after update-branch";
+const PR_UPDATED_WHY="the PR branch was updated in this run; a re-run cannot resume after update-branch";
+function resumeBlock(mid,refOnly){
+if(!refOnly&&state.prUpdated)return PR_UPDATED_WHY;
 if(state.pendingReplanRef)return"an in-run re-plan committed a new plan ref that this run did not adopt";
+if(state.prUpdated&&state.updUnsaved)return"the PR branch was updated in this run and no run-state was written since; no handle resumes it";
+if(state.prHead&&!state.milestone)return"the rebuilt build of an open PR's re-plan has no run-state yet: a re-run commits off the PR's head, and its push is no fast-forward; finish it by hand on the PR branch, or re-plan it again";
+if(state.prHead&&!state.prHeadSame)return"the rebuilt build of an open PR's re-plan cannot be resumed: the superseded build's commits under the PR head carry the old plan's subjects, which this plan ref's verify refuses; finish it by hand on the PR branch, or re-plan it again";
+if(refOnly)return null;
 if(state.launch==="plan"&&!state.buildRef&&!state.planRef)return state.parkDirty?"the draft plan is still in the worktree (the park failed)":null;
 if(state.launch==="probe")return null;
 const m=mid?mid():null;
 if(m)return m;
 if(state.milestone)return state.dirty?"a coder or test writer ran after the run-state "+state.milestone:null;
-if(state.freezeDigest)return state.dirty==="tests"||state.refreezeLog.length?"the frozen tests changed after the freeze":null;
+if(state.freezeDigest)return state.dirty==="tests"||state.refreezeLog.length>(state.refreezeBase||0)?"the frozen tests changed after the freeze":null;
 return state.dirty?"the test writers wrote before the freeze":null;
 }
 const budgetHandle=()=>!resumeBlock();
@@ -5297,6 +5308,8 @@ const capped0=capped();
 let lastFindings=[];
 state.buildRef=tiny;
 state.pendingReplanRef=null;
+state.prHead=opt.prHead||null;
+state.prHeadSame=false;
 state.sealedRelaxed=null;
 const repo=cleanRepo(tiny.repo);
 phase("Verify");
@@ -5394,6 +5407,9 @@ const brief=cleanBrief(ref.brief);
 const names={taskId:ref.task_id,slug:ref.slug};
 state.ownRefs=ownRefPrefixes(names,lay);
 const subj=subjectsOf(ref.plan_facts,brief,ref.slug,ref.task_id,ref.tldr);
+const subjNow={main:subj.main,fix:subj.fix(1)};
+if(state.prHead)state.prHeadSame=!!state.subjects&&state.subjects.main===subjNow.main&&state.subjects.fix===subjNow.fix;
+state.subjects=subjNow;
 if(!subj.room)
 halt("s","needs_human","plan ref "+tiny.plan_ref+": commit prefix too long ("+subj.prefix.length+" characters; a subject is at most "+SUBJECT_MAX+"): "+JSON.stringify(subj.prefix)+"; use a shorter component or Jira key, then re-run plan");
 for(const x of[subj.main,subj.fix(1)])if(!SUBJECT_RE.test(x)||x.length>SUBJECT_MAX)halt("s","needs_human","plan ref "+tiny.plan_ref+": unsafe commit subject "+JSON.stringify(x)+"; re-run plan");
@@ -5961,10 +5977,12 @@ if(typeof r.state_sha!=="string"||!/^[0-9a-f]{40}$/.test(r.state_sha))halt("s","
 const es=r.elapsed_s===undefined?null:r.elapsed_s;
 if(es!==null&&!(Number.isSafeInteger(es)&&es>=0))halt("s","failed",label+": the program's elapsed_s "+JSON.stringify(es)+" is not a whole number of seconds");
 if(es!==null&&state.lock&&state.lock.claimedAt&&r.claimed_at===state.lock.claimedAt)state.loop.elapsed=es;
-if(frozen)frozen.git[FLEETREF+stateRef]=r.state_sha;
+const fm=frozen||(resumeState&&resumeState.hashes);
+if(fm)fm.git[FLEETREF+stateRef]=r.state_sha;
 gate("run-state "+lastGate+" at "+approvedSha);
 state.milestone=lastGate;
 state.dirty=null;
+state.updUnsaved=false;
 }
 async function ship(from){
 try{
@@ -6060,7 +6078,7 @@ if(!upd)await statsStep("open"+(prOpens>1?":p"+prOpens:""));
 }else if(step==="review"){
 enter("REVIEW");
 if(!pr||!pr.pr_url||pr.pr_number==null)halt("s","needs_human","review: no PR to review (pr-opener returned no pr_url/pr_number)","review");
-budgetStop("the review v"+(reviews+1));
+if(!state.prHead||!resumeBlock(null,true))budgetStop("the review v"+(reviews+1));
 reviews++;
 if(upd)upd.reviews++;
 const rv=await reviewStep(reviews,{
@@ -6263,6 +6281,7 @@ return done("CI green, native auto-merge enabled at "+head+" (the forge merges i
 }
 if(m.blocked==="behind"&&m.error===null&&policy.caps.update_branch==="once"&&!state.prUpdated){
 state.prUpdated=true;
+state.updUnsaved=true;
 const u=await prState("infra:pr-update",["update",g,remoteSlug,n,head],"update the fleet's own PR branch on the forge (never a local rebase or push)","merge");
 if(u.error!==null||u.updated!==true||typeof u.head!=="string"||!/^[0-9a-f]{40}$/.test(u.head)||typeof u.base!=="string"||!/^[0-9a-f]{40}$/.test(u.base))
 halt("s","needs_human","green, merge blocked: update-branch failed ("+(u.error||"no new head")+"): "+pr.pr_url,"merge");
@@ -6885,7 +6904,7 @@ const n=state.rounds.tests;
 const judgeFirst=!!codeFindings&&i===0;
 let roundOut=[];
 if(!judgeFirst){
-if(freezes)budgetStop("test round "+n);
+if(freezes&&budgetHandle())budgetStop("test round "+n);
 reserve((shortPath?1:pending.length)+5+(last?0:1),"test round "+n);
 roundOut=await writerRound(n,pending,codeFindings);
 if(hookFail){
@@ -7025,7 +7044,8 @@ setFreezeDigest();
 }
 function setFreezeDigest(){
 state.dirty=null;
-state.freezeDigest=freezeDigestOf(tiny.ref_sha256,freezeTree,frozen,state.refreezeLog.length>0);
+state.freezeRefrozen=state.refreezeLog.length>(state.refreezeBase||0);
+state.freezeDigest=freezeDigestOf(tiny.ref_sha256,freezeTree,frozen,state.freezeRefrozen);
 state.freezePlanRef=tiny;
 }
 if(shipFix){
@@ -7060,7 +7080,7 @@ null,
 if(tl)return testJudgeReplan(tl);
 phase("Freeze");
 await freeze();
-budgetStop("the coder");
+if(budgetHandle())budgetStop("the coder");
 }
 phase("Code");
 const frozenNote=
@@ -7088,7 +7108,7 @@ const fpCode=(h,f,n)=>({hard:n===null?null:[h.fingerprint.tree,n||lastRoundGate|
 try{
 for(;;){
 if(state.rounds.code>=MAX_CODE_ROUNDS)codeOut("");
-if(state.rounds.code>m0&&!commitsMade)budgetStop("code round "+(state.rounds.code+1));
+if(state.rounds.code>m0&&!commitsMade&&budgetHandle())budgetStop("code round "+(state.rounds.code+1));
 state.rounds.code++;
 const m=state.rounds.code;
 enter("CODE");
@@ -8041,7 +8061,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "213e0a67be95bbb3edd7508873da0ee3dcda0f9a0f7c41dcdeeb0039552710ad";
+const RUN_SHA256 = "ee5fd2d8643383488aea296ab717b48da3ec0a7862eb228dbef7af68de0b7023";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

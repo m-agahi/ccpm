@@ -369,32 +369,93 @@ test("9.0.7 budget: a review-sourced re-plan's REPLAN entry and replan.build edg
   assert.ok(out.logs.some((l) => /^edge replan\.build round 1: /.test(l)), out.logs.join("\n"));
 });
 
-// 9.0.7 (delta review 3 of #204, Max ruled (a)): a stop of a build that adopted a re-plan's new sealed ref returns that
-// ref as plan_ref (finishStop): before, a stop before the rebuilt build's freeze returned no handle at all
-test("9.0.7: a stop in the rebuilt build of a review-sourced re-plan returns the new sealed ref as plan_ref; the re-run builds it", async () => {
+// 9.0.7 (delta review 3 of #204, Max ruled (a)) returned the new sealed ref as plan_ref from a run-cap stop at the
+// rebuilt build's TESTS entry; its re-run commits off the open PR's head (push non_ff). 9.0.9 (main ruled on #238,
+// #242): the rebuilt build of an open PR's re-plan cannot be resumed at all (after its commit, verify meets the
+// superseded build's commits under the PR head, whose subjects are the old plan's), so no run-cap check stops in it;
+// the agent cap (OPEN_PR_SHIP_AGENTS reserved before the rebuilt commit) bounds it
+test("9.0.9: over the run cap, the rebuilt build of a review-sourced re-plan of an open PR runs to its end (no run-cap stop without a handle)", async () => {
   let n = 0;
   let live = false;
   const INTENT = { status: "ok", reason: "matches the task", verdict: "approve", deviations: [], coverage: { covered: true, missing: [] }, classification: { change_kind: "approve", new_behaviour: "approve", quote: "add a thing" } };
-  const { out, s, bargs } = await resumedQ4({
+  const { out, head } = await resumedQ4({
     __budget: { total: null, spent: () => (live ? (n += 1600000) : n), remaining: () => Infinity },
     "role:fleet-intent-judge:replan": () => ((live = true), INTENT),
   });
-  assert.equal(out.result.stop_gate, "budget", out.result.reason);
+  assert.equal(out.result.status, "ok", out.result.reason);
+  assert.ok(n > 1500000, "the run spent over the cap");
+  assert.ok(out.logs.some((l) => /^edge replan\.build round 1: /.test(l)), out.logs.join("\n"));
+  const c1 = commits(out);
+  assert.equal(c1.length, 1);
+  assert.equal(inputsOf(c1[0].prompt).parent, head);
+});
+
+test("9.0.9: a stop after the rebuilt commit of an open PR's re-plan gives recover none and no plan_ref; a re-run from its run-state meets the superseded commit", async () => {
+  const committed = [];
+  const { out, s, bargs, head } = await resumedQ4({
+    "infra:state:committed:r1": (p) => (committed.push(stateJsonOf(p)), { status: "ok", reason: "written", head: inputsOf(p).expected_head, state_sha: "f".repeat(40) }),
+    "infra:fleet-scan:push": [null, null],
+  });
+  assert.equal(out.result.stop_class, "transient", out.result.reason);
+  assert.match(out.result.reason, /infra:fleet-scan:push/);
+  assert.equal(out.result.recover.action, "none");
+  assert.match(out.result.recover.why, /^the rebuilt build of an open PR's re-plan cannot be resumed: the superseded build's commits under the PR head carry the old plan's subjects, which this plan ref's verify refuses/);
+  assert.equal(out.result.plan_ref, undefined, JSON.stringify(out.result.plan_ref));
   assert.equal(out.result.freeze_digest, undefined);
-  assert.ok(out.result.plan_ref, "a handle: the new sealed ref");
-  assert.notEqual(out.result.plan_ref.plan_commit, bargs.plan_ref.plan_commit);
-  assert.equal(out.result.plan_ref.plan_ref, bargs.plan_ref.plan_ref);
-  assert.match(out.result.plan_ref.ref_sha256, /^[0-9a-f]{64}$/);
-  delete s.__budget;
-  live = false;
-  // the re-plan reset the branch to the plan base: verify-plan sees no commit since; the run-state read finds the
-  // first build's state, the re-run's ref check follows
-  s["infra:verify-plan"] = happy()["infra:verify-plan"];
-  s["infra:read-state"] = happy()["infra:read-state"];
+  // the run-state the stop left (a hand re-run of the rebuilt ref finds it): the branch holds the superseded build's
+  // commit (the PR head, the old plan's subject) under the rebuilt commit (the new plan's subject)
+  const st = committed[committed.length - 1];
+  assert.equal(st.last_gate, "committed");
+  const sub = inputsOf(commits(out)[0].prompt).subject;
+  assert.notEqual(sub, "feat(thing): add thing");
+  const pr = Object.assign({}, bargs.plan_ref, { plan_commit: st.plan_commit, ref_sha256: st.ref_sha256 });
+  delete s["infra:fleet-scan:push"];
+  s["infra:verify-plan"] = { ...happy()["infra:verify-plan"], head: st.approved_sha, commits_since: [{ sha: head, subject: "feat(thing): add thing" }, { sha: st.approved_sha, subject: sub }], changed_since: ["src/x.py", "tests/test_a.py"] };
+  s["infra:read-state"] = { status: "ok", reason: "read", exists: true, target: st.approved_sha, message: JSON.stringify(st), head: st.approved_sha, head_tree: st.code_tree, clean: true };
+  const r = await runOne(s, { ...bargs, plan_ref: pr, unattended: true });
+  assert.equal(r.result.status, "needs_human", r.result.reason);
+  assert.equal(r.result.reason, "plan changed since approval: branch moved by a non-fleet commit " + head + " " + JSON.stringify("feat(thing): add thing"));
+});
+
+// 9.0.9 (review of #206, main ruled): a re-plan that keeps the tldr keeps the commit and fix subjects, so a re-run's
+// verify accepts the superseded build's commit under the PR head: after the rebuilt build's first run-state its handle
+// lives (recover rerun from the committed run-state), and the run cap stops there again
+test("9.0.9: an open PR's re-plan with the same tldr: a stop after the rebuilt commit re-runs from its committed run-state and ships; the run cap stops at the PUSH entry", async () => {
+  const same = { "role:scope-and-plan:replan": Object.assign({}, happy()["role:scope-and-plan"]) };
+  const committed = [];
+  const rec = (p) => (committed.push(stateJsonOf(p)), { status: "ok", reason: "written", head: inputsOf(p).expected_head, state_sha: "f".repeat(40) });
+  const { out, s, bargs, head } = await resumedQ4(Object.assign({}, same, { "infra:state:committed:r1": rec, "infra:fleet-scan:push": [null, null] }));
+  assert.equal(out.result.stop_class, "transient", out.result.reason);
+  assert.match(out.result.reason, /infra:fleet-scan:push/);
+  const sub = inputsOf(commits(out)[0].prompt).subject;
+  assert.equal(sub, "feat(thing): add thing", "the same commit subject as the superseded build's");
+  assert.equal(inputsOf(commits(out)[0].prompt).parent, head);
+  const st = committed[committed.length - 1];
+  assert.equal(out.result.recover.action, "rerun", JSON.stringify(out.result.recover));
+  assert.equal(out.result.recover.args.plan_ref.plan_commit, st.plan_commit);
+  assert.equal(out.result.plan_ref.plan_commit, st.plan_commit);
+  // the re-run: the branch holds the superseded commit (the PR head) under the rebuilt commit; a parent-checking push
+  delete s["infra:fleet-scan:push"];
+  s["infra:verify-plan"] = { ...happy()["infra:verify-plan"], head: st.approved_sha, commits_since: [{ sha: head, subject: "feat(thing): add thing" }, { sha: st.approved_sha, subject: sub }], changed_since: ["src/x.py", "tests/test_a.py"] };
+  s["infra:read-state"] = { status: "ok", reason: "read", exists: true, target: st.approved_sha, message: JSON.stringify(st), head: st.approved_sha, head_tree: st.code_tree, clean: true };
+  const h = JSON.parse(JSON.stringify(HASHES));
+  h.git["fleetref:refs/fleet/l42/freeze"] = "T1";
+  s["hasher:resume"] = { status: "ok", fingerprint: { head: st.approved_sha, tree: st.code_tree }, hashes: h };
   s["role:pr-review:v1"] = happy()["role:pr-review:v1"];
-  const r = await runOne(s, { ...bargs, plan_ref: out.result.plan_ref, unattended: true });
+  s["infra:push"] = (p) => (inputsOf(p).approved_sha === st.approved_sha ? { status: "ok", reason: "pushed", push_result: "ok", remote_head: inputsOf(p).approved_sha } : { status: "ok", reason: "rejected", push_result: "non_ff", exit_code: 1, hook_tail: "" });
+  for (const k of ["hasher:pre-intent", "hasher:fp-post:intent", "role:fleet-intent-judge"]) s[k + ":rerun"] = s[k];
+  const r = await runOne(s, Object.assign({}, bargs, out.result.recover.args, { run_nonce: "n2-0000002", unattended: true }));
   assert.equal(r.result.status, "ok", r.result.reason);
-  assert.equal(r.result.plan_ref ? r.result.plan_ref.plan_commit : out.result.plan_ref.plan_commit, out.result.plan_ref.plan_commit);
-  assert.ok(r.labels.includes("infra:load-ref") && r.labels.includes("role:fleet-coder:r1"), r.labels.join(", "));
-  assert.ok(!r.labels.includes("infra:replan-reset"), r.labels.join(", "));
+  assert.equal(r.result.resumed_at, "push");
+  // the run cap over the same rebuilt build: it stops at the PUSH entry after the committed run-state (a live handle)
+  let n = 0;
+  let live = false;
+  const INTENT = s["role:fleet-intent-judge"];
+  const c2 = await resumedQ4(Object.assign({}, same, {
+    __budget: { total: null, spent: () => (live ? (n += 1600000) : n), remaining: () => Infinity },
+    "role:fleet-intent-judge:replan": () => ((live = true), INTENT),
+  }));
+  assert.equal(c2.out.result.stop_gate, "budget", c2.out.result.reason);
+  assert.match(c2.out.result.reason, / spent before the PUSH state$/);
+  assert.ok(c2.out.result.plan_ref, "the live handle");
 });

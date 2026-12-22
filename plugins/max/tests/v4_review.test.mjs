@@ -299,21 +299,24 @@ function mapsDigestOf(h) {
   return sha256(canon(o));
 }
 
+// 9.0.9 (yaadgaar #242): the stop returns no freeze_digest (a dead handle); the refrozen digest 9.0.8 returned is still refused
 test("review fix 4: a stop after a fix_tests re-freeze binds the re-freeze into freeze_digest, and a resume with it halts resume", async () => {
   const { s, after } = refrozenCoderStop();
   const out = await run(s, ARGS);
   assert.equal(out.result.status, "needs_human", out.result.reason);
   assert.equal(out.result.refreeze_log.length, 1);
   const planRef = out.planResult.plan_ref;
-  assert.match(out.result.freeze_digest, /^[0-9a-f]{64}$/);
-  // the digest is not the one an untouched freeze of the same tree and maps gives
-  assert.notEqual(out.result.freeze_digest, sha256(canon({ ref_sha256: planRef.ref_sha256, tree: "M3", mapsDigest: mapsDigestOf(after) })));
+  assert.equal(out.result.freeze_digest, undefined);
+  assert.deepEqual(out.result.plan_ref, planRef);
+  // the digest 9.0.8 returned: the re-freeze tree and maps, refrozen (not the one an untouched freeze gives)
+  const digest = sha256(canon({ ref_sha256: planRef.ref_sha256, tree: "M3", mapsDigest: mapsDigestOf(after), refrozen: true }));
+  assert.notEqual(digest, sha256(canon({ ref_sha256: planRef.ref_sha256, tree: "M3", mapsDigest: mapsDigestOf(after) })));
   // the worktree is the re-freeze tree, untouched: still no resume
   const h = H({ ...HASHES_FLAT, "tests/test_a.py": "ha2" });
   h.git["fleetref:" + planRef.plan_ref.replace(/\/plan$/, "/freeze")] = "M3";
   s["hasher:resume-frozen"] = { status: "ok", fingerprint: { head: PB, tree: "M3" }, hashes: h };
   s["role:fleet-coder:r1"] = happy()["role:fleet-coder:r1"];
-  const b = Object.assign({}, ARGS, { mode: "build", plan_ref: planRef, freeze_digest: out.result.freeze_digest });
+  const b = Object.assign({}, ARGS, { mode: "build", plan_ref: planRef, freeze_digest: digest });
   delete b.input;
   const r = await runOne(s, b);
   assert.equal(r.result.status, "needs_human", r.result.reason);
