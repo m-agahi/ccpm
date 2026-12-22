@@ -262,7 +262,7 @@ async function resumedReplan(over) {
   Object.assign(s, over || {});
   return { out: await runOne(s, { ...bargs, unattended: true }), head: x.approved_sha, s, bargs, x };
 }
-const PR_BLOCK = "the rebuilt build of an open PR's re-plan cannot be resumed: a re-run commits off the PR's head (before its commit) or meets the superseded build's commits, whose subjects are the old plan's (after it); finish it by hand on the PR branch, or re-plan it again";
+const PR_BLOCK = "the rebuilt build of an open PR's re-plan has no run-state yet: a re-run commits off the PR's head, and its push is no fast-forward; finish it by hand on the PR branch, or re-plan it again";
 
 test("9.0.9 #238: a stop in the rebuilt build of an open PR's re-plan, before its first run-state, has no re-run (recover none)", async () => {
   // before the writers: 9.0.8 offered a re-run of the rebuilt ref (the stale pr_open milestone, no dirty mark)
@@ -498,6 +498,26 @@ test("9.0.9 #241: a stop in the re-plan's ref verify (after its plan ref write) 
   assert.deepEqual(out.result.recover, { class: "transient", action: "none", why: UNADOPTED });
 });
 
+test("9.0.9 #241 (review of #206): a null plan-ref commit step (no write reported) keeps the old handles; a frozen re-run with them passes a strict workspace and ships", async () => {
+  const s = stubs({ "role:fleet-code-judge:r1": CODE_PLAN });
+  s["infra:commit-plan:replan"] = null;
+  const out = await runOne(s, U);
+  assert.match(out.result.reason, /infra:commit-plan:replan/);
+  assert.ok(!out.labels.includes("infra:verify-plan-commit:replan"), out.labels.join(", "));
+  assert.match(out.result.freeze_digest, /^[0-9a-f]{64}$/);
+  assert.equal(out.result.plan_ref.plan_commit, PC);
+  // the plan ref did not move: a frozen build of the old handles goes on from the coder's work (a dirty tree)
+  strictWorkspace(s);
+  const h = H(HASHES_FLAT);
+  h.git[FREEZE_KEY] = "T1";
+  s["hasher:resume-frozen"] = { status: "ok", fingerprint: { head: PB, tree: "K1" }, hashes: h };
+  s["hasher:resume-left"] = { status: "ok", fingerprint: { head: PB, tree: "K1" }, changed: [], added: [] };
+  s["role:fleet-code-judge:r1"] = APPROVE;
+  const r = await runOne(s, relaunch({ mode: "build", plan_ref: out.result.plan_ref, date: ARGS.date, project: "o/r" }, { args: { freeze_digest: out.result.freeze_digest } }));
+  assert.equal(r.result.status, "ok", r.result.reason + "\n" + r.labels.join(", "));
+  assert.equal(r.result.resumed_at, "frozen");
+});
+
 test("9.0.9 #241: control: a stop in the re-plan before its plan ref write keeps the freeze handle and its re-run", async () => {
   const s = stubs({ "role:fleet-code-judge:r1": CODE_PLAN });
   s["infra:stage-plan:replan"] = null;
@@ -565,4 +585,53 @@ test("9.0.9 #242: a stop after the writers wrote, before the freeze, of a build 
   for (const k of ["hasher:pre-intent", "hasher:fp-post:intent", "role:fleet-intent-judge"]) s[k + ":rerun"] = s[k];
   const r = await runOne(s, relaunch({ mode: "build", plan_ref: out.result.plan_ref, date: ARGS.date, project: "o/r", unattended: true }, { args: { confirm: "auto" } }));
   assert.equal(r.result.status, "ok", r.result.reason + "\n" + r.labels.join(", "));
+});
+
+// ---------------------------------------------------------------- review of #206: update-branch with no run-state since
+
+test("9.0.9 (review of #206): a stop after update-branch with no run-state written since (the CI re-watch) returns no handle", async () => {
+  const s = happy();
+  s["infra:policy"] = (p) => ({ status: "ok", reason: "read", profile: "personal", file: "/h/p.json", policy_sha256: null, caps: Object.assign({}, CAPS_U), matched: "x", error: null, now: 1000, args: inputsOf(p).args });
+  s["infra:pr-merge"] = (p) => {
+    const a = inputsOf(p).args;
+    return { status: "ok", reason: "b", mode: "merge", merged: false, auto_enabled: false, method: "squash", merge_sha: null, blocked: "behind", merge_state: "BEHIND", head: a[4], branch_deleted: null, error: null, args: a };
+  };
+  // update-branch moves the head; the base change touches no PR file: CI is watched again (w2), and it times out
+  s["infra:pr-update"] = (p) => ({ status: "ok", reason: "updated", mode: "update", updated: true, head: D, base: C, overlap: [], error: null, args: inputsOf(p).args });
+  s["infra:ci-watch:w2"] = (p) => ({ status: "ok", reason: "w", state: "timeout", checks: [], failed: [], required: true, head: inputsOf(p).args[3], elapsed_s: 3600, error: null, args: inputsOf(p).args });
+  const out = await run(s, ARGS);
+  assert.notEqual(out.result.status, "ok", out.result.reason);
+  assert.ok(out.build.logs.some((l) => /^edge ci\.rewatch round 1: /.test(l)), out.build.logs.join("\n"));
+  assert.ok(out.build.labels.includes("infra:ci-watch:w2"), out.build.labels.join(", "));
+  assert.equal(out.result.freeze_digest, undefined);
+  assert.equal(out.result.plan_ref, undefined, JSON.stringify(out.result.plan_ref));
+  assert.equal(out.result.recover.action, "none");
+});
+
+test("9.0.9 (review of #206): after update-branch with a run-state written since, a kept plan_ref with a refrozen (dropped) digest gets no hand-step text", async () => {
+  // a fix_tests re-freeze (f2, code round 2), then the PR; update-branch with an overlap; the re-review v2 asks for a
+  // change; the update round r3 commits and pushes (run-states written after the update); the re-review v3 returns no result
+  const s = upd();
+  for (const k of ["role:fleet-coder:r2", "hasher:post-coder:r2", "role:fleet-code-judge:r2", "hasher:fp-post:code-judge:r2"]) s[k.replace(/:r2$/, ":r3")] = s[k];
+  s["infra:push:p2"] = (p) => ({ status: "ok", reason: "pushed", push_result: "ok", remote_head: inputsOf(p).approved_sha });
+  Object.assign(s, {
+    "role:fleet-code-judge:r1": { status: "ok", verdict: "fix_tests", routed_findings: [testFinding] },
+    "role:fleet-test-judge:r2": { status: "ok", verdict: "approve", routed_findings: [] },
+    "hasher:fp-post:test-judge:r2": { status: "ok", fingerprint: { head: PB, tree: "K1" } },
+    "hasher:freeze:f2": { status: "ok", fingerprint: { head: PB, tree: "K1" }, hashes: HASHES },
+    "role:fleet-coder:r2": { status: "ok", changed_paths: ["src/x.py"] },
+    "hasher:post-coder:r2": { status: "ok", fingerprint: FP_K2, hashes: HASHES },
+    "role:fleet-code-judge:r2": { status: "ok", verdict: "approve", routed_findings: [] },
+    "hasher:fp-post:code-judge:r2": { status: "ok", fingerprint: FP_K2 },
+    "role:pr-review:v3": [null, null],
+    "hasher:pre-review:v3": { status: "ok", fingerprint: { head: "c000003", tree: "K2" } },
+    "hasher:fp-post:pr-review:v3": { status: "ok", fingerprint: { head: "c000003", tree: "K2" } },
+  });
+  const out = await run(s, ARGS);
+  assert.equal(out.result.stop_class, "transient", out.result.reason);
+  assert.match(out.result.reason, /role:pr-review:v3 returned no result/);
+  assert.ok(out.build.labels.includes("infra:state:pushed:p2"), "a run-state after the update");
+  assert.equal(out.result.freeze_digest, undefined, "the refrozen digest is dropped");
+  assert.ok(out.result.plan_ref, "the plan ref is kept");
+  assert.deepEqual(out.result.recover, { class: "transient", action: "none", why: "the PR branch was updated in this run; a re-run cannot resume after update-branch" });
 });

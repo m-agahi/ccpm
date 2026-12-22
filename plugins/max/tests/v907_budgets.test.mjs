@@ -185,7 +185,7 @@ function machine(st) {
   const log = (m) => calls.push(["log", m]);
   const src =
     pick("\nconst STATES = [", "\n];\n") + pick("\nconst EDGES = {", "\n};\n") + pick("\nconst GROUP = {", "\n};\n") + pick("\nconst GROUP_TOKENS = ", ";\n") + pick("\nconst GROUP_AGENTS = ", ";\n") +
-    pick("\nconst RUN_WALL_MINUTES = ", ";\n") + pick("\nconst MAX_LOOPBACKS = ", ";\n") + pick("\nfunction resumeBlock(", "\n}\n") + pick("\nconst budgetHandle = ", ";\n") + pick("\nfunction enter(", "\n}\n") + pick("\nfunction findingsFp(", "\n}\n") + pick("\nconst FP_EDGES = ", ";\n") +
+    pick("\nconst RUN_WALL_MINUTES = ", ";\n") + pick("\nconst MAX_LOOPBACKS = ", ";\n") + pick("\nconst PR_UPDATED_WHY = ", ";\n") + pick("\nfunction resumeBlock(", "\n}\n") + pick("\nconst budgetHandle = ", ";\n") + pick("\nfunction enter(", "\n}\n") + pick("\nfunction findingsFp(", "\n}\n") + pick("\nconst FP_EDGES = ", ";\n") +
     pick("\nfunction edge(", "\n}\n") + pick("\nfunction budgetWarn(", "\n}\n") + pick("\nfunction spend(", "\n}\n") + pick("\nfunction capped(", "\n}\n") + pick("\nconst RUN_BUDGET = ", ";\n") +
     pick("\nfunction budgetStop(", "\n}\n") + pick("\nfunction reserve(", "\n}\n") + pick("\nconst O_DIRECT = ", ";\n") + pick("\nconst O_DROP = ", ";\n");
   const f = new Function("state", "TOK", "Stop", "halt", "gate", "log", "sha256Hex", "canonical", "MAX_AGENTS", src + "\nreturn { enter, edge, reserve, spend, capped };");

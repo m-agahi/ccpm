@@ -3017,6 +3017,9 @@ launchRef:null,
 buildRef:null,
 pendingReplanRef:null,
 prHead:null,
+subjects:null,
+prHeadSame:false,
+updUnsaved:false,
 milestone:null,
 dirty:null,
 parkDirty:false,
@@ -3129,10 +3132,13 @@ const GROUP_TOKENS={plan:500000,build:1000000,ship:500000};
 const GROUP_AGENTS={plan:40,build:80,ship:40};
 const RUN_WALL_MINUTES=360;
 const MAX_LOOPBACKS=12;
+const PR_UPDATED_WHY="the PR branch was updated in this run; a re-run cannot resume after update-branch";
 function resumeBlock(mid,refOnly){
-if(!refOnly&&state.prUpdated)return"the PR branch was updated in this run; a re-run cannot resume after update-branch";
+if(!refOnly&&state.prUpdated)return PR_UPDATED_WHY;
 if(state.pendingReplanRef)return"an in-run re-plan committed a new plan ref that this run did not adopt";
-if(state.prHead)return"the rebuilt build of an open PR's re-plan cannot be resumed: a re-run commits off the PR's head (before its commit) or meets the superseded build's commits, whose subjects are the old plan's (after it); finish it by hand on the PR branch, or re-plan it again";
+if(state.prUpdated&&state.updUnsaved)return"the PR branch was updated in this run and no run-state was written since; no handle resumes it";
+if(state.prHead&&!state.milestone)return"the rebuilt build of an open PR's re-plan has no run-state yet: a re-run commits off the PR's head, and its push is no fast-forward; finish it by hand on the PR branch, or re-plan it again";
+if(state.prHead&&!state.prHeadSame)return"the rebuilt build of an open PR's re-plan cannot be resumed: the superseded build's commits under the PR head carry the old plan's subjects, which this plan ref's verify refuses; finish it by hand on the PR branch, or re-plan it again";
 if(refOnly)return null;
 if(state.launch==="plan"&&!state.buildRef&&!state.planRef)return state.parkDirty?"the draft plan is still in the worktree (the park failed)":null;
 if(state.launch==="probe")return null;
@@ -3787,7 +3793,7 @@ if(refLive&&!state.freezeRefrozen)out.freeze_digest=state.freezeDigest;
 if(!out.plan_ref&&state.freezePlanRef&&refLive)out.plan_ref=state.freezePlanRef;
 }
 if(!out.plan_ref&&state.buildRef&&state.buildRef!==state.launchRef&&refLive&&!reason.startsWith("plan ref missing or changed; ")&&status!=="ok"&&status!=="awaiting_confirmation")out.plan_ref=state.buildRef;
-if(out.plan_ref&&!out.freeze_digest&&!usable&&!state.prUpdated&&out.recover&&out.recover.action==="none"&&out.recover.why)out.recover.why+="; "+BY_HAND;
+if(out.plan_ref&&!out.freeze_digest&&!usable&&resumeBlock()!==PR_UPDATED_WHY&&out.recover&&out.recover.action==="none"&&out.recover.why)out.recover.why+="; "+BY_HAND;
 return out;
 }
 function cleanRepo(r){
@@ -5289,7 +5295,6 @@ const chunkDir=scratchOf(ctx.worktree)+"/chunks/plan-ref-"+safeName(state.nonce+
 const cpInputs=Object.assign({},base,{task_id:full.task_id,plan_base:ctx.planBase,chunk_dir:chunkDir},ctx.retire?{retire:ctx.retire}:{});
 const pfx="infra:plan-chunks"+sfx;
 await writeChunksParallel(pfx,chunkDir,c,c.chunks.map((x,i)=>i),ctx.phaseName,0,"plan ref");
-if(ctx.onRefWrite)ctx.onRefWrite();
 const r=await chunkRounds(
 label,pfx,chunkDir,c,ctx.phaseName,
 async(lbl,round)=>{
@@ -5298,6 +5303,7 @@ return dispatch(lbl,commitPlanPrompt(cpInputs,c),{schema:INFRA_SCHEMA,agentType:
 },
 "plan ref","nothing was sealed","commit",
 );
+if(ctx.onRefWrite&&r&&r.status==="ok")ctx.onRefWrite();
 if(r.status!=="ok")halt("s",r.status==="failed"?"failed":"needs_human",label+" returned "+r.status+": "+(r.reason||"no reason"));
 requireProgram(r,"plan_ref_write",label,"failed","commit");
 if(typeof r.plan_commit!=="string"||!SHA_RE.test(r.plan_commit)||r.plan_base!==ctx.planBase||typeof r.tag_sha!=="string"||!SHA_RE.test(r.tag_sha)||!Array.isArray(r.dirty)||!relayDigestOk(r,progKeys("plan_ref_write"),"plan_ref_write"))
@@ -6602,7 +6608,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "4010f51352329aa4732e710f86780f1149e05f43f1c926d9ef93084512c0289c";
+const RUN_SHA256 = "ee5fd2d8643383488aea296ab717b48da3ec0a7862eb228dbef7af68de0b7023";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

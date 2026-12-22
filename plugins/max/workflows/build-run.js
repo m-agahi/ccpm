@@ -2968,6 +2968,9 @@ launchRef:null,
 buildRef:null,
 pendingReplanRef:null,
 prHead:null,
+subjects:null,
+prHeadSame:false,
+updUnsaved:false,
 milestone:null,
 dirty:null,
 parkDirty:false,
@@ -3086,10 +3089,13 @@ const GROUP_TOKENS={plan:500000,build:1000000,ship:500000};
 const GROUP_AGENTS={plan:40,build:80,ship:40};
 const RUN_WALL_MINUTES=360;
 const MAX_LOOPBACKS=12;
+const PR_UPDATED_WHY="the PR branch was updated in this run; a re-run cannot resume after update-branch";
 function resumeBlock(mid,refOnly){
-if(!refOnly&&state.prUpdated)return"the PR branch was updated in this run; a re-run cannot resume after update-branch";
+if(!refOnly&&state.prUpdated)return PR_UPDATED_WHY;
 if(state.pendingReplanRef)return"an in-run re-plan committed a new plan ref that this run did not adopt";
-if(state.prHead)return"the rebuilt build of an open PR's re-plan cannot be resumed: a re-run commits off the PR's head (before its commit) or meets the superseded build's commits, whose subjects are the old plan's (after it); finish it by hand on the PR branch, or re-plan it again";
+if(state.prUpdated&&state.updUnsaved)return"the PR branch was updated in this run and no run-state was written since; no handle resumes it";
+if(state.prHead&&!state.milestone)return"the rebuilt build of an open PR's re-plan has no run-state yet: a re-run commits off the PR's head, and its push is no fast-forward; finish it by hand on the PR branch, or re-plan it again";
+if(state.prHead&&!state.prHeadSame)return"the rebuilt build of an open PR's re-plan cannot be resumed: the superseded build's commits under the PR head carry the old plan's subjects, which this plan ref's verify refuses; finish it by hand on the PR branch, or re-plan it again";
 if(refOnly)return null;
 if(state.launch==="plan"&&!state.buildRef&&!state.planRef)return state.parkDirty?"the draft plan is still in the worktree (the park failed)":null;
 if(state.launch==="probe")return null;
@@ -5303,6 +5309,7 @@ let lastFindings=[];
 state.buildRef=tiny;
 state.pendingReplanRef=null;
 state.prHead=opt.prHead||null;
+state.prHeadSame=false;
 state.sealedRelaxed=null;
 const repo=cleanRepo(tiny.repo);
 phase("Verify");
@@ -5400,6 +5407,9 @@ const brief=cleanBrief(ref.brief);
 const names={taskId:ref.task_id,slug:ref.slug};
 state.ownRefs=ownRefPrefixes(names,lay);
 const subj=subjectsOf(ref.plan_facts,brief,ref.slug,ref.task_id,ref.tldr);
+const subjNow={main:subj.main,fix:subj.fix(1)};
+if(state.prHead)state.prHeadSame=!!state.subjects&&state.subjects.main===subjNow.main&&state.subjects.fix===subjNow.fix;
+state.subjects=subjNow;
 if(!subj.room)
 halt("s","needs_human","plan ref "+tiny.plan_ref+": commit prefix too long ("+subj.prefix.length+" characters; a subject is at most "+SUBJECT_MAX+"): "+JSON.stringify(subj.prefix)+"; use a shorter component or Jira key, then re-run plan");
 for(const x of[subj.main,subj.fix(1)])if(!SUBJECT_RE.test(x)||x.length>SUBJECT_MAX)halt("s","needs_human","plan ref "+tiny.plan_ref+": unsafe commit subject "+JSON.stringify(x)+"; re-run plan");
@@ -5972,6 +5982,7 @@ if(fm)fm.git[FLEETREF+stateRef]=r.state_sha;
 gate("run-state "+lastGate+" at "+approvedSha);
 state.milestone=lastGate;
 state.dirty=null;
+state.updUnsaved=false;
 }
 async function ship(from){
 try{
@@ -6067,7 +6078,7 @@ if(!upd)await statsStep("open"+(prOpens>1?":p"+prOpens:""));
 }else if(step==="review"){
 enter("REVIEW");
 if(!pr||!pr.pr_url||pr.pr_number==null)halt("s","needs_human","review: no PR to review (pr-opener returned no pr_url/pr_number)","review");
-if(!resumeBlock(null,true))budgetStop("the review v"+(reviews+1));
+if(!state.prHead||!resumeBlock(null,true))budgetStop("the review v"+(reviews+1));
 reviews++;
 if(upd)upd.reviews++;
 const rv=await reviewStep(reviews,{
@@ -6270,6 +6281,7 @@ return done("CI green, native auto-merge enabled at "+head+" (the forge merges i
 }
 if(m.blocked==="behind"&&m.error===null&&policy.caps.update_branch==="once"&&!state.prUpdated){
 state.prUpdated=true;
+state.updUnsaved=true;
 const u=await prState("infra:pr-update",["update",g,remoteSlug,n,head],"update the fleet's own PR branch on the forge (never a local rebase or push)","merge");
 if(u.error!==null||u.updated!==true||typeof u.head!=="string"||!/^[0-9a-f]{40}$/.test(u.head)||typeof u.base!=="string"||!/^[0-9a-f]{40}$/.test(u.base))
 halt("s","needs_human","green, merge blocked: update-branch failed ("+(u.error||"no new head")+"): "+pr.pr_url,"merge");
@@ -8049,7 +8061,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "4010f51352329aa4732e710f86780f1149e05f43f1c926d9ef93084512c0289c";
+const RUN_SHA256 = "ee5fd2d8643383488aea296ab717b48da3ec0a7862eb228dbef7af68de0b7023";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

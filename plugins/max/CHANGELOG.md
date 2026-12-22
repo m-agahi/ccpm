@@ -17,25 +17,29 @@ longer carries a handle that cannot resume.
   too (`frozen || resumeState.hashes`); the maps digest leaves `fleetref:` keys out, as before.
 - `#239`, `#241`: while a re-plan's sealed ref waits for adoption (`state.pendingReplanRef`), a stop
   returns no `freeze_digest` and no `plan_ref`: the freeze and its plan ref are the superseded
-  build's, and load refuses that ref. The window now opens when the plan-ref commit step starts
-  (`commitPlanAndRef`'s `onRefWrite`), not when `commitPlanAndRef` returns: a stop in its verify
-  steps gave the old freeze and a re-run before. `recover` there is `none` ("an in-run re-plan
+  build's, and load refuses that ref. The window now opens when the plan-ref commit step reports
+  its write (`commitPlanAndRef`'s `onRefWrite`), not when `commitPlanAndRef` returns: a stop in its
+  verify steps gave the old freeze and a re-run before. A commit step that reports no write keeps
+  the old handles (the ref did not move; a frozen re-run with them ships). `recover` there is `none` ("an in-run re-plan
   committed a new plan ref that this run did not adopt").
 - `#238`: the re-plan reset clears `state.milestone` and `state.dirty` (the reset left the branch at
   the plan base and the worktree clean). A transient stop after the rebuilt build's freeze now
   offers its frozen resume, and one before its writers a build of the new ref (both were `none`).
-  The rebuilt build of an open PR's re-plan (`opt.prHead`, now `state.prHead`) cannot be resumed
-  at all: before its commit a re-run commits on the plan base (its push to the PR is no
-  fast-forward); after it, verify meets the superseded build's commits under the PR head, whose
-  subjects are the old plan's. `resumeBlock()` says so for the whole build (`recover` none: finish
-  it by hand on the PR branch, or re-plan it again). The agent cap bounds that build (it reserves
-  `OPEN_PR_SHIP_AGENTS` before the rebuilt commit), so no run-cap check stops in it.
+  The rebuilt build of an open PR's re-plan (`opt.prHead`, now `state.prHead`): before its first
+  run-state a re-run commits on the plan base (its push to the PR is no fast-forward), so
+  `resumeBlock()` blocks it and its ref is dead. After it, a re-run's verify meets the superseded
+  build's commits under the PR head: it accepts them only when they carry this ref's fleet
+  subjects. `state.prHeadSame` compares the commit and fix subjects of both plans (`subjectsOf`,
+  in-run): the same (a re-plan that kept the tldr) is resumable as any build; changed blocks the
+  build and its ref is dead (`recover` none: finish it by hand on the PR branch, or re-plan it
+  again). Where it is blocked the agent cap bounds the build (it reserves `OPEN_PR_SHIP_AGENTS`
+  before the rebuilt commit), so no run-cap check stops in it.
 - `#243`: the re-plan reset records the superseded builds' re-freezes (`state.refreezeBase`). The
   rebuilt build's first freeze is no re-freeze: its digest is not `refrozen`, and `resumeBlock()`
   no longer blocks its frozen resume. `refreeze_log` in the result keeps every entry.
 - `#242` (main ruled B': drop only dead handles): `finishStop` drops `freeze_digest` where the ref
-  itself is dead (`resumeBlock(null, true)`: an unadopted re-plan ref, the rebuilt build of an open
-  PR's re-plan) and where the digest is refrozen (`state.freezeRefrozen`: a frozen resume always
+  itself is dead (`resumeBlock(null, true)`: an unadopted re-plan ref, a blocked rebuilt build of an
+  open PR's re-plan, update-branch with no run-state written since, as in the CI re-watch) and where the digest is refrozen (`state.freezeRefrozen`: a frozen resume always
   refuses it). A digest blocked only for a dirty tree stays: after a hand clean (the refusal names
   the file) it resumes, as the 8.9.38 augmentation tests show. `plan_ref` (the freeze's, and the
   9.0.7 build-ref fallback) is dropped only where the ref itself is dead. Where `plan_ref` survives
@@ -48,8 +52,8 @@ longer carries a handle that cannot resume.
   check with a handle stops the run (the entry after the next run-state write), and the round caps
   bound the overshoot. The check before a review stays as it was after update-branch (no later
   stop has a handle there, and it is the run cap's last bound): a residual, which needs a resumable
-  path after update-branch. It skips only in the rebuilt build of an open PR's re-plan (the agent
-  cap bounds it).
+  path after update-branch. It skips only in a blocked rebuilt build of an open PR's re-plan (the
+  agent cap bounds it).
 
 ### Tests
 
@@ -62,6 +66,8 @@ longer carries a handle that cannot resume.
 - `v740_test_conflict.test.mjs`: the 9.0.7 test of a run-cap stop in an open PR's rebuilt build
   (a `plan_ref` whose re-run commits off the PR head) now pins that no run-cap check stops there,
   and that a stop after the rebuilt commit gives `none` (a re-run meets the superseded commit).
+  A re-plan that keeps the tldr: its committed run-state re-runs and ships (a parent-checking push,
+  a realistic `commits_since`), and the run cap stops at its PUSH entry again.
 - `v4_review.test.mjs`: a stop after a fix_tests re-freeze returns no `freeze_digest`; the digest
   9.0.8 returned is still refused ("re-frozen after fix_tests").
 - `v904_loop_replan.test.mjs`: the resume chain's run 3 listed only the rebuilt commit in

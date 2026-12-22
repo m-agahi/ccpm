@@ -1718,12 +1718,14 @@ re-run enters at or before the failed check:
 - A re-plan built in the run starts with no run-state milestone, no dirty mark and no re-freeze
   (9.0.9, yaadgaar #238, #243): its reset left the branch at the plan base and the worktree clean. A
   stop after the rebuilt build's freeze offers its frozen resume, and a stop before its writers
-  offers a build of the new ref. One exception: the rebuilt build of an open PR's re-plan cannot be
-  resumed (before its commit a re-run commits off the PR's head; after it, verify meets the
-  superseded build's commits, whose subjects are the old plan's): it answers `none` and returns no
-  handle. Finish it by hand on the PR branch, or re-plan it again.
+  offers a build of the new ref. One exception: the rebuilt build of an open PR's re-plan answers
+  `none` with no handle before its first run-state (a re-run commits off the PR's head), and after
+  it when the re-plan changed the commit subjects (a re-run's verify refuses the superseded build's
+  commits under the PR head). Finish it by hand on the PR branch, or re-plan it again. A re-plan
+  that kept the tldr keeps the subjects, and its run-state resumes.
 - A stop result carries no dead handle (9.0.9, yaadgaar #242): no `freeze_digest` or `plan_ref`
-  where the ref itself is dead (an unadopted re-plan ref, an open PR's rebuilt build), and no
+  where the ref itself is dead (an unadopted re-plan ref, a blocked open PR's rebuilt build,
+  update-branch with no run-state written since), and no
   refrozen `freeze_digest` (a frozen resume always refuses it). A handle blocked only by a dirty
   tree stays, for a resume after a hand clean. When `plan_ref` stays on a `none` with no
   `freeze_digest`, `recover.why` ends with "clean the worktree by hand, then build with plan_ref

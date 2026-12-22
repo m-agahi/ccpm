@@ -4195,6 +4195,12 @@ const state = {
   // 9.0.9 (yaadgaar #238): the open PR's head a re-plan's rebuilt build puts its first commit on (opt.prHead); no re-run
   // resumes that build (resumeBlock)
   prHead: null,
+  // 9.0.9 (review of #206): the commit and fix subjects of the last build's plan ref ({main, fix}), and whether the
+  // rebuilt build of an open PR's re-plan has the superseded build's (its verify then accepts their commits)
+  subjects: null,
+  prHeadSame: false,
+  // 9.0.9 (review of #206): update-branch ran and no run-state was written since
+  updUnsaved: false,
   milestone: null,
   dirty: null,
   parkDirty: false,
@@ -4403,6 +4409,8 @@ const GROUP_AGENTS = { plan: 40, build: 80, ship: 40 };
 const RUN_WALL_MINUTES = 360;
 // report-only too (review of #204, main ruled; car 11 calibrates it): the loop-backs (edge() calls taken) of one run
 const MAX_LOOPBACKS = 12;
+// 9.0.9 (review of #206): resumeBlock's update-branch reason (finishStop reads it: no hand-step text there)
+const PR_UPDATED_WHY = "the PR branch was updated in this run; a re-run cannot resume after update-branch";
 // review of #204 (main ruled): why a stop here could not resume from its handle, or null. recoverOf and the new
 // run-cap checks share it, so they cannot drift. mid: recoverOf's own build-branch checks (the relaxed lists), run
 // where it ran them; the budget checks pass none (those lists say whether build mode can re-check a relaxed plan's
@@ -4411,13 +4419,18 @@ const MAX_LOOPBACKS = 12;
 // 9.0.9 (yaadgaar #242, main ruled B'): refOnly: only the reasons that make the run's plan ref itself dead (no build of
 // it can resume, also after a hand clean); finishStop drops plan_ref there only
 function resumeBlock(mid, refOnly) {
-  if (!refOnly && state.prUpdated) return "the PR branch was updated in this run; a re-run cannot resume after update-branch";
+  if (!refOnly && state.prUpdated) return PR_UPDATED_WHY;
   if (state.pendingReplanRef) return "an in-run re-plan committed a new plan ref that this run did not adopt";
-  // 9.0.9 (yaadgaar #238, main ruled): the rebuilt build of an open PR's re-plan never resumes. Before its commit a
-  // re-run commits on plan_base (its push to the PR is no fast-forward); after it, verify refuses the superseded
-  // build's commits under the PR head (their subjects are the old plan's, not this ref's fleet subjects). The agent cap
-  // (with OPEN_PR_SHIP_AGENTS reserved) bounds this build, so no run-cap stop without a handle is needed in it
-  if (state.prHead) return "the rebuilt build of an open PR's re-plan cannot be resumed: a re-run commits off the PR's head (before its commit) or meets the superseded build's commits, whose subjects are the old plan's (after it); finish it by hand on the PR branch, or re-plan it again";
+  // 9.0.9 (review of #206, main ruled): after update-branch with no run-state written since (the CI re-watch path), the
+  // last run-state names a head the forge moved: no handle resumes
+  if (state.prUpdated && state.updUnsaved) return "the PR branch was updated in this run and no run-state was written since; no handle resumes it";
+  // 9.0.9 (yaadgaar #238, review of #206, main ruled): the rebuilt build of an open PR's re-plan. Before its first
+  // run-state a re-run commits on plan_base (its push to the PR is no fast-forward). After it, a re-run's verify meets
+  // the superseded build's commits under the PR head: it accepts them only when they carry this ref's fleet subjects
+  // (the same commit and fix subjects: prHeadSame, from subjectsOf of both plans). The agent cap (with
+  // OPEN_PR_SHIP_AGENTS reserved) bounds this build where no run-cap check stops in it
+  if (state.prHead && !state.milestone) return "the rebuilt build of an open PR's re-plan has no run-state yet: a re-run commits off the PR's head, and its push is no fast-forward; finish it by hand on the PR branch, or re-plan it again";
+  if (state.prHead && !state.prHeadSame) return "the rebuilt build of an open PR's re-plan cannot be resumed: the superseded build's commits under the PR head carry the old plan's subjects, which this plan ref's verify refuses; finish it by hand on the PR branch, or re-plan it again";
   if (refOnly) return null;
   if (state.launch === "plan" && !state.buildRef && !state.planRef) return state.parkDirty ? "the draft plan is still in the worktree (the park failed)" : null;
   if (state.launch === "probe") return null;
@@ -5250,7 +5263,7 @@ function finishStop(e) {
   if (!out.plan_ref && state.buildRef && state.buildRef !== state.launchRef && refLive && !reason.startsWith("plan ref missing or changed; ") && status !== "ok" && status !== "awaiting_confirmation") out.plan_ref = state.buildRef;
   // 9.0.9 (main ruled B'): a plan_ref (with no freeze_digest) that survives a dirty-tree block is a hand step, never an automatic re-run (after
   // update-branch the hand step is not a clean: no text)
-  if (out.plan_ref && !out.freeze_digest && !usable && !state.prUpdated && out.recover && out.recover.action === "none" && out.recover.why) out.recover.why += "; " + BY_HAND;
+  if (out.plan_ref && !out.freeze_digest && !usable && resumeBlock() !== PR_UPDATED_WHY && out.recover && out.recover.action === "none" && out.recover.why) out.recover.why += "; " + BY_HAND;
   return out;
 }
 // ONLY_ENGINE_END
@@ -7396,8 +7409,6 @@ async function commitPlanAndRef(ctx) {
   // 6.3.4 (2176): writers copy the chunks in batches; the commit step copies none and names any chunk file that is bad
   const pfx = "infra:plan-chunks" + sfx;
   await writeChunksParallel(pfx, chunkDir, c, c.chunks.map((x, i) => i), ctx.phaseName, 0, "plan ref");
-  // 9.0.9 (yaadgaar #241): the step that may move the plan ref starts here
-  if (ctx.onRefWrite) ctx.onRefWrite();
   const r = await chunkRounds(
     label, pfx, chunkDir, c, ctx.phaseName,
     async (lbl, round) => {
@@ -7407,6 +7418,8 @@ async function commitPlanAndRef(ctx) {
     },
     "plan ref", "nothing was sealed", "commit",
   );
+  // 9.0.9 (yaadgaar #241, review of #206): the commit step reported its write: the plan ref may have moved from here on
+  if (ctx.onRefWrite && r && r.status === "ok") ctx.onRefWrite();
   if (r.status !== "ok") halt("s", r.status === "failed" ? "failed" : "needs_human", label + " returned " + r.status + ": " + (r.reason || "no reason"));
   requireProgram(r, "plan_ref_write", label, "failed", "commit");
   if (typeof r.plan_commit !== "string" || !SHA_RE.test(r.plan_commit) || r.plan_base !== ctx.planBase || typeof r.tag_sha !== "string" || !SHA_RE.test(r.tag_sha) || !Array.isArray(r.dirty) || !relayDigestOk(r, progKeys("plan_ref_write"), "plan_ref_write"))
@@ -8816,6 +8829,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   state.buildRef = tiny;
   state.pendingReplanRef = null;
   state.prHead = opt.prHead || null;
+  state.prHeadSame = false;
   // 8.9.2 (#116 a): the relaxed list sealed in this ref (null until it loads, and for a ref sealed before 8.9.2)
   state.sealedRelaxed = null;
   const repo = cleanRepo(tiny.repo);
@@ -8931,6 +8945,10 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   const names = { taskId: ref.task_id, slug: ref.slug };
   state.ownRefs = ownRefPrefixes(names, lay);
   const subj = subjectsOf(ref.plan_facts, brief, ref.slug, ref.task_id, ref.tldr);
+  // 9.0.9 (review of #206): every superseded fleet commit passed the old ref's isFleet; the same subjects pass this one's
+  const subjNow = { main: subj.main, fix: subj.fix(1) };
+  if (state.prHead) state.prHeadSame = !!state.subjects && state.subjects.main === subjNow.main && state.subjects.fix === subjNow.fix;
+  state.subjects = subjNow;
   // review of a0cf2eb (F4): a type(scope) prefix with no room for a summary (a long Jira key) stops before the subject check
   if (!subj.room)
     halt("s", "needs_human", "plan ref " + tiny.plan_ref + ": commit prefix too long (" + subj.prefix.length + " characters; a subject is at most " + SUBJECT_MAX + "): " + JSON.stringify(subj.prefix) + "; use a shorter component or Jira key, then re-run plan");
@@ -9612,6 +9630,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     gate("run-state " + lastGate + " at " + approvedSha);
     state.milestone = lastGate;
     state.dirty = null;
+    state.updUnsaved = false;
   }
   // delta review SHOULD 1: after update-branch the review, stats, ready and CI steps are the CI tail:
   // a stop in any of them writes the CI outcome back (enum stop code), then stops
@@ -9725,8 +9744,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         if (!pr || !pr.pr_url || pr.pr_number == null) halt("s", "needs_human", "review: no PR to review (pr-opener returned no pr_url/pr_number)", "review");
         // 8.7.0 (#108 step 4): after the pr_open run-state; a re-run resumes at the review. 9.0.9 (main ruled on #237):
         // after update-branch it stays, with no handle (no later stop has one; it is the run cap's last bound there). It
-        // skips only where the ref itself is dead (the rebuilt build of an open PR's re-plan: the agent cap bounds it)
-        if (!resumeBlock(null, true)) budgetStop("the review v" + (reviews + 1));
+        // skips only in the rebuilt build of an open PR's re-plan where its ref is dead (the agent cap bounds that build)
+        if (!state.prHead || !resumeBlock(null, true)) budgetStop("the review v" + (reviews + 1));
         reviews++;
         if (upd) upd.reviews++;
         const rv = await reviewStep(reviews, {
@@ -9970,6 +9989,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         // ADR-1203: update-branch once per run on the forge; a base change that touches PR files is reviewed again
         if (m.blocked === "behind" && m.error === null && policy.caps.update_branch === "once" && !state.prUpdated) {
           state.prUpdated = true;
+          state.updUnsaved = true;
           const u = await prState("infra:pr-update", ["update", g, remoteSlug, n, head], "update the fleet's own PR branch on the forge (never a local rebase or push)", "merge");
           if (u.error !== null || u.updated !== true || typeof u.head !== "string" || !/^[0-9a-f]{40}$/.test(u.head) || typeof u.base !== "string" || !/^[0-9a-f]{40}$/.test(u.base))
             halt("s", "needs_human", "green, merge blocked: update-branch failed (" + (u.error || "no new head") + "): " + pr.pr_url, "merge");
@@ -12260,7 +12280,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "4010f51352329aa4732e710f86780f1149e05f43f1c926d9ef93084512c0289c";
+const RUN_SHA256 = "ee5fd2d8643383488aea296ab717b48da3ec0a7862eb228dbef7af68de0b7023";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));
