@@ -1560,12 +1560,26 @@ also carries `auto_decisions` when it holds an entry. A second failure stops as 
 safety check runs on the repaired attempt again.
 
 - Transient (`transient`, `retry`): a read-only step (agent type `max:judge`) that returns no
-  result runs once more on the same model, agent type and label. The runtime returns no result
+  result runs once more on the same agent type and label. The runtime returns no result
   both for a terminal API error and for a skip in the UI, so a judge step that the user skips
   runs once more; a second skip stops the run. A write step (any other agent type) still stops
-  (`agent <label> returned no result`): its first attempt may have written. A role agent that
-  returns no result already gets its one retry on its fallback tier (see "Models"); there is no
-  further retry.
+  (`agent <label> returned no result`): its first attempt may have written. 9.0.8 (yaadgaar #126
+  car 8): the retry is the loop-back edge `retry.read`. It runs one model tier up (haiku to
+  sonnet, sonnet to opus, ADR-1364), at most once per label and three times per run, and never
+  after a swallowed safety stop; when it does not run, the stop is the 8.10.9 one. A judge-type
+  role that returns no result after its fallback tier (see "Models") gets the same one retry, one
+  tier above its own model, with a `model used:` gate line.
+- Judgment repair (`repair.judgment`, 9.0.8, yaadgaar #126 car 8; unattended runs only): a
+  `J_BUILD` stop (test or code rounds exhausted), a `J_FIX` stop (review changes requested again)
+  or a `J_CI` stop (CI still red) re-plans once in the run. The stop's reason is the plan finding
+  (the stop's second option, "run plan again with the findings", taken by the script); the re-plan
+  then runs as for a `plan_wrong` verdict: plan audit, auto gates, and the build of the new plan
+  in the same run, once per run. It is refused, and the stop stands with its options, after
+  update-branch, after a re-plan (this run's or the loaded plan ref's), on a plan that touches an
+  IaC path, after a coder test conflict, after the held-out gate ran, after a swallowed safety stop
+  and with no agent headroom for the re-plan and a build as large as the stopped one; the
+  `auto_decisions` entry `repair.judgment: ask` names why. An attended run gets the stop and its
+  options as before.
 - PR body blocks (`pr-body`, `regenerate`): the test block (`infra:pr-tests*`) and the stats block
   (`infra:pr-stats*`) are written between their markers, so a second write is the same write. A
   refused block is written once more (`<label>:regen`) for a program `error` or a block sha256

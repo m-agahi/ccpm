@@ -10,8 +10,8 @@ stop re-plans once in the run, with its reason as the plan finding. Attended run
 ### Added
 
 - `retry.read` (EDGES `["*", "*", 3]`, any state back to the same state; `MAX_READ_RETRIES` 3):
-  `readRetry(label)` allows one retry per label and three per run, with agent headroom, and takes
-  the edge (a pending safety stop and the run cap first). It runs at the three null sites of a
+  `readRetry(label)` allows one retry per label and three per run, with agent headroom and no
+  pending (swallowed) safety stop, and takes the edge (the run cap first). It runs at the three null sites of a
   read-only (judge type) step: `dispatch` (it replaces the 8.7.0 same-tier retry: the same label,
   the same prompt, now `RETRY_UP` of the label's tier), `callRole` and `retryOnDrift` (`roleRetry`:
   after the role's DISPATCH fallback, one agent on `RETRY_UP` of the role's model, with a
@@ -28,8 +28,8 @@ stop re-plans once in the run, with its reason as the plan finding. Attended run
   the new plan in this run. Refused, with one `repair.judgment: ask (<why>)` decision and the stop
   as it was: after update-branch, after a re-plan (this run's, or the loaded ref's
   `history.replans`), on a plan scope or a pushed diff that touches an IaC path, after a coder test
-  conflict, after the held-out gate ran, and with no agent headroom for the re-plan and a build as
-  large as this one. Attended: no decision, the same options as 8.10.9.
+  conflict, after the held-out gate ran, after a swallowed safety stop, and with no agent headroom
+  for the re-plan and a build as large as this one. Attended: no decision, the same options as 8.10.9.
 
 ### Changed
 
