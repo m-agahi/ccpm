@@ -147,8 +147,8 @@ export function classNames(s) {
 
 const SPECIAL = [
   [/^cls$/, "passes its caller's class on (each caller names one)"],
-  [/ic\.opts\.agentType === JUDGE_AGENT/, "a null result: transient for a read-only (judge) step, which 8.7.0 already retried once; safety for a write step, whose first attempt may have written"],
-  [/ROLE_AGENT\[role\] === JUDGE_AGENT/, "a null role result: transient for a judge-type role (read only); safety for a writer or coder (its attempt may have written)"],
+  [/ic\.opts\.agentType === JUDGE_AGENT/, "a null result: transient for a read-only (judge) step, after its one retry.read (9.0.8: one tier up; 8.7.0 retried on the same tier); safety for a write step, whose first attempt may have written"],
+  [/ROLE_AGENT\[role\] === JUDGE_AGENT/, "a null role result: transient for a judge-type role (read only), after its one retry.read (9.0.8, one tier up); safety for a writer or coder (its attempt may have written)"],
   [/^t \? "t" : "s"$/, "only ruleset_surface.py reads GitHub: its own error shape with no HTTP status (gh crashed or timed out) is transient; a hook_surface error (it names repo files) and any other error are safety"],
   [/^"t"$/, "CI checks still pending or unresolved at the watch deadline: the same watch later can resolve it"],
   [/^"m"$/, "a deterministic repair with no judgment"],
@@ -318,7 +318,7 @@ export function render(source) {
   for (const r of rows) for (const c of r.names.split(" / ")) count[c] = (count[c] || 0) + 1;
   const counts = ["safety", "judgment", "transient", "mechanical", "per caller"].map((c) => c + " " + (count[c] || 0)).join(", ");
   return [
-    "# Stop classes of build-engine.js (max 9.0.7)",
+    "# Stop classes of build-engine.js (max 9.0.8)",
     "",
     "yaadgaar #108 step 5, ADR-1397. Every stop site of `src/build-engine.js` names its stop class in",
     "script code, as the first argument of `halt`, `stop` or `planFindingsStop`. No LLM sets or",

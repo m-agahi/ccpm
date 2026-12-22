@@ -106,7 +106,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.7";
+const FLEET_VERSION="9.0.8";
 const PLUGIN_NAME="max";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -2945,7 +2945,7 @@ gateLog:[],
 findings:[],
 followUps:[],
 rounds:{tests:0,code:0},
-loop:{replans:0,loopbacks:0,tok:{plan:0,build:0,ship:0},agents:{plan:0,build:0,ship:0},capAt:0,elapsed:null,warned:[]},
+loop:{replans:0,loopbacks:0,tok:{plan:0,build:0,ship:0},agents:{plan:0,build:0,ship:0},capAt:0,elapsed:null,warned:[],retries:0,read:[]},
 seen:{},
 path:null,
 branch:null,
@@ -3067,7 +3067,9 @@ const EDGES={
 "ci.rerun":["CI","CI",1],
 "replan.judge":["TESTS CODE REVIEW","REPLAN",1],
 "replan.build":["REPLAN","LOAD",1],
+"retry.read":["*","*",3],
 };
+const MAX_READ_RETRIES=3;
 const GROUP={
 INTAKE:"plan",PLAN:"plan",SEAL:"plan",CONFIRM:"plan",REPLAN:"plan",
 LOAD:"build",TESTS:"build",FREEZE:"build",CODE:"build",COMMIT:"build",
@@ -3119,8 +3121,16 @@ if(budgetHandle())budgetStop("the loop-back "+id+" round "+n);
 state.loop.loopbacks++;
 if(join)join();
 budgetWarn(GROUP[state.at],"the loop-back "+id+" round "+n);
-log("edge "+id+" round "+n+": "+(state.at||"?")+" -> "+e[1]);
-state.at=e[1];
+const to=e[1]==="*"?state.at:e[1];
+log("edge "+id+" round "+n+": "+(state.at||"?")+" -> "+(to||"?"));
+state.at=to;
+}
+function readRetry(label){
+const l=state.loop;
+if(l.retries>=MAX_READ_RETRIES||l.read.indexOf(label)>=0||capped()+1>MAX_AGENTS)return false;
+l.read.push(label);
+edge("retry.read",++l.retries);
+return true;
 }
 function budgetWarn(g,what){
 const l=state.loop;
@@ -3256,14 +3266,24 @@ if(TAIL_RE.test(label)||tailWriter(label))state.tail++;
 reserve(1,label);
 state.agents++;
 let r=await agentT(ic.prompt,agentOpts(ic.opts,label,model));
-if(r==null&&ic.opts.agentType===JUDGE_AGENT&&capped()+1<=MAX_AGENTS){
-autoDecide("transient","retry",label+" returned no result; once more on "+model);
+if(r==null&&ic.opts.agentType===JUDGE_AGENT&&readRetry(label)){
+autoDecide("transient","retry",label+" returned no result; once more on "+RETRY_UP[model]);
 if(TAIL_RE.test(label))state.tail++;
 state.agents++;
-r=await agentT(ic.prompt+"\nA first dispatch of this step returned no result: run it again.",agentOpts(ic.opts,label,model));
+r=await agentT(ic.prompt+READ_AGAIN,agentOpts(ic.opts,label,RETRY_UP[model]));
 }
 if(r==null)halt(ic.opts.agentType===JUDGE_AGENT?"t":"s","failed","agent "+label+" returned no result");
 return digestRetry(label,prompt,opts,r,dispatch);
+}
+const READ_AGAIN="\nA first dispatch of this step returned no result: run it again.";
+async function roleRetry(role,label,prompt,opts){
+if(ROLE_AGENT[role]!==JUDGE_AGENT||!readRetry(label))return null;
+const up=RETRY_UP[state.models[role].model];
+autoDecide("transient","retry",label+" returned no result; once more on "+up);
+if(TAIL_RE.test(label))state.tail++;
+state.agents++;
+gate("model used: "+label+" -> "+up);
+return agentT(prompt+READ_AGAIN,Object.assign({},opts,{agentType:JUDGE_AGENT,label,model:up}));
 }
 function agentOpts(opts,label,model){
 const o=Object.assign({},opts,{label,model});
@@ -3363,6 +3383,7 @@ reserve(1,label);
 state.agents++;
 const prompt=rolePrompt(role,inputs);
 let r=await roleAgent(role,label,prompt,opts);
+if(r==null)r=await roleRetry(role,label,prompt,opts);
 if(r==null)halt(ROLE_AGENT[role]===JUDGE_AGENT?"t":"s","failed","agent "+label+" returned no result");
 if(!noRetry)r=await retryOnDrift(role,label,prompt,opts,r,buildKeys);
 if(deferCheck)return r;
@@ -3432,7 +3453,9 @@ reserve(1,rl);
 if(buildKeys&&buildKeys.length)await resetBuild(label.replace(/^role:/,"")+":drift",buildKeys,opts.phase,rl.replace(/^role:/,""));
 else await pathRecheck(rl.replace(/^role:/,""),opts.phase);
 state.agents++;
-const r2=await roleAgent(role,rl,prompt+"\nYour previous result was refused: "+d.msg+". Return the whole object again.",opts);
+const p2=prompt+"\nYour previous result was refused: "+d.msg+". Return the whole object again.";
+let r2=await roleAgent(role,rl,p2,opts);
+if(r2==null)r2=await roleRetry(role,rl,p2,opts);
 if(r2==null)halt(ROLE_AGENT[role]===JUDGE_AGENT?"t":"s","failed","agent "+rl+" returned no result");
 gate(role+": contract drift ("+d.detail+"); retried once");
 return r2;
@@ -7931,7 +7954,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "383abd865013b091f98782a5ffc1690b5b39542e3d454df5ff136bc6bceb529d";
+const RUN_SHA256 = "9ecbedff2b74f36852e77f6ab6b27aaa91b10d205f0dbf1b626ec8454d83babe";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

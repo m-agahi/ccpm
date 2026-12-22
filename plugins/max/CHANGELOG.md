@@ -1,5 +1,9 @@
 # Changelog
 
+## [9.0.8] - 2026-12-22
+
+max 9.0.8 (yaadgaar `#126` car 8, design 4): `retry.read` and `repair.judgment`. DRAFT.
+
 ## [9.0.7] - 2026-12-21
 
 max 9.0.7 (yaadgaar `#126` car 7, design 3.2): the budgets. The run cap of output tokens is

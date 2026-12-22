@@ -1,4 +1,4 @@
-# Stop classes of build-engine.js (max 9.0.7)
+# Stop classes of build-engine.js (max 9.0.8)
 
 yaadgaar #108 step 5, ADR-1397. Every stop site of `src/build-engine.js` names its stop class in
 script code, as the first argument of `halt`, `stop` or `planFindingsStop`. No LLM sets or
@@ -74,11 +74,11 @@ three stops that return without `halt` are listed after the table.
 | 34 | `infraModel` | - | safety | "no INFRA_TIER entry for agent label " + label | install or preflight identity |
 | 35 | `agentT` | contract | safety | "agent " + (opts && opts.label) + " has no max agent type (" + JSON.stringify(opts && opts.agentType) + ")" | a role, program or agent identity or contract mismatch |
 | 36 | `gitdirStop` | integrity | safety | label + ": a program's gitdir check refused the worktree: its .git file does not name the worktree's own git d | a worktree's .git file does not name the worktree's own git dir (git reads would follow another repo) |
-| 37 | `dispatch` | - | transient / safety | "agent " + label + " returned no result" | a null result: transient for a read-only (judge) step, which 8.7.0 already retried once; safety for a write step, whose first attempt may have written |
+| 37 | `dispatch` | - | transient / safety | "agent " + label + " returned no result" | a null result: transient for a read-only (judge) step, after its one retry.read (9.0.8: one tier up; 8.7.0 retried on the same tier); safety for a write step, whose first attempt may have written |
 | 38 | `roleAgent` | contract | safety | "role " + role + " (" + label + "): agent type " + opts.agentType + " is not its ROLE_AGENT type " + at | a role, program or agent identity or contract mismatch |
 | 39 | `roleAgent` | contract | safety | "role " + role + " has no DISPATCH tier from preflight" | a role, program or agent identity or contract mismatch |
-| 40 | `callRole` | - | transient / safety | "agent " + label + " returned no result" | a null role result: transient for a judge-type role (read only); safety for a writer or coder (its attempt may have written) |
-| 41 | `retryOnDrift` | - | transient / safety | "agent " + rl + " returned no result" | a null role result: transient for a judge-type role (read only); safety for a writer or coder (its attempt may have written) |
+| 40 | `callRole` | - | transient / safety | "agent " + label + " returned no result" | a null role result: transient for a judge-type role (read only), after its one retry.read (9.0.8, one tier up); safety for a writer or coder (its attempt may have written) |
+| 41 | `retryOnDrift` | - | transient / safety | "agent " + rl + " returned no result" | a null role result: transient for a judge-type role (read only), after its one retry.read (9.0.8, one tier up); safety for a writer or coder (its attempt may have written) |
 | 42 | `checkRole` | role | safety | roleStatusText(role, r) + " (also: " + drift + ")" | a role or step reported a stop, or its output is unusable; cause unknown |
 | 43 | `checkRole` | contract | safety | drift | a role, program or agent identity or contract mismatch |
 | 44 | `requireOk` | role | safety | who + " returned " + r.status + ": " + (r.reason \|\| "no reason") | a role or step reported a stop, or its output is unusable; cause unknown |
