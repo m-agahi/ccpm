@@ -3172,6 +3172,16 @@ const to=e[1]==="*"?state.at:e[1];
 log("edge "+id+" round "+n+": "+(state.at||"?")+" -> "+(to||"?"));
 state.at=to;
 }
+function repairedSeal(o){
+return{status:o.status,reason:o.reason,gate:o.gate,options:o.options,tree:o.tree};
+}
+function repairedProblem(x){
+const str=(v)=>typeof v==="string"&&!!v;
+if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).sort().join()!=="gate,options,reason,status,tree")return"is not a repair record";
+if(x.status!=="needs_human"||!str(x.reason)||!(x.gate===null||STOP_GATES.indexOf(x.gate)>=0)||!str(x.tree))return"has a bad status, reason, gate or tree";
+if(!Array.isArray(x.options)||x.options.length<2||x.options.length>3||!x.options.every(str))return"has bad options";
+return null;
+}
 function repairedStop(o){
 return new Stop(o.status,o.reason,{cls:"judgment",gate:o.gate,options:o.options,seq:o.seq});
 }
@@ -6248,13 +6258,17 @@ tldr:p.tldr,
 planDiff:p.planDiff,
 planFacts:sealedFacts(p),
 relaxed:p.relaxed,
-history:{runs:history.runs,replans:n,agents:history.agents,audits:history.audits,preflight:state.preflightRecord,loop:loopRecord(state.buildRef.ref_sha256,state.rounds,state.review?state.review.rounds:0)},
+history:Object.assign(
+{runs:history.runs,replans:n,agents:history.agents,audits:history.audits,preflight:state.preflightRecord,loop:loopRecord(state.buildRef.ref_sha256,state.rounds,state.review?state.review.rounds:0)},
+ctx.source==="repair"&&state.repaired?{repaired:repairedSeal(state.repaired)}:{},
+),
 project:ctx.project,
 policy:state.policy,
 },
 });
 state.pendingReplanRef=pc.tiny;
 const newHead=pc.tiny.plan_commit;
+if(state.repaired)state.repaired.reset=true;
 const rs=await infra(
 "infra:replan-reset",
 replanResetPrompt({
@@ -6272,7 +6286,6 @@ INFRA_AGENT,
 );
 if(rs.head!==ref.plan_base)halt("s","failed","infra:replan-reset left "+lay.branch+" at "+rs.head+", not "+ref.plan_base);
 if(rs.superseded_head!==ctx.expectedHead)halt("s","needs_human","infra:replan-reset: superseded_head "+logPath(rs.superseded_head)+" is not "+ctx.expectedHead);
-if(state.repaired)state.repaired.reset=true;
 gate("re-plan "+n+": old head "+ctx.expectedHead+" saved as "+superseded+"; "+lay.branch+" reset to "+ref.plan_base+"; new plan "+newHead+" off the branch");
 const hist=pc.full.history;
 gate("cumulative: run "+hist.runs+", re-plans "+hist.replans+", agents "+hist.agents);
@@ -6585,7 +6598,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "bf0c2b80d7d5a8425ae548720c41c4d78687442c4b610de7d83641d2ade6f24c";
+const RUN_SHA256 = "392bbdeb443f7949acfe2bfbaf963b129b9b1defaa9682f61ec91db58f3b8add";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

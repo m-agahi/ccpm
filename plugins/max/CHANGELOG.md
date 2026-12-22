@@ -42,14 +42,17 @@ routed findings) as the plan findings. Attended runs are unchanged.
 - The repaired stop stands again (its reason, gate, options and `recover`; a later safety stop
   still makes the class safety, `finishStop`'s `worse()`), with an `ask` decision that names why:
   - when the repair step (`hasher:repair`) stops;
-  - when the re-plan stops before `infra:replan-reset` (the planner, the plan audit, the plan
-    commit, the hook gate): the branch and worktree are still as the stop left them. A stop at or
-    after the reset (the re-plan's auto gates: the intent judge, the hook surface) keeps its own
-    class: the branch is reset and the old head saved as the superseded branch. An unattended
-    plan_wrong re-plan is unchanged;
-  - when, in the rebuilt build, the test judge, the code judge or the review approves the tree
-    the repair started from (`repairSame`): the repair changed nothing, so it moves no human
-    checkpoint (ADR-0645). Only a changed tree goes on.
+  - when the re-plan stops before its reset step (`infra:replan-reset`) starts (the planner, the
+    plan audit, the plan commit, the hook gate): the branch and worktree are still as the stop left
+    them. A stop of the reset step or after it (the re-plan's auto gates: the intent judge, the
+    hook surface) keeps its own class and reason: the branch may have moved, and the old head is
+    saved as the superseded branch. An unattended plan_wrong re-plan is unchanged;
+  - when, in a build of the repaired plan, the test judge, the code judge or the review approves
+    the tree the repair started from (`repairSame`): the repair changed nothing, so it moves no
+    human checkpoint (ADR-0645). Only a changed tree goes on. The repaired plan ref seals the stop
+    and the start tree in `history.repaired` (checked on load, `repairedProblem`), so an automatic
+    re-run or a resume of that ref keeps the check. A relaunch by hand of the old ref is not
+    covered.
 
 ### Changed
 

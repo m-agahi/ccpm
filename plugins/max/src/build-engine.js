@@ -4465,6 +4465,17 @@ function edge(id, n, fp) {
   log("edge " + id + " round " + n + ": " + (state.at || "?") + " -> " + (to || "?"));
   state.at = to;
 }
+// 9.0.8 (round 3 of #205): the part of state.repaired a repair's plan ref seals, and its check on load
+function repairedSeal(o) {
+  return { status: o.status, reason: o.reason, gate: o.gate, options: o.options, tree: o.tree };
+}
+function repairedProblem(x) {
+  const str = (v) => typeof v === "string" && !!v;
+  if (!x || typeof x !== "object" || Array.isArray(x) || Object.keys(x).sort().join() !== "gate,options,reason,status,tree") return "is not a repair record";
+  if (x.status !== "needs_human" || !str(x.reason) || !(x.gate === null || STOP_GATES.indexOf(x.gate) >= 0) || !str(x.tree)) return "has a bad status, reason, gate or tree";
+  if (!Array.isArray(x.options) || x.options.length < 2 || x.options.length > 3 || !x.options.every(str)) return "has bad options";
+  return null;
+}
 // 9.0.8 (ruling 2 of #205): the stop a repair took (state.repaired), again: its status, reason, gate, options and order
 function repairedStop(o) {
   return new Stop(o.status, o.reason, { cls: "judgment", gate: o.gate, options: o.options, seq: o.seq });
@@ -8361,6 +8372,8 @@ function planRefProblem(r) {
   const hl = r.history.loop;
   const hp = hl === undefined ? null : loopProblem(hl, hl && SHA256_RE.test(hl.plan_ref_sha) ? hl.plan_ref_sha : "a sha256", { audit: 0, code: MAX_CODE_ROUNDS, ci: MAX_CI_FIX });
   if (hp) return "history.loop " + hp;
+  // 9.0.8 (round 3 of #205): a repair's ref: the repaired stop and its start tree (absent in every other ref)
+  if ("repaired" in r.history && repairedProblem(r.history.repaired)) return "history.repaired " + repairedProblem(r.history.repaired);
   // 8.0.0 (G3): absent before 8.0.0; null when no store was written
   if ("held_out" in r && r.held_out !== null && heldOutProblem(r.held_out)) return "held_out is malformed";
   // 6.3.0: the plan-mode policy seal (absent before 6.3.0)
@@ -8881,6 +8894,9 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   if (typeof loaded.plan_base !== "string" || !SHA_RE.test(loaded.plan_base) || !loaded.plan_facts || !loaded.plan_facts.conventions)
     halt("s", "needs_human", "plan ref " + tiny.plan_ref + " was sealed before 6.0.0 (its plan commit is on the branch, so the plan doc would ship): delete branch " + tiny.branch + ", then re-run plan");
   const ref = Object.assign({}, loaded, { plan_commit: tiny.plan_commit, plan_ref: tiny.plan_ref });
+  // 9.0.8 (round 3 of #205): a build of a repair's ref (a re-run or resume too) knows the repaired stop and its start
+  // tree; in the run that repaired, state.repaired is already set (with the stop's own order)
+  if (!state.repaired && loaded.history.repaired) state.repaired = Object.assign(repairedSeal(loaded.history.repaired), { seq: state.stopLog.length - 1, reset: true });
   const brief = cleanBrief(ref.brief);
   const names = { taskId: ref.task_id, slug: ref.slug };
   state.ownRefs = ownRefPrefixes(names, lay);
@@ -11535,7 +11551,12 @@ async function replan(ctx) {
       planFacts: sealedFacts(p),
       relaxed: p.relaxed,
       // 8.10.2 (#113 PR4): this run's preflight record, so the build of a re-planned ref finds its fleet version
-      history: { runs: history.runs, replans: n, agents: history.agents, audits: history.audits, preflight: state.preflightRecord, loop: loopRecord(state.buildRef.ref_sha256, state.rounds, state.review ? state.review.rounds : 0) },
+      history: Object.assign(
+        { runs: history.runs, replans: n, agents: history.agents, audits: history.audits, preflight: state.preflightRecord, loop: loopRecord(state.buildRef.ref_sha256, state.rounds, state.review ? state.review.rounds : 0) },
+        // 9.0.8 (round 3 of #205): a repair's ref seals the stop it repaired and the tree it started from, so every
+        // build of the ref (a re-run, a resume) refuses an approval of that tree (repairSame)
+        ctx.source === "repair" && state.repaired ? { repaired: repairedSeal(state.repaired) } : {},
+      ),
       project: ctx.project,
       // review H1: the build's policy (already never looser than the plan ref's seal)
       policy: state.policy,
@@ -11544,6 +11565,9 @@ async function replan(ctx) {
   // 8.9.3 (review of #119): from here to buildFromRef the run's build ref is the old one; a re-run of it is doomed
   state.pendingReplanRef = pc.tiny;
   const newHead = pc.tiny.plan_commit;
+  // 9.0.8 (ruling 2 of #205, round 3): from the reset step on, a repair's re-plan may have moved the branch; its stops
+  // (the reset's own included) keep their own class and reason
+  if (state.repaired) state.repaired.reset = true;
   const rs = await infra(
     "infra:replan-reset",
     replanResetPrompt({
@@ -11562,8 +11586,6 @@ async function replan(ctx) {
   if (rs.head !== ref.plan_base) halt("s", "failed", "infra:replan-reset left " + lay.branch + " at " + rs.head + ", not " + ref.plan_base);
   // 7.4.0 review A-M2: the agent's superseded_head is a claim; the script's expected head is the value
   if (rs.superseded_head !== ctx.expectedHead) halt("s", "needs_human", "infra:replan-reset: superseded_head " + logPath(rs.superseded_head) + " is not " + ctx.expectedHead);
-  // 9.0.8 (ruling 2 of #205): from here a repair's re-plan has moved the branch; its stops keep their own class
-  if (state.repaired) state.repaired.reset = true;
   gate("re-plan " + n + ": old head " + ctx.expectedHead + " saved as " + superseded + "; " + lay.branch + " reset to " + ref.plan_base + "; new plan " + newHead + " off the branch");
   const hist = pc.full.history;
   gate("cumulative: run " + hist.runs + ", re-plans " + hist.replans + ", agents " + hist.agents);
@@ -12192,7 +12214,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "bf0c2b80d7d5a8425ae548720c41c4d78687442c4b610de7d83641d2ade6f24c";
+const RUN_SHA256 = "392bbdeb443f7949acfe2bfbaf963b129b9b1defaa9682f61ec91db58f3b8add";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

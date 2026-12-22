@@ -18,7 +18,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ARGS, NONCE, PB, PC, PSHA, HASHES, H, HASHES_FLAT, CSHA, happy, run, runOne, inputsOf, noUnscripted, commitStub, onDists, SOURCE } from "./harness.mjs";
+import { ARGS, NONCE, PB, PC, PSHA, HASHES, H, HASHES_FLAT, CSHA, happy, run, runOne, inputsOf, stateJsonOf, noUnscripted, commitStub, onDists, SOURCE } from "./harness.mjs";
 
 const UP = { haiku: "sonnet", sonnet: "opus", opus: "opus", fable: "fable" };
 const RL = (out) => out.logs.filter((l) => /^edge retry\.read /.test(l));
@@ -499,4 +499,138 @@ test("9.0.8 #205: a J_FIX repair on an open PR, under the headroom limit (cap ra
   assert.equal(out.result.status, "ok", out.result.reason);
   assert.ok(out.logs.includes("edge repair.judgment round 1: REVIEW -> REPLAN"), out.logs.join("\n"));
   assert.ok(decisions(out).some((d) => d.indexOf("plan_wrong: build (repair re-plan 1: the auto gates, then the build in this run; the PR is open: the new commits go on its head " + CSHA(2)) === 0), decisions(out).join("\n"));
+});
+
+// ---------------------------------------------------------------- round 3 of #205 (main's rulings)
+
+const RUN2 = "n2-0000002";
+function relaunch(args, rec) {
+  const a = Object.assign({}, args, { run_nonce: RUN2 });
+  delete a.checkpoint;
+  delete a.freeze_digest;
+  Object.assign(a, rec.args);
+  if (a.mode === "build") delete a.input;
+  return a;
+}
+
+test("9.0.8 #205 round 3: the automatic re-run of a repaired build still refuses an approval of the repair's start tree (sealed in the ref's history)", async () => {
+  // run 1: the repair (start tree T9), then the rebuilt build's code judge returns null twice: transient, re-run
+  const s = stubs({ "role:fleet-code-judge:r1": [null, null] });
+  const first = await run(s, ARGS, UB);
+  assert.equal(first.result.stop_class, "transient", first.result.reason);
+  assert.equal(first.result.reason, "agent role:fleet-code-judge:r1 returned no result");
+  assert.equal(first.result.recover.action, "rerun", JSON.stringify(first.result.recover));
+  const ref = first.result.recover.args.plan_ref;
+  assert.equal(ref.plan_commit, PC2, "the re-run builds the repair's ref");
+  // run 2 (a fresh run: no state.repaired from run 1): the frozen resume's coder produces the start tree again
+  const h = H(HASHES_FLAT);
+  h.git["fleetref:" + ref.plan_ref.replace(/\/plan$/, "/freeze")] = "T1";
+  Object.assign(s, {
+    "hasher:resume-frozen": { status: "ok", fingerprint: { head: PB, tree: "T9" }, hashes: h },
+    "hasher:post-coder:r1": { status: "ok", fingerprint: { head: PB, tree: "T9" }, hashes: HASHES },
+    "hasher:fp-post:code-judge:r1": { status: "ok", fingerprint: { head: PB, tree: "T9" } },
+    "role:fleet-code-judge:r1": happy()["role:fleet-code-judge:r1"],
+    // the build-mode :rerun gates of a ref this run did not confirm
+    "hasher:pre-intent:rerun": INTENT["hasher:pre-intent"],
+    "hasher:fp-post:intent:rerun": INTENT["hasher:fp-post:intent"],
+    "role:fleet-intent-judge:rerun": INTENT["role:fleet-intent-judge"],
+  });
+  const out = await runOne(s, relaunch(Object.assign({}, ARGS, UB), first.result.recover));
+  assert.equal(out.result.status, "needs_human", out.result.reason);
+  assert.equal(out.result.reason, NO_PROGRESS);
+  assert.equal(out.result.stop_class, "judgment");
+  assert.equal(out.result.stop_gate, "rounds");
+  assert.deepEqual(out.result.options, J_BUILD_OPTS);
+  assert.ok(out.result.gate_log.includes("code-judge r1 approved the tree the repair started from (T9): the repair changed nothing; its stop stands"), out.result.gate_log.join("\n"));
+});
+
+test("9.0.8 #205 round 3: a stop of the reset step keeps its own class and reason (the branch may have moved)", async () => {
+  const out = await run(stubs({ "infra:replan-reset": null }), ARGS, UB);
+  assert.equal(out.result.reason, "agent infra:replan-reset returned no result");
+  assert.notEqual(out.result.reason, NO_PROGRESS);
+  assert.equal(out.result.stop_class, "safety");
+  assert.ok(!decisions(out).some((d) => /^repair\.judgment: ask/.test(d)), decisions(out).join("\n"));
+});
+
+test("9.0.8 #205 round 3: the rebuilt build's code judge approves the repair's start tree: the repaired stop stands", async () => {
+  // the repaired J_BUILD stop's worktree was K1, the tree the rebuilt build's coder writes again
+  const out = await run(stubs({ "hasher:repair": { status: "ok", fingerprint: { head: PB, tree: "K1" } } }), ARGS, UB);
+  assert.equal(out.result.reason, NO_PROGRESS);
+  assert.equal(out.result.stop_class, "judgment");
+  assert.deepEqual(out.result.options, J_BUILD_OPTS);
+  assert.ok(out.result.gate_log.includes("code-judge r1 approved the tree the repair started from (K1): the repair changed nothing; its stop stands"), out.result.gate_log.join("\n"));
+  assert.ok(!out.build.labels.slice(out.build.labels.indexOf("infra:replan-reset")).includes("infra:commit:r1"));
+});
+
+test("9.0.8 #205 round 3: a positive J_CI repair: CI still red after the CI-fix rounds re-plans; the rebuilt PR's CI is green", async () => {
+  const s = stubs({ "role:fleet-test-judge:r1": happy()["role:fleet-test-judge:r1"], "hasher:repair": { status: "ok", fingerprint: { head: CSHA(1), tree: "KR" } } });
+  ciFix(s, 2, "K1");
+  s["infra:ci-watch:w1"] = [watchRed, watchGreen];
+  s["infra:ci-watch:w2"] = watchRed;
+  s["role:fleet-ci-classifier:w1"] = byDiff;
+  s["role:fleet-ci-classifier:w2"] = byDiff;
+  atCap(s, 200);
+  const out = await run(s, ARGS, UB);
+  assert.equal(out.result.status, "ok", out.result.reason);
+  assert.ok(out.logs.includes("edge repair.judgment round 1: CI -> REPLAN"), out.logs.join("\n"));
+  assert.ok(decisions(out).some((d) => d.indexOf("repair.judgment: re-plan (the ci stop") === 0), decisions(out).join("\n"));
+  assert.ok(out.result.gate_log.some((l) => l.indexOf("repair verdict plan_wrong: CI still red after 1 CI-fix round(s) (no progress") === 0), out.result.gate_log.join("\n"));
+});
+
+// CI: a red watch the classifier blames on the diff (v906's fixture), and one CI-fix code round k on tree
+function watchRed(p) {
+  const a = inputsOf(p).args;
+  return { status: "ok", reason: "w", state: "red", checks: [{ name: "test", state: "FAILURE", bucket: "fail", url: "https://github.com/o/r/actions/runs/77/job/88" }], failed: [{ name: "test", url: "https://github.com/o/r/actions/runs/77/job/88", run_id: "77", excerpt: "FAILED tests/test_a.py::test_x", verified: true }], required: true, head: a[3], elapsed_s: 60, error: null, args: a };
+}
+function watchGreen(p) {
+  const a = inputsOf(p).args;
+  return { status: "ok", reason: "watched", state: "green", checks: [{ name: "test", state: "SUCCESS", bucket: "pass", url: "https://github.com/o/r/actions/runs/11/job/12" }], failed: [], required: true, head: a[3], elapsed_s: 300, error: null, args: a };
+}
+const byDiff = { status: "ok", reason: "c", checks: [{ name: "test", cause: "diff" }] };
+function ciFix(s, k, tree) {
+  return Object.assign(s, {
+    ["role:fleet-coder:r" + k]: { status: "ok", changed_paths: ["src/x.py"] },
+    ["hasher:post-coder:r" + k]: { status: "ok", fingerprint: { head: CSHA(k - 1), tree }, hashes: HASHES },
+    ["role:fleet-code-judge:r" + k]: { status: "ok", verdict: "approve", routed_findings: [] },
+    ["hasher:fp-post:code-judge:r" + k]: { status: "ok", fingerprint: { head: CSHA(k - 1), tree } },
+    ["infra:push:p" + k]: (prompt) => ({ status: "ok", reason: "pushed", push_result: "ok", remote_head: inputsOf(prompt).approved_sha }),
+    ["role:fleet-pr-opener:p" + k]: { status: "ok", reason: "updated", pr_url: "https://github.com/o/r/pull/7", pr_number: 7, created: false, template_used: null, gates_not_run_stated: true, title: "feat(thing): add thing" },
+    ["infra:review-paths:v" + k]: { status: "ok", reason: "listed", changed_paths: ["src/x.py"] },
+    ["hasher:pre-review:v" + k]: { status: "ok", fingerprint: { head: CSHA(k), tree } },
+    ["role:pr-review:v" + k]: { status: "ok", reason: "clean", verdict: "approve", findings: [], touches_gate: false, checked: [] },
+    ["hasher:fp-post:pr-review:v" + k]: { status: "ok", fingerprint: { head: CSHA(k), tree } },
+    ["infra:review-cleanup:v" + k]: { status: "ok", reason: "clean" },
+  });
+}
+
+test("9.0.8 #205 round 3: a resumed build of a repair's ref whose review approves the start tree (no code judge ran): the repaired stop stands", async () => {
+  // run 1: the repair (start tree T9); the rebuilt build opens its PR, then the review returns null twice
+  const s = stubs({ "role:pr-review:v1": [null, null] });
+  let st = null;
+  s["infra:state:pr_open:p1"] = (prompt) => {
+    st = stateJsonOf(prompt);
+    return { status: "ok", reason: "written", head: inputsOf(prompt).expected_head, state_sha: "f".repeat(40) };
+  };
+  const first = await run(s, ARGS, UB);
+  assert.equal(first.result.reason, "agent role:pr-review:v1 returned no result");
+  assert.equal(first.result.recover.action, "rerun", JSON.stringify(first.result.recover));
+  assert.ok(st, "the rebuilt build wrote its pr_open run-state");
+  // run 2 resumes at the review from that run-state, here naming the start tree as the approved code tree
+  const x = Object.assign({}, st, { code_tree: "T9" });
+  const h = JSON.parse(JSON.stringify(HASHES));
+  h.git["fleetref:refs/fleet/l42/freeze"] = "T1";
+  Object.assign(s, {
+    "infra:verify-plan": { ...happy()["infra:verify-plan"], head: x.approved_sha, commits_since: [{ sha: x.approved_sha, subject: "feat(thing): re-planned" }], changed_since: ["src/x.py", "tests/test_a.py"] },
+    "infra:read-state": { status: "ok", reason: "read", exists: true, target: x.approved_sha, message: JSON.stringify(x), head: x.approved_sha, head_tree: "T9", clean: true },
+    "hasher:resume": { status: "ok", fingerprint: { head: x.approved_sha, tree: "T9" }, hashes: h },
+    "role:pr-review:v1": happy()["role:pr-review:v1"],
+    "hasher:pre-intent:rerun": INTENT["hasher:pre-intent"],
+    "hasher:fp-post:intent:rerun": INTENT["hasher:fp-post:intent"],
+    "role:fleet-intent-judge:rerun": INTENT["role:fleet-intent-judge"],
+  });
+  const out = await runOne(s, relaunch(Object.assign({}, ARGS, UB), first.result.recover));
+  assert.equal(out.result.reason, NO_PROGRESS, out.result.reason);
+  assert.equal(out.result.stop_class, "judgment");
+  assert.deepEqual(out.result.options, J_BUILD_OPTS);
+  assert.ok(out.result.gate_log.includes("review v1 approved the tree the repair started from (T9): the repair changed nothing; its stop stands"), out.result.gate_log.join("\n"));
 });

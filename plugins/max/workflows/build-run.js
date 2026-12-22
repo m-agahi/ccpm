@@ -3129,6 +3129,16 @@ const to=e[1]==="*"?state.at:e[1];
 log("edge "+id+" round "+n+": "+(state.at||"?")+" -> "+(to||"?"));
 state.at=to;
 }
+function repairedSeal(o){
+return{status:o.status,reason:o.reason,gate:o.gate,options:o.options,tree:o.tree};
+}
+function repairedProblem(x){
+const str=(v)=>typeof v==="string"&&!!v;
+if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).sort().join()!=="gate,options,reason,status,tree")return"is not a repair record";
+if(x.status!=="needs_human"||!str(x.reason)||!(x.gate===null||STOP_GATES.indexOf(x.gate)>=0)||!str(x.tree))return"has a bad status, reason, gate or tree";
+if(!Array.isArray(x.options)||x.options.length<2||x.options.length>3||!x.options.every(str))return"has bad options";
+return null;
+}
 function repairedStop(o){
 return new Stop(o.status,o.reason,{cls:"judgment",gate:o.gate,options:o.options,seq:o.seq});
 }
@@ -4965,6 +4975,7 @@ if(pre)return pre;
 const hl=r.history.loop;
 const hp=hl===undefined?null:loopProblem(hl,hl&&SHA256_RE.test(hl.plan_ref_sha)?hl.plan_ref_sha:"a sha256",{audit:0,code:MAX_CODE_ROUNDS,ci:MAX_CI_FIX});
 if(hp)return"history.loop "+hp;
+if("repaired"in r.history&&repairedProblem(r.history.repaired))return"history.repaired "+repairedProblem(r.history.repaired);
 if("held_out"in r&&r.held_out!==null&&heldOutProblem(r.held_out))return"held_out is malformed";
 if("policy"in r&&sealedPolicyProblem(r.policy))return"policy is malformed ("+sealedPolicyProblem(r.policy)+")";
 if("project"in r&&r.project!==null&&(typeof r.project!=="string"||!r.project))return"project is not a non-empty string or null";
@@ -5378,6 +5389,7 @@ if(!pc.ok)halt("s","needs_human","plan ref "+tiny.plan_ref+": "+o.id+" check_cmd
 if(typeof loaded.plan_base!=="string"||!SHA_RE.test(loaded.plan_base)||!loaded.plan_facts||!loaded.plan_facts.conventions)
 halt("s","needs_human","plan ref "+tiny.plan_ref+" was sealed before 6.0.0 (its plan commit is on the branch, so the plan doc would ship): delete branch "+tiny.branch+", then re-run plan");
 const ref=Object.assign({},loaded,{plan_commit:tiny.plan_commit,plan_ref:tiny.plan_ref});
+if(!state.repaired&&loaded.history.repaired)state.repaired=Object.assign(repairedSeal(loaded.history.repaired),{seq:state.stopLog.length-1,reset:true});
 const brief=cleanBrief(ref.brief);
 const names={taskId:ref.task_id,slug:ref.slug};
 state.ownRefs=ownRefPrefixes(names,lay);
@@ -8029,7 +8041,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "bf0c2b80d7d5a8425ae548720c41c4d78687442c4b610de7d83641d2ade6f24c";
+const RUN_SHA256 = "392bbdeb443f7949acfe2bfbaf963b129b9b1defaa9682f61ec91db58f3b8add";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

@@ -1583,12 +1583,16 @@ safety check runs on the repaired attempt again.
   with no agent headroom for the re-plan and a build as large as the stopped one; the
   `auto_decisions` entry `repair.judgment: ask` names why. The repaired stop also stands (same
   reason, options and `recover`; a later safety stop makes it safety) when the repair step stops,
-  when the re-plan stops before it resets the branch (`infra:replan-reset`: the planner, the plan
-  audit, the plan commit, the hook gate), and when a judge or the review of the rebuilt build
-  approves the very tree the repair started from: the repair then changed nothing. A stop at or
-  after the reset (the re-plan's auto gates) keeps its own class, because the branch has moved
-  (the old head is saved as the superseded branch). An attended run gets the stop and its options
-  as before.
+  when the re-plan stops before its reset step (`infra:replan-reset`) starts (the planner, the
+  plan audit, the plan commit, the hook gate), and when a judge or the review of a build of the
+  repaired plan approves the very tree the repair started from: the repair then changed nothing.
+  The repaired plan ref seals that stop and that tree in its `history.repaired`, so the check also
+  holds in an automatic re-run or a resume of that ref. A stop of the reset step or after it (the
+  re-plan's auto gates) keeps its own class and reason, because the branch may have moved (the old
+  head is saved as the superseded branch). Not covered: a relaunch by hand of the OLD plan ref
+  after the repaired stop was raised again; it builds the old ref, which holds no repair record,
+  so an unattended relaunch of it may repair once more. An attended run gets the stop and its
+  options as before.
 - PR body blocks (`pr-body`, `regenerate`): the test block (`infra:pr-tests*`) and the stats block
   (`infra:pr-stats*`) are written between their markers, so a second write is the same write. A
   refused block is written once more (`<label>:regen`) for a program `error` or a block sha256
