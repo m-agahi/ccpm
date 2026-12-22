@@ -57,6 +57,7 @@ const INFRA_TIER = [
 ["infra:orch-scan", "sonnet"],
 ["infra:ci-watch", "sonnet"],
 ["infra:callers", "sonnet"],
+["infra:page:", "sonnet"],
 ["infra:check-scripts", "sonnet"],
 ["infra:precommit-ids", "sonnet"],
 ["infra:review-paths", "sonnet"],
@@ -106,7 +107,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.10";
+const FLEET_VERSION="9.0.11";
 const PLUGIN_NAME="max";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -800,6 +801,7 @@ required:["head","tree"],
 properties:{head:STR,tree:STR},
 };
 const MAP_SUMMARY={type:"object",required:["count","sha256","file"],properties:{count:INT,sha256:STR,file:STR}};
+const PATHS={type:["array","object"],items:STR,properties:{count:INT,sha256:STR,pages:INT,file:STR}};
 const HASHER_SCHEMA={
 type:"object",
 required:["status","fingerprint"],
@@ -807,8 +809,8 @@ properties:{
 status:{type:"string",enum:["ok","failed"]},
 reason:STR,
 fingerprint:FINGERPRINT,
-changed:STRS,
-added:STRS,
+changed:PATHS,
+added:PATHS,
 rc_none:BOOL,
 program:PROGRAM_PROP,
 file_sha256:STR,
@@ -833,7 +835,7 @@ type:"object",
 required:["count","sha256","settings","file"],
 properties:{count:INT,sha256:STR,settings:STR_OR_NULL,file:STR},
 },
-suspicious:STRS,
+suspicious:PATHS,
 },
 },
 },
@@ -1486,7 +1488,7 @@ const PROGRAM_SHA256 = {
 "branch_scan": "29d00c3e5e9b932a7f4e576dd1684d35b5dc86cc406fea30ed30e76c3a6a4697",
 "build_dir": "ed37b63a41c2cebb3821cabf723330464da4ccf6711bbc83e833c509309a4f6a",
 "callers": "efd6cff376b81dcb30e31ca827d9b5972d244d5bada72fc73ab5a58d1ddaf83b",
-"changed_defs": "458225f562a9576599b6ace4c44714dc182e5b4c49bbc58cf3298a69410181fc",
+"changed_defs": "e8c8ffed26ba7d6ff45de0ddc67f1f6b79b94516ad869294a018f84a08750c64",
 "ci_watch": "23838fa468ec93a14c1ef094f9ab82388780ca903cab26c826faf4cd5663ac1b",
 "clippy_check": "c97b84796656b69c930474539297fc5320a3163ee77f9910ed4f4a93506ebb91",
 "cover_diff": "e75aa3141c15df0c54a668e010b95a85404fb6129055e34f44acd65150efe50d",
@@ -1495,12 +1497,12 @@ const PROGRAM_SHA256 = {
 "db_up": "02675bec7b81431aebca49fb129baed379ff3b1f53f2bb6ba5fba26678e17c3c",
 "exclude_add": "77f29df10785700e08ce5e9e43559692d5ad78dd8da3122e65fc00e5312f1964",
 "fleet_branch": "a9392280579db55c5cdb771344493c29b2d99901bb520c638bee72f078dd495c",
-"fleet_scan": "2e45f5793950094ca35db69b5fb44f7cc456dbe8b2e32a1da552002c36f0f936",
+"fleet_scan": "a84a14d9d79f82c5b58abd22be1d99f38d9a25a0304bfec6f3bf0c752a0de8ec",
 "format_files": "12bed5e5951c4cc949df5e8b7fa9e9ead71886ddbb86d2e65602708e15d327ea",
 "gate_tools": "3f492577b49ecbebe80130029573b66faa9f137f717a0e933f0f26a71ee4cee6",
 "gh_identity": "76bd8c02e9d514abfa605585923e7b294405e71f9062cfe4d841b9c4562ffd7a",
 "hash_diff": "c2316c9d945dfdde8f085458f814fc3c7731f39db7e9df9d5b88d84b71702859",
-"hasher": "5e34034db37d7b6bd285f7ef718c511f2ddcae4f54e9a39da33d4aab20ae97e2",
+"hasher": "805ef44944b8550eb344132856812e0efc367841fcd2b20381578fe0d40675a4",
 "held_out": "bf0a828f8463a1029b29430e2e27c1d55b1df0cdb06bf193051a7d018103c8f0",
 "hook_surface": "d8a28270a5602a764355064efd169de1a5c7770ad3c335eb515b45073c139698",
 "mutants": "af3727818f66758e3996b527c5af76746149f99b701da8b53bdd3dadd5ee51c0",
@@ -1523,7 +1525,7 @@ const PROGRAM_SHA256 = {
 "read_state": "ef0535331dcd9061429a10559dc8d38ba06be5a92d851b9814b09075154d5f35",
 "remote_head": "b5ad5f009c9ca166fefd68fb54a33211465827fe7a78d7fc2e5e6c8afa612f58",
 "remote_url": "d517d6bd1a652378825e115db0ecd01bfe562ca5355a460285327fd7d3b47dfb",
-"review_paths": "ac0bb58d9cb0b2ee6c418f737b7d11af6626c110474d055dd6bdd4a8931ad51d",
+"review_paths": "35b481072cb9f2725fe374c776c9008c26cf857bb76ff548e4c20b9835a6a781",
 "ruleset_surface": "5a0070dcc9558453d7d0350fb5609a60dadac116e693b55ec0b2143cd70c4e8f",
 "runner_cfg": "b93b83358a0b701eb365a3123f1538477eed10e55187cf9f770da12b0a7d5657",
 "runtime_docs": "b92a6e5a65ecfce2bb791ac7c72123fc1fab30241e2e2b3808ffb96c0b052708",
@@ -1534,9 +1536,9 @@ const PROGRAM_SHA256 = {
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
 "state_write": "16a7acb9755f646396e0d4d3646a3bb82e65a2d3d6b82da67d540f3298aad637",
 "test_db_decl": "a2e9e87d71a13626643b95306ae89b643f4e8fb46c5d40a39f380b9ac587ed15",
-"tf_gate": "99c838f6117073d7bb135db85ac7fccd86435d247d15f222ee5c664fa232b439",
+"tf_gate": "247b64e4a6232cad1547e5a3e59d3c93239ad95f639d53926ef66191c779c431",
 "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
-"verify_since": "7d28637ccc15a921de957f3743e11761c1661ad1135e5fe5f63075a6807eb801",
+"verify_since": "41857bebc2787bfff6778a3249efc98427946a91497b23ec4d314f5d34a6ba77",
 "workflow_shadow": "c6aa3aeba765a012511b4308cc6d580d93c5cffd7d5340bf99d0e96ae68af1e8"
 };
 // PROGRAM_SHA256_END
@@ -1635,6 +1637,7 @@ const PROGRAM_SLOTS=[
 [/^infra:remote-head:/,[[null,"remote_head"]]],
 [/^infra:fleet-scan:/,[[null,"fleet_scan"]]],
 [/^infra:callers/,[[null,"callers"]]],
+[/^infra:page:/,[[null,"hasher"]]],
 [/^infra:push(?!-probe)/,[[null,"push"]]],
 [/^infra:push-probe$/,[[null,"push"]]],
 [/^infra:hook-surface:/,[[null,"hook_surface"]]],
@@ -1668,6 +1671,7 @@ const PROGRAM_KEYS={
 "gh_identity":["origin","repos","args"],
 "hasher":["fingerprint","hashes","scripts","rc_none","own_refs","foreign_refs"],
 "hasher:base":["fingerprint","hashes","changed","added","scripts","rc_none","own_refs","foreign_refs"],
+"hasher:page":["page","text","args"],
 "branch_scan":["head","commits","refs","plan_tip_time"],
 "test_db_decl":["decl","error","args","ci_db","ci_tests"],
 "runtime_docs":["docs","error","args"],
@@ -1853,14 +1857,14 @@ head:STR,
 is_ancestor:BOOL,
 commits_since:{type:"array",items:{type:"object",properties:{sha:STR,subject:STR,parents:STRS}}},
 plan_touched:STRS,
-changed_since:STRS,
+changed_since:PATHS,
 replace_refs:STRS,
 args:STRS,
 digest:STR,
 },
 read_state:{exists:BOOL,target:STR,message:STR,head:STR,head_tree:STR,clean:BOOL,digest:STR},
 state_write:{head:STR,state_sha:STR,claimed_at:STR_OR_NULL,elapsed_s:INT_OR_NULL,digest:STR},
-tf_gate:{touched:BOOL,iac_files:STRS,problems:STRS,hints:STRS,args:STRS,digest:STR},
+tf_gate:{touched:BOOL,iac_files:PATHS,problems:STRS,hints:STRS,args:STRS,digest:STR},
 remote_head:{head:STR_OR_NULL,args:STRS,digest:STR},
 gh_identity:{
 origin:STR_OR_NULL,
@@ -1868,7 +1872,7 @@ repos:{type:"object",additionalProperties:{type:"object",properties:{gh_cmd:STR_
 args:STRS,
 digest:STR,
 },
-fleet_scan:{diff:STRS,commits:{type:"array",items:{type:"object",properties:{sha:STR,files:STRS}}},base:STR,digest:STR},
+fleet_scan:{diff:PATHS,commits:Object.assign({},PATHS,{items:{type:"object",properties:{sha:STR,files:STRS}}}),base:STR,digest:STR},
 callers:{
 occurrences:STR_LISTS,
 capped:STRS,
@@ -1884,11 +1888,11 @@ hits:STR_LISTS,
 },
 changed_defs:{
 defs:{type:"array",items:{type:"object",properties:{name:STR,at:STR,end:INT}}},
-excluded:STRS,
-unclassified:STRS,
-unattributed:STRS,
-unproven:STRS,
-generated:STRS,
+excluded:PATHS,
+unclassified:PATHS,
+unattributed:PATHS,
+unproven:PATHS,
+generated:PATHS,
 digest:STR,
 },
 push:{
@@ -2002,7 +2006,7 @@ unreadable:STRS,
 args:STRS,
 digest:STR,
 },
-review_paths:{changed_paths:STRS,digest:STR},
+review_paths:{changed_paths:PATHS,digest:STR},
 precommit_ids:{present:BOOL,ids:STRS,parser:STR_OR_NULL,error:STR_OR_NULL,args:STRS,digest:STR},
 script_check:{checks:{type:"object",additionalProperties:{type:"object",properties:{ok:BOOL,reason:STR}}},digest:STR},
 db_sweep:{podman:BOOL,removed:STRS,kept:STRS,errors:STRS,digest:STR},
@@ -3005,6 +3009,7 @@ freezeRefrozen:false,
 db:null,
 dbTarget:null,
 tail:0,
+pages:0,
 unattended:null,
 autoDecisions:[],
 at:null,
@@ -3151,7 +3156,7 @@ return new Stop(o.status,o.reason,{cls:"judgment",gate:o.gate,options:o.options,
 }
 function readRetry(label){
 const l=state.loop;
-if(state.stopLog.indexOf("safety")>=0||l.retries>=MAX_READ_RETRIES||l.read.indexOf(label)>=0||capped()+1>MAX_AGENTS)return false;
+if(state.stopLog.indexOf("safety")>=0||l.retries>=MAX_READ_RETRIES||l.read.indexOf(label)>=0||(capped()+1>MAX_AGENTS&&!PAGE_RE.test(label)))return false;
 l.read.push(label);
 edge("retry.read",++l.retries);
 return true;
@@ -3215,7 +3220,7 @@ const J_BUILD_R=(b)=>Object.assign(J_BUILD(b),{r:true});
 const J_FIX_R=Object.assign({},J_FIX,{r:true});
 const J_CI_R=Object.assign({},J_CI,{r:true});
 function capped(){
-return state.agents-state.pathChecks-state.census-state.buildResets-state.tail-!!state.lock;
+return state.agents-state.pathChecks-state.census-state.buildResets-state.tail-(state.pages||0)-!!state.lock;
 }
 const TAIL_RE=/^(infra:(pr-|orch-scan|ci-|fleet-cleanup|state:shipped)|role:fleet-ci-classifier)|^infra:[a-z:-]+:ci$/;
 function tailWriter(l){
@@ -3289,12 +3294,14 @@ halt("s","failed",label+": a program's gitdir check refused the worktree: its .g
 async function dispatch(label,prompt,opts){
 const model=relayModel(label);
 const ic=infraCall(label,prompt,opts);
+if(PAGE_RE.test(label))state.pages++;
 if(TAIL_RE.test(label)||tailWriter(label))state.tail++;
 reserve(1,label);
 state.agents++;
 let r=await agentT(ic.prompt,agentOpts(ic.opts,label,model));
 if(r==null&&ic.opts.agentType===JUDGE_AGENT&&readRetry(label)){
 autoDecide("transient","retry",label+" returned no result; once more on "+RETRY_UP[model]);
+if(PAGE_RE.test(label))state.pages++;
 if(TAIL_RE.test(label))state.tail++;
 state.agents++;
 r=await agentT(ic.prompt+READ_AGAIN,agentOpts(ic.opts,label,RETRY_UP[model]));
@@ -3522,13 +3529,13 @@ digest:baseTree?"hasher:base":"hasher",
 });
 const h=r.hashes;
 const mapsOk=
-!!h&&HASH_MAPS.every((m)=>h[m]&&typeof h[m]==="object")&&Array.isArray(h.suspicious);
+!!h&&HASH_MAPS.every((m)=>h[m]&&typeof h[m]==="object")&&listOr0(h.suspicious);
 const fp=r.fingerprint;
 if(r.status!=="ok"&&typeof r.reason==="string"&&r.reason.indexOf(RELAY_CAP_MARK)>=0){
 const m=/^FLEET_HASHER_RELAY_CAP: the hasher output is over the 65536-byte relay cap \(\d+ bytes; largest: ([a-z]+ \d+ keys(?:, [a-z]+ \d+ keys){0,2})\)$/.exec(r.reason.trim());
 halt("s","needs_human","hasher "+label+": the hasher output is over the 65536-byte relay cap"+(m?" (largest: "+m[1]+")":"")+"; a relayed field grows with this repo (run-state refs under refs/fleet/, suspicious or changed paths), so the run cannot relay it","relay-size");
 }
-if(r.status!=="ok"||!fp||!fp.head||!fp.tree||!mapsOk||(baseTree&&!Array.isArray(r.changed)))
+if(r.status!=="ok"||!fp||!fp.head||!fp.tree||!mapsOk||(baseTree&&!listOr0(r.changed)))
 halt("s","failed","hasher "+label+" failed: "+(r.reason||"incomplete output"));
 requireProgram(r,"hasher","hasher "+label);
 if(!relayDigestOk(r,progKeys(baseTree?"hasher:base":"hasher"),"hasher"))
@@ -3564,11 +3571,66 @@ const seen=state.foreignRefs;
 const now=fr.sha256+"/"+fr.count;
 if(seen&&seen.at!==now&&!seen.logged[seen.at+">"+now]){
 seen.logged[seen.at+">"+now]=true;
-gate("another fleet run's refs changed: "+seen.at.split("/")[1]+" -> "+fr.count+" refs ("+seen.at.slice(0,12)+" -> "+fr.sha256.slice(0,12)+"; sample: "+(fr.sample.join(", ")||"none")+"); not this run's, ignored (ADR-1235)");
+gate("another fleet run's refs changed: "+seen.at.split("/")[1]+" -> "+fr.count+" refs ("+seen.at.slice(0,12)+" -> "+fr.sha256.slice(0,12)+"; sample: "+(fr.sample.join(", ")||"none")+"; files: "+seen.file+" -> "+fr.file+"); not this run's, ignored (ADR-1235)");
 }
-state.foreignRefs={at:now,logged:seen?seen.logged:{}};
+state.foreignRefs={at:now,file:fr.file,logged:seen?seen.logged:{}};
 }
-return Object.assign({},r,{hashes:Object.assign({},h,view)});
+const out=Object.assign({},r,{hashes:Object.assign({},h,view,{suspicious:await relayPaged(label,h.suspicious,"suspicious",worktree,phaseName)})});
+if(baseTree){
+out.changed=await relayPaged(label,r.changed,"changed",worktree,phaseName);
+if(r.added!=null)out.added=await relayPaged(label,r.added,"added",worktree,phaseName);
+}
+return out;
+}
+const PAGE_CP=32000;
+const PAGES_MAX=20;
+const MAX_PAGE_READS=200;
+const PAGE_RE=/^infra:page:/;
+const PAGE_SCHEMA={type:"object",required:["status","reason"],properties:{status:STATUS_PROP,reason:STR,page:{type:"object",properties:{index:INT,count:INT}},text:STR,args:STRS,digest:STR}};
+const listOr0=(v)=>Array.isArray(v)||(!!v&&typeof v==="object");
+function pagePrompt(inputs){
+return(
+INFRA_STEP+"read one page of a path list file"+READ_ONLY_NO+"fetch, no push"+ONE_CMD+".\n"+
+inputsLine(inputs)+
+RUN_EXACT+
+progCmd("hasher",["page",inputs.file,String(inputs.page)])+
+"\n"+
+PRINTS_ONE+printsKeys("hasher:page")+'. Return {status: "ok", reason, '+returnKeys("hasher:page")+'} with those values copied exactly: every key, the text character for character, nothing dropped or shortened (the script recomputes the digest and fails the step on any difference). '+
+'If the command exits non-zero, return {status: "failed", reason: <its stderr>}.'
+);
+}
+async function relayPaged(label,v,key,worktree,phaseName,item){
+if(Array.isArray(v))return v;
+const file=scratchOf(worktree)+"/pages/"+key+"-"+(v&&v.sha256)+".json";
+if(!v||typeof v!=="object"||Object.keys(v).sort().join()!=="count,file,pages,sha256"||!Number.isSafeInteger(v.count)||v.count<0||!SHA256_RE.test(v.sha256)||!Number.isSafeInteger(v.pages)||v.pages<1||v.file!==file)
+halt("s","failed",label+": the "+key+" list "+String(JSON.stringify(v)).slice(0,300)+" is not a list nor {count, sha256, pages, file} under "+scratchOf(worktree)+"/pages/");
+if(v.pages>PAGES_MAX)
+halt("s","needs_human",label+": the "+key+" list ("+v.count+" entries) is "+v.pages+" pages of "+PAGE_CP+" characters, over the cap of "+PAGES_MAX+"; the run cannot relay it","relay-size");
+let text="";
+for(let k=1;k<=v.pages;k++){
+const pl="infra:page:"+label+":"+key+":"+k;
+if(state.pages+1>MAX_PAGE_READS)halt("s","needs_human","page read cap "+MAX_PAGE_READS+" reached: "+state.pages+" page reads in this run; "+pl+" not run","cap");
+const args=[file,String(k)];
+const r=await dispatch(pl,pagePrompt({file,page:k}),{schema:PAGE_SCHEMA,agentType:JUDGE_AGENT,phase:phaseName});
+const pg=r.page;
+const why=
+r.status!=="ok"?"returned "+r.status+": "+String(r.reason||"no reason").slice(0,300)
+:programProblem(r,"hasher")||(!relayDigestOk(r,progKeys("hasher:page"),"hasher")?"the relayed page"+NOT_DIGEST
+:canonical(r.args)!==canonical(args)?OTHER_ARGS+" ("+String(JSON.stringify(r.args)).slice(0,300)+")"
+:!pg||pg.index!==k||pg.count!==v.pages||typeof r.text!=="string"?"the page is not page "+k+" of "+v.pages:null);
+if(why)halt("s","failed",pl+": "+why);
+text+=r.text;
+}
+let xs=null;
+try{
+xs=sha256Hex(text)===v.sha256?JSON.parse(text):null;
+}catch(e){
+xs=null;
+}
+if(!Array.isArray(xs)||xs.length!==v.count||!xs.every(item||((x)=>typeof x==="string")))
+halt("s","failed",label+": the joined pages of the "+key+" list do not hash to page 0's sha256 "+v.sha256.slice(0,12)+" or do not hold its "+v.count+" entries; no re-read");
+gate(label+": the "+key+" list read in "+v.pages+" page(s) ("+v.count+" entries, sha256 "+v.sha256.slice(0,12)+")");
+return xs;
 }
 const BUILD_ENV_HINT=
 " (likely cause: a build or test command ran without the fleet build env, test_env_prefix, so build output or a cache such as target/ or __pycache__ changed in the worktree)";
@@ -4405,19 +4467,18 @@ out.push(
 return out;
 }
 const GENERATED_DISTS=["plugins/max/workflows/build-engine.js","plugins/max/workflows/build-run.js"];
-async function buildCallerCheck(label,symbols,tree,scopeFiles,got){
+const PAGED_DEFS=["excluded","unclassified","unattributed","unproven","generated"];
+async function buildCallerCheck(label,symbols,tree,scopeFiles,got,worktree){
 const r=got("changed_defs");
 const lists=["excluded","unclassified","unattributed","unproven"];
+const strList=(v)=>(Array.isArray(v)?v.every((x)=>typeof x==="string"):listOr0(v));
 if(
 !Array.isArray(r.defs)||
-!lists.every((k)=>Array.isArray(r[k])&&r[k].every((x)=>typeof x==="string"))||
+!lists.every((k)=>strList(r[k]))||
 !r.defs.every((d)=>d&&typeof d.name==="string"&&typeof d.at==="string"&&typeof d.end==="number")
 )
 halt("s","failed",label+" returned no defs, excluded, unclassified, unattributed or unproven list");
-if(
-!Array.isArray(r.generated)||
-!r.generated.every((g)=>typeof g==="string")
-)
+if(!strList(r.generated))
 halt("s",
 "failed",
 label+" returned no generated list (an array of path strings)",
@@ -4427,6 +4488,7 @@ for(const k of progKeys("changed_defs"))relayed[k]=k==="defs"?r.defs.map((d)=>({
 requireProgram(r,"changed_defs",label);
 if(typeof r.digest!=="string"||sha256Hex(canonical(Object.assign({program:printedProgram(r)},relayed)))!==r.digest)
 halt("s","failed",label+": the relayed lists do not match the program's digest (a definition was dropped or changed in the copy)");
+for(const k of PAGED_DEFS)relayed[k]=await relayPaged(label,relayed[k],k,worktree,"Code");
 for(const p of relayed.excluded)gate(label+": skipped "+logPath(p)+" (frozen test or plan doc)");
 for(const p of relayed.generated){
 if(GENERATED_DISTS.indexOf(p)<0)
@@ -5445,7 +5507,7 @@ JUDGE_AGENT,
 "verify_since",
 );
 if(typeof v.head!=="string"||!SHA_RE.test(v.head))halt("s","failed","infra:verify-plan returned no usable head");
-if(typeof v.is_ancestor!=="boolean"||!Array.isArray(v.commits_since)||!Array.isArray(v.plan_touched)||!Array.isArray(v.changed_since))
+if(typeof v.is_ancestor!=="boolean"||!Array.isArray(v.commits_since)||!Array.isArray(v.plan_touched)||!listOr0(v.changed_since))
 halt("s","failed","infra:verify-plan: the relayed result has no is_ancestor, commits_since, plan_touched or changed_since list");
 requireProgram(v,"verify_since","infra:verify-plan");
 requireProgram(v.plan_hash,"plan_hash","infra:verify-plan (plan_hash)");
@@ -5454,6 +5516,7 @@ if(!relayDigestOk(v,progKeys("verify_since"),"verify_since"))
 halt("s","failed","infra:verify-plan: the relayed lists do not match the program's digest (an entry was dropped or changed in the copy)");
 if(canonical(v.args)!==canonical([mainWt,planBase,ref.plan_path]))
 halt("s","failed","infra:verify-plan: "+OTHER_ARGS+" ("+JSON.stringify(v.args===undefined?null:v.args)+")");
+v.changed_since=await relayPaged("infra:verify-plan",v.changed_since,"changed_since",mainWt,"Verify");
 const ph=v.plan_hash;
 if(!relayDigestOk(ph,progKeys("plan_hash:sections"),"plan_hash")||canonical(ph.args)!==canonical([mainWt,ref.plan_commit,ref.plan_path,"sections"])||!/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(String(ph.blob)))
 halt("s","failed","infra:verify-plan: the relayed plan hash"+NOT_DIGEST+", arguments or a full blob id");
@@ -5678,12 +5741,14 @@ halt("s","needs_human","IaC pre-push check could not complete: origin's configur
 const r=await infra(label,tfGatePrompt({main_worktree:mainWt,default_branch:defaultBranch,approved_sha:approvedSha,remote_url:remoteUrl}),"PR",JUDGE_AGENT,"tf_gate",[mainWt,defaultBranch,approvedSha,remoteUrl]);
 const strs=(a)=>Array.isArray(a)&&a.every((x)=>typeof x==="string");
 const scanIac=(scanDiff||[]).filter(isIacPath);
+const bad=()=>halt("s","needs_human","IaC pre-push check could not complete: "+label+" returned no usable result (the relayed result"+NOT_DIGEST+", arguments or the PR diff)","iac");
 if(
-typeof r.touched!=="boolean"||!strs(r.iac_files)||!strs(r.problems)||!strs(r.hints)||
-!relayDigestOk(r,progKeys("tf_gate"),"tf_gate")||canonical(r.args)!==canonical([mainWt,defaultBranch,approvedSha,remoteUrl])||
-r.touched!==r.iac_files.length>0||scanIac.some((p)=>r.iac_files.indexOf(p)<0)
+typeof r.touched!=="boolean"||!(strs(r.iac_files)||(listOr0(r.iac_files)&&!Array.isArray(r.iac_files)))||!strs(r.problems)||!strs(r.hints)||
+!relayDigestOk(r,progKeys("tf_gate"),"tf_gate")||canonical(r.args)!==canonical([mainWt,defaultBranch,approvedSha,remoteUrl])
 )
-halt("s","needs_human","IaC pre-push check could not complete: "+label+" returned no usable result (the relayed result"+NOT_DIGEST+", arguments or the PR diff)","iac");
+bad();
+r.iac_files=await relayPaged(label,r.iac_files,"iac_files",mainWt,"PR");
+if(r.touched!==r.iac_files.length>0||scanIac.some((p)=>r.iac_files.indexOf(p)<0))bad();
 const hints="hints (not a security check): "+(r.hints.length?logPath(r.hints.join("; ")):"none");
 if(r.problems.length)halt("s","needs_human","IaC pre-push check stops: "+logPath(r.problems.join("; "))+". "+hints,"iac");
 if(!r.touched){
@@ -5710,10 +5775,13 @@ branch+" is exactly "+approvedSha+"; it "+remote+"). "+hints,
 async function fleetScan(label){
 const sb=upd?upd.base:null;
 const r=await infra(label,fleetScanPrompt(Object.assign({main_worktree:mainWt,default_branch:defaultBranch,approved_sha:approvedSha},sb?{base:sb}:{})),"PR",JUDGE_AGENT,"fleet_scan");
-if(!Array.isArray(r.diff)||!Array.isArray(r.commits)||!r.commits.every((c)=>c&&Array.isArray(c.files)))
+const cOk=(c)=>!!c&&Array.isArray(c.files);
+if(!listOr0(r.diff)||!listOr0(r.commits)||(Array.isArray(r.commits)&&!r.commits.every(cOk)))
 halt("s","needs_human","fleet internal files check did not complete: "+label+" returned no diff/commits lists","scope");
 if(!relayDigestOk(r,progKeys(sb?"fleet_scan:base":"fleet_scan"),"fleet_scan")||(sb&&r.base!==sb))
 halt("s","needs_human","fleet internal files check did not complete: "+label+": the relayed lists do not match the program's digest","scope");
+r.diff=await relayPaged(label,r.diff,"diff",mainWt,"PR");
+r.commits=await relayPaged(label,r.commits,"commits",mainWt,"PR",cOk);
 const bad=fleetInternalPaths(r.diff);
 for(const c of r.commits)for(const q of fleetInternalPaths(c.files))bad.push(q+" (commit "+c.sha+")");
 if(bad.length)halt("s","needs_human","fleet internal files in PR diff: "+logPath(bad.join(", ")),"scope");
@@ -7434,7 +7502,7 @@ gate("code-judge r"+m+": approve of tree "+codeTree);
 if(!buildRs)buildRs=rsSealed||(await rulesetSurface(surfL+" ruleset_surface",mainWt,remoteSlug,defaultBranch,"Code",got));
 hookGate("the approved tree "+codeTree,h.changed||[],hs.surface,buildRs);
 if(planFacts.changed_symbols){
-const bc=await buildCallerCheck(surfL+" changed_defs",planFacts.changed_symbols,codeTree,planScopeFiles(planFacts),got);
+const bc=await buildCallerCheck(surfL+" changed_defs",planFacts.changed_symbols,codeTree,planScopeFiles(planFacts),got,mainWt);
 gate(
 "build caller check r"+m+": no existing definition outside changed_symbols ("+bc.defs.length+" modified: "+
 (bc.defs.map((d)=>d.name).join(", ")||"none")+"; "+bc.excluded.length+" excluded, "+bc.unclassified.length+" unclassified, "+
@@ -7543,10 +7611,12 @@ reviewPathsPrompt({main_worktree:ctx.mainWt,base_ref:ctx.baseRef,head_sha:ctx.ap
 JUDGE_AGENT,
 "review_paths",
 );
-if(!Array.isArray(rp.changed_paths))halt("s","failed","infra:review-paths:v"+k+" returned no changed_paths");
-requireProgram(rp,"review_paths","infra:review-paths:v"+k);
+const rpLabel="infra:review-paths:v"+k;
+if(!listOr0(rp.changed_paths))halt("s","failed",rpLabel+" returned no changed_paths");
+requireProgram(rp,"review_paths",rpLabel);
 if(!relayDigestOk(rp,progKeys("review_paths"),"review_paths"))
-halt("s","failed","infra:review-paths:v"+k+": the relayed paths do not match the program's digest (a path was dropped or changed in the copy)");
+halt("s","failed",rpLabel+": the relayed paths do not match the program's digest (a path was dropped or changed in the copy)");
+rp.changed_paths=await relayPaged(rpLabel,rp.changed_paths,"changed_paths",ctx.mainWt,"Review");
 const changedPaths=rp.changed_paths.map(normPath).filter(Boolean);
 const inputs={
 pr_url:ctx.pr.pr_url,
@@ -8066,7 +8136,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "070b4c35ac61cea803b1eaa7ab3ba1fd15c74c1b9b4675cb9027e9203b08950d";
+const RUN_SHA256 = "a2700c5e0e8a66ea611c31baf13dcabd5472e4d0981e68b0542f6efe040753c3";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

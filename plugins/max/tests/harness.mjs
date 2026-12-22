@@ -37,7 +37,7 @@ export const WANT_AGENT = [
   [/^infra:push-probe/, "max:judge"],
   [/^(preflight|intake|hasher:)/, "max:judge"],
   [
-    /^infra:(role-read|path-check|branch-scan|verify-plan|read-state|policy|pr-view|pr-body|ci-logs|orch-scan|ci-watch|callers|check-scripts|precommit-ids|review-paths|remote-head|load-parked|fleet-branch|load-ref|tf-gate|hook-surface|ruleset-surface|surfaces|gates|uv-warm|clippy-lines|gate-tools|fleet-scan|hash-diff|gh-identity|yaadgaar-read|comments-list)(:|$|-)/,
+    /^infra:(role-read|path-check|branch-scan|verify-plan|read-state|policy|pr-view|pr-body|ci-logs|orch-scan|ci-watch|callers|check-scripts|precommit-ids|review-paths|remote-head|load-parked|fleet-branch|load-ref|tf-gate|hook-surface|ruleset-surface|surfaces|gates|uv-warm|clippy-lines|gate-tools|fleet-scan|hash-diff|gh-identity|yaadgaar-read|comments-list|page)(:|$|-)/,
     "max:judge",
   ],
   [/^workspace$/, "max:infra-writer"],
@@ -582,6 +582,8 @@ async function runOneCore(script, args0, sink) {
     }
     // 8.9.11 (#125): an unscripted census retry relays the default census of its repo
     if (!(label in script) && /^infra:gate-tools:/.test(label)) return { status: "ok", reason: "ran", gate_tools: gateToolsOut(inputsOf(prompt).repo) };
+    // 9.0.11 (#118): an unscripted page read reads the scenario's pages file (PAGE_STORE), as hasher.py page mode does
+    if (!(label in script) && /^infra:page:/.test(label)) return pageOut(prompt);
     // 8.0.0 (G3): an unscripted held-out write stores every example it was sent
     if (!(label in script) && /^infra:held-out:write/.test(label)) return heldOutOut(prompt);
     // 8.0.0 (G4): an unscripted held-out runner finds no store file on this machine (not_run)
@@ -1359,6 +1361,27 @@ export function criteria(n = 2) {
 }
 
 export const sha256 = (t) => createHash("sha256").update(t, "utf8").digest("hex");
+// 9.0.11 (yaadgaar #118, car 10): the pages files a scenario's programs wrote ({path: text}, in no real dir);
+// pagedOf(key, list, scratch) registers one and gives the page 0 a program relays in the list's place, as the
+// FLEET_PAGED block of the programs does (canonical JSON text, pages of 32,000 code points)
+export const PAGE_STORE = new Map();
+export function pagedOf(key, xs, scratch) {
+  const text = canon(xs);
+  const sum = sha256(text);
+  const file = scratch + "/pages/" + key + "-" + sum + ".json";
+  PAGE_STORE.set(file, text);
+  return { count: xs.length, sha256: sum, pages: Math.ceil(Array.from(text).length / 32000), file };
+}
+// hasher.py page <file> <k> over PAGE_STORE: a file whose text does not hash to its name fails as the program does
+export function pageOut(prompt) {
+  const { file, page } = inputsOf(prompt);
+  const m = /\/pages\/[a-z_]+-([0-9a-f]{64})\.json$/.exec(file);
+  const text = PAGE_STORE.has(file) ? PAGE_STORE.get(file) : null;
+  if (!m || text === null || sha256(text) !== m[1]) return { status: "failed", reason: "FLEET_PAGE: the bytes of " + file + " do not hash to its name" };
+  const cps = Array.from(text);
+  const count = Math.max(1, Math.ceil(cps.length / 32000));
+  return { status: "ok", reason: "read", page: { index: page, count }, text: cps.slice(32000 * (page - 1), 32000 * page).join(""), args: [file, String(page)] };
+}
 
 // The sealed ref the commit-plan prompt writes as the tag message (heredoc
 // body + newline).
@@ -1512,7 +1535,7 @@ export function verifyStub(store) {
 // script's own check (its PROGRAM_SHA256 table entry, 4.0.1) meets the file's. A stub that
 // names a program, or a __raw stub, is left alone.
 export const SCRIPTS_SRC = join(HERE, "..", "scripts");
-export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/max/9.0.10/scripts";
+export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/max/9.0.11/scripts";
 const GEN = await import(join(SCRIPTS_SRC, "gen.mjs"));
 // [[program name, sha256 the workflow's PROGRAM_SHA256 table holds]] (4.0.1)
 export const PROGRAMS = Object.entries(GEN.programs(SOURCE));
@@ -1772,6 +1795,8 @@ export const PROGRAM_LABELS = [
   [/^infra:orch-scan/, [[null, "orch_scan", K("orch_scan")]]],
   [/^infra:ci-watch:/, [[null, "ci_watch", K("ci_watch")]]],
   [/^infra:review-paths:/, [[null, "review_paths", K("review_paths")]]],
+  // 9.0.11 (#118): hasher.py page mode
+  [/^infra:page:/, [[null, "hasher", PROGRAM_KEYS["hasher:page"] || null]]],
   // 4.0.0 review: the hook ids feed G2 and carry a digest
   [/^infra:precommit-ids/, [[null, "precommit_ids", K("precommit_ids")]]],
   [/^infra:check-scripts/, [[null, "script_check", K("script_check")]]],

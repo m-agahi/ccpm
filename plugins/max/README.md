@@ -1394,7 +1394,7 @@ blamed on this run's roles. Since 9.0.10 (yaadgaar `#21`) the workflow passes it
 sample}` (at most 3 names) in no map a gate compares. So the relay does not grow with the number of
 fleet runs. The program echoes the prefixes as `own_refs` under its digest; other prefixes than the
 run's, an inline ref of another run, or a malformed summary stop the run. A change of the other runs'
-refs is logged once per change, with the counts and the sample. `refs/replace/*` still stops
+refs is logged once per change, with the counts, the sample and both foreignrefs files (9.0.11). `refs/replace/*` still stops
 every hasher read. A role that creates, moves or deletes one of the run's own refs is a violation
 ("run-state ref touched by role"). Only the workflow's own state write moves it; the snapshot
 follows that write, and the resume digest leaves the ref out.
@@ -1625,7 +1625,16 @@ safety check runs on the repaired attempt again.
 - Relay size (`relay-size`, `page`): one changed symbol whose caller-check output is over the
   65536-byte relay cap goes on the on-disk caller path (summary plus paged reads) instead of
   stopping. Still stops: one symbol whose on-disk summary is over its cap, and a hasher output
-  over the relay cap (gate `relay-size`; the hasher has no paged relay).
+  over the relay cap (gate `relay-size`).
+- Paged path lists (9.0.11, yaadgaar `#118`, `#21`): a path list whose JSON text is over 4096
+  bytes is not relayed inline. The program (`hasher.py` `changed`, `added`, `suspicious`;
+  `verify_since.py`, `fleet_scan.py`, `tf_gate.py`, `review_paths.py`, `changed_defs.py`) writes it to
+  `<scratch>/pages/<key>-<sha256>.json` and relays page 0, `{count, sha256, pages, file}`, under its
+  digest. The script reads pages of 32,000 characters with the read-only `hasher.py page <file> <k>`
+  (it re-hashes the file first), joins them and checks the joined text against page 0's sha256.
+  Page agents are outside the agent cap, at most 200 a run. A null page gets one retry one tier up;
+  a failed page, a digest or args mismatch, or a joined text that does not match stops the run with
+  no re-read. A list over 20 pages stops at `relay-size`. Hash maps are never paged.
 
 ### Stop classes: stop_class (8.8.0, yaadgaar #108 step 5, ADR-1397)
 
@@ -1998,13 +2007,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/max:build-task probe`) on 9.0.10 shows the hook line in the debug log
+real auto-mode probe (`/max:build-task probe`) on 9.0.11 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.10/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.10/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.11/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.11/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/max/*/scripts`). A `*` there can

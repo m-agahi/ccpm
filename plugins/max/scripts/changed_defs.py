@@ -103,6 +103,33 @@ def fleet_git_c(cwd):
         return ['--git-dir=' + b[1], '--work-tree=' + b[0], '-C', cwd]
     return ['-C', cwd]
 # FLEET_GITDIR_END
+# FLEET_PAGED_BEGIN
+# max 9.0.11 (yaadgaar #118, car 10 of #126): a path list whose JSON text is over PAGED_INLINE UTF-8 bytes is not
+# relayed inline. Its text goes to <scratch>/pages/<key>-<sha256 of its bytes>.json, and the relay carries
+# {count, sha256, pages, file} in the list's place, under the digest (pages of PAGE_CP code points: hasher.py page
+# mode prints one). The scratch dir is the worktree's sibling scratch/ (the workflow's scratchOf) unless given.
+PAGED_INLINE = 4096
+PAGE_CP = 32000
+def paged(key, xs, scratch=None):
+    import hashlib as h, json as j, os as o, re as e, sys as s, tempfile as t
+    text = j.dumps(xs, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+    data = text.encode('utf-8')
+    if len(data) <= PAGED_INLINE:
+        return xs
+    if scratch is None:
+        scratch = e.sub(r'/+[^/]+/*$', '', s.argv[1]) + '/scratch'
+    d = scratch + '/pages'
+    if not o.path.isabs(scratch) or o.path.islink(scratch) or not o.path.isdir(scratch) or o.path.islink(d):
+        s.exit('FLEET_PAGES: the scratch dir is not a directory (or pages/ is a symlink): ' + scratch[:300])
+    o.makedirs(d, exist_ok=True)
+    sha = h.sha256(data).hexdigest()
+    f = d + '/' + key + '-' + sha + '.json'
+    fd, tmp = t.mkstemp(dir=d, prefix='.' + key + '-')
+    with o.fdopen(fd, 'wb') as fh:
+        fh.write(data)
+    o.replace(tmp, f)
+    return {'count': len(xs), 'sha256': sha, 'pages': -(-len(text) // PAGE_CP), 'file': f}
+# FLEET_PAGED_END
 import ast, hashlib, json, os, re, subprocess, sys
 os.environ['GIT_CONFIG_NOSYSTEM'] = '1'
 wt, base, tree, excl = sys.argv[1], sys.argv[2], sys.argv[3], set(json.loads(sys.argv[4]))
@@ -4609,12 +4636,12 @@ for path in gen_skipped:
             unattributed.add(esc(path) + ':' + str(first))
 o = {
     'defs': [{'name': n, 'at': at, 'end': e} for (n, at), e in sorted(defs.items(), key=lambda x: (x[0][1], x[0][0]))],
-    'excluded': sorted(excluded),
-    'unclassified': sorted(unclassified),
-    'unattributed': sorted(unattributed),
-    'unproven': sorted(unproven),
+    'excluded': paged('excluded', sorted(excluded)),
+    'unclassified': paged('unclassified', sorted(unclassified)),
+    'unattributed': paged('unattributed', sorted(unattributed)),
+    'unproven': paged('unproven', sorted(unproven)),
 }
-o['generated'] = sorted(generated)
+o['generated'] = paged('generated', sorted(generated))
 o['program'] = _PROG
 o['digest'] = hashlib.sha256(json.dumps(o, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
 print(json.dumps(o, sort_keys=True, ensure_ascii=False))

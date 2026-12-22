@@ -32,6 +32,8 @@ const ran = (prompt) => new Set([...String(prompt).matchAll(RUNS)].map((m) => m[
 // script's checks read each program's output)
 const SAMPLES = [
   "preflight",
+  // 9.0.11 (#118): a page of a path list (hasher.py page mode)
+  "infra:page:hasher:post-coder:r1:changed:1",
   "infra:path-check:commit-plan",
   "infra:path-check:commit-plan:relay-retry",
   // 8.9.11 (#125): the census retry
