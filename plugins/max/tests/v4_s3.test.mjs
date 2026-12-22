@@ -57,6 +57,8 @@ function tierOf(table, label) {
 // 8.2.1 (#82): every relay checked against a program digest runs on sonnet first (was haiku)
 const WANT = [
   [/^infra:path-check:/, "sonnet"],
+  // 9.0.11 (#118): a page of a path list (relayPaged; the MAX_PAGE_ALL sweep runs this test with pages)
+  [/^infra:page:/, "sonnet"],
   // 6.2.2 (2104): the relay retry after a dropped hash relay (8.2.1 #82: one tier up, opus)
   [/^preflight:relay-retry/, "opus"],
   // 8.9.20 (#142): the census step on the preflight tier; 8.9.11 (#125): its retry one tier up

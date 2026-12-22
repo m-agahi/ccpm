@@ -50,7 +50,8 @@ path lists. A big `changed` list (or any path list below) no longer stops the ru
   per new guard, and two non-weakening pairs (a paged `suspicious` list and a paged `fleet_scan`
   list give the inline verdict). `v9010_foreign_refs.test.mjs` reads the new log line.
 - `harness.mjs`: `MAX_PAGE_ALL=1` relays every non-empty path list of a program step as page 0
-  (the ADR-0645 sweep runs the whole suite in that mode against the inline mode).
+  (the ADR-0645 sweep runs the whole suite in that mode against the inline mode). `v4_s3` names
+  the page reads' tier (sonnet).
 
 ## [9.0.10] - 2026-12-22
 
