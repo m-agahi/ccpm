@@ -185,13 +185,40 @@ test("9.0.8 car 8 repair.judgment: unattended, a J_BUILD stop re-plans once with
   assert.equal(out.result.status, "ok", out.result.reason);
   assert.ok(out.logs.some((l) => REPAIR_EDGE.test(l)), out.logs.join("\n"));
   assert.ok(decisions(out).some((d) => d.indexOf("repair.judgment: re-plan (the rounds stop") === 0), decisions(out).join("\n"));
-  assert.ok(out.result.gate_log.includes("repair verdict plan_wrong: " + NO_PROGRESS), out.result.gate_log.join("\n"));
+  assert.ok(out.result.gate_log.includes("repair verdict plan_wrong: " + NO_PROGRESS + "; weak assertion !"), out.result.gate_log.join("\n"));
   assert.ok(decisions(out).some((d) => d.indexOf("plan_wrong: build (repair re-plan 1: the auto gates, then the build in this run") === 0), decisions(out).join("\n"));
   const L = out.build.labels;
   assert.ok(L.indexOf("hasher:repair") < L.indexOf("infra:replan-reset"), L.join(", "));
   assert.ok(L.slice(L.indexOf("infra:replan-reset")).includes("infra:load-ref"), L.join(", "));
   // the finding reaches the planner as a brief source
-  assert.ok(out.build.calls.find((c) => c.label === "role:scope-and-plan:replan").prompt.includes(NO_PROGRESS));
+  // the stop's reason and the findings its last judge routed reach the planner as a brief source
+  const pp = out.build.calls.find((c) => c.label === "role:scope-and-plan:replan").prompt;
+  assert.ok(pp.includes(NO_PROGRESS));
+  const i = pp.indexOf("test rounds exhausted");
+  assert.ok(pp.includes("AC1: weak assertion !"), pp.slice(i - 300, i + 600));
+});
+
+test("9.0.8 car 8 repair.judgment: once per run: a second J_BUILD stop in the rebuilt build is refused and stands", async () => {
+  const s = stubs({ "role:fleet-test-judge:r1": revise("weak assertion") });
+  const out = await run(s, ARGS, UB);
+  assert.equal(out.result.status, "needs_human", out.result.reason);
+  assert.equal(out.result.reason, NO_PROGRESS);
+  assert.equal(out.result.stop_class, "judgment");
+  assert.deepEqual(out.result.options, J_BUILD_OPTS);
+  assert.equal(out.build.labels.filter((l) => l === "hasher:repair").length, 1);
+  assert.deepEqual(decisions(out).filter((d) => /^repair\.judgment/.test(d)).map((d) => d.split(" (")[0]), ["repair.judgment: re-plan", "repair.judgment: ask"]);
+  assert.ok(decisions(out).includes("repair.judgment: ask (the plan was re-planned already)"), decisions(out).join("\n"));
+});
+
+test("9.0.8 car 8 repair.judgment: a stop of the repair step keeps the judgment stop (class, reason, options, recover ask)", async () => {
+  const out = await run(stubs({ "hasher:repair": [null, null] }), ARGS, UB);
+  assert.equal(out.result.status, "needs_human", out.result.reason);
+  assert.equal(out.result.reason, NO_PROGRESS);
+  assert.equal(out.result.stop_class, "judgment");
+  assert.deepEqual(out.result.options, J_BUILD_OPTS);
+  assert.deepEqual(out.result.recover, { class: "judgment", action: "ask", options: J_BUILD_OPTS });
+  assert.deepEqual(decisions(out).filter((d) => /^repair\.judgment/.test(d)), ["repair.judgment: ask (the repair step stopped: agent hasher:repair returned no result)"]);
+  assert.ok(!out.labels.includes("infra:replan-worktree"));
 });
 
 test("9.0.8 car 8 repair.judgment: attended, the same stop returns the 8.10.9 options, with no repair step and no decision", async () => {

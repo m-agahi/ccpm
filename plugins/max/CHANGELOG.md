@@ -5,7 +5,8 @@
 max 9.0.8 (yaadgaar `#126` car 8, design 4, ADR-1397): `retry.read` and `repair.judgment`, the two
 new loop-back edges of the bounded-loop design. A null result of a read-only step gets one in-place
 retry one model tier up, then the 8.10.9 transient stop. An unattended `J_BUILD`, `J_FIX` or `J_CI`
-stop re-plans once in the run, with its reason as the plan finding. Attended runs are unchanged.
+stop re-plans once in the run, with its reason (and in a test or code round the last judge's
+routed findings) as the plan findings. Attended runs are unchanged.
 
 ### Added
 
@@ -23,13 +24,17 @@ stop re-plans once in the run, with its reason as the plan finding. Attended run
   `J_FIX` and `J_CI` carry `r: true` (`stop()` records the stop's seq in `state.repairSeq`). The
   child's `runChild` hands such a stop to `repairJ` (a closure of the child's `buildFromRef`). An
   unattended run takes the edge, reads the worktree head and tree (`hasher:repair`), and calls
-  `planWrong("repair", [{finding: <the stop's reason>}], head, tree)`: the parent's `drive()` runs
+  `planWrong("repair", findings, head, tree)`, where the findings are the stop's reason and, for a
+  stop in `TESTS` or `CODE`, the findings the last test or code judge routed to a fix round (at
+  most 20; a review or CI stop's reason holds its findings). The parent's `drive()` runs
   `replan` as for a plan_wrong verdict (plan audit, auto gates, the same ask branches), and builds
   the new plan in this run. Refused, with one `repair.judgment: ask (<why>)` decision and the stop
   as it was: after update-branch, after a re-plan (this run's, or the loaded ref's
   `history.replans`), on a plan scope or a pushed diff that touches an IaC path, after a coder test
   conflict, after the held-out gate ran, after a swallowed safety stop, and with no agent headroom
-  for the re-plan and a build as large as this one. Attended: no decision, the same options as 8.10.9.
+  for the re-plan and a build as large as this one. A stop of the repair step itself (`hasher:repair`)
+  keeps the judgment stop: the same reason, options and `recover`, and an ask decision that names
+  it. Attended: no decision, the same options as 8.10.9.
 
 ### Changed
 

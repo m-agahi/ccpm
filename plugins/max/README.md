@@ -1571,13 +1571,15 @@ safety check runs on the repaired attempt again.
   tier above its own model, with a `model used:` gate line.
 - Judgment repair (`repair.judgment`, 9.0.8, yaadgaar #126 car 8; unattended runs only): a
   `J_BUILD` stop (test or code rounds exhausted), a `J_FIX` stop (review changes requested again)
-  or a `J_CI` stop (CI still red) re-plans once in the run. The stop's reason is the plan finding
-  (the stop's second option, "run plan again with the findings", taken by the script); the re-plan
+  or a `J_CI` stop (CI still red) re-plans once in the run. The stop's reason is a plan finding,
+  and in a test or code round so are the findings its last judge routed (the stop's second option,
+  "run plan again with the findings", taken by the script); the re-plan
   then runs as for a `plan_wrong` verdict: plan audit, auto gates, and the build of the new plan
   in the same run, once per run. It is refused, and the stop stands with its options, after
   update-branch, after a re-plan (this run's or the loaded plan ref's), on a plan that touches an
   IaC path, after a coder test conflict, after the held-out gate ran, after a swallowed safety stop
-  and with no agent headroom for the re-plan and a build as large as the stopped one; the
+  and with no agent headroom for the re-plan and a build as large as the stopped one (a stop of
+  the repair step itself keeps the judgment stop too); the
   `auto_decisions` entry `repair.judgment: ask` names why. An attended run gets the stop and its
   options as before.
 - PR body blocks (`pr-body`, `regenerate`): the test block (`infra:pr-tests*`) and the stats block

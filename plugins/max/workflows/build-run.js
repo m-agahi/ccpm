@@ -5276,6 +5276,7 @@ enter("LOAD");
 if(opt.hold)opt.hold.repair=repairJ;
 let tcSeen=false;
 const capped0=capped();
+let lastFindings=[];
 state.buildRef=tiny;
 state.pendingReplanRef=null;
 state.sealedRelaxed=null;
@@ -6834,11 +6835,19 @@ if(why){
 autoDecide("repair.judgment","ask",why);
 return null;
 }
+const found=[{criterion:null,finding:e.reason}].concat(/^(TESTS|CODE)$/.test(state.at)?lastFindings.slice(0,20).map((f)=>({criterion:f.criterion||null,finding:String(f.finding)})):[]);
 edge("repair.judgment",1);
-autoDecide("repair.judgment","re-plan","the "+(e.gate||"judgment")+" stop: one re-plan, its reason as the plan finding");
-const h=await hasher("hasher:repair",mainWt,hashedFiles,"Code");
+let h;
+try{
+h=await hasher("hasher:repair",mainWt,hashedFiles,"Code");
+}catch(x){
+if(!(x instanceof Stop))throw x;
+autoDecide("repair.judgment","ask","the repair step stopped: "+x.reason);
+throw e;
+}
+autoDecide("repair.judgment","re-plan","the "+(e.gate||"judgment")+" stop: one re-plan, its reason and findings as the plan finding");
 Object.assign(state,{stopClass:null,stopGate:null,options:null});
-return planWrong("repair",[{criterion:null,finding:e.reason}],h.fingerprint.head,h.fingerprint.tree);
+return planWrong("repair",found,h.fingerprint.head,h.fingerprint.tree);
 }
 const testJudgeReplan=(tl)=>planWrong("test-judge",tl.plan,tl.fp.head,tl.fp.tree);
 async function testLoop(pending,codeFindings){
@@ -6912,6 +6921,7 @@ gate("test-judge r"+n+": approve");
 return null;
 }
 if(tj.verdict!=="revise")halt("s","failed","test-judge returned no verdict");
+lastFindings=routed.filter((f)=>f.target==="tests");
 const byCrit={};
 for(const f of routed)
 if(f.target==="tests"&&testable.some((c)=>c.id===f.criterion))(byCrit[f.criterion]=byCrit[f.criterion]||[]).push(f);
@@ -7242,12 +7252,14 @@ return planWrong("code-judge",routed.filter((f)=>f.target==="plan"),jc.state.fin
 if(cj.verdict==="fix_code"){
 coderFindings=routed.filter((f)=>f.target==="code");
 judgePrior=coderFindings.slice();
+lastFindings=coderFindings;
 gate("code-judge r"+m+": fix_code -> coder ("+coderFindings.length+" findings)");
 edge("code.fix",m,fpCode(h,coderFindings));
 continue;
 }
 if(cj.verdict==="fix_tests"){
 const tf=routed.filter((f)=>f.target==="tests");
+lastFindings=tf;
 gate("code-judge r"+m+": fix_tests -> test-judge ("+tf.length+" findings)");
 edge("code.tests",m,fpCode(h,tf,"fix_tests"));
 phase("Tests");
@@ -8000,7 +8012,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "89bac9831aba069342974a4c896948ae2650427a8f60ec800fa6151e607211c4";
+const RUN_SHA256 = "b1da0e44aa29287a9a04383580f70678c91a60b8a207b74f6f5365294b3ab57b";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
