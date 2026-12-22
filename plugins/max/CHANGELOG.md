@@ -35,9 +35,9 @@ path lists. A big `changed` list (or any path list below) no longer stops the ru
   a joined text that does not match page 0 stop as safety, with no re-read. At `fleet_scan` and
   `tf_gate` the stop keeps the site's own class (`needs_human` at `scope` or `iac`, as its digest
   stop); elsewhere it is `failed`, as the site's digest stop.
-- `scratch/` exists before any paging program runs: the workspace step runs `mkdir -p
-<scratch_dir>` in plan and build mode. A program that finds no scratch dir stops (`FLEET_PAGES`);
-  it never writes elsewhere.
+- `scratch/` exists before any paging program runs: the workspace step creates it
+  (`mkdir -p <scratch_dir>`) in plan and build mode. A program that finds no scratch dir stops
+  (`FLEET_PAGES`); it never writes elsewhere.
 - A list of more than 20 pages stops at `relay-size` before any page read.
 
 ### Tests
