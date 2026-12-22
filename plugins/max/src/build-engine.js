@@ -4465,16 +4465,9 @@ function edge(id, n, fp) {
   log("edge " + id + " round " + n + ": " + (state.at || "?") + " -> " + (to || "?"));
   state.at = to;
 }
-// 9.0.8 (round 3 of #205): the part of state.repaired a repair's plan ref seals, and its check on load
+// 9.0.8 (round 3 of #205): the part of state.repaired a repair's plan ref seals (repairedProblem checks it on load)
 function repairedSeal(o) {
   return { status: o.status, reason: o.reason, gate: o.gate, options: o.options, tree: o.tree };
-}
-function repairedProblem(x) {
-  const str = (v) => typeof v === "string" && !!v;
-  if (!x || typeof x !== "object" || Array.isArray(x) || Object.keys(x).sort().join() !== "gate,options,reason,status,tree") return "is not a repair record";
-  if (x.status !== "needs_human" || !str(x.reason) || !(x.gate === null || STOP_GATES.indexOf(x.gate) >= 0) || !str(x.tree)) return "has a bad status, reason, gate or tree";
-  if (!Array.isArray(x.options) || x.options.length < 2 || x.options.length > 3 || !x.options.every(str)) return "has bad options";
-  return null;
 }
 // 9.0.8 (ruling 2 of #205): the stop a repair took (state.repaired), again: its status, reason, gate, options and order
 function repairedStop(o) {
@@ -8354,6 +8347,14 @@ function sealedPolicyProblem(p) {
   if ("unattended" in c && typeof c.unattended !== "boolean") return "unattended";
   return null;
 }
+// 9.0.8 (round 3 of #205): the check of a repair's sealed history.repaired
+function repairedProblem(x) {
+  const str = (v) => typeof v === "string" && !!v;
+  if (!x || typeof x !== "object" || Array.isArray(x) || Object.keys(x).sort().join() !== "gate,options,reason,status,tree") return "is not a repair record";
+  if (x.status !== "needs_human" || !str(x.reason) || !(x.gate === null || STOP_GATES.indexOf(x.gate) >= 0) || !str(x.tree)) return "has a bad status, reason, gate or tree";
+  if (!Array.isArray(x.options) || x.options.length < 2 || x.options.length > 3 || !x.options.every(str)) return "has bad options";
+  return null;
+}
 // The full ref loaded from the ref file
 function planRefProblem(r) {
   if (!r || typeof r !== "object") return "missing";
@@ -12214,7 +12215,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "392bbdeb443f7949acfe2bfbaf963b129b9b1defaa9682f61ec91db58f3b8add";
+const RUN_SHA256 = "213e0a67be95bbb3edd7508873da0ee3dcda0f9a0f7c41dcdeeb0039552710ad";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

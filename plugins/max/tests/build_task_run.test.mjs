@@ -5772,6 +5772,8 @@ const ARRAY_SITES = {
   "r.criteria @ planRefProblem": "parsed: the sealed plan ref (JSON.parse of a verified tag message)",
   // 8.9.2 (#116 a): the sealed relaxed list
   "r.relaxed @ planRefProblem": "parsed: the sealed plan ref (JSON.parse of a verified tag message)",
+  // 9.0.8 (yaadgaar #126 car 8, round 3 of #205)
+  "x.options @ repairedProblem": "parsed: the sealed plan ref's history.repaired (JSON.parse of a verified tag message)",
   "loaded.relaxed @ buildFromRef": "parsed: the sealed plan ref (planRefProblem checked the shape)",
   "f.relaxed @ makePlanRef": "parsed: the plan run's own relaxed list (script-built)",
   "r.refs @ buildFromRef": "infra:refs",

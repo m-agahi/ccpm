@@ -52,7 +52,7 @@ routed findings) as the plan findings. Attended runs are unchanged.
     human checkpoint (ADR-0645). Only a changed tree goes on. The repaired plan ref seals the stop
     and the start tree in `history.repaired` (checked on load, `repairedProblem`), so an automatic
     re-run or a resume of that ref keeps the check. A relaunch by hand of the old ref is not
-    covered.
+    covered. `repairedProblem` ships in the child only.
 
 ### Changed
 

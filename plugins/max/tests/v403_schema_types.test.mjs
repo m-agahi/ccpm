@@ -1005,6 +1005,13 @@ const READS = {
   },
   // 9.0.4 (yaadgaar #126 car 5): the loop codec reads a record from the run-state, the plan checkpoint or a sealed
   // ref's history (each digest- or sha-checked first); every read is the codec's own key, type and range check
+  // 9.0.8 (yaadgaar #126 car 8, round 3 of #205): a repair's sealed history.repaired (the ref's sha256 checked first)
+  repairedProblem: {
+    "x object": PARSED_REF,
+    "x array": PARSED_REF,
+    "x.options array": PARSED_REF,
+    "v string": PARSED_REF,
+  },
   loopProblem: {
     "o object": PARSED_LOOP,
     "o array": PARSED_LOOP,

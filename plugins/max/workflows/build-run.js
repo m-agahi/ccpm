@@ -3132,13 +3132,6 @@ state.at=to;
 function repairedSeal(o){
 return{status:o.status,reason:o.reason,gate:o.gate,options:o.options,tree:o.tree};
 }
-function repairedProblem(x){
-const str=(v)=>typeof v==="string"&&!!v;
-if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).sort().join()!=="gate,options,reason,status,tree")return"is not a repair record";
-if(x.status!=="needs_human"||!str(x.reason)||!(x.gate===null||STOP_GATES.indexOf(x.gate)>=0)||!str(x.tree))return"has a bad status, reason, gate or tree";
-if(!Array.isArray(x.options)||x.options.length<2||x.options.length>3||!x.options.every(str))return"has bad options";
-return null;
-}
 function repairedStop(o){
 return new Stop(o.status,o.reason,{cls:"judgment",gate:o.gate,options:o.options,seq:o.seq});
 }
@@ -4957,6 +4950,13 @@ for(const k of["pr_ready","ci_watch","stats","ci_trigger"])if(typeof c[k]!=="boo
 if(!Number.isInteger(c.ci_watch_minutes))return"ci_watch_minutes";
 if(["never","auto"].indexOf(c.merge)<0||["never","once"].indexOf(c.update_branch)<0||["none","own_pr"].indexOf(c.review_post)<0)return"merge, update_branch or review_post";
 if("unattended"in c&&typeof c.unattended!=="boolean")return"unattended";
+return null;
+}
+function repairedProblem(x){
+const str=(v)=>typeof v==="string"&&!!v;
+if(!x||typeof x!=="object"||Array.isArray(x)||Object.keys(x).sort().join()!=="gate,options,reason,status,tree")return"is not a repair record";
+if(x.status!=="needs_human"||!str(x.reason)||!(x.gate===null||STOP_GATES.indexOf(x.gate)>=0)||!str(x.tree))return"has a bad status, reason, gate or tree";
+if(!Array.isArray(x.options)||x.options.length<2||x.options.length>3||!x.options.every(str))return"has bad options";
 return null;
 }
 function planRefProblem(r){
@@ -8041,7 +8041,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "392bbdeb443f7949acfe2bfbaf963b129b9b1defaa9682f61ec91db58f3b8add";
+const RUN_SHA256 = "213e0a67be95bbb3edd7508873da0ee3dcda0f9a0f7c41dcdeeb0039552710ad";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
