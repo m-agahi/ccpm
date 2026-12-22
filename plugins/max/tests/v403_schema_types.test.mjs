@@ -512,8 +512,6 @@ const READS = {
   typeMatches: { "v integer": "parsed: the drift check's own type helper" },
   hasher: {
     "h[m] object": "hasher:hashes.files",
-    "h.suspicious array": "hasher:hashes.suspicious",
-    "r.changed array": "hasher:changed",
     // 5.0.2 (ledger 2006): the digest is read by relayDigestOk
     // 5.0.7 (ledger 2020): every map's summary (5.0.5: the ignored one)
     "g.count integer": "hasher:hashes.files.count",
@@ -741,10 +739,9 @@ const READS = {
   buildCallerFindings: { "d.end number": "prog:changed_defs:defs[].end", "d.name string-re": "prog:changed_defs:defs[].name" },
   buildCallerCheck: {
     "r.defs array": "prog:changed_defs:defs",
-    "r.generated array": "prog:changed_defs:generated",
     "x string": "prog:changed_defs:excluded[]",
-    "g string": "prog:changed_defs:generated[]",
-    "r[k] array": "prog:changed_defs:unclassified",
+    // 9.0.11 (#118): each path list inline or page 0 (strList), then relayPaged
+    "v array": "parsed: a relayed path list, inline (an array) or page 0 (PATHS); relayPaged reads it",
     "d.name string": "prog:changed_defs:defs[].name",
     "d.at string": "prog:changed_defs:defs[].at",
     "d.end number": "prog:changed_defs:defs[].end",
@@ -1049,7 +1046,20 @@ const READS = {
     "x integer": "parsed: a count or fix_rounds the script computed",
   },
   // 8.7.0: and the null retry's TAIL_RE count; 8.9.5 (yaadgaar #112): AUTO_READ_RE is gone (no auto reads)
-  dispatch: { "label string-re": ["parsed: the script's own step label", 2] },
+  // 9.0.11 (#118): + PAGE_RE, the page reads outside the cap
+  dispatch: { "label string-re": ["parsed: the script's own step label", 4] },
+  readRetry: { "label string-re": "parsed: the script's own step label" },
+  listOr0: { "v array": "parsed: a relayed path list, inline (an array) or page 0 (PATHS); relayPaged reads it", "v object": "parsed: a relayed path list, inline (an array) or page 0 (PATHS); relayPaged reads it" },
+  relayPaged: {
+    "v array": "parsed: a relayed path list, inline (an array) or page 0 (PATHS); relayPaged reads it",
+    "v object": "parsed: a relayed path list, inline (an array) or page 0 (PATHS); relayPaged reads it",
+    "v.count integer": "parsed: page 0 of a path list (PATHS count), under the program digest",
+    "v.pages integer": "parsed: page 0 of a path list (PATHS pages), under the program digest",
+    "v.sha256 string-re": "parsed: page 0 of a path list (PATHS sha256), under the program digest",
+    "r.text string": "parsed: the page relay (PAGE_SCHEMA text; hasher:page digest-checked)",
+    "xs array": "parsed: JSON.parse of the joined pages (checked against page 0's sha256)",
+    "x string": "parsed: an entry of the joined pages",
+  },
   callRole: { "label string-re": "parsed: the script's own step label" },
   // 9.0.8 (yaadgaar #126 car 8): retry.read of a judge-type role: the TAIL_RE count of its retry
   roleRetry: { "label string-re": "parsed: the script's own step label" },
@@ -1116,7 +1126,7 @@ const READS = {
     // security review of the #165 fix round: an augmented survivor's site
     "f.mutant.site string": "prog:mutants:survived[].site",
     // review of #165: the frozen resume's added list (hasher:resume-left, base mode)
-    "hl.added array": "hasher:added",
+    "hl.added array": "parsed: hasher()'s added list, joined by relayPaged when the program paged it",
     // 8.10.6 (#185 item 2): a renamed test of an augmentation round names its old name
     "x.renamed_from string": "role:fleet-test-writer:tests[].renamed_from",
     "f string": "parsed: an entry of the run-state's aug_files (checked as an array first)",
@@ -1200,7 +1210,6 @@ const READS = {
     "v.is_ancestor boolean": ["prog:verify_since:is_ancestor", 2],
     "v.commits_since array": "prog:verify_since:commits_since",
     "v.plan_touched array": "prog:verify_since:plan_touched",
-    "v.changed_since array": "prog:verify_since:changed_since",
     "ref.plan_facts.est_diff_lines number": PARSED_REF,
     "pf.new_behaviour boolean": PARSED_REF,
     "pf.changed_symbols array": PARSED_REF,
@@ -1211,11 +1220,11 @@ const READS = {
     "refTree string": "hasher:hashes.git.inline.*",
     "ref.plan_diff array": PARSED_REF,
     "x string": "prog:tf_gate:iac_files[]",
-    "a array": "prog:tf_gate:iac_files",
+    "a array": "parsed: a relayed path list, inline (an array) or page 0 (PATHS); relayPaged reads it",
+    "r.iac_files array": "parsed: a relayed path list, inline (an array) or page 0 (PATHS); relayPaged reads it",
     "r.touched boolean": "prog:tf_gate:touched",
     "rh.head string": "prog:remote_head:head",
-    "r.diff array": "prog:fleet_scan:diff",
-    "r.commits array": "prog:fleet_scan:commits",
+    "r.commits array": "parsed: a relayed path list, inline (an array) or page 0 (PATHS); relayPaged reads it",
     "c.files array": "prog:fleet_scan:commits[].files",
     "x.gates_not_run_stated boolean": "role:fleet-pr-opener:gates_not_run_stated",
     "r.state_sha string": "prog:state_write:state_sha",
@@ -1238,7 +1247,6 @@ const READS = {
     "v string": ["parsed: test_conflict.test, .why or a findings[] entry, each checked as a non-empty string here", 1],
   },
   reviewStep: {
-    "rp.changed_paths array": "prog:review_paths:changed_paths",
     "p string-re": PARSED_LOCAL,
     "r.touches_gate boolean": ["role:pr-review:touches_gate", 2],
     "u.shipped_refuses boolean": "role:gate-change-nonweakening-sweep:units[].shipped_refuses",
@@ -1620,7 +1628,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.10\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.10\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.11\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.11\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);

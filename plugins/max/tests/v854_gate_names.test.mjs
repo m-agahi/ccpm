@@ -19,11 +19,13 @@ test("8.5.4: STOP_GATES names audit, rounds and relay-size", () => {
   for (const g of ["audit", "rounds", "relay-size", "cap", "hash", "role"]) assert.ok(STOP_GATES.includes(g), g);
 });
 
-test("8.5.4: the agent cap (reserve) is the only stop at gate cap", () => {
+// 9.0.11 (#118): and the page read bound of relayPaged (page agents are outside the agent cap)
+test("8.5.4: the agent cap (reserve) and the page read bound are the only stops at gate cap", () => {
   const body = SOURCE.replace(/\nconst STOP_GATES = [^\n]*/, "");
   const hits = body.match(/"cap"/g) || [];
-  assert.equal(hits.length, 1, "one \"cap\" literal in src outside STOP_GATES");
+  assert.equal(hits.length, 2, "two \"cap\" literals in src outside STOP_GATES");
   assert.match(SOURCE, /function reserve\(n, what\) \{[\s\S]{0,200}"cap",/);
+  assert.match(SOURCE, /if \(state\.pages \+ 1 > MAX_PAGE_READS\) halt\("s", "needs_human", "page read cap " [^\n]*, "cap"\);/);
 });
 
 test("8.5.4: a plan-audit refusal after the re-plan rounds stops at gate audit", async () => {

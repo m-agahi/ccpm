@@ -103,6 +103,33 @@ def fleet_git_c(cwd):
         return ['--git-dir=' + b[1], '--work-tree=' + b[0], '-C', cwd]
     return ['-C', cwd]
 # FLEET_GITDIR_END
+# FLEET_PAGED_BEGIN
+# max 9.0.11 (yaadgaar #118, car 10 of #126): a path list whose JSON text is over PAGED_INLINE UTF-8 bytes is not
+# relayed inline. Its text goes to <scratch>/pages/<key>-<sha256 of its bytes>.json, and the relay carries
+# {count, sha256, pages, file} in the list's place, under the digest (pages of PAGE_CP code points: hasher.py page
+# mode prints one). The scratch dir is the worktree's sibling scratch/ (the workflow's scratchOf) unless given.
+PAGED_INLINE = 4096
+PAGE_CP = 32000
+def paged(key, xs, scratch=None):
+    import hashlib as h, json as j, os as o, re as e, sys as s, tempfile as t
+    text = j.dumps(xs, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+    data = text.encode('utf-8')
+    if len(data) <= PAGED_INLINE:
+        return xs
+    if scratch is None:
+        scratch = e.sub(r'/+[^/]+/*$', '', s.argv[1]) + '/scratch'
+    d = scratch + '/pages'
+    if not o.path.isabs(scratch) or o.path.islink(scratch) or not o.path.isdir(scratch) or o.path.islink(d):
+        s.exit('FLEET_PAGES: the scratch dir is not a directory (or pages/ is a symlink): ' + scratch[:300])
+    o.makedirs(d, exist_ok=True)
+    sha = h.sha256(data).hexdigest()
+    f = d + '/' + key + '-' + sha + '.json'
+    fd, tmp = t.mkstemp(dir=d, prefix='.' + key + '-')
+    with o.fdopen(fd, 'wb') as fh:
+        fh.write(data)
+    o.replace(tmp, f)
+    return {'count': len(xs), 'sha256': sha, 'pages': -(-len(text) // PAGE_CP), 'file': f}
+# FLEET_PAGED_END
 import hashlib, json, os, re, subprocess, sys
 def lift():
     # 7.4.0 (#34, L2141): a git network call and its credential helper are not bound by this program's caps
@@ -361,7 +388,7 @@ if touched:
             if BANNED.search(body):
                 hints.append('external, local or null provider or local_/null_ resource change in ' + p)
 problems, hints = sorted(set(problems)), sorted(set(hints))
-out = {'touched': touched, 'iac_files': iac_files, 'problems': problems, 'hints': hints, 'args': [wt, default, sha, url]}
+out = {'touched': touched, 'iac_files': paged('iac_files', iac_files), 'problems': problems, 'hints': hints, 'args': [wt, default, sha, url]}
 out['program'] = _PROG
 out['digest'] = hashlib.sha256(json.dumps(out, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
 print(json.dumps(out, ensure_ascii=False))

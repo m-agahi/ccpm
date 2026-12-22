@@ -103,6 +103,33 @@ def fleet_git_c(cwd):
         return ['--git-dir=' + b[1], '--work-tree=' + b[0], '-C', cwd]
     return ['-C', cwd]
 # FLEET_GITDIR_END
+# FLEET_PAGED_BEGIN
+# max 9.0.11 (yaadgaar #118, car 10 of #126): a path list whose JSON text is over PAGED_INLINE UTF-8 bytes is not
+# relayed inline. Its text goes to <scratch>/pages/<key>-<sha256 of its bytes>.json, and the relay carries
+# {count, sha256, pages, file} in the list's place, under the digest (pages of PAGE_CP code points: hasher.py page
+# mode prints one). The scratch dir is the worktree's sibling scratch/ (the workflow's scratchOf) unless given.
+PAGED_INLINE = 4096
+PAGE_CP = 32000
+def paged(key, xs, scratch=None):
+    import hashlib as h, json as j, os as o, re as e, sys as s, tempfile as t
+    text = j.dumps(xs, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+    data = text.encode('utf-8')
+    if len(data) <= PAGED_INLINE:
+        return xs
+    if scratch is None:
+        scratch = e.sub(r'/+[^/]+/*$', '', s.argv[1]) + '/scratch'
+    d = scratch + '/pages'
+    if not o.path.isabs(scratch) or o.path.islink(scratch) or not o.path.isdir(scratch) or o.path.islink(d):
+        s.exit('FLEET_PAGES: the scratch dir is not a directory (or pages/ is a symlink): ' + scratch[:300])
+    o.makedirs(d, exist_ok=True)
+    sha = h.sha256(data).hexdigest()
+    f = d + '/' + key + '-' + sha + '.json'
+    fd, tmp = t.mkstemp(dir=d, prefix='.' + key + '-')
+    with o.fdopen(fd, 'wb') as fh:
+        fh.write(data)
+    o.replace(tmp, f)
+    return {'count': len(xs), 'sha256': sha, 'pages': -(-len(text) // PAGE_CP), 'file': f}
+# FLEET_PAGED_END
 import hashlib, json, os, re, subprocess, sys
 os.environ['GIT_CONFIG_NOSYSTEM'] = '1'
 wt, default, sha = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -138,7 +165,7 @@ if '.gitmodules' in diff:
     mb = run('merge-base', base, sha).decode().strip()
     if ign(mb) != ign(sha):
         sys.exit('the PR adds or changes a submodule ignore key in .gitmodules (it hides gitlink changes from the gates): ' + ', '.join(ign(sha))[:300])
-out = {'diff': diff, 'commits': commits}
+out = {'diff': paged('diff', diff), 'commits': paged('commits', commits)}
 if tip is not None:
     out['base'] = tip
 out['program'] = _PROG

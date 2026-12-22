@@ -169,10 +169,12 @@ const SCENARIOS = {
 // 9.0.0 (yaadgaar #126 car 1, ADR-1754): the plugin rename moves every agent type, workflow name and cache path to max (and the intake example "try one of the tasks with" + the plugin name); same call counts: all four pins move. Checked: with "max:", "/max/" and that example mapped back to the 8.10.38 names in the mask, all four pins are 8.10.38's.
 // 9.0.7 (yaadgaar #126 car 7): parked.py claim prints the digested key claimed_at and state_write.py the digested keys claimed_at and elapsed_s (the run-lock and run-state prompts name them, the program-output schemas type them; both program shas move); same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with only the two programs, their PROGRAM_KEYS entries and the two schema properties reverted (the engine's budgets and version 9.0.7 kept), every scenario gives the 9.0.6 pins
 // 9.0.10 (yaadgaar #126 car 9, #21): every hasher prompt passes the run's own ref prefixes as argv 5 (its Inputs line names own_refs) and names the digested keys own_refs and foreign_refs (printed and returned key lists, one sentence), and the hasher schema types them; hasher.py's sha moves (masked); same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy of this test: with only that sentence, the two keys in the key lists, the argv 5 word, the own_refs input and the two schema properties stripped from the serialized calls, every scenario gives the 9.0.9 pins
+// 9.0.11 (yaadgaar #118, car 10): the path-list schema type PATHS (an array or page 0) in the hasher, verify_since,
+// fleet_scan, tf_gate, review_paths and changed_defs schemas; with PATHS = STRS the 9.0.10 pins come back
 const PINS = {
-  "plan then build (confirm ask)": { calls: 93, sha256: "e890cd7101596b9b877ea743a693a7b7ecf208641f21741bbae05b05d6da4c8c" },
-  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "c973c26bbee69ee3c12eeb4d42c794888bfce634c8994f9102fb82149a8b6501" },
-  "short path (one test writer)": { calls: 92, sha256: "71bbaa94e896ac60b91c0a54ac588cc56b7e5ca88dddd4e74f65578482ccc29d" },
+  "plan then build (confirm ask)": { calls: 93, sha256: "f769d251bc9c4d049ca111a3a14413fa27daf7b04d10ce370f31b38e5a9104bb" },
+  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "940a448acc4b763d880f3cecac3f346581b363fdee3d345b3bb71bfc29697fff" },
+  "short path (one test writer)": { calls: 92, sha256: "6c28451520170e5118aa3b2b92a52d781627d4984aa166b82ebc646302ef7708" },
   "probe": { calls: 3, sha256: "16e212ec3bb7bcb73a7888aca0db296835a999a0a7cc99a199b53850ee88eb90" },
 };
 

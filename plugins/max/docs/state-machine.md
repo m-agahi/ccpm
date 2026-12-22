@@ -169,6 +169,8 @@ Loops with no loop-back (PLAIN):
 - `chunkRounds`: `for (let round = 0; ; round++)`: a chunk-rewrite retry of a program step: only the program's bad_chunks steer a round, at most MAX_CHUNK_RETRIES (a halt), never back to a role. Not retry.read (car 8): it retries a content check (the program's bad_chunks), not a null result.
 - `callerGrep`: `for (let b = 0; queue.length; b++)`: the caller-check dispatches of a symbol queue; an over-cap part is split or moves to the disk path, bounded by the symbol count and the caller read budget.
 - `callerReadParts`: `for (let k = 0; k < pages; k++)`: the pages of one on-disk caller list, at most the read budget left (checked before the loop).
+- `relayPaged`: `for (let k = 1; k <= v.pages; k++)`: the pages of one paged path list, at most PAGES_MAX (checked before the loop) and MAX_PAGE_READS a run.
+- `buildCallerCheck`: `for (const k of PAGED_DEFS)`: the five path lists of the changed_defs relay, each read once (relayPaged).
 - `verifyPlanCommit`: `for (let attempt = 0; attempt < 2; attempt++)`: one in-place retry of the read-only plan-commit check (2 attempts) on a relay problem. Not retry.read (car 8): a relay check, not a null (a null of its dispatch takes retry.read inside dispatch).
 - `readParts`: `for (const k of ks)`: the parts of a parted relay, in order; a part that fails its check is read once more or stops.
 - `replanWithFindings`: `for (const e of map || [])`: the symbols of the caller map: a pass over a list: it calls no role and goes back to no earlier step.

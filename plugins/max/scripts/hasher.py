@@ -103,6 +103,33 @@ def fleet_git_c(cwd):
         return ['--git-dir=' + b[1], '--work-tree=' + b[0], '-C', cwd]
     return ['-C', cwd]
 # FLEET_GITDIR_END
+# FLEET_PAGED_BEGIN
+# max 9.0.11 (yaadgaar #118, car 10 of #126): a path list whose JSON text is over PAGED_INLINE UTF-8 bytes is not
+# relayed inline. Its text goes to <scratch>/pages/<key>-<sha256 of its bytes>.json, and the relay carries
+# {count, sha256, pages, file} in the list's place, under the digest (pages of PAGE_CP code points: hasher.py page
+# mode prints one). The scratch dir is the worktree's sibling scratch/ (the workflow's scratchOf) unless given.
+PAGED_INLINE = 4096
+PAGE_CP = 32000
+def paged(key, xs, scratch=None):
+    import hashlib as h, json as j, os as o, re as e, sys as s, tempfile as t
+    text = j.dumps(xs, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+    data = text.encode('utf-8')
+    if len(data) <= PAGED_INLINE:
+        return xs
+    if scratch is None:
+        scratch = e.sub(r'/+[^/]+/*$', '', s.argv[1]) + '/scratch'
+    d = scratch + '/pages'
+    if not o.path.isabs(scratch) or o.path.islink(scratch) or not o.path.isdir(scratch) or o.path.islink(d):
+        s.exit('FLEET_PAGES: the scratch dir is not a directory (or pages/ is a symlink): ' + scratch[:300])
+    o.makedirs(d, exist_ok=True)
+    sha = h.sha256(data).hexdigest()
+    f = d + '/' + key + '-' + sha + '.json'
+    fd, tmp = t.mkstemp(dir=d, prefix='.' + key + '-')
+    with o.fdopen(fd, 'wb') as fh:
+        fh.write(data)
+    o.replace(tmp, f)
+    return {'count': len(xs), 'sha256': sha, 'pages': -(-len(text) // PAGE_CP), 'file': f}
+# FLEET_PAGED_END
 import configparser, fnmatch, hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile
 try:
     import tomllib
@@ -122,6 +149,40 @@ SKIP_DIRS = {'.git', 'node_modules', '.venv', 'venv', '.tox', '.nox'}
 CACHE_DIRS = {'__pycache__', '.mypy_cache', '.pytest_cache', '.ruff_cache', '.import_linter_cache', '.hypothesis'}
 CACHE_ALARM_NAMES = ['pyproject.toml', 'package.json']
 PACKAGE_KEYS = ['jest', 'vitest', 'mocha']
+
+# 9.0.11 (yaadgaar #118, car 10 of #126): page mode, read only. `hasher.py page <file> <k>` hashes a pages file
+# (FLEET_PAGED) and refuses one whose bytes do not hash to its name, then prints page k (1..count) of its text,
+# PAGE_CP code points, with its own digest and args. The workflow joins the pages and checks the joined text
+# against the sha256 of page 0 (the program's own summary, under its digest)
+def page_mode(argv):
+    def no(msg):
+        sys.exit('FLEET_PAGE: ' + msg)
+    if len(argv) != 2:
+        no('page mode takes <file> <k>')
+    f, k_s = argv
+    m = re.fullmatch(r'[a-z_]+-([0-9a-f]{64})\.json', os.path.basename(f))
+    if not os.path.isabs(f) or not m or os.path.basename(os.path.dirname(f)) != 'pages':
+        no('the file is not <scratch>/pages/<key>-<64 lowercase hex>.json: ' + f[:300])
+    if os.path.islink(f) or os.path.islink(os.path.dirname(f)):
+        no('the file or its pages dir is a symlink: ' + f[:300])
+    try:
+        with open(f, 'rb') as fh:
+            data = fh.read(1 << 24)
+    except OSError as e:
+        no('cannot read ' + f[:300] + ' (' + str(e) + ')')
+    if hashlib.sha256(data).hexdigest() != m.group(1):
+        no('the bytes of ' + f[:300] + ' do not hash to its name')
+    text = data.decode('utf-8')
+    count = max(1, -(-len(text) // PAGE_CP))
+    if not re.fullmatch(r'[1-9][0-9]*', k_s) or int(k_s) > count:
+        no('page is not an integer from 1 to %d: %s' % (count, k_s[:20]))
+    k = int(k_s)
+    o = {'page': {'index': k, 'count': count}, 'text': text[PAGE_CP * (k - 1):PAGE_CP * k], 'args': [f, k_s], 'program': _PROG}
+    o['digest'] = hashlib.sha256(json.dumps(o, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
+    print(json.dumps(o, sort_keys=True, ensure_ascii=False))
+    sys.exit(0)
+if len(sys.argv) > 1 and sys.argv[1] == 'page':
+    page_mode(sys.argv[2:])
 
 wt = sys.argv[1]
 fleet_gitdir(wt)
@@ -2061,9 +2122,10 @@ def hook_files(gitmap):
 tree = work_tree()
 out = {'fingerprint': {'head': git('rev-parse', 'HEAD').decode().strip(), 'tree': tree}}
 if base_tree:
-    out['changed'] = sorted(set(f.decode() for f in git('diff', '--ignore-submodules=none', '--name-only', '-z', '--no-renames', base_tree, tree).split(b'\x00') if f))
+    # 9.0.11 (#118): each list inline, or page 0 of its pages file (FLEET_PAGED)
+    out['changed'] = paged('changed', sorted(set(f.decode() for f in git('diff', '--ignore-submodules=none', '--name-only', '-z', '--no-renames', base_tree, tree).split(b'\x00') if f)), scratch)
     # 8.10.6 (review of PR #165): the paths absent from base_tree (a frozen resume's unjudged-test check)
-    out['added'] = sorted(set(f.decode() for f in git('diff', '--ignore-submodules=none', '--name-only', '-z', '--no-renames', '--diff-filter=A', base_tree, tree).split(b'\x00') if f))
+    out['added'] = paged('added', sorted(set(f.decode() for f in git('diff', '--ignore-submodules=none', '--name-only', '-z', '--no-renames', '--diff-filter=A', base_tree, tree).split(b'\x00') if f)), scratch)
 
 # one map per key kind, so a real file name can never mask a synthetic key
 files, sections, gitmap, symlinks = {}, {}, {}, {}
@@ -2594,7 +2656,7 @@ out['own_refs'] = OWN
 out['hashes'] = {'files': map_summary('files', files), 'sections': map_summary('sections', sections), 'git': gsum,
                  'symlinks': map_summary('symlinks', symlinks),
                  'ignored': ignored_summary(ignored_files()),
-                 'suspicious': sorted(set(SUSPICIOUS))}
+                 'suspicious': paged('suspicious', sorted(set(SUSPICIOUS)), scratch)}
 # 5.0.7: the programs' sha256 map as {count, sha256}: the workflow compares
 # the sha256 with its own table's
 if scripts is not None:
@@ -2607,10 +2669,11 @@ out['digest'] = hashlib.sha256(json.dumps(out, sort_keys=True, separators=(',', 
 
 text = json.dumps(out, sort_keys=True)
 if len(text.encode('utf-8')) > RELAY_CAP:
-    sizes = [(len(out['hashes']['git']['inline']), 'git'), (len(out['hashes']['suspicious']), 'suspicious')]
+    n = lambda x: x['count'] if isinstance(x, dict) else len(x)
+    sizes = [(len(out['hashes']['git']['inline']), 'git'), (n(out['hashes']['suspicious']), 'suspicious')]
     if 'changed' in out:
-        sizes.append((len(out['changed']), 'changed'))
-        sizes.append((len(out['added']), 'added'))
+        sizes.append((n(out['changed']), 'changed'))
+        sizes.append((n(out['added']), 'added'))
     sizes = sorted(sizes, reverse=True)
     # a fixed marker: the workflow maps it to its own stop text (stop_gate relay-size)
     sys.exit('FLEET_HASHER_RELAY_CAP: the hasher output is over the %d-byte relay cap (%d bytes; largest: %s)' % (

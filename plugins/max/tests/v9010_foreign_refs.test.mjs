@@ -202,7 +202,11 @@ test("9.0.10 #21 (ADR-1235): a change to another run's refs is logged once per c
   const lines = out.result.gate_log.filter((g) => /another fleet run/.test(g));
   assert.equal(new Set(lines).size, lines.length, lines.join("\n"));
   assert.equal(lines.filter((g) => / 1 -> 2 refs /.test(g)).length, 1, lines.join("\n"));
-  assert.match(lines[0], /^another fleet run's refs changed: 1 -> 2 refs \([0-9a-f]{12} -> [0-9a-f]{12}; sample: refs\/fleet\/y690\/freeze, refs\/fleet\/y690\/state\); not this run's, ignored \(ADR-1235\)$/);
+  // 9.0.11 (car 9 review): the line names both foreignrefs files, so the changed refs are one diff away
+  const m = /^another fleet run's refs changed: 1 -> 2 refs \(([0-9a-f]{12}) -> ([0-9a-f]{12}); sample: refs\/fleet\/y690\/freeze, refs\/fleet\/y690\/state; files: (\S+) -> (\S+)\); not this run's, ignored \(ADR-1235\)$/.exec(lines[0]);
+  assert.ok(m, lines[0]);
+  assert.ok(m[3].endsWith("/scratch/hashes/foreignrefs-" + m[3].slice(-69, -5) + ".json") && m[3].slice(-69, -57) === m[1], m[3]);
+  assert.ok(m[4].endsWith("/scratch/hashes/foreignrefs-" + m[4].slice(-69, -5) + ".json") && m[4].slice(-69, -57) === m[2], m[4]);
   // no change between the writer hashers: no line for them (the later stubs model no foreign ref: 1 -> 0, once)
   const same = await run(writerRound({ "refs/fleet/y690/state": SHA_A }, { "refs/fleet/y690/state": SHA_A }), ARGS);
   assert.equal(same.result.status, "ok", same.result.reason);

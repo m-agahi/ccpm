@@ -212,7 +212,7 @@ test("5.0.0 R1 (was preflight unreachable yadgar): a missing roles dir stops in 
   s.preflight = { scripts_probe: scriptsProbe({ hits: [{ hit: SCRIPTS_DIR, roles_real: "" }] }), scripts_dir: SCRIPTS_DIR };
   const out = await run(s, ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /roles dir .* resolves to "".*install max 9\.0\.10 from the marketplace/);
+  assert.match(out.result.reason, /roles dir .* resolves to "".*install max 9\.0\.11 from the marketplace/);
   assert.deepEqual(out.labels, ["preflight"]);
 });
 
@@ -5678,8 +5678,6 @@ const ARRAY_SITES = {
   "r.follow_ups @ followUpsOf": "role:fleet-coder:follow_ups",
   "r.shared_file @ sharedFileProblem": "parsed: a guard (shared_file is typed object or null in the planner and audit schemas; an array is refused)",  "pre.ledger_tools @ preflightStep": "preflight:ledger_tools",
   "it.tried @ noLedgerStop": "intake:tried",
-  "h.suspicious @ hasher": "hasher:hashes.suspicious",
-  "r.changed @ hasher": "hasher:changed",
   // 8.10.6 (review of #165): the frozen resume's added list
   "hl.added @ buildFromRef": "hasher:added",
   "b.sources @ briefProblem": "intake:brief.sources",
@@ -5733,7 +5731,6 @@ const ARRAY_SITES = {
   "prior.symbols @ keptSymbols": "parsed: the script's round record (or a parked findings.json)",
   "prior.changed_symbols @ keptSymbols": "parsed: the script's round record (the prior round's raw map)",
   "r.defs @ buildCallerCheck": "infra:defs",
-  "r.generated @ buildCallerCheck": "parsed: the changed_defs relay (digest-checked; schema prog:changed_defs:generated)",
   "p.enum @ roleSchema": "parsed: a role schema property (the 1984 STRICT loop), not an agent result",
   "p.enum @ nullable": "parsed: a PROGRAM_OUT schema property (4.0.3), not an agent result",
   "pf.changed_symbols @ buildFromRef": "parsed: plan_facts of the sealed plan ref",
@@ -5786,10 +5783,12 @@ const ARRAY_SITES = {
   "r.chunks @ partReader": "infra:chunks",
   "pf.commands @ buildFromRef": "parsed: plan_facts of the sealed plan ref",
   "ref.plan_diff @ buildFromRef": "parsed: the sealed plan ref",
-  "r.diff @ fleetScan": "infra:diff",
   "r.commits @ fleetScan": "infra:commits",
+  // 9.0.11 (#118): tf_gate's iac_files, inline (an array) or page 0 (relayPaged reads it); the other paged lists
+  // (hasher changed and suspicious, verify_since changed_since, fleet_scan diff, review_paths changed_paths,
+  // changed_defs generated) are read by listOr0 and relayPaged, which return the joined list
+  "r.iac_files @ tfGate": "infra:iac_files",
   "c.files @ fleetScan": "infra:commits[].files",
-  "rp.changed_paths @ reviewStep": "infra:changed_paths",
   "r.results @ writeBack": "infra:results",
   "l.results @ writeBack": "infra:results",
   "p.results @ writeBack": "infra:results",
@@ -5798,7 +5797,6 @@ const ARRAY_SITES = {
   // 6.0.1 (2050)
   "c.parents @ buildFromRef": "infra:commits_since[].parents",
   "v.plan_touched @ buildFromRef": "infra:plan_touched",
-  "v.changed_since @ buildFromRef": "infra:changed_since",
   "o.files @ obligationFailures": "parsed: repo_obligations of the sealed plan facts",
   "r.surface @ hookSurface": "infra:surface",
   // 6.0.0 (ledger 2041)
@@ -6392,7 +6390,7 @@ test("5.0.0 R1 (was 2.1.5 contract mismatch reload hint): an unusable scripts or
   const out = await runOne(s, ARGS);
   assert.equal(out.result.status, "needs_human");
   assert.match(out.result.reason, /roles dir .* resolves to ""/);
-  assert.match(out.result.reason, /this workflow is max 9\.0\.10; if the plugin was updated after this session started, run \/reload-plugins or start a new session/);
+  assert.match(out.result.reason, /this workflow is max 9\.0\.11; if the plugin was updated after this session started, run \/reload-plugins or start a new session/);
 });
 
 // 2.1.4 trial bug #7: a criterion about NBSP was written with a raw or
@@ -7105,7 +7103,7 @@ test("2.1.6 review: a symbol over the cap stays flagged; narrower symbols only i
 test("5.0.0 R1 (was 2.1.6 page below pin): a role file off its pin names the file, the hashes and the install", async () => {
   const out = await runOne(offPin(happy(), "scope-and-plan"), ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /the shipped fleet role files were changed: \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.10\/roles\/scope-and-plan\.md hashes 1{64}, not [0-9a-f]{64}; install max 9\.0\.10 from the marketplace/);
+  assert.match(out.result.reason, /the shipped fleet role files were changed: \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.11\/roles\/scope-and-plan\.md hashes 1{64}, not [0-9a-f]{64}; install max 9\.0\.11 from the marketplace/);
 });
 
 test("2.1.6 review: a ref sealed before 2.1.6 still builds, and the run says it has no caller coverage", async () => {
@@ -8819,7 +8817,7 @@ test("5.0.0 R1 (was 4.0.0 pins): ROLE_SHA256 holds the sha256 of every shipped r
 test("5.0.0 R1 (was 4.0.0 pins deploy order): a role file off its pin names the install, not a deploy order", async () => {
   const out = await runOne(offPin(happy(), "fleet-code-judge"), ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /fleet-code-judge\.md hashes .*install max 9\.0\.10/);
+  assert.match(out.result.reason, /fleet-code-judge\.md hashes .*install max 9\.0\.11/);
   assert.doesNotMatch(out.result.reason, /deploy order|agent_prompt_get/);
 });
 
@@ -10893,6 +10891,8 @@ function jsPathRecheck(agentStub) {
     constBlock("STRS", ";\n") +
     constBlock("BOOL", ";\n") +
     constBlock("INT", ";\n") +
+    // 9.0.11 (#118): the path-list type (inline or page 0)
+    constBlock("PATHS", ";\n") +
     // 8.5.7: the nullable schema types and the prompt fragments the extracted functions read
     ["INT_OR_NULL", "BOOL_OR_NULL", "STRS_OR_NULL", "AS_WRITTEN", "RECOMPUTES", "COPY_ALL", "EXIT_STDERR", "PRINTS_ONE", "READ_ONLY_NO", "ONE_CMD", "NOT_DIGEST", "RELAY_MISMATCH", "OTHER_ARGS"]
       .map((n) => constBlock(n, ";\n"))

@@ -1,5 +1,58 @@
 # Changelog
 
+## [9.0.11] - 2026-12-22
+
+max 9.0.11 (yaadgaar `#126` car 10: `#118` and the path-list half of `#21`): one paged relay for
+path lists. A big `changed` list (or any path list below) no longer stops the run at relay-size.
+
+### Changed
+
+- Rule: a program relays a path list inline when its JSON text is at most 4096 UTF-8 bytes
+  (`PAGED_INLINE`), as before; the program digest binds it. Over that, it writes the text to
+  `<scratch>/pages/<key>-<sha256>.json` and relays page 0, `{count, sha256, pages, file}`, in the
+  list's place, under its digest. One block, `FLEET_PAGED`, is the same bytes in each program.
+- Paged lists: `hasher.py` `changed`, `added`, `hashes.suspicious`; `verify_since.py`
+  `changed_since`; `fleet_scan.py` `diff` and `commits` (records of path lists); `tf_gate.py`
+  `iac_files`; `review_paths.py` `changed_paths`; `changed_defs.py` `excluded`, `unclassified`,
+  `unattributed`, `unproven`, `generated`. `callers` keeps its own file mode. Hash maps are never
+  paged. The other programs write to the worktree's sibling `scratch/` (the workflow's `scratchOf`).
+- `hasher.py page <file> <k>`: a read-only mode. It re-hashes the file and refuses one whose bytes
+  do not hash to its name, then prints page `k` (1..count) of 32,000 code points with its own digest
+  and args.
+- `relayPaged` (script): checks page 0's shape and path, reads the pages (`infra:page:<label>:<key>:<k>`),
+  joins them and checks the joined text against page 0's sha256 and count. Every reader of these
+  lists gets the joined list, after the program's digest and args checks as before.
+- The ADR-1235 log line also names both foreignrefs files (`files: <old> -> <new>`), so the changed
+  refs are one diff away. The relay does not change.
+
+### Safety
+
+- Page agents sit outside the agent cap (`state.pages`), with their own bound of 200 page reads a
+  run (`MAX_PAGE_READS`, a `cap` stop). Their tokens count toward the run budget and the group token
+  caps as any agent's.
+- A null page gets `retry.read` once, one tier up (also when the agent cap is full), then the
+  transient stop. A failed page (the file changed after page 0), a page digest or args mismatch and
+  a joined text that does not match page 0 stop as safety, with no re-read. At `fleet_scan` and
+  `tf_gate` the stop keeps the site's own class (`needs_human` at `scope` or `iac`, as its digest
+  stop); elsewhere it is `failed`, as the site's digest stop.
+- `scratch/` exists before any paging program runs: the workspace step creates it
+  (`mkdir -p <scratch_dir>`) in plan and build mode. A program that finds no scratch dir stops
+  (`FLEET_PAGES`); it never writes elsewhere.
+- A list of more than 20 pages stops at `relay-size` before any page read.
+
+### Tests
+
+- `v9011_paged.test.mjs`: the programs (the shared block, hasher base mode with a 200 KB list, page
+  mode and its refusals, review_paths, verify_since and fleet_scan), and the workflow (a 200 KB
+  `changed` builds; each of the three mismatches and a failed page stops safety with one dispatch; a
+  null page gets one retry, two stop transient; 21 pages stop at relay-size, 20 are read; a run at
+  its exact agent cap still reads its pages; verify-plan and review-paths pages), one mutation check
+  per new guard, and two non-weakening pairs (a paged `suspicious` list and a paged `fleet_scan`
+  list give the inline verdict). `v9010_foreign_refs.test.mjs` reads the new log line.
+- `harness.mjs`: `MAX_PAGE_ALL=1` relays every non-empty path list of a program step as page 0
+  (the ADR-0645 sweep runs the whole suite in that mode against the inline mode). `v4_s3` names
+  the page reads' tier (sonnet).
+
 ## [9.0.10] - 2026-12-22
 
 max 9.0.10 (yaadgaar `#126` car 9, `#21`): `hasher.py` relays this run's own `refs/fleet/*` refs
