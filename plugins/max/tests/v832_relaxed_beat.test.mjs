@@ -144,7 +144,8 @@ test("8.3.2 #103: a hasher run with the lock's task and nonce beats; its output 
     // a long live run: started 20 h ago, last beat 11 h ago
     writeFileSync(p, JSON.stringify({ nonce: "n0-live00", mode: "build", started: iso(20 * 3600), heartbeat: iso(11 * 3600), pid: "1", host: "h" }), { mode: 0o600 });
     const hash = (...beat) => {
-      const r = spawnSync(PY, ["-I", join(SCRIPTS_SRC, "hasher.py"), wt, "[]", "", scratch].concat(beat), { encoding: "utf8", env: Object.assign({ HOME: t.root }, ENV) });
+      // 9.0.10 (#21): the own ref prefixes are argv 5; the beat follows
+      const r = spawnSync(PY, ["-I", join(SCRIPTS_SRC, "hasher.py"), wt, "[]", "", scratch, ""].concat(beat), { encoding: "utf8", env: Object.assign({ HOME: t.root }, ENV) });
       assert.equal(r.status, 0, r.stderr);
       const o = JSON.parse(r.stdout);
       const maps = {};

@@ -172,6 +172,18 @@ def no_link(parts):
         if os.path.islink(cur):
             sys.exit('scratch path has a symlinked component: ' + cur)
 no_link(_rest)
+# 9.0.10 (yaadgaar #21, car 9 of #126): argv[5] is the run's own ref prefixes, a JSON list of refs/fleet/<id>/, or ""
+# (none known: every ref stays inline). Only refs under them stay inline; another run's refs/fleet/* go to their own
+# on-disk map, relayed as {count, sha256, file, sample}, so the relay does not grow with the number of fleet runs.
+# The lock heartbeat's task id and nonce follow at argv[6] and argv[7]
+OWN = None
+if len(sys.argv) > 5 and sys.argv[5]:
+    try:
+        OWN = json.loads(sys.argv[5])
+    except Exception:
+        OWN = None
+    if not (isinstance(OWN, list) and OWN and all(isinstance(p, str) and re.fullmatch(r'refs/fleet/[A-Za-z0-9._-]+/', p) for p in OWN)):
+        sys.exit('own ref prefixes: a JSON list of refs/fleet/<id>/ expected: ' + repr(sys.argv[5])[:200])
 # the fleet's own settings file: its hash stays inline (the workflow exempts
 # exactly the fleet's bytes there)
 SETTINGS_LOCAL = '.claude/settings.local.json'
@@ -2570,9 +2582,15 @@ def ignored_summary(full):
 
 # the git map's values the workflow reads or moves itself stay inline: the
 # hooks path and every run-state ref (refs/fleet/*, a commit or tag id)
-INLINE_GIT = lambda k: k == 'core.hooksPath' or k.startswith('fleetref:')
-gsum = map_summary('git', dict((k, v) for k, v in gitmap.items() if not INLINE_GIT(k)))
+# 9.0.10 (#21): of refs/fleet/*, only the run's own (argv[5]); another run's are in no map the gates compare
+FOREIGN = lambda k: OWN is not None and k.startswith('fleetref:refs/fleet/') and not any(k[len('fleetref:'):].startswith(p) for p in OWN)
+INLINE_GIT = lambda k: k == 'core.hooksPath' or (k.startswith('fleetref:') and not FOREIGN(k))
+gsum = map_summary('git', dict((k, v) for k, v in gitmap.items() if not INLINE_GIT(k) and not FOREIGN(k)))
 gsum['inline'] = dict((k, v) for k, v in gitmap.items() if INLINE_GIT(k))
+_foreign = dict((k[len('fleetref:'):], v) for k, v in gitmap.items() if FOREIGN(k))
+# the sample (the first 3 names, each cut at 200 characters) is for the log only
+out['foreign_refs'] = dict(map_summary('foreignrefs', _foreign), sample=[k[:200] for k in sorted(_foreign)[:3]])
+out['own_refs'] = OWN
 out['hashes'] = {'files': map_summary('files', files), 'sections': map_summary('sections', sections), 'git': gsum,
                  'symlinks': map_summary('symlinks', symlinks),
                  'ignored': ignored_summary(ignored_files()),
@@ -2600,9 +2618,10 @@ if len(text.encode('utf-8')) > RELAY_CAP:
 print(text)
 # 8.3.2 (yaadgaar #103): <task id> <nonce> after the scratch dir: the run lock's heartbeat at this
 # gate (parked.py beat; only a lock holding this nonce; best effort, the output above is unchanged)
-if len(sys.argv) > 6:
+# 9.0.10 (#21): after the own ref prefixes
+if len(sys.argv) > 7:
     try:
-        subprocess.run([sys.executable, '-I', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'parked.py'), 'beat', wt, sys.argv[5], sys.argv[6]],
+        subprocess.run([sys.executable, '-I', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'parked.py'), 'beat', wt, sys.argv[6], sys.argv[7]],
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
     except Exception:
         pass

@@ -887,9 +887,13 @@ async function runOneCore(script, args0, sink) {
       // maps are registered by file, as the program writes them)
       lastHashes = JSON.parse(JSON.stringify(r.hashes));
       r.hashes = summarizeHashes(r.hashes, inputsOf(prompt).scratch_dir);
+      // 9.0.10 (#21): as hasher.py, given the run's own ref prefixes, relays another run's refs/fleet/* as
+      // {count, sha256, file, sample} only. Mutation knobs: __foreignRefs (a function of the summary) and
+      // __inlineForeign (refs put back in the inline map), applied after the split
+      foreignSplit(r, inputsOf(prompt));
       // the program's digest over what it printed (2.1.5)
       if (!("digest" in r)) {
-        const o = { fingerprint: r.fingerprint, hashes: r.hashes };
+        const o = { fingerprint: r.fingerprint, hashes: r.hashes, own_refs: r.own_refs === undefined ? null : r.own_refs, foreign_refs: r.foreign_refs === undefined ? null : r.foreign_refs };
         if (inputsOf(prompt).base_tree) o.changed = r.changed;
         // 8.10.6 (review of #165): the base mode's added list (null when a stub gives none)
         if (inputsOf(prompt).base_tree) o.added = r.added === undefined ? null : r.added;
@@ -1116,6 +1120,28 @@ export function ignoredSummary(map, scratch) {
   return s;
 }
 const INLINE_GIT = (k) => k === "core.hooksPath" || k.startsWith("fleetref:");
+function foreignSplit(r, inputs) {
+  const own = inputs.own_refs || null;
+  const g = r.hashes.git && r.hashes.git.inline ? r.hashes.git.inline : {};
+  const foreign = {};
+  for (const k of Object.keys(g))
+    if (own && k.startsWith("fleetref:refs/fleet/") && !own.some((p) => k.slice(9).startsWith(p))) {
+      foreign[k.slice(9)] = g[k];
+      delete g[k];
+    }
+  const fs = sha256(canon(foreign));
+  const fr = { count: Object.keys(foreign).length, sha256: fs, file: inputs.scratch_dir + "/hashes/foreignrefs-" + fs + ".json", sample: Object.keys(foreign).sort().slice(0, 3).map((n) => n.slice(0, 200)) };
+  // __foreignRefs: null drops the summary; an object patches it (__file: [from, to] edits the file name)
+  const pt = r.__foreignRefs;
+  if (pt && pt.__file) fr.file = fr.file.replace(pt.__file[0], pt.__file[1]);
+  r.foreign_refs = pt === null ? undefined : Object.assign(fr, Object.fromEntries(Object.entries(pt || {}).filter(([k]) => k !== "__file" && k !== "__fileFromSha")));
+  // __fileFromSha: the file named by the patched sha256 (so only the sha256 shape is wrong)
+  if (pt && pt.__fileFromSha) fr.file = inputs.scratch_dir + "/hashes/foreignrefs-" + fr.sha256 + ".json";
+  if (!("own_refs" in r)) r.own_refs = own;
+  if (r.__inlineForeign) Object.assign(g, r.__inlineForeign);
+  delete r.__foreignRefs;
+  delete r.__inlineForeign;
+}
 export function mapSummary(m, map, scratch) {
   if (m === "ignored") return ignoredSummary(map, scratch);
   const body = m === "git" ? Object.fromEntries(Object.entries(map).filter(([k]) => !INLINE_GIT(k))) : map;
@@ -1486,7 +1512,7 @@ export function verifyStub(store) {
 // script's own check (its PROGRAM_SHA256 table entry, 4.0.1) meets the file's. A stub that
 // names a program, or a __raw stub, is left alone.
 export const SCRIPTS_SRC = join(HERE, "..", "scripts");
-export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/max/9.0.9/scripts";
+export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/max/9.0.10/scripts";
 const GEN = await import(join(SCRIPTS_SRC, "gen.mjs"));
 // [[program name, sha256 the workflow's PROGRAM_SHA256 table holds]] (4.0.1)
 export const PROGRAMS = Object.entries(GEN.programs(SOURCE));

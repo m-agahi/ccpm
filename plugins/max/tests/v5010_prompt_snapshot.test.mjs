@@ -168,10 +168,11 @@ const SCENARIOS = {
 // 8.10.36 (yaadgaar #199): test_db_decl gains the digested key ci_tests (the branch-scan and verify-plan prompts name it, the program-output schema types it); same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with that key removed from PROGRAM_KEYS and PROGRAM_OUT (and its shape check skipped), then build-workflow.mjs run, every pin is 8.10.35's
 // 9.0.0 (yaadgaar #126 car 1, ADR-1754): the plugin rename moves every agent type, workflow name and cache path to max (and the intake example "try one of the tasks with" + the plugin name); same call counts: all four pins move. Checked: with "max:", "/max/" and that example mapped back to the 8.10.38 names in the mask, all four pins are 8.10.38's.
 // 9.0.7 (yaadgaar #126 car 7): parked.py claim prints the digested key claimed_at and state_write.py the digested keys claimed_at and elapsed_s (the run-lock and run-state prompts name them, the program-output schemas type them; both program shas move); same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with only the two programs, their PROGRAM_KEYS entries and the two schema properties reverted (the engine's budgets and version 9.0.7 kept), every scenario gives the 9.0.6 pins
+// 9.0.10 (yaadgaar #126 car 9, #21): every hasher prompt passes the run's own ref prefixes as argv 5 (its Inputs line names own_refs) and names the digested keys own_refs and foreign_refs (printed and returned key lists, one sentence), and the hasher schema types them; hasher.py's sha moves (masked); same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy of this test: with only that sentence, the two keys in the key lists, the argv 5 word, the own_refs input and the two schema properties stripped from the serialized calls, every scenario gives the 9.0.9 pins
 const PINS = {
-  "plan then build (confirm ask)": { calls: 93, sha256: "20bf1e32c24fb9342d34ac342b2d59aed79c94625ddb1f250f7d68e9d138f64c" },
-  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "51728130cfc8d5f7e299304fdf79ee1163049312c9a2e96bc8728f2f1968f335" },
-  "short path (one test writer)": { calls: 92, sha256: "33edf7c25bcd949b0dc5b14c1ea228d995c3181bdca3e10da272025db9f9e013" },
+  "plan then build (confirm ask)": { calls: 93, sha256: "e890cd7101596b9b877ea743a693a7b7ecf208641f21741bbae05b05d6da4c8c" },
+  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "c973c26bbee69ee3c12eeb4d42c794888bfce634c8994f9102fb82149a8b6501" },
+  "short path (one test writer)": { calls: 92, sha256: "71bbaa94e896ac60b91c0a54ac588cc56b7e5ca88dddd4e74f65578482ccc29d" },
   "probe": { calls: 3, sha256: "16e212ec3bb7bcb73a7888aca0db296835a999a0a7cc99a199b53850ee88eb90" },
 };
 

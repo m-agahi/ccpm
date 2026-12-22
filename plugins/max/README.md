@@ -1384,11 +1384,17 @@ the stop gets no re-run. A `ready` run-state without a boolean `pr_ready`, a `pr
 not a boolean, or a malformed `ci_write_back` is a run-state mismatch. A run-state from before
 8.9.3 (no `ready`, no new key) resumes as before.
 
-Every ref under `refs/fleet/` (name and target) is in the hasher's git map, at freeze and around
-every writer, coder and judge step. The workflow keeps only the run's own refs:
-`refs/fleet/<task id>/*` and `refs/fleet/<task id>-<slug>/*` (6.2.2, ledger 2106, ADR-1235). The
-git dir is shared across worktrees, so another fleet run's refs (another task id) can move during
-this run; they are dropped and never blamed on this run's roles. `refs/replace/*` still stops
+The run's own refs under `refs/fleet/` (name and target) are in the hasher's git map, at freeze
+and around every writer, coder and judge step: `refs/fleet/<task id>/*` and
+`refs/fleet/<task id>-<slug>/*` (6.2.2, ledger 2106, ADR-1235). The git dir is shared across
+worktrees, so another fleet run's refs (another task id) can move during this run; they are never
+blamed on this run's roles. Since 9.0.10 (yaadgaar `#21`) the workflow passes its own prefixes to
+`hasher.py`, which relays only those refs inline and writes the other runs' refs to
+`<scratch>/hashes/foreignrefs-<sha256>.json`, relayed as `foreign_refs` = `{count, sha256, file,
+sample}` (at most 3 names) in no map a gate compares. So the relay does not grow with the number of
+fleet runs. The program echoes the prefixes as `own_refs` under its digest; other prefixes than the
+run's, an inline ref of another run, or a malformed summary stop the run. A change of the other runs'
+refs is logged once per change, with the counts and the sample. `refs/replace/*` still stops
 every hasher read. A role that creates, moves or deletes one of the run's own refs is a violation
 ("run-state ref touched by role"). Only the workflow's own state write moves it; the snapshot
 follows that write, and the resume digest leaves the ref out.
@@ -1992,13 +1998,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/max:build-task probe`) on 9.0.9 shows the hook line in the debug log
+real auto-mode probe (`/max:build-task probe`) on 9.0.10 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.9/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.9/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.10/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.10/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/max/*/scripts`). A `*` there can
