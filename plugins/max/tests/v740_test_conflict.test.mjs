@@ -354,3 +354,17 @@ test("7.4.0 review B-m5: the capped agents of the rebuilt commit on the open PR 
   const n = L.slice(i, j + 1).filter((l) => !free(l)).length;
   assert.ok(n <= cap && cap - n <= 3, "counted " + n + ", constant " + cap);
 });
+
+// 9.0.7 (yaadgaar #126 car 7, delta review of #204): the window of a review-sourced re-plan (its new ref committed, not
+// yet adopted: pendingReplanRef) has no handle, so drive()'s REPLAN entry and edge replan.build check no run cap
+test("9.0.7 budget: a review-sourced re-plan's REPLAN entry and replan.build edge are not checked (pendingReplanRef)", async () => {
+  let n = 0;
+  let live = false;
+  const INTENT = { status: "ok", reason: "matches the task", verdict: "approve", deviations: [], coverage: { covered: true, missing: [] }, classification: { change_kind: "approve", new_behaviour: "approve", quote: "add a thing" } };
+  const { out } = await resumedQ4({
+    __budget: { total: null, spent: () => (live ? (n += 1600000) : n), remaining: () => Infinity },
+    "role:fleet-intent-judge:replan": () => ((live = true), INTENT),
+  });
+  assert.doesNotMatch(String(out.result.reason), /before the REPLAN state|before the loop-back replan\.build/);
+  assert.ok(out.logs.some((l) => /^edge replan\.build round 1: /.test(l)), out.logs.join("\n"));
+});

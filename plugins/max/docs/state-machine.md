@@ -26,8 +26,9 @@ is stale, and when a loop-back site has no `edge()` call.
    (`state.seen`, persisted in the `loop` record; a re-plan resets it).
 4. The budgets (car 7, 9.0.7): the run cap of output tokens (`RUN_BUDGET`, policy `run_budget`; `enter()`
    checks it too, at every state entry but `CONFIRM`, `DONE` and `STOP`), a safety stop at gate `budget`,
-   only where the stop has a handle (`budgetHandle`, the test `recoverOf` uses: no dirty tree after a
-   run-state milestone or before the freeze). Then the report-only caps: the loop-backs of the run
+   only where the stop has a handle (`budgetHandle`: `resumeBlock`, the resumability test `recoverOf`
+   uses too: no update-branch, no unadopted re-plan ref, no dirty tree after a run-state milestone, no
+   changed frozen tests, no dirty tree before the freeze). Then the report-only caps: the loop-backs of the run
    (`MAX_LOOPBACKS`, 12) and, for the source state's group (`GROUP`), output tokens (`GROUP_TOKENS`),
    capped agents (`GROUP_AGENTS`) and the wall time (`RUN_WALL_MINUTES`, from the last checked run-state
    write): a `warning:` gate line once per cap and run (the PR stats gates row counts none), never a stop.

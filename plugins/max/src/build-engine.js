@@ -4377,10 +4377,25 @@ const GROUP_AGENTS = { plan: 40, build: 80, ship: 40 };
 const RUN_WALL_MINUTES = 360;
 // report-only too (review of #204, main ruled; car 11 calibrates it): the loop-backs (edge() calls taken) of one run
 const MAX_LOOPBACKS = 12;
-// review of #204 (main ruled): a new run-cap check runs only where its stop has a handle, the test recoverOf uses: a
-// dirty tree after a run-state milestone (the run-state resume refuses it), or before the freeze, has none. The next
-// point with a handle catches the run (the "before the coder" check, an entry after a run-state write)
-const budgetHandle = () => !state.dirty || (!state.milestone && !!state.freezeDigest);
+// review of #204 (main ruled): why a stop here could not resume from its handle, or null. recoverOf and the new
+// run-cap checks share it, so they cannot drift. mid: recoverOf's own build-branch checks (the relaxed lists), run
+// where it ran them; the budget checks pass none (those lists say whether build mode can re-check a relaxed plan's
+// gates, which holds for the whole run after such a re-plan and loses no work: they would switch the checks off
+// for the rest of the run). rerunOf stays in recoverOf: it is the re-run guard's, not a handle question
+function resumeBlock(mid) {
+  if (state.prUpdated) return "the PR branch was updated in this run; a re-run cannot resume after update-branch";
+  if (state.pendingReplanRef) return "an in-run re-plan committed a new plan ref that this run did not adopt";
+  if (state.launch === "plan" && !state.buildRef && !state.planRef) return state.parkDirty ? "the draft plan is still in the worktree (the park failed)" : null;
+  if (state.launch === "probe") return null;
+  const m = mid ? mid() : null;
+  if (m) return m;
+  if (state.milestone) return state.dirty ? "a coder or test writer ran after the run-state " + state.milestone : null;
+  if (state.freezeDigest) return state.dirty === "tests" || state.refreezeLog.length ? "the frozen tests changed after the freeze" : null;
+  return state.dirty ? "the test writers wrote before the freeze" : null;
+}
+// a new run-cap check runs only where its stop has a handle; the next point with one catches the run (the "before
+// the coder" check, an entry after a run-state write)
+const budgetHandle = () => !resumeBlock();
 // 9.0.7: a state entry checks the run cap (CONFIRM, DONE and STOP: a sealed plan and the finish never stop on it)
 function enter(s) {
   state.at = STATES.indexOf(s) >= 0 ? s : null;
@@ -5092,34 +5107,30 @@ function recoverOf(status) {
   if (c !== "transient") return { class: c === "mechanical" ? c : "safety", action: "none" };
   const no = (why) => ({ class: c, action: "none", why });
   if (state.rerunOf) return no("this run is already the automatic re-run of run " + state.rerunOf);
-  // 8.9.3 (review of #119): two states no run-state resumes from; script state only, fail closed
-  if (state.prUpdated) return no("the PR branch was updated in this run; a re-run cannot resume after update-branch");
-  if (state.pendingReplanRef) return no("an in-run re-plan committed a new plan ref that this run did not adopt");
+  // 8.9.3 (review of #119): two states no run-state resumes from (update-branch, an unadopted re-plan ref); script
+  // state only, fail closed. 9.0.7: resumeBlock holds every handle check, the budget checks read it too
+  const plan = state.launch === "plan" && !state.buildRef && !state.planRef;
+  // a plan launch that built in the same run: build mode runs the intent, command and scope gates again
+  // (a build that re-planned in this run builds a ref no human confirmed: the same)
+  const auto = state.launch === "plan" || state.buildRef !== state.launchRef;
+  const why = resumeBlock(() => {
+    // review B1 of #116, 8.9.2 (#116 a): the build-mode :rerun gates re-check the list sealed in the ref; a ref
+    // sealed before 8.9.2 (no list), or one whose list is not this run's, gives them none to check
+    if (!auto || !state.relaxed || !state.relaxed.length) return null;
+    if (!state.sealedRelaxed) return "a relaxed re-plan whose plan ref was sealed before 8.9.2 (no sealed relaxed list): build mode cannot re-check its deviations";
+    if (canonical(state.sealedRelaxed) !== canonical(state.relaxed)) return "a re-plan changed the relaxed list; build mode cannot re-check it";
+    return null;
+  });
+  if (why) return no(why);
   const a = { mode: state.launch };
-  if (state.launch === "plan" && !state.buildRef && !state.planRef) {
-    if (state.parkDirty) return no("the draft plan is still in the worktree (the park failed)");
+  if (plan) {
     if (state.checkpoint) a.checkpoint = state.checkpoint;
   } else if (state.launch !== "probe") {
     a.mode = "build";
     // 8.9.3 (#117 f): a plan stop after the plan ref commit (the auto gates) builds that ref; the :rerun gates run them again
     a.plan_ref = state.buildRef || state.planRef;
-    // a plan launch that built in the same run: build mode runs the intent, command and scope gates again
-    // (a build that re-planned in this run builds a ref no human confirmed: the same)
-    if (state.launch === "plan" || state.buildRef !== state.launchRef) {
-      a.confirm = "auto";
-      // review B1 of #116, 8.9.2 (#116 a): the build-mode :rerun gates re-check the list sealed in the ref; a ref
-      // sealed before 8.9.2 (no list), or one whose list is not this run's, gives them none to check
-      if (state.relaxed && state.relaxed.length && !state.sealedRelaxed)
-        return no("a relaxed re-plan whose plan ref was sealed before 8.9.2 (no sealed relaxed list): build mode cannot re-check its deviations");
-      if (state.relaxed && state.relaxed.length && canonical(state.sealedRelaxed) !== canonical(state.relaxed))
-        return no("a re-plan changed the relaxed list; build mode cannot re-check it");
-    }
-    if (state.milestone) {
-      if (state.dirty) return no("a coder or test writer ran after the run-state " + state.milestone);
-    } else if (state.freezeDigest) {
-      if (state.dirty === "tests" || state.refreezeLog.length) return no("the frozen tests changed after the freeze");
-      a.freeze_digest = state.freezeDigest;
-    } else if (state.dirty) return no("the test writers wrote before the freeze");
+    if (auto) a.confirm = "auto";
+    if (!state.milestone && state.freezeDigest) a.freeze_digest = state.freezeDigest;
   }
   a.rerun_of = state.nonce;
   return { class: c, action: "rerun", args: a };
@@ -12050,7 +12061,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "ea0b251a87dd9d3c2db92bb72747934d35133e5e1c5c122ae3a8e423c5e21a5c";
+const RUN_SHA256 = "60eb7982bb7d4d5af1db7bdada47054516e3207a362124f055ee882d8ad27c1f";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

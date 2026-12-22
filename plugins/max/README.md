@@ -1537,8 +1537,9 @@ names at most 5 findings by an identifier-shaped symbol or criterion id, and lea
   freeze are not checked: no saved state resumes them (the writers' files are uncommitted).
 - Budgets (9.0.7, yaadgaar #126 car 7). Every state entry (but `CONFIRM`, `DONE` and `STOP`) and
   every loop-back edge also checks the run budget ("spent before the <STATE> state", "spent before
-  the loop-back <id> round <n>"), but only where the stop has a handle (the test `recover` uses): a
-  dirty tree before the freeze, or after a run-state milestone, is not checked; the next check with
+  the loop-back <id> round <n>"), but only where the stop has a handle (the test `recover` uses:
+  not after update-branch, not with an unadopted re-plan ref, not with changed frozen tests, not on
+  a dirty tree before the freeze or after a run-state milestone); the next check with
   a handle stops the run (before the coder after the freeze, or an entry after the next run-state
   write), and the round caps bound the overshoot. Report-only, with a `warning: budget
 (report-only): ...` gate line once per cap and never a stop: the loop-backs of a run (12,

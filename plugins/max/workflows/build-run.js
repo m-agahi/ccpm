@@ -3077,7 +3077,18 @@ const GROUP_TOKENS={plan:500000,build:1000000,ship:500000};
 const GROUP_AGENTS={plan:40,build:80,ship:40};
 const RUN_WALL_MINUTES=360;
 const MAX_LOOPBACKS=12;
-const budgetHandle=()=>!state.dirty||(!state.milestone&&!!state.freezeDigest);
+function resumeBlock(mid){
+if(state.prUpdated)return"the PR branch was updated in this run; a re-run cannot resume after update-branch";
+if(state.pendingReplanRef)return"an in-run re-plan committed a new plan ref that this run did not adopt";
+if(state.launch==="plan"&&!state.buildRef&&!state.planRef)return state.parkDirty?"the draft plan is still in the worktree (the park failed)":null;
+if(state.launch==="probe")return null;
+const m=mid?mid():null;
+if(m)return m;
+if(state.milestone)return state.dirty?"a coder or test writer ran after the run-state "+state.milestone:null;
+if(state.freezeDigest)return state.dirty==="tests"||state.refreezeLog.length?"the frozen tests changed after the freeze":null;
+return state.dirty?"the test writers wrote before the freeze":null;
+}
+const budgetHandle=()=>!resumeBlock();
 function enter(s){
 state.at=STATES.indexOf(s)>=0?s:null;
 if(GROUP[s]&&s!=="CONFIRM"&&budgetHandle())budgetStop("the "+s+" state");
@@ -3656,28 +3667,23 @@ if(c==="mechanical"&&state.buildRef)return{class:c,action:"resume_build",args:{m
 if(c!=="transient")return{class:c==="mechanical"?c:"safety",action:"none"};
 const no=(why)=>({class:c,action:"none",why});
 if(state.rerunOf)return no("this run is already the automatic re-run of run "+state.rerunOf);
-if(state.prUpdated)return no("the PR branch was updated in this run; a re-run cannot resume after update-branch");
-if(state.pendingReplanRef)return no("an in-run re-plan committed a new plan ref that this run did not adopt");
+const plan=state.launch==="plan"&&!state.buildRef&&!state.planRef;
+const auto=state.launch==="plan"||state.buildRef!==state.launchRef;
+const why=resumeBlock(()=>{
+if(!auto||!state.relaxed||!state.relaxed.length)return null;
+if(!state.sealedRelaxed)return"a relaxed re-plan whose plan ref was sealed before 8.9.2 (no sealed relaxed list): build mode cannot re-check its deviations";
+if(canonical(state.sealedRelaxed)!==canonical(state.relaxed))return"a re-plan changed the relaxed list; build mode cannot re-check it";
+return null;
+});
+if(why)return no(why);
 const a={mode:state.launch};
-if(state.launch==="plan"&&!state.buildRef&&!state.planRef){
-if(state.parkDirty)return no("the draft plan is still in the worktree (the park failed)");
+if(plan){
 if(state.checkpoint)a.checkpoint=state.checkpoint;
 }else if(state.launch!=="probe"){
 a.mode="build";
 a.plan_ref=state.buildRef||state.planRef;
-if(state.launch==="plan"||state.buildRef!==state.launchRef){
-a.confirm="auto";
-if(state.relaxed&&state.relaxed.length&&!state.sealedRelaxed)
-return no("a relaxed re-plan whose plan ref was sealed before 8.9.2 (no sealed relaxed list): build mode cannot re-check its deviations");
-if(state.relaxed&&state.relaxed.length&&canonical(state.sealedRelaxed)!==canonical(state.relaxed))
-return no("a re-plan changed the relaxed list; build mode cannot re-check it");
-}
-if(state.milestone){
-if(state.dirty)return no("a coder or test writer ran after the run-state "+state.milestone);
-}else if(state.freezeDigest){
-if(state.dirty==="tests"||state.refreezeLog.length)return no("the frozen tests changed after the freeze");
-a.freeze_digest=state.freezeDigest;
-}else if(state.dirty)return no("the test writers wrote before the freeze");
+if(auto)a.confirm="auto";
+if(!state.milestone&&state.freezeDigest)a.freeze_digest=state.freezeDigest;
 }
 a.rerun_of=state.nonce;
 return{class:c,action:"rerun",args:a};
@@ -7925,7 +7931,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "ea0b251a87dd9d3c2db92bb72747934d35133e5e1c5c122ae3a8e423c5e21a5c";
+const RUN_SHA256 = "60eb7982bb7d4d5af1db7bdada47054516e3207a362124f055ee882d8ad27c1f";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

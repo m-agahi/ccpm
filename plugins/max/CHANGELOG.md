@@ -18,9 +18,14 @@ the run goes on. The agent cap of 100 is unchanged and is still the only agent s
   entry comes first with no agent between, its text is the one the stop now gives (the stop point
   is the same).
 - Review of #204 (main ruled): the two new checks run only where the stop has a handle
-  (`budgetHandle`, the test `recoverOf` uses). They skip a dirty tree before the freeze (the first
-  `FREEZE` entry, a pre-freeze `tests.fix` or `replan.judge`) and a dirty tree after a run-state
-  milestone (a fix cycle's `code.fix`, `code.tests`, `commit.hook`, the `COMMIT` entry). The next
+  (`budgetHandle`). `resumeBlock()` holds the resumability test and `recoverOf` calls it too, so
+  the two cannot drift (`rerunOf` stays in `recoverOf`; the relaxed-list checks stay `recoverOf`'s
+  own, run where they ran). The checks skip after update-branch (`ci.rewatch`, `ci.update`), in
+  the window of an unadopted re-plan ref (`REPLAN`, `replan.build`), on a parked draft left in the
+  worktree, on a dirty tree before the freeze (the first `FREEZE` entry, a pre-freeze `tests.fix` or
+  `replan.judge`), after a re-freeze or with changed frozen tests (the `COMMIT` entry of a fix_tests
+  cycle), and on a dirty tree after a run-state milestone (a fix cycle's `code.fix`, `code.tests`,
+  `commit.hook`, the `COMMIT` entry). `recoverOf`'s result is unchanged. The next
   point with a handle stops the run: before the coder after the freeze, or an entry after the next
   run-state write. The round caps bound the overshoot, as in 8.7.0. New stop points, each with a
   handle: a clean `review.code` loop-back after the first commit (the re-run resumes at the
@@ -65,6 +70,10 @@ the run goes on. The agent cap of 100 is unchanged and is still the only agent s
   PR stats prompts; a forward run over a group token cap neither warns nor stops; a loop-back over
   the build token cap warns and ends ok; the run cap at the `PUSH` entry, resumed from the
   committed run-state.
+- `v907` also pins: after a re-freeze no stop at the `COMMIT` entry (the run stops at `PUSH` after
+  the committed run-state); after update-branch no stop at `ci.rewatch` (the run merges); the
+  first `FREEZE` entry's stop re-runs as a frozen resume past a workspace that refuses any other
+  re-run. `v740`: no stop at a review-sourced re-plan's `REPLAN` entry or `replan.build` edge.
 - `v870`: "the first test round before the freeze is not checked" is 8.7.0's again. "A code round
   after the first commit is not checked" becomes the clean `review.code` loop-back stop and its
   re-run at the review. New: the first `FREEZE` entry is not checked (the stop comes before the

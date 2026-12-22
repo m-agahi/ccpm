@@ -22,7 +22,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { ARGS, CSHA, PB, HASHES, HASHES_FLAT, H, SCRIPTS_SRC, SOURCE, K, happy, run, runOne, inputsOf, stateJsonOf, lockOut, relayDigestOf, programOf, sha256, noUnscripted } from "./harness.mjs";
+import { ARGS, CSHA, PB, HASHES, HASHES_FLAT, H, FP_K1, FP_K2, FP_M3, SCRIPTS_SRC, SOURCE, K, happy, run, runOne, inputsOf, stateJsonOf, lockOut, relayDigestOf, programOf, sha256, noUnscripted } from "./harness.mjs";
 
 const PY = spawnSync("sh", ["-c", "command -v python3"], { encoding: "utf8" }).stdout.trim();
 const GITBIN = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
@@ -173,7 +173,7 @@ const pick = (head, end) => {
 function machine(st) {
   const calls = [];
   const state = Object.assign(
-    { at: null, stopLog: [], safety: null, seen: {}, options: null, runBudget: null, agents: 0, pathChecks: 0, census: 0, buildResets: 0, tail: 0, lock: null, gateLog: [] },
+    { at: null, stopLog: [], safety: null, seen: {}, options: null, runBudget: null, launch: "build", refreezeLog: [], prUpdated: false, pendingReplanRef: null, parkDirty: false, buildRef: null, planRef: null, agents: 0, pathChecks: 0, census: 0, buildResets: 0, tail: 0, lock: null, gateLog: [] },
     { loop: { replans: 0, loopbacks: 0, tok: { plan: 0, build: 0, ship: 0 }, agents: { plan: 0, build: 0, ship: 0 }, capAt: 0, elapsed: null, warned: [] } },
     st,
   );
@@ -185,7 +185,7 @@ function machine(st) {
   const log = (m) => calls.push(["log", m]);
   const src =
     pick("\nconst STATES = [", "\n];\n") + pick("\nconst EDGES = {", "\n};\n") + pick("\nconst GROUP = {", "\n};\n") + pick("\nconst GROUP_TOKENS = ", ";\n") + pick("\nconst GROUP_AGENTS = ", ";\n") +
-    pick("\nconst RUN_WALL_MINUTES = ", ";\n") + pick("\nconst MAX_LOOPBACKS = ", ";\n") + pick("\nconst budgetHandle = ", ";\n") + pick("\nfunction enter(", "\n}\n") + pick("\nfunction findingsFp(", "\n}\n") + pick("\nconst FP_EDGES = ", ";\n") +
+    pick("\nconst RUN_WALL_MINUTES = ", ";\n") + pick("\nconst MAX_LOOPBACKS = ", ";\n") + pick("\nfunction resumeBlock(", "\n}\n") + pick("\nconst budgetHandle = ", ";\n") + pick("\nfunction enter(", "\n}\n") + pick("\nfunction findingsFp(", "\n}\n") + pick("\nconst FP_EDGES = ", ";\n") +
     pick("\nfunction edge(", "\n}\n") + pick("\nfunction budgetWarn(", "\n}\n") + pick("\nfunction spend(", "\n}\n") + pick("\nfunction capped(", "\n}\n") + pick("\nconst RUN_BUDGET = ", ";\n") +
     pick("\nfunction budgetStop(", "\n}\n") + pick("\nfunction reserve(", "\n}\n") + pick("\nconst O_DIRECT = ", ";\n") + pick("\nconst O_DROP = ", ";\n");
   const f = new Function("state", "TOK", "Stop", "halt", "gate", "log", "sha256Hex", "canonical", "MAX_AGENTS", src + "\nreturn { enter, edge, reserve, spend, capped };");
@@ -228,13 +228,24 @@ test("9.0.7 #126 car 7: the run cap stops at every state entry but DONE, STOP an
 
 // review of #204 (main ruled): a new run-cap check (enter(), edge()) runs only where the stop has a handle, the test
 // recoverOf uses: not with a run-state milestone and a dirty tree, not before the freeze with a dirty tree
-test("9.0.7 #126 car 7: the new run-cap checks skip a dirty tree with no handle (recoverOf's test)", () => {
+// delta review of #204 (main ruled): the test is recoverOf's own (resumeBlock, shared), rerunOf and the relaxed lists aside
+test("9.0.7 #126 car 7: the new run-cap checks skip every stop recoverOf could not resume (resumeBlock)", () => {
+  const F = "f".repeat(64);
   const cases = [
     [{ dirty: null, milestone: null, freezeDigest: null }, true],
     [{ dirty: "tests", milestone: null, freezeDigest: null }, false],
-    [{ dirty: "code", milestone: null, freezeDigest: "f".repeat(64) }, true],
-    [{ dirty: "code", milestone: "pr_open", freezeDigest: "f".repeat(64) }, false],
-    [{ dirty: null, milestone: "pr_open", freezeDigest: "f".repeat(64) }, true],
+    [{ dirty: "code", milestone: null, freezeDigest: F }, true],
+    [{ dirty: "tests", milestone: null, freezeDigest: F }, false],
+    [{ dirty: "code", milestone: null, freezeDigest: F, refreezeLog: [{ round: 1 }] }, false],
+    [{ dirty: null, milestone: null, freezeDigest: F, refreezeLog: [{ round: 1 }] }, false],
+    [{ dirty: "code", milestone: "pr_open", freezeDigest: F }, false],
+    [{ dirty: null, milestone: "pr_open", freezeDigest: F }, true],
+    [{ dirty: null, milestone: "pr_open", freezeDigest: F, prUpdated: true }, false],
+    [{ dirty: null, milestone: "pr_open", freezeDigest: F, pendingReplanRef: { plan_ref: "x" } }, false],
+    [{ launch: "plan", dirty: null, milestone: null, freezeDigest: null, parkDirty: true }, false],
+    [{ launch: "plan", dirty: null, milestone: null, freezeDigest: null, parkDirty: false }, true],
+    // rerunOf is no handle question (the re-run guard's own): a re-run still stops on the run cap
+    [{ dirty: null, milestone: null, freezeDigest: null, rerunOf: "n0-0000000" }, true],
   ];
   for (const [st, stops] of cases) {
     for (const go of [(m) => m.enter("FREEZE"), (m) => m.edge("code.fix", 1)]) {
@@ -525,4 +536,82 @@ test("9.0.7 #126 car 7: the run cap now stops at the PUSH entry after the commit
   noUnscripted(r);
   assert.equal(r.result.status, "ok", r.result.reason);
   assert.equal(r.result.resumed_at, "push");
+});
+
+// ---------------------------------------------------------------- delta review of #204: no stop without a handle
+
+// the workspace refuses a dirty tree (the real step 6 does): only a frozen resume passes, so a re-run of a stop that
+// left a dirty tree must be a frozen resume to pass
+const strictWorkspace = (s) => {
+  const o = s.workspace;
+  s.workspace = (p, opts) => (inputsOf(p).frozen_resume === true ? (typeof o === "function" ? o(p, opts) : o) : { status: "needs_human", reason: "the worktree is not clean" });
+  return s;
+};
+
+test("9.0.7 #126 car 7: after a re-freeze the COMMIT entry is not checked (no frozen resume); the run stops after the committed run-state", async () => {
+  const testFinding = { target: "tests", criterion: "AC1", finding: "wrong expectation" };
+  const s = happy({
+    script: {
+      "role:fleet-code-judge:r1": { status: "ok", verdict: "fix_tests", routed_findings: [testFinding] },
+      "role:fleet-test-judge:r2": { status: "ok", verdict: "revise", routed_findings: [testFinding] },
+      "hasher:fp-post:test-judge:r2": { status: "ok", fingerprint: FP_K1 },
+      "role:fleet-test-writer:AC1:r3": { status: "ok", criterion_id: "AC1" },
+      "hasher:post-writers:r3": { status: "ok", fingerprint: FP_M3, changed: ["tests/test_a.py"], hashes: HASHES },
+      "role:fleet-test-judge:r3": { status: "ok", verdict: "approve", routed_findings: [] },
+      "hasher:fp-post:test-judge:r3": { status: "ok", fingerprint: FP_M3 },
+      "hasher:freeze:f2": { status: "ok", fingerprint: FP_M3, hashes: HASHES },
+      "role:fleet-coder:r2": { status: "ok", changed_paths: ["src/x.py"] },
+      "hasher:post-coder:r2": { status: "ok", fingerprint: FP_K2, hashes: HASHES },
+      "role:fleet-code-judge:r2": { status: "ok", verdict: "approve", routed_findings: [] },
+      "hasher:fp-post:code-judge:r2": { status: "ok", fingerprint: FP_K2 },
+    },
+  });
+  const plan = await runOne(s, ARGS);
+  spendAt(s, "role:fleet-code-judge:r2", 1600000);
+  const b = Object.assign({}, ARGS, { mode: "build", plan_ref: plan.result.plan_ref });
+  delete b.input;
+  const out = await runOne(s, b);
+  assert.equal(out.result.stop_gate, "budget", out.result.reason);
+  assert.doesNotMatch(out.result.reason, /before the COMMIT state/);
+  assert.match(out.result.reason, /before the PUSH state(;|$)/);
+  assert.ok(out.labels.includes("infra:commit:r2"), out.labels.join(", "));
+  assert.equal(out.result.recover.action, "none");
+});
+
+test("9.0.7 #126 car 7: after update-branch the ci.rewatch loop-back is not checked (no re-run after update-branch); the run merges as on 9.0.6", async () => {
+  const s = happy();
+  s["infra:policy"] = (p) => ({ status: "ok", reason: "read", profile: "personal", file: "/h/p.json", policy_sha256: null, caps: { pr_ready: true, ci_watch: true, ci_watch_minutes: 60, stats: true, merge: "auto", update_branch: "once", ci_trigger: true, review_post: "none" }, matched: "x", error: null, now: 1000, args: inputsOf(p).args });
+  s["infra:pr-merge"] = (p) => {
+    const a = inputsOf(p).args;
+    return { status: "ok", reason: "b", mode: "merge", merged: false, auto_enabled: false, method: "squash", merge_sha: null, blocked: "behind", merge_state: "BEHIND", head: a[4], branch_deleted: null, error: null, args: a };
+  };
+  // update-branch moves the head; the base change touches no PR file (no overlap): CI is watched again
+  s["infra:pr-update"] = (p) => ({ status: "ok", reason: "updated", mode: "update", updated: true, head: "d".repeat(40), base: "c".repeat(40), overlap: [], error: null, args: inputsOf(p).args });
+  const base = await run(s, ARGS);
+  assert.equal(base.result.status, "ok", base.result.reason);
+  assert.ok(base.build.logs.some((l) => /^edge ci\.rewatch round 1: /.test(l)), base.build.logs.join("\n"));
+  spendAt(s, "infra:pr-update", 1600000);
+  const out = await run(s, ARGS);
+  assert.equal(out.result.status, "ok", out.result.reason);
+  assert.ok(out.build.logs.some((l) => /^edge ci\.rewatch round 1: /.test(l)), out.build.logs.join("\n"));
+  assert.ok(out.build.labels.includes("infra:pr-merge:u1"), out.build.labels.join(", "));
+});
+
+test("9.0.7 #126 car 7: the first FREEZE entry's stop waits for the freeze; its re-run is a frozen resume that passes a strict workspace", async () => {
+  const s = happy();
+  const plan = await runOne(s, ARGS);
+  spendAt(s, "role:fleet-test-judge:r1", 1600000);
+  const b = Object.assign({}, ARGS, { mode: "build", plan_ref: plan.result.plan_ref });
+  delete b.input;
+  const out = await runOne(s, b);
+  assert.match(out.result.reason, /before the coder(;|$)/);
+  assert.match(out.result.freeze_digest, /^[0-9a-f]{64}$/);
+  delete s.__budget;
+  strictWorkspace(s);
+  const h = H(HASHES_FLAT);
+  h.git["fleetref:" + plan.result.plan_ref.plan_ref.replace(/\/plan$/, "/freeze")] = "T1";
+  s["hasher:resume-frozen"] = { status: "ok", fingerprint: { head: PB, tree: "T1" }, hashes: h };
+  const r = await runOne(s, Object.assign({}, b, { freeze_digest: out.result.freeze_digest }));
+  assert.equal(r.result.status, "ok", r.result.reason);
+  assert.equal(r.result.resumed_at, "frozen");
 });
