@@ -68,6 +68,11 @@ the run goes on. The agent cap of 100 is unchanged and is still the only agent s
   master too, and car 7's run cap at the `TESTS` entry) returned no `freeze_digest` and no `plan_ref`:
   no handle. `finishStop` adds `state.buildRef` when it is not `state.launchRef`. `state.milestone`
   is still not cleared on a re-plan (main files it).
+- That `plan_ref` is not returned while a re-plan's sealed ref waits for adoption
+  (`state.pendingReplanRef`; round-4 delta of #204). `state.buildRef` is then the superseded ref,
+  which the load refuses, and the pending ref's auto gates may not have passed. It is also not
+  returned when the stop is the ref's own load check ("plan ref missing or changed"): a re-run with
+  that ref stops the same way.
 
 ### Tests
 
@@ -87,7 +92,11 @@ the run goes on. The agent cap of 100 is unchanged and is still the only agent s
   re-run. `v740`: no stop at a review-sourced re-plan's `REPLAN` entry or `replan.build` edge.
 - `v740`: the rebuilt build of a review-sourced re-plan stops at its `TESTS` entry with the new
   sealed ref as `plan_ref`, and the re-run with it builds the new ref to `ok`. `v903`: a write
-  step's null result before the rebuilt build's freeze returns the re-plan's ref as `plan_ref`.
+  step's null result before the rebuilt build's freeze returns the re-plan's ref as `plan_ref`; a
+  null `hasher:pre-intent:replan` or `role:fleet-intent-judge:replan` after a test-judge re-plan's
+  reset (the sealed ref not yet adopted) returns none. `v904`: the round-2 seam failure, the second
+  re-plan build's internal safety stop and the malformed `history.loop` load stops return no
+  `plan_ref`.
 - `v870`: "the first test round before the freeze is not checked" is 8.7.0's again. "A code round
   after the first commit is not checked" becomes the clean `review.code` loop-back stop and its
   re-run at the review. New: the first `FREEZE` entry is not checked (the stop comes before the

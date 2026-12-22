@@ -220,3 +220,18 @@ test("9.0.7: a write step's null result before the rebuilt build's freeze return
   assert.ok(out.result.plan_ref, "the sealed re-plan ref is the handle");
   assert.equal(out.result.plan_ref.plan_commit, PC2);
 });
+
+// 9.0.7 (round-4 delta of #204): between the re-plan's seal and the build's adoption of it (pendingReplanRef),
+// buildRef is still the superseded ref: a stop there returns no plan_ref (that ref would be refused at load, and the
+// pending one's auto gates may not have passed)
+test("9.0.7: a plan launch's null auto-gate step after a test-judge re-plan's reset returns no plan_ref", async () => {
+  for (const label of ["hasher:pre-intent:replan", "role:fleet-intent-judge:replan"]) {
+    const s = stubs({ "role:fleet-test-judge:r1": [TEST_PLAN, happy()["role:fleet-test-judge:r1"]] });
+    s[label] = null;
+    const out = await runOne(s, U);
+    assert.notEqual(out.result.status, "ok", label);
+    assert.ok(out.labels.includes("infra:replan-reset"), label + ": " + out.labels.join(", "));
+    assert.ok(!out.logs.includes(EDGE), label);
+    assert.equal(out.result.plan_ref, undefined, label + ": " + JSON.stringify(out.result.plan_ref));
+  }
+});

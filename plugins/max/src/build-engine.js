@@ -5158,8 +5158,11 @@ function finishStop(e) {
     if (!out.plan_ref && state.freezePlanRef) out.plan_ref = state.freezePlanRef;
   }
   // 9.0.7 (delta review 3 of #204, Max ruled): a build that adopted a ref this run sealed (a re-plan, or a plan
-  // launch that built in the same run) returns that ref when nothing else did: a stop before its freeze had no handle
-  if (!out.plan_ref && state.buildRef && state.buildRef !== state.launchRef && status !== "ok" && status !== "awaiting_confirmation") out.plan_ref = state.buildRef;
+  // launch that built in the same run) returns that ref when nothing else did: a stop before its freeze had no handle.
+  // Not while a re-plan's sealed ref waits for adoption (pendingReplanRef): buildRef is then the superseded ref, which
+  // load refuses, and the pending ref's auto gates may not have passed. Not when the stop is that ref's own load
+  // check (plan ref missing or changed): a re-run with it stops the same way
+  if (!out.plan_ref && state.buildRef && state.buildRef !== state.launchRef && !state.pendingReplanRef && !reason.startsWith("plan ref missing or changed; ") && status !== "ok" && status !== "awaiting_confirmation") out.plan_ref = state.buildRef;
   return out;
 }
 // ONLY_ENGINE_END

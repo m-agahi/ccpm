@@ -3745,7 +3745,7 @@ if(state.freezeDigest&&status!=="ok"&&status!=="awaiting_confirmation"){
 out.freeze_digest=state.freezeDigest;
 if(!out.plan_ref&&state.freezePlanRef)out.plan_ref=state.freezePlanRef;
 }
-if(!out.plan_ref&&state.buildRef&&state.buildRef!==state.launchRef&&status!=="ok"&&status!=="awaiting_confirmation")out.plan_ref=state.buildRef;
+if(!out.plan_ref&&state.buildRef&&state.buildRef!==state.launchRef&&!state.pendingReplanRef&&!reason.startsWith("plan ref missing or changed; ")&&status!=="ok"&&status!=="awaiting_confirmation")out.plan_ref=state.buildRef;
 return out;
 }
 function cleanRepo(r){
