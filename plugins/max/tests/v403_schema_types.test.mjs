@@ -790,6 +790,8 @@ const READS = {
   // 8.0.1 (#76): the run lock claim relay
   lockClaim: {
     "r.claimed boolean": ["prog:parked:claimed", 2],
+    // 9.0.7 (yaadgaar #126 car 7): the claimed lock's started, for the wall time
+    "r.claimed_at string": "prog:parked:claimed_at",
   },
   // 8.9.0 (#108 step 6): the engine re-run marker relay
   // 8.9.3 (#117 i)
@@ -1203,6 +1205,8 @@ const READS = {
     "c.files array": "prog:fleet_scan:commits[].files",
     "x.gates_not_run_stated boolean": "role:fleet-pr-opener:gates_not_run_stated",
     "r.state_sha string": "prog:state_write:state_sha",
+    // 9.0.7 (yaadgaar #126 car 7): the run's wall time (r.elapsed_s, null when not read)
+    "es integer": "prog:state_write:elapsed_s",
     // 7.4.0 (#9): push.py; the args are compared whole (canonical), not read by shape
     "push.hook_tail string": "prog:push:hook_tail",
     "push.exit_code number-literal": "prog:push:exit_code",
@@ -1602,7 +1606,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.6\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.6\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.7\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.7\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);

@@ -216,10 +216,22 @@ const spending = (per) => {
   let n = 0;
   return { total: null, spent: () => (n += per), remaining: () => Infinity };
 };
+// 9.0.7 (yaadgaar #126 car 7): every state entry checks the run cap too, so a budget that runs over from the first
+// agent stops at an earlier entry; these spend nothing until the agent of label runs, then per for each agent
+function spendFrom(s, label, per) {
+  let n = 0;
+  let live = false;
+  s.__budget = { total: null, spent: () => (live ? (n += per) : n), remaining: () => Infinity };
+  const o = s[label];
+  s[label] = (p, opts) => {
+    live = true;
+    return typeof o === "function" ? o(p, opts) : o;
+  };
+}
 
 test("8.5.6 budget: a plan run over the budget stops between steps at gate budget with a checkpoint; the re-run resumes", async () => {
   const s = withDraft(happy());
-  s.__budget = spending(250000);
+  spendFrom(s, "role:plan-audit", 1600000);
   const out = await runOne(s, ARGS);
   assert.equal(out.result.status, "needs_human", out.result.reason);
   assert.equal(out.result.stop_gate, "budget");
@@ -235,11 +247,26 @@ test("8.5.6 budget: a plan run over the budget stops between steps at gate budge
 test("8.5.6 budget: a re-plan round over the budget stops before the planner runs again", async () => {
   const s = happy();
   s["role:plan-audit"] = DEFECT;
+  spendFrom(s, "role:plan-audit", 1600000);
+  const out = await runOne(s, ARGS);
+  assert.equal(out.result.stop_gate, "budget", out.result.reason);
+  // 9.0.7 (car 7): the loop-back edge checks the run cap first, at the same point (before re-plan round 1)
+  assert.match(out.result.reason, /before the loop-back plan\.audit round 1;/);
+  assert.ok(!out.labels.includes("role:scope-and-plan:audit-fix"));
+});
+
+test("9.0.7 #126 car 7 budget: a plan run whose first steps spent the budget stops at the PLAN entry, before the planner (no checkpoint yet); the re-run plans", async () => {
+  const s = withDraft(happy());
   s.__budget = spending(250000);
   const out = await runOne(s, ARGS);
   assert.equal(out.result.stop_gate, "budget", out.result.reason);
-  assert.match(out.result.reason, /before re-plan round 1;/);
-  assert.ok(!out.labels.includes("role:scope-and-plan:audit-fix"));
+  assert.equal(out.result.stop_class, "safety");
+  assert.match(out.result.reason, /^run budget: \d+ output tokens of 1500000 spent before the PLAN state(;|$)/);
+  assert.deepEqual(planner(out), []);
+  assert.equal(out.result.checkpoint, undefined);
+  delete s.__budget;
+  const r = await runOne(s, ARGS);
+  assert.equal(r.result.status, "awaiting_confirmation", r.result.reason);
 });
 
 test("8.5.6 budget: under the budget (or with no runtime budget) nothing stops", async () => {
@@ -259,7 +286,7 @@ test("8.5.6 budget: a build over the budget stops after the freeze, before the c
   assert.equal(plan.result.status, "awaiting_confirmation");
   const bargs = Object.assign({}, ARGS, { mode: "build", plan_ref: plan.result.plan_ref });
   delete bargs.input;
-  s.__budget = spending(250000);
+  spendFrom(s, "hasher:freeze:f1", 1600000);
   const b = await runOne(s, bargs);
   assert.equal(b.result.stop_gate, "budget", b.result.reason);
   assert.match(b.result.reason, /before the coder(;|$)/);

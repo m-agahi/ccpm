@@ -164,6 +164,11 @@ class TStop extends Error {
     Object.assign(this, { status, reason }, from || {});
   }
 }
+// 9.0.7 (car 7): edge() checks the budgets after the fingerprint; under every budget they change nothing here
+const budgetSrc = () =>
+  "const TOK = {};\nconst gate = () => {};\n" + pick("\nconst GROUP = {", "\n};\n") + pick("\nconst GROUP_TOKENS = ", ";\n") + pick("\nconst GROUP_AGENTS = ", ";\n") + pick("\nconst RUN_WALL_MINUTES = ", ";\n") +
+  pick("\nconst MAX_LOOPBACKS = ", ";\n") + pick("\nfunction resumeBlock(", "\n}\n") + pick("\nconst budgetHandle = ", ";\n") + pick("\nconst RUN_BUDGET = ", ";\n") + pick("\nfunction budgetStop(", "\n}\n") + pick("\nfunction budgetWarn(", "\n}\n") + pick("\nconst O_DIRECT = ", ";\n") + pick("\nconst O_DROP = ", ";\n");
+const withLoop = (state) => Object.assign(state, { loop: state.loop || { replans: 0, loopbacks: 0, tok: { plan: 0, build: 0, ship: 0 }, agents: { plan: 0, build: 0, ship: 0 }, capAt: 0, elapsed: null, warned: [] } });
 function sandbox(state) {
   const calls = [];
   const halt = (...a) => {
@@ -171,7 +176,7 @@ function sandbox(state) {
     throw new Error("halt: " + a[2]);
   };
   const log = (m) => calls.push(["log", m]);
-  const edge = new Function("state", "Stop", "halt", "log", pick("\nconst EDGES = {", "\n};\n") + pick("\nfunction edge(", "\n}\n") + "\nreturn edge;")(state, TStop, halt, log);
+  const edge = new Function("state", "Stop", "halt", "log", budgetSrc() + pick("\nconst EDGES = {", "\n};\n") + pick("\nfunction edge(", "\n}\n") + "\nreturn edge;")(withLoop(state), TStop, halt, log);
   return { edge, calls };
 }
 

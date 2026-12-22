@@ -98,6 +98,11 @@ class TStop extends Error {
     Object.assign(this, { status, reason }, from || {});
   }
 }
+// 9.0.7 (car 7): edge() checks the budgets after the fingerprint; under every budget they change nothing here
+const budgetSrc = () =>
+  "const TOK = {};\nconst gate = () => {};\n" + pick("\nconst GROUP = {", "\n};\n") + pick("\nconst GROUP_TOKENS = ", ";\n") + pick("\nconst GROUP_AGENTS = ", ";\n") + pick("\nconst RUN_WALL_MINUTES = ", ";\n") +
+  pick("\nconst MAX_LOOPBACKS = ", ";\n") + pick("\nfunction resumeBlock(", "\n}\n") + pick("\nconst budgetHandle = ", ";\n") + pick("\nconst RUN_BUDGET = ", ";\n") + pick("\nfunction budgetStop(", "\n}\n") + pick("\nfunction budgetWarn(", "\n}\n") + pick("\nconst O_DIRECT = ", ";\n") + pick("\nconst O_DROP = ", ";\n");
+const withLoop = (state) => Object.assign(state, { loop: state.loop || { replans: 0, loopbacks: 0, tok: { plan: 0, build: 0, ship: 0 }, agents: { plan: 0, build: 0, ship: 0 }, capAt: 0, elapsed: null, warned: [] } });
 function sandbox(state) {
   const calls = [];
   const halt = (...a) => {
@@ -107,8 +112,8 @@ function sandbox(state) {
   const log = (m) => calls.push(["log", m]);
   const sha256Hex = (s) => sha256(s);
   const canonical = (v) => JSON.stringify(v);
-  const src = pick("\nconst EDGES = {", "\n};\n") + pick("\nfunction findingsFp(", "\n}\n") + pick("\nconst FP_EDGES = ", ";\n") + pick("\nfunction edge(", "\n}\n");
-  const edge = new Function("state", "Stop", "halt", "log", "sha256Hex", "canonical", src + "\nreturn { edge, findingsFp };")(state, TStop, halt, log, sha256Hex, canonical);
+  const src = budgetSrc() + pick("\nconst EDGES = {", "\n};\n") + pick("\nfunction findingsFp(", "\n}\n") + pick("\nconst FP_EDGES = ", ";\n") + pick("\nfunction edge(", "\n}\n");
+  const edge = new Function("state", "Stop", "halt", "log", "sha256Hex", "canonical", src + "\nreturn { edge, findingsFp };")(withLoop(state), TStop, halt, log, sha256Hex, canonical);
   return Object.assign(edge, { calls });
 }
 // a site's stop: records the reason and throws, as halt does

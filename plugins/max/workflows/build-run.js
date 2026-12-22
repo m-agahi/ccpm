@@ -106,7 +106,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.6";
+const FLEET_VERSION="9.0.7";
 const PLUGIN_NAME="max";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -1503,7 +1503,7 @@ const PROGRAM_SHA256 = {
 "hook_surface": "d8a28270a5602a764355064efd169de1a5c7770ad3c335eb515b45073c139698",
 "mutants": "af3727818f66758e3996b527c5af76746149f99b701da8b53bdd3dadd5ee51c0",
 "orch_scan": "09da0a5988627c196df125a8e4f8a3c2b573158ca3d12a85165f564d129b87b8",
-"parked": "2a735fdbf20a389457786de0d7c2ed4177fa241ce498ad86e23cdd8663994279",
+"parked": "329345958e649d589ae16416be2c0ad0efaaca5ce61151749e2592fabf526af6",
 "path_check": "6a4b0802e16d87850763935068826f1c9c4671ca458a93165c997721921658d7",
 "plan_dsn": "33394c10417545129c5c056cd2a4dd075198f3c786b123c8b3ad8226cf37d11b",
 "plan_files": "0a2a09d284dbecea8b92b08c6118eb332008b234cc6299dd1740fba063659d58",
@@ -1530,7 +1530,7 @@ const PROGRAM_SHA256 = {
 "script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
-"state_write": "9247cdb68906452a003122a043f432b0a1a3b8a3de79155d43e33d6da3e5d268",
+"state_write": "16a7acb9755f646396e0d4d3646a3bb82e65a2d3d6b82da67d540f3298aad637",
 "test_db_decl": "a2e9e87d71a13626643b95306ae89b643f4e8fb46c5d40a39f380b9ac587ed15",
 "tf_gate": "99c838f6117073d7bb135db85ac7fccd86435d247d15f222ee5c664fa232b439",
 "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -1676,7 +1676,7 @@ const PROGRAM_KEYS={
 "parked:park":["target","clean","dirty","args"],
 "parked:retire":["moved","args"],
 "parked:unpark":["sha256","args"],
-"parked:claim":["claimed","again","stale","held_by","lock","args"],
+"parked:claim":["claimed","again","stale","held_by","lock","claimed_at","args"],
 "parked:release":["released","absent","held_by","lock","args"],
 "parked:rerun":["marked","blocked","held_by","marker","args"],
 "exclude_add":["added","exclude","args"],
@@ -1693,7 +1693,7 @@ const PROGRAM_KEYS={
 "plan_ref:part":["refs","part","chunks"],
 "verify_since":["head","is_ancestor","commits_since","plan_touched","changed_since","replace_refs","args"],
 "read_state":["exists","target","message","head","head_tree","clean"],
-"state_write":["head","state_sha"],
+"state_write":["head","state_sha","claimed_at","elapsed_s"],
 "tf_gate":["touched","iac_files","problems","hints","args"],
 "remote_head":["head","args"],
 "fleet_scan":["diff","commits"],
@@ -1822,6 +1822,7 @@ again:BOOL,
 stale:{type:["object","null"],additionalProperties:STR_OR_NULL},
 held_by:{type:["object","null"],additionalProperties:STR_OR_NULL},
 lock:STR,
+claimed_at:STR_OR_NULL,
 released:BOOL,
 absent:BOOL,
 marked:BOOL,
@@ -1856,7 +1857,7 @@ args:STRS,
 digest:STR,
 },
 read_state:{exists:BOOL,target:STR,message:STR,head:STR,head_tree:STR,clean:BOOL,digest:STR},
-state_write:{head:STR,state_sha:STR,digest:STR},
+state_write:{head:STR,state_sha:STR,claimed_at:STR_OR_NULL,elapsed_s:INT_OR_NULL,digest:STR},
 tf_gate:{touched:BOOL,iac_files:STRS,problems:STRS,hints:STRS,args:STRS,digest:STR},
 remote_head:{head:STR_OR_NULL,args:STRS,digest:STR},
 gh_identity:{
@@ -2944,7 +2945,7 @@ gateLog:[],
 findings:[],
 followUps:[],
 rounds:{tests:0,code:0},
-loop:{replans:0},
+loop:{replans:0,loopbacks:0,tok:{plan:0,build:0,ship:0},agents:{plan:0,build:0,ship:0},capAt:0,elapsed:null,warned:[]},
 seen:{},
 path:null,
 branch:null,
@@ -3067,8 +3068,30 @@ const EDGES={
 "replan.judge":["TESTS CODE REVIEW","REPLAN",1],
 "replan.build":["REPLAN","LOAD",1],
 };
+const GROUP={
+INTAKE:"plan",PLAN:"plan",SEAL:"plan",CONFIRM:"plan",REPLAN:"plan",
+LOAD:"build",TESTS:"build",FREEZE:"build",CODE:"build",COMMIT:"build",
+PUSH:"ship",PR:"ship",REVIEW:"ship",WRITEBACK:"ship",STATS:"ship",READY:"ship",CI:"ship",
+};
+const GROUP_TOKENS={plan:500000,build:1000000,ship:500000};
+const GROUP_AGENTS={plan:40,build:80,ship:40};
+const RUN_WALL_MINUTES=360;
+const MAX_LOOPBACKS=12;
+function resumeBlock(mid){
+if(state.prUpdated)return"the PR branch was updated in this run; a re-run cannot resume after update-branch";
+if(state.pendingReplanRef)return"an in-run re-plan committed a new plan ref that this run did not adopt";
+if(state.launch==="plan"&&!state.buildRef&&!state.planRef)return state.parkDirty?"the draft plan is still in the worktree (the park failed)":null;
+if(state.launch==="probe")return null;
+const m=mid?mid():null;
+if(m)return m;
+if(state.milestone)return state.dirty?"a coder or test writer ran after the run-state "+state.milestone:null;
+if(state.freezeDigest)return state.dirty==="tests"||state.refreezeLog.length?"the frozen tests changed after the freeze":null;
+return state.dirty?"the test writers wrote before the freeze":null;
+}
+const budgetHandle=()=>!resumeBlock();
 function enter(s){
 state.at=STATES.indexOf(s)>=0?s:null;
+if(GROUP[s]&&s!=="CONFIRM"&&budgetHandle())budgetStop("the "+s+" state");
 }
 function findingsFp(what,findings){
 const n=(x)=>String(x==null?"":x).toLowerCase().replace(/\s+/g," ").trim();
@@ -3083,16 +3106,39 @@ throw new Stop(s.status||"failed",s.reason||"a safety stop is pending",{cls:"saf
 }
 const e=Object.prototype.hasOwnProperty.call(EDGES,id)?EDGES[id]:null;
 if(!e||!(n>=1&&n<=e[2]))halt("s","failed","internal: edge "+id+" round "+n+" is outside its cap "+(e?e[2]:"(no such edge)"));
+let join=null;
 if(fp){
 if(FP_EDGES.indexOf(id)<0)halt("s","failed","internal: edge "+id+" is not in FP_EDGES");
 const s=fp.seen||(state.seen[id]=state.seen[id]||[]);
 const x=[fp.at===undefined?n:fp.at,fp.hard?sha256Hex(canonical([id,fp.hard])).slice(0,16):null,typeof fp.findings==="string"?fp.findings:fp.findings&&fp.findings.length?findingsFp(id,fp.findings):null];
 const k=s.find((y)=>(x[1]&&y[1]===x[1])||(x[2]&&y[2]===x[2]));
 if(k)fp.stop("no progress: round "+x[0]+" repeats round "+k[0]+" ("+(x[1]&&k[1]===x[1]?"the same script facts":"the same findings")+")");
-s.push(x);
+join=()=>s.push(x);
 }
+if(budgetHandle())budgetStop("the loop-back "+id+" round "+n);
+state.loop.loopbacks++;
+if(join)join();
+budgetWarn(GROUP[state.at],"the loop-back "+id+" round "+n);
 log("edge "+id+" round "+n+": "+(state.at||"?")+" -> "+e[1]);
 state.at=e[1];
+}
+function budgetWarn(g,what){
+const l=state.loop;
+const w=(k,msg)=>l.warned.indexOf(k)<0&&(l.warned.push(k),gate("warning: budget (report-only): "+msg));
+if(l.loopbacks>MAX_LOOPBACKS)w("loopbacks",what+" is this run's "+l.loopbacks+"th, over its cap of "+MAX_LOOPBACKS);
+if(g&&l.tok[g]>GROUP_TOKENS[g])w("tok:"+g,"the "+g+" group spent "+l.tok[g]+" output tokens, over its cap of "+GROUP_TOKENS[g]);
+if(g&&l.agents[g]>GROUP_AGENTS[g])w("agents:"+g,"the "+g+" group ran "+l.agents[g]+" capped agents, over its cap of "+GROUP_AGENTS[g]);
+if(l.elapsed!==null&&l.elapsed>=RUN_WALL_MINUTES*60)w("wall","the run is "+Math.floor(l.elapsed/60)+" min old at its last run-state write, at or over its wall time cap of "+RUN_WALL_MINUTES+" min");
+}
+function spend(t){
+const l=state.loop;
+const g=state.at===null?"plan":GROUP[state.at];
+const c=capped();
+if(g){
+l.tok[g]+=t;
+l.agents[g]+=c-l.capAt;
+}
+l.capAt=c;
 }
 function loopRecord(sha,r,reviews,seen){
 return{v:1,plan_ref_sha:sha,rounds:{audit:r.audit||0,tests:r.tests||0,code:r.code||0,ci:r.ci||0},reviews:reviews||0,seen:seen||{}};
@@ -3143,7 +3189,7 @@ function budgetStop(at){
 const n=Object.values(TOK).reduce((a,b)=>a+b,0);
 const cap=state.runBudget||RUN_BUDGET;
 if(n<cap)return;
-state.options=["run again with the result's checkpoint or freeze_digest (when it has one): it resumes there","raise run_budget in the policy file","drop the task"];
+state.options=["run again with the result's checkpoint, freeze_digest or plan_ref (when it has one): it resumes there","raise run_budget in the policy file","drop the task"];
 halt("s","needs_human","run budget: "+n+" output tokens of "+cap+" spent before "+at,"budget");
 }
 function reserve(n,what){
@@ -3185,12 +3231,15 @@ async function agentT(prompt,opts){
 if(!opts||AGENT_TYPES.indexOf(opts.agentType)<0)halt("s","failed","agent "+(opts&&opts.label)+" has no max agent type ("+JSON.stringify(opts&&opts.agentType)+")","contract");
 if(tokOn()&&tokAt===null)tokAt=budget.spent();
 const r=await agent(prompt,opts);
+let t=0;
 if(tokOn()){
 const s=budget.spent();
 const m=(opts&&opts.model)||"default";
-TOK[m]=(TOK[m]||0)+Math.max(0,s-tokAt);
+t=Math.max(0,s-tokAt);
+TOK[m]=(TOK[m]||0)+t;
 tokAt=s;
 }
+spend(t);
 gitdirStop(opts.label,r);
 return r;
 }
@@ -3618,28 +3667,23 @@ if(c==="mechanical"&&state.buildRef)return{class:c,action:"resume_build",args:{m
 if(c!=="transient")return{class:c==="mechanical"?c:"safety",action:"none"};
 const no=(why)=>({class:c,action:"none",why});
 if(state.rerunOf)return no("this run is already the automatic re-run of run "+state.rerunOf);
-if(state.prUpdated)return no("the PR branch was updated in this run; a re-run cannot resume after update-branch");
-if(state.pendingReplanRef)return no("an in-run re-plan committed a new plan ref that this run did not adopt");
+const plan=state.launch==="plan"&&!state.buildRef&&!state.planRef;
+const auto=state.launch==="plan"||state.buildRef!==state.launchRef;
+const why=resumeBlock(()=>{
+if(!auto||!state.relaxed||!state.relaxed.length)return null;
+if(!state.sealedRelaxed)return"a relaxed re-plan whose plan ref was sealed before 8.9.2 (no sealed relaxed list): build mode cannot re-check its deviations";
+if(canonical(state.sealedRelaxed)!==canonical(state.relaxed))return"a re-plan changed the relaxed list; build mode cannot re-check it";
+return null;
+});
+if(why)return no(why);
 const a={mode:state.launch};
-if(state.launch==="plan"&&!state.buildRef&&!state.planRef){
-if(state.parkDirty)return no("the draft plan is still in the worktree (the park failed)");
+if(plan){
 if(state.checkpoint)a.checkpoint=state.checkpoint;
 }else if(state.launch!=="probe"){
 a.mode="build";
 a.plan_ref=state.buildRef||state.planRef;
-if(state.launch==="plan"||state.buildRef!==state.launchRef){
-a.confirm="auto";
-if(state.relaxed&&state.relaxed.length&&!state.sealedRelaxed)
-return no("a relaxed re-plan whose plan ref was sealed before 8.9.2 (no sealed relaxed list): build mode cannot re-check its deviations");
-if(state.relaxed&&state.relaxed.length&&canonical(state.sealedRelaxed)!==canonical(state.relaxed))
-return no("a re-plan changed the relaxed list; build mode cannot re-check it");
-}
-if(state.milestone){
-if(state.dirty)return no("a coder or test writer ran after the run-state "+state.milestone);
-}else if(state.freezeDigest){
-if(state.dirty==="tests"||state.refreezeLog.length)return no("the frozen tests changed after the freeze");
-a.freeze_digest=state.freezeDigest;
-}else if(state.dirty)return no("the test writers wrote before the freeze");
+if(auto)a.confirm="auto";
+if(!state.milestone&&state.freezeDigest)a.freeze_digest=state.freezeDigest;
 }
 a.rerun_of=state.nonce;
 return{class:c,action:"rerun",args:a};
@@ -5854,6 +5898,9 @@ requireProgram(r,"state_write",label);
 if(!relayDigestOk(r,progKeys("state_write"),"state_write"))halt("s","failed",label+": the relayed head and state object do not match the program's digest");
 if(r.head!==approvedSha)halt("s","failed",label+": the run-state landed on "+r.head+", not "+approvedSha);
 if(typeof r.state_sha!=="string"||!/^[0-9a-f]{40}$/.test(r.state_sha))halt("s","failed",label+" returned no usable state_sha");
+const es=r.elapsed_s===undefined?null:r.elapsed_s;
+if(es!==null&&!(Number.isSafeInteger(es)&&es>=0))halt("s","failed",label+": the program's elapsed_s "+JSON.stringify(es)+" is not a whole number of seconds");
+if(es!==null&&state.lock&&state.lock.claimedAt&&r.claimed_at===state.lock.claimedAt)state.loop.elapsed=es;
 if(frozen)frozen.git[FLEETREF+stateRef]=r.state_sha;
 gate("run-state "+lastGate+" at "+approvedSha);
 state.milestone=lastGate;
@@ -7884,7 +7931,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "bbd9cf3ca4cef181d52645933eb3dd545604a4c65569c2793fa776f31f709174";
+const RUN_SHA256 = "383abd865013b091f98782a5ffc1690b5b39542e3d454df5ff136bc6bceb529d";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

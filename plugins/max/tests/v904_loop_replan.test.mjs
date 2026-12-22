@@ -65,6 +65,8 @@ test("9.0.4 #126 car 5: drive() passes the run's re-plan count to edge replan.bu
   assert.match(out.result.reason, /^internal: edge replan\.build round 2 is outside its cap 1$/);
   assert.ok(out.logs.includes(EDGE), out.logs.filter((l) => /^edge /.test(l)).join("\n"));
   assert.equal(out.labels.filter((l) => l === "infra:replan-reset").length, 2, out.labels.join(", "));
+  // 9.0.7 (round-4 delta of #204): the stop is in the window of the second re-plan (sealed, not adopted): no plan_ref
+  assert.equal(out.result.plan_ref, undefined);
 });
 
 test("9.0.4 #126 car 4 review: round-2 seam failure: the child answers bad pins only on the build after a re-plan: contract stop, safety", async () => {
@@ -80,6 +82,9 @@ test("9.0.4 #126 car 4 review: round-2 seam failure: the child answers bad pins 
   assert.ok(out.labels.includes("infra:replan-reset"), out.labels.join(", "));
   assert.ok(out.labels.filter((l) => l === "infra:load-ref").length >= 2, out.labels.join(", "));
   assert.equal(out.result.pr_url == null, true);
+  // 9.0.7 (round-4 delta of #204): the seam stop comes before the build adopts the re-plan's ref: no plan_ref (the
+  // superseded ref would be refused at load)
+  assert.equal(out.result.plan_ref, undefined);
 });
 
 test("9.0.4 #126 car 5: a re-plan ref whose history.loop is malformed stops at its load (plan ref changed), before any role of the build", async () => {
@@ -95,6 +100,8 @@ test("9.0.4 #126 car 5: a re-plan ref whose history.loop is malformed stops at i
     assert.equal(out.result.stop_class, "safety", why);
     assert.match(out.result.reason, /^plan ref missing or changed; re-run plan \(/, why);
     assert.match(out.result.reason, re, why);
+    // 9.0.7 (round-4 delta of #204): the stop is the re-plan ref's own load check: it is not returned as a handle
+    assert.equal(out.result.plan_ref, undefined, why);
     const rest = out.labels.slice(out.labels.indexOf("infra:replan-reset") + 1);
     assert.ok(!rest.some((l) => /^role:fleet-(test-writer|coder)/.test(l)), why + ": " + rest.join(", "));
   }
