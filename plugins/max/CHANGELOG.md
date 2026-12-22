@@ -56,7 +56,8 @@ longer carries a handle that cannot resume.
 - `v909_resume_harden.test.mjs`: each fix red on 9.0.8 and green here, with a mutation check per
   guard; each changed `recover` with a re-run that resumes (a strict workspace for a frozen resume);
   each dropped handle with a re-run that cannot resume (a parent-checking push, a frozen-resume
-  refusal); a sealed malformed `history.repaired` stops at load (review of `#205`: `repairedProblem`
+  refusal); a `plan_ref` that survives a dirty-tree block, with its hand step (a build after a
+  clean); a sealed malformed `history.repaired` stops at load (review of `#205`: `repairedProblem`
   returning null and the skipped check both fail it).
 - `v740_test_conflict.test.mjs`: the 9.0.7 test of a run-cap stop in an open PR's rebuilt build
   (a `plan_ref` whose re-run commits off the PR head) now pins that no run-cap check stops there,

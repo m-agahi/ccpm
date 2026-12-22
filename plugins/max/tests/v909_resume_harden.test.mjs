@@ -541,3 +541,21 @@ test("9.0.9 #243: after a superseded build re-froze, the rebuilt build's first f
   // the run's stats keep the superseded build's re-freeze
   assert.equal(out.result.refreeze_log.length, 1);
 });
+
+// ---------------------------------------------------------------- #242: a plan_ref that survives a dirty-tree block
+
+test("9.0.9 #242: a stop after the writers wrote, before the freeze, of a build that adopted its own sealed ref: plan_ref stays, and recover says the hand step", async () => {
+  const s = stubs({ "role:fleet-test-judge:r1": [null, null] });
+  const out = await runOne(s, U);
+  assert.equal(out.result.stop_class, "transient", out.result.reason);
+  assert.match(out.result.reason, /role:fleet-test-judge:r1 returned no result/);
+  assert.equal(out.result.freeze_digest, undefined);
+  assert.equal(out.result.plan_ref.plan_commit, PC);
+  assert.deepEqual(out.result.recover, { class: "transient", action: "none", why: "the test writers wrote before the freeze; clean the worktree by hand, then build with plan_ref and without freeze_digest" });
+  // the hand step: the worktree cleaned, a build of that plan_ref (confirm auto: no human confirmed it) goes through
+  s["role:fleet-test-judge:r1"] = happy()["role:fleet-test-judge:r1"];
+  for (const [k, v] of Object.entries(stubs())) if (/:replan$/.test(k)) s[k.replace(/:replan$/, ":rerun")] = v;
+  for (const k of ["hasher:pre-intent", "hasher:fp-post:intent", "role:fleet-intent-judge"]) s[k + ":rerun"] = s[k];
+  const r = await runOne(s, relaunch({ mode: "build", plan_ref: out.result.plan_ref, date: ARGS.date, project: "o/r", unattended: true }, { args: { confirm: "auto" } }));
+  assert.equal(r.result.status, "ok", r.result.reason + "\n" + r.labels.join(", "));
+});
