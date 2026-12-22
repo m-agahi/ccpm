@@ -3050,6 +3050,7 @@ autoDecisions:[],
 at:null,
 safety:null,
 repairSeq:null,
+repaired:null,
 };
 function gate(msg){
 state.gateLog.push(msg);
@@ -3170,6 +3171,9 @@ budgetWarn(GROUP[state.at],"the loop-back "+id+" round "+n);
 const to=e[1]==="*"?state.at:e[1];
 log("edge "+id+" round "+n+": "+(state.at||"?")+" -> "+(to||"?"));
 state.at=to;
+}
+function repairedStop(o){
+return new Stop(o.status,o.reason,{cls:"judgment",gate:o.gate,options:o.options,seq:o.seq});
 }
 function readRetry(label){
 const l=state.loop;
@@ -6268,6 +6272,7 @@ INFRA_AGENT,
 );
 if(rs.head!==ref.plan_base)halt("s","failed","infra:replan-reset left "+lay.branch+" at "+rs.head+", not "+ref.plan_base);
 if(rs.superseded_head!==ctx.expectedHead)halt("s","needs_human","infra:replan-reset: superseded_head "+logPath(rs.superseded_head)+" is not "+ctx.expectedHead);
+if(state.repaired)state.repaired.reset=true;
 gate("re-plan "+n+": old head "+ctx.expectedHead+" saved as "+superseded+"; "+lay.branch+" reset to "+ref.plan_base+"; new plan "+newHead+" off the branch");
 const hist=pc.full.history;
 gate("cumulative: run "+hist.runs+", re-plans "+hist.replans+", agents "+hist.agents);
@@ -6580,7 +6585,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "b1da0e44aa29287a9a04383580f70678c91a60b8a207b74f6f5365294b3ab57b";
+const RUN_SHA256 = "bf0c2b80d7d5a8425ae548720c41c4d78687442c4b610de7d83641d2ade6f24c";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
@@ -6707,7 +6712,15 @@ e.name=r.crash.name;
 throw e;
 }
 if(!r.replan)return r.out;
-const p=await replan(r.replan);
+let p;
+try{
+p=await replan(r.replan);
+}catch(x){
+const o=state.repaired;
+if(!(x instanceof Stop)||r.replan.source!=="repair"||!o||o.reset)throw x;
+autoDecide("repair.judgment","ask","the re-plan stopped before its reset: "+x.reason);
+throw repairedStop(o);
+}
 if(!p.build)return p.out;
 [input,date,tiny,lay,ws,opt]=p.build;
 enter("REPLAN");

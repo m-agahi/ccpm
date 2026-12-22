@@ -18,7 +18,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ARGS, NONCE, PB, PC, PSHA, HASHES, H, HASHES_FLAT, CSHA, happy, run, runOne, inputsOf, noUnscripted, commitStub, SOURCE } from "./harness.mjs";
+import { ARGS, NONCE, PB, PC, PSHA, HASHES, H, HASHES_FLAT, CSHA, happy, run, runOne, inputsOf, noUnscripted, commitStub, onDists, SOURCE } from "./harness.mjs";
 
 const UP = { haiku: "sonnet", sonnet: "opus", opus: "opus", fable: "fable" };
 const RL = (out) => out.logs.filter((l) => /^edge retry\.read /.test(l));
@@ -170,7 +170,9 @@ function stubs(over) {
     "hasher:pre-intent:replan": { status: "ok", fingerprint: { head: PB, tree: "P0" } },
     "hasher:fp-post:intent:replan": { status: "ok", fingerprint: { head: PB, tree: "P0" } },
     "role:fleet-intent-judge:replan": INTENT["role:fleet-intent-judge"],
-    "hasher:repair": { status: "ok", fingerprint: { head: PB, tree: "T1" } },
+    // the worktree at the stop: tests the rebuilt build does not reproduce (ruling 1 of #205: an approval of this
+    // tree in the rebuilt build re-raises the stop)
+    "hasher:repair": { status: "ok", fingerprint: { head: PB, tree: "T9" } },
     "role:fleet-test-judge:r1": [revise("weak assertion"), ok],
     "role:fleet-test-judge:r2": revise("weak assertion !"),
     "role:fleet-test-writer:AC1:r2": { status: "ok", criterion_id: "AC1" },
@@ -326,15 +328,19 @@ function upd(over) {
   return Object.assign(t, over || {});
 }
 
-test("9.0.8 car 8 repair.judgment: refused after update-branch (a J_CI stop: CI red after update-branch)", async () => {
+test("9.0.8 car 8 repair.judgment: a J_CI stop after update-branch is no rounds-exhausted stop: no repair, no decision", async () => {
   const s = upd({ "infra:ci-watch:w2": RED, "role:fleet-ci-classifier:w2": { status: "ok", reason: "c", checks: [{ name: "test", cause: "diff" }] } });
   const out = await run(s, ARGS, UB);
-  refused(out, "the PR branch was updated in this run");
+  assert.equal(out.result.status, "needs_human", out.result.reason);
   assert.match(out.result.reason, /^CI red after update-branch, caused by the diff/);
   assert.equal(out.result.stop_gate, "ci");
+  assert.equal(out.result.stop_class, "judgment");
+  assert.deepEqual(out.result.options, ["fix the failing checks on the PR by hand", "run plan again with the CI failure in the task text", "drop the task"]);
+  assert.ok(!decisions(out).some((d) => /^repair\.judgment/.test(d)), decisions(out).join("\n"));
+  assert.ok(!out.labels.includes("hasher:repair"));
 });
 
-test("9.0.8 car 8 repair.judgment: only a class with r (J_BUILD, J_FIX, J_CI): an unattended J_BASE stop stands with no decision", async () => {
+test("9.0.8 car 8 repair.judgment: only a rounds-exhausted J_BUILD, J_FIX or J_CI stop: an unattended J_BASE stop stands with no decision", async () => {
   const out = await run(upd({ "role:pr-review:v3": { status: "ok", reason: "broken", verdict: "changes_requested", findings: [F1], touches_gate: false, checked: [] } }), ARGS, UB);
   assert.equal(out.result.status, "needs_human", out.result.reason);
   assert.equal(out.result.stop_class, "judgment");
@@ -342,10 +348,24 @@ test("9.0.8 car 8 repair.judgment: only a class with r (J_BUILD, J_FIX, J_CI): a
   assert.deepEqual(out.result.options, ["run plan again on the new base", "fix the PR by hand", "drop the task"]);
   assert.ok(!decisions(out).some((d) => /^repair\.judgment/.test(d)), decisions(out).join("\n"));
   assert.ok(!out.labels.includes("hasher:repair"));
-  // the consts: J_BUILD, J_FIX and J_CI carry r (repairable); no other judgment const does
+  // ruling 4 of #205: the repairable consts (r) are J_BUILD_R, J_FIX_R and J_CI_R, the same options as J_BUILD, J_FIX
+  // and J_CI; each halt that names one is a rounds-exhausted stop (test or code rounds, review rounds, CI-fix rounds)
   const defs = SOURCE.split("\n").filter((l) => /^const J_[A-Z0-9_]+ = /.test(l));
-  assert.deepEqual(defs.filter((l) => /, \{ r: true \}\);$/.test(l)).map((l) => l.split(" ")[1]), ["J_BUILD", "J_FIX", "J_CI"]);
+  assert.deepEqual(defs.filter((l) => /\{ r: true \}\);$/.test(l)).map((l) => l.split(" ")[1]), ["J_BUILD_R", "J_FIX_R", "J_CI_R"]);
   assert.equal((SOURCE.match(/\{ r: true \}/g) || []).length, 3);
+  const sites = [...SOURCE.matchAll(/halt\((?:[^,()]+\? J_BASE : )?(J_BUILD_R\(state\.branch\)|J_FIX_R|J_CI_R),\s*"needs_human",\s*("[^"]*")/g)].map((m) => m[1] + " " + m[2]);
+  assert.deepEqual(sites, [
+    'J_BUILD_R(state.branch) "code rounds exhausted ("',
+    'J_FIX_R "review round "',
+    'J_CI_R "CI still red after "',
+    'J_CI_R "CI still red after "',
+    'J_BUILD_R(state.branch) "test rounds exhausted ("',
+    'J_BUILD_R(state.branch) "code rounds exhausted ("',
+  ]);
+  assert.match(SOURCE, /"review round " \+ reviews \+ " requested changes again: "/);
+  // no other use
+  const code = SOURCE.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
+  assert.equal((code.match(/\bJ_(BUILD|FIX|CI)_R\b/g) || []).length, 6 + 3);
 });
 
 // review v1 and v2 request code changes; MAX_REVIEWS is 2, so review 2 stops J_FIX (the PR is open)
@@ -383,4 +403,100 @@ test("9.0.8 car 8 repair.judgment: a J_FIX stop is repairable, but refused with 
   assert.equal(d.length, 1, d.join("\n"));
   assert.match(d[0], /^repair\.judgment: ask \(no agent headroom for a re-plan and a build of this size \(\d+ of 100 capped agents used\)\)$/);
   assert.ok(!out.labels.includes("hasher:repair"));
+});
+
+// ---------------------------------------------------------------- round 2 of #205 (main's rulings)
+
+const atCap = (s, k) => onDists(s, (t) => t.split("const MAX_AGENTS=100;").join("const MAX_AGENTS=" + k + ";"));
+
+test("9.0.8 #205 ruling 1: the rebuilt build's judge approves the tree the repair started from: the repaired stop stands (ADR-0645)", async () => {
+  // the stop's worktree is the test tree T1, and the rebuilt build's writers produce T1 again
+  const out = await run(stubs({ "hasher:repair": { status: "ok", fingerprint: { head: PB, tree: "T1" } } }), ARGS, UB);
+  assert.equal(out.result.status, "needs_human", out.result.reason);
+  assert.equal(out.result.reason, NO_PROGRESS);
+  assert.equal(out.result.stop_class, "judgment");
+  assert.equal(out.result.stop_gate, "rounds");
+  assert.deepEqual(out.result.options, J_BUILD_OPTS);
+  assert.deepEqual(out.result.recover, { class: "judgment", action: "ask", options: J_BUILD_OPTS });
+  assert.ok(out.result.gate_log.includes("test-judge r1 approved the tree the repair started from (T1): the repair changed nothing; its stop stands"), out.result.gate_log.join("\n"));
+  assert.ok(decisions(out).some((d) => d.indexOf("repair.judgment: re-plan") === 0));
+  // the rebuilt build ran up to that approval, and no further
+  const L = out.build.labels;
+  assert.ok(L.slice(L.indexOf("infra:replan-reset")).includes("role:fleet-test-judge:r1"));
+  assert.ok(!L.slice(L.indexOf("infra:replan-reset")).some((l) => /^role:fleet-coder/.test(l)), L.join(", "));
+});
+
+test("9.0.8 #205 ruling 2: a stop of the repair's re-plan before its reset re-raises the repaired stop (worse() keeps a safety stop safety)", async () => {
+  // the planner is a write step: its null is safety; the reason and options are the repaired stop's
+  const p = await run(stubs({ "role:scope-and-plan:replan": null }), ARGS, UB);
+  assert.equal(p.result.reason, NO_PROGRESS);
+  assert.equal(p.result.stop_class, "safety");
+  assert.equal(p.result.stop_gate, "rounds");
+  assert.deepEqual(p.result.options, J_BUILD_OPTS);
+  assert.ok(decisions(p).includes("repair.judgment: ask (the re-plan stopped before its reset: agent role:scope-and-plan:replan returned no result)"), decisions(p).join("\n"));
+  assert.ok(!p.labels.includes("infra:replan-reset"));
+  // plan-audit is read-only: its second null is transient, so the repaired judgment stop stands as it was
+  const a = await run(stubs({ "role:plan-audit:replan": [null, null] }), ARGS, UB);
+  assert.equal(a.result.reason, NO_PROGRESS);
+  assert.equal(a.result.stop_class, "judgment");
+  assert.deepEqual(a.result.options, J_BUILD_OPTS);
+  assert.deepEqual(a.result.recover, { class: "judgment", action: "ask", options: J_BUILD_OPTS });
+  assert.ok(decisions(a).includes("repair.judgment: ask (the re-plan stopped before its reset: agent role:plan-audit:replan returned no result)"), decisions(a).join("\n"));
+});
+
+test("9.0.8 #205 ruling 2: a stop at or after the reset (the intent judge of the re-plan's auto gates) keeps its own class", async () => {
+  const out = await run(stubs({ "role:fleet-intent-judge:replan": [null, null] }), ARGS, UB);
+  assert.ok(out.build.labels.includes("infra:replan-reset"));
+  assert.equal(out.result.reason, "agent role:fleet-intent-judge:replan returned no result");
+  assert.equal(out.result.stop_class, "transient");
+  assert.ok(!decisions(out).some((d) => /^repair\.judgment: ask/.test(d)), decisions(out).join("\n"));
+});
+
+test("9.0.8 #205: the repair is refused after the held-out gate ran in this build", async () => {
+  const ho = (p) => ({ status: "ok", reason: "ran", store: "ok", store_digest: inputsOf(p).held_out.sha256, results: [{ criterion: "AC1", index: 0, pass: true }] });
+  const s = reviewStop({ "role:fleet-held-out-runner:r1": ho, "role:fleet-held-out-runner:r2": ho });
+  atCap(s, 200);
+  const out = await run(s, ARGS, UB);
+  refused(out, "this build already ran the held-out gate");
+  assert.equal(out.result.reason, "review round 2 requested changes again: R5 src/x.py: still wrong");
+});
+
+test("9.0.8 #205: retry.read never passes the agent cap: a null at the cap stops transient with a working handle", async () => {
+  // with a cap of 28, infra:fleet-scan:push is the 28th capped agent of the build
+  const s = happy();
+  s["infra:fleet-scan:push"] = [null, s["infra:fleet-scan:push"]];
+  atCap(s, 28);
+  const out = await run(s, ARGS);
+  assert.equal(out.result.reason, "agent infra:fleet-scan:push returned no result");
+  assert.equal(out.result.stop_class, "transient");
+  assert.equal(calls(out, "infra:fleet-scan:push").length, 1);
+  assert.deepEqual(RL(out), []);
+  assert.equal(out.result.recover.action, "rerun", JSON.stringify(out.result.recover));
+  assert.equal(out.result.recover.args.mode, "build");
+});
+
+test("9.0.8 #205: retry.read is once per label (readRetry, extracted: no run dispatches one judge label twice)", () => {
+  const src = /\nfunction readRetry\(label\) \{\n[\s\S]*?\n\}\n/.exec(SOURCE)[0];
+  const edges = [];
+  const mk = (st) => new Function("state", "capped", "edge", "MAX_AGENTS", "MAX_READ_RETRIES", src + "\nreturn readRetry;")(st, () => 0, (id, n) => edges.push(id + " " + n), 100, 3);
+  const st = { stopLog: [], loop: { retries: 0, read: [] } };
+  const rr = mk(st);
+  assert.equal(rr("a"), true);
+  assert.equal(rr("a"), false);
+  assert.equal(rr("b"), true);
+  assert.equal(rr("c"), true);
+  assert.equal(rr("d"), false);
+  assert.deepEqual(edges, ["retry.read 1", "retry.read 2", "retry.read 3"]);
+  assert.equal(mk({ stopLog: ["safety"], loop: { retries: 0, read: [] } })("a"), false);
+});
+
+test("9.0.8 #205: a J_FIX repair on an open PR, under the headroom limit (cap raised to 200): the rebuilt commit goes on the PR head", async () => {
+  const s = reviewStop({ "hasher:repair": { status: "ok", fingerprint: { head: CSHA(2), tree: "K2" } } });
+  // the rebuilt build's review v1 approves its tree (K1, not the repair's K2)
+  s["role:pr-review:v1"] = [s["role:pr-review:v1"], happy()["role:pr-review:v1"]];
+  atCap(s, 200);
+  const out = await run(s, ARGS, UB);
+  assert.equal(out.result.status, "ok", out.result.reason);
+  assert.ok(out.logs.includes("edge repair.judgment round 1: REVIEW -> REPLAN"), out.logs.join("\n"));
+  assert.ok(decisions(out).some((d) => d.indexOf("plan_wrong: build (repair re-plan 1: the auto gates, then the build in this run; the PR is open: the new commits go on its head " + CSHA(2)) === 0), decisions(out).join("\n"));
 });

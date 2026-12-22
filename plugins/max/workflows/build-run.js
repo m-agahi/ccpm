@@ -3001,6 +3001,7 @@ autoDecisions:[],
 at:null,
 safety:null,
 repairSeq:null,
+repaired:null,
 };
 function gate(msg){
 state.gateLog.push(msg);
@@ -3128,6 +3129,9 @@ const to=e[1]==="*"?state.at:e[1];
 log("edge "+id+" round "+n+": "+(state.at||"?")+" -> "+(to||"?"));
 state.at=to;
 }
+function repairedStop(o){
+return new Stop(o.status,o.reason,{cls:"judgment",gate:o.gate,options:o.options,seq:o.seq});
+}
 function readRetry(label){
 const l=state.loop;
 if(state.stopLog.indexOf("safety")>=0||l.retries>=MAX_READ_RETRIES||l.read.indexOf(label)>=0||capped()+1>MAX_AGENTS)return false;
@@ -3185,11 +3189,14 @@ const O_DROP="drop the task";
 const O_REPLAN="edit the task text to settle this, then run plan again";
 const J_TASK=J(O_REPLAN,O_DIRECT,O_DROP);
 const J_SYMS=(s)=>J("edit the task so the plan does not change "+([].concat(s).filter((x)=>SYMBOL_RE.test(x)).slice(0,5).join(", ")||"these symbols")+" (narrower names or a smaller scope), then run plan again",O_DIRECT,O_DROP);
-const J_BUILD=(b)=>Object.assign(J("finish the change by hand on branch "+b+", then open the PR yourself","run plan again with the judge findings in the task text",O_DROP),{r:true});
+const J_BUILD=(b)=>J("finish the change by hand on branch "+b+", then open the PR yourself","run plan again with the judge findings in the task text",O_DROP);
 const J_PR=J("fix the PR title or body by hand, then "+SAME_PLAN_REF,"close the PR, then "+SAME_PLAN_REF,O_DROP);
-const J_FIX=Object.assign(J("fix the findings on the PR by hand","run plan again with the findings in the task text",O_DROP),{r:true});
+const J_FIX=J("fix the findings on the PR by hand","run plan again with the findings in the task text",O_DROP);
 const J_BASE=J("run plan again on the new base","fix the PR by hand",O_DROP);
-const J_CI=Object.assign(J("fix the failing checks on the PR by hand","run plan again with the CI failure in the task text",O_DROP),{r:true});
+const J_CI=J("fix the failing checks on the PR by hand","run plan again with the CI failure in the task text",O_DROP);
+const J_BUILD_R=(b)=>Object.assign(J_BUILD(b),{r:true});
+const J_FIX_R=Object.assign({},J_FIX,{r:true});
+const J_CI_R=Object.assign({},J_CI,{r:true});
 function capped(){
 return state.agents-state.pathChecks-state.census-state.buildResets-state.tail-!!state.lock;
 }
@@ -6003,7 +6010,7 @@ const u=state.prUpdated;
 edge("push.hook",state.rounds.code,{
 hard:[shipTree],
 findings:null,
-stop:(why)=>halt(u?J_BASE:J_BUILD(state.branch),"needs_human","code rounds exhausted ("+why+") without code-judge approval"+(u?" in the code rounds after update-branch":"")+"; last round rejected by the push hook gate"+(u?"; re-plan on the new base or fix by hand":""),u?"review":"rounds"),
+stop:(why)=>halt(u?J_BASE:J_BUILD_R(state.branch),"needs_human","code rounds exhausted ("+why+") without code-judge approval"+(u?" in the code rounds after update-branch":"")+"; last round rejected by the push hook gate"+(u?"; re-plan on the new base or fix by hand":""),u?"review":"rounds"),
 });
 return{
 gate:"push hook",
@@ -6050,6 +6057,7 @@ allowedAdditions:planFacts.allowed_additions,
 priorFindings:(state.review&&Array.isArray(state.review.blocking)?state.review.blocking:[]).map((f)=>((state.bodyDemoted||[]).indexOf(String(f.id||"-"))>=0&&isBodyCat(f)?Object.assign({},f,{category:"other"}):f)),
 });
 state.review={verdict:rv.verdict,blocking:rv.blocking,nits:rv.nits,rounds:reviews,sweep:rv.sweep,model:rv.model};
+if(!rv.blocking.length)repairSame(shipTree,"review v"+reviews);
 await confirmBody(rv,reviews);
 state.bodyDemoted=[];
 if(rv.blocking.length){
@@ -6105,7 +6113,7 @@ continue;
 }
 if(bodyF.length)[state.bodyPending,state.bodyPendingFacts]=[bodyF,bfacts];
 if(reviews-(state.bodyReviews||0)>=MAX_REVIEWS)
-halt(J_FIX,
+halt(J_FIX_R,
 "needs_human",
 "review round "+reviews+" requested changes again: "+rv.blocking.map((f)=>(f.id||"-")+" "+(f.file||"")+": "+f.summary).join("; "),
 "review",
@@ -6281,13 +6289,13 @@ const rep=failed.map((f)=>f.name+" ("+(cause[f.name]||"unclassified")+(f.url?", 
 const byDiff=failed.filter((f)=>cause[f.name]==="diff");
 if(byDiff.length&&!iac&&!o.orchestrator){
 if(state.prUpdated)halt(J_CI,"needs_human","CI red after update-branch, caused by the diff: "+rep+"; fix by hand: "+pr.pr_url,"ci");
-if((state.rounds.ci||0)>=MAX_CI_FIX)halt(J_CI,"needs_human","CI still red after "+MAX_CI_FIX+" CI-fix rounds: "+rep,"ci");
+if((state.rounds.ci||0)>=MAX_CI_FIX)halt(J_CI_R,"needs_human","CI still red after "+MAX_CI_FIX+" CI-fix rounds: "+rep,"ci");
 const nci=(state.rounds.ci||0)+1;
 gate("CI red on "+approvedSha+": "+rep+" -> coder (CI-fix round "+nci+")");
 edge("ci.fix",nci,{
 hard:[shipTree,failed.map((f)=>[f.name,cause[f.name]||null]).sort()],
 findings:null,
-stop:(why)=>halt(J_CI,"needs_human","CI still red after "+(nci-1)+" CI-fix round(s) ("+why+"): "+rep,"ci"),
+stop:(why)=>halt(J_CI_R,"needs_human","CI still red after "+(nci-1)+" CI-fix round(s) ("+why+"): "+rep,"ci"),
 });
 state.rounds.ci=ci.fix_rounds=nci;
 return{
@@ -6820,7 +6828,7 @@ const why=state.stopLog.indexOf("safety")>=0
 ?"a safety stop is pending"
 :state.prUpdated
 ?"the PR branch was updated in this run"
-:state.autoReplanned||state.loop.replans||history.replans
+:state.repaired||state.autoReplanned||state.loop.replans||history.replans
 ?"the plan was re-planned already"
 :iacTouched||iac.length
 ?"the plan touches an IaC path"
@@ -6846,8 +6854,15 @@ autoDecide("repair.judgment","ask","the repair step stopped: "+x.reason);
 throw e;
 }
 autoDecide("repair.judgment","re-plan","the "+(e.gate||"judgment")+" stop: one re-plan, its reason and findings as the plan finding");
+state.repaired={status:e.status,reason:e.reason,gate:e.gate,options:e.options,seq:e.seq,tree:h.fingerprint.tree,reset:false};
 Object.assign(state,{stopClass:null,stopGate:null,options:null});
 return planWrong("repair",found,h.fingerprint.head,h.fingerprint.tree);
+}
+function repairSame(tree,who){
+const o=state.repaired;
+if(!o||tree!==o.tree)return;
+gate(who+" approved the tree the repair started from ("+tree+"): the repair changed nothing; its stop stands");
+throw repairedStop(o);
 }
 const testJudgeReplan=(tl)=>planWrong("test-judge",tl.plan,tl.fp.head,tl.fp.tree);
 async function testLoop(pending,codeFindings){
@@ -6918,6 +6933,7 @@ return{plan:planF,fp:jt.state.fingerprint};
 }
 if(tj.verdict==="approve"){
 gate("test-judge r"+n+": approve");
+repairSame(jt.state.fingerprint.tree,"test-judge r"+n);
 return null;
 }
 if(tj.verdict!=="revise")halt("s","failed","test-judge returned no verdict");
@@ -6941,7 +6957,7 @@ if(i+1<maxTestRounds)edge("tests.fix",i+1,{at:n,hard:[last.fingerprint.tree,"rev
 testsOut("");
 }
 function testsOut(why){
-halt(J_BUILD(state.branch),"needs_human","test rounds exhausted ("+(why||maxTestRounds)+") without test-judge approval","rounds");
+halt(J_BUILD_R(state.branch),"needs_human","test rounds exhausted ("+(why||maxTestRounds)+") without test-judge approval","rounds");
 }
 let freezes=0;
 let freezeRef=null;
@@ -7048,7 +7064,7 @@ let augAt=state.augFiles?-1:0;
 let clippyAt=0;
 const m0=state.rounds.code;
 const codeOut=(why)=>
-halt(updRound?J_BASE:J_BUILD(state.branch),
+halt(updRound?J_BASE:J_BUILD_R(state.branch),
 "needs_human",
 "code rounds exhausted ("+(why||MAX_CODE_ROUNDS)+") without code-judge approval"+
 (updRound?" in the code rounds after update-branch":"")+
@@ -7276,6 +7292,7 @@ judgePrior=coderFindings.slice();
 continue;
 }
 if(cj.verdict!=="approve")halt("s","failed","code-judge returned no verdict");
+repairSame(codeTree,"code-judge r"+m);
 const hoF=state.gates.held_out;
 if(hoF.status==="failed"){
 coderFindings=hoF.findings.map((c)=>({target:"code",criterion:c,finding:"criterion "+c+" fails a hidden example"}));
@@ -8012,7 +8029,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "b1da0e44aa29287a9a04383580f70678c91a60b8a207b74f6f5365294b3ab57b";
+const RUN_SHA256 = "bf0c2b80d7d5a8425ae548720c41c4d78687442c4b610de7d83641d2ade6f24c";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

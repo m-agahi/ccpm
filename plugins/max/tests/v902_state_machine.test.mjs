@@ -124,7 +124,7 @@ test("9.0.2 #126 car 3: an edge() call removed from a continue site is a scan pr
 });
 
 test("9.0.2 #126 car 3: an edge() call removed from a {findings}, {plan} or {update} return is a scan problem", () => {
-  const f = scanOf(mutate('        edge("ci.fix", nci, {\n          hard: [shipTree, failed.map((f) => [f.name, cause[f.name] || null]).sort()],\n          findings: null,\n          stop: (why) => halt(J_CI, "needs_human", "CI still red after " + (nci - 1) + " CI-fix round(s) (" + why + "): " + rep, "ci"),\n        });\n', ""));
+  const f = scanOf(mutate('        edge("ci.fix", nci, {\n          hard: [shipTree, failed.map((f) => [f.name, cause[f.name] || null]).sort()],\n          findings: null,\n          stop: (why) => halt(J_CI_R, "needs_human", "CI still red after " + (nci - 1) + " CI-fix round(s) (" + why + "): " + rep, "ci"),\n        });\n', ""));
   assert.ok(has(f, /ciStep .*a return of \{gate, findings\} in a round loop with no edge\(\) call/), f.problems.join("\n"));
   const p = scanOf(mutate('          edge("replan.judge", 1);\n          return { plan: planF', "          return { plan: planF"));
   assert.ok(has(p, /testLoop .*a return of \{plan, fp\} in a round loop/), p.problems.join("\n"));

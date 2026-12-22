@@ -1570,18 +1570,25 @@ safety check runs on the repaired attempt again.
   role that returns no result after its fallback tier (see "Models") gets the same one retry, one
   tier above its own model, with a `model used:` gate line.
 - Judgment repair (`repair.judgment`, 9.0.8, yaadgaar #126 car 8; unattended runs only): a
-  `J_BUILD` stop (test or code rounds exhausted), a `J_FIX` stop (review changes requested again)
-  or a `J_CI` stop (CI still red) re-plans once in the run. The stop's reason is a plan finding,
-  and in a test or code round so are the findings its last judge routed (the stop's second option,
-  "run plan again with the findings", taken by the script); the re-plan
-  then runs as for a `plan_wrong` verdict: plan audit, auto gates, and the build of the new plan
-  in the same run, once per run. It is refused, and the stop stands with its options, after
-  update-branch, after a re-plan (this run's or the loaded plan ref's), on a plan that touches an
-  IaC path, after a coder test conflict, after the held-out gate ran, after a swallowed safety stop
-  and with no agent headroom for the re-plan and a build as large as the stopped one (a stop of
-  the repair step itself keeps the judgment stop too); the
-  `auto_decisions` entry `repair.judgment: ask` names why. An attended run gets the stop and its
-  options as before.
+  rounds-exhausted stop re-plans once in the run: test or code rounds exhausted (`J_BUILD`),
+  review changes requested again after the review rounds (`J_FIX`), or CI still red after the
+  CI-fix rounds (`J_CI`). The other stops with those options (pre-freeze hooks, mutant rulings,
+  augmentation, the PR title, CI after update-branch) are never repaired. The stop's reason is a
+  plan finding, and in a test or code round so are the findings its last judge routed (the stop's
+  second option, "run plan again with the findings", taken by the script); the re-plan then runs as
+  for a `plan_wrong` verdict: plan audit, auto gates, and the build of the new plan in the same
+  run, once per run. It is refused, and the stop stands with its options, after update-branch,
+  after a repair or a re-plan (this run's or the loaded plan ref's), on a plan that touches an IaC
+  path, after a coder test conflict, after the held-out gate ran, after a swallowed safety stop and
+  with no agent headroom for the re-plan and a build as large as the stopped one; the
+  `auto_decisions` entry `repair.judgment: ask` names why. The repaired stop also stands (same
+  reason, options and `recover`; a later safety stop makes it safety) when the repair step stops,
+  when the re-plan stops before it resets the branch (`infra:replan-reset`: the planner, the plan
+  audit, the plan commit, the hook gate), and when a judge or the review of the rebuilt build
+  approves the very tree the repair started from: the repair then changed nothing. A stop at or
+  after the reset (the re-plan's auto gates) keeps its own class, because the branch has moved
+  (the old head is saved as the superseded branch). An attended run gets the stop and its options
+  as before.
 - PR body blocks (`pr-body`, `regenerate`): the test block (`infra:pr-tests*`) and the stats block
   (`infra:pr-stats*`) are written between their markers, so a second write is the same write. A
   refused block is written once more (`<label>:regen`) for a program `error` or a block sha256

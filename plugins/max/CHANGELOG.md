@@ -20,21 +20,36 @@ routed findings) as the plan findings. Attended runs are unchanged.
   retry runs (a used label, the run's third retry spent, no agent headroom), the site's
   transient stop stands with the 8.10.9 reason and recover; a write step's null stays safety with no
   retry. The census (#125) keeps its own rule: a relay that did not run gets no retry.
-- `repair.judgment` (EDGES `["TESTS CODE COMMIT PUSH REVIEW CI", "REPLAN", 1]`): `J_BUILD`,
-  `J_FIX` and `J_CI` carry `r: true` (`stop()` records the stop's seq in `state.repairSeq`). The
-  child's `runChild` hands such a stop to `repairJ` (a closure of the child's `buildFromRef`). An
-  unattended run takes the edge, reads the worktree head and tree (`hasher:repair`), and calls
+- `repair.judgment` (EDGES `["TESTS CODE COMMIT PUSH REVIEW CI", "REPLAN", 1]`): only the
+  rounds-exhausted stops take it: test or code rounds exhausted (`J_BUILD_R`), review changes
+  requested again after `MAX_REVIEWS` (`J_FIX_R`), CI still red after the CI-fix rounds (`J_CI_R`).
+  Those consts carry `r: true` (`stop()` records the stop's seq in `state.repairSeq`); the other
+  `J_BUILD`, `J_FIX` and `J_CI` stops (pre-freeze hooks, mutant rulings, augmentation, the PR
+  title, CI after update-branch) keep the plain consts and are never repaired. The child's
+  `runChild` hands such a stop to `repairJ` (a closure of the child's `buildFromRef`, through
+  `opt.hold`). An unattended run takes the edge, reads the worktree head and tree (`hasher:repair`),
+  records the stop and that tree in `state.repaired`, and calls
   `planWrong("repair", findings, head, tree)`, where the findings are the stop's reason and, for a
   stop in `TESTS` or `CODE`, the findings the last test or code judge routed to a fix round (at
   most 20; a review or CI stop's reason holds its findings). The parent's `drive()` runs
   `replan` as for a plan_wrong verdict (plan audit, auto gates, the same ask branches), and builds
   the new plan in this run. Refused, with one `repair.judgment: ask (<why>)` decision and the stop
-  as it was: after update-branch, after a re-plan (this run's, or the loaded ref's
+  as it was: after update-branch, after a repair or a re-plan (this run's, or the loaded ref's
   `history.replans`), on a plan scope or a pushed diff that touches an IaC path, after a coder test
   conflict, after the held-out gate ran, after a swallowed safety stop, and with no agent headroom
-  for the re-plan and a build as large as this one. A stop of the repair step itself (`hasher:repair`)
-  keeps the judgment stop: the same reason, options and `recover`, and an ask decision that names
-  it. Attended: no decision, the same options as 8.10.9.
+  for the re-plan and a build as large as this one. Attended: no decision, the same options as
+  8.10.9.
+- The repaired stop stands again (its reason, gate, options and `recover`; a later safety stop
+  still makes the class safety, `finishStop`'s `worse()`), with an `ask` decision that names why:
+  - when the repair step (`hasher:repair`) stops;
+  - when the re-plan stops before `infra:replan-reset` (the planner, the plan audit, the plan
+    commit, the hook gate): the branch and worktree are still as the stop left them. A stop at or
+    after the reset (the re-plan's auto gates: the intent judge, the hook surface) keeps its own
+    class: the branch is reset and the old head saved as the superseded branch. An unattended
+    plan_wrong re-plan is unchanged;
+  - when, in the rebuilt build, the test judge, the code judge or the review approves the tree
+    the repair started from (`repairSame`): the repair changed nothing, so it moves no human
+    checkpoint (ADR-0645). Only a changed tree goes on.
 
 ### Changed
 

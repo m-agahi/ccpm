@@ -73,7 +73,10 @@ test("8.8.0 review S2: a prototype key is no stop class (constructor, toString, 
 });
 
 test("8.8.0: only stop(), the park re-throw (and 8.10.0: the seam's rebuild of a child's Stop; 9.0.2: edge()'s re-throw of a pending safety stop) build a Stop; the direct finish stops set the class", () => {
-  assert.equal((SOURCE.match(/new Stop\(/g) || []).length, 4);
+  assert.equal((SOURCE.match(/new Stop\(/g) || []).length, 5);
+  // 9.0.8 (yaadgaar #126 car 8, ruling 2 of #205): repair.judgment raises the stop it repaired again, always judgment,
+  // with that stop's gate, options and order
+  assert.match(SOURCE, /return new Stop\(o\.status, o\.reason, \{ cls: "judgment", gate: o\.gate, options: o\.options, seq: o\.seq \}\);/);
   // 9.0.2 (#126 car 3): edge() throws a swallowed safety stop again, always as safety, at its place in the stop order
   assert.match(SOURCE, /throw new Stop\(s\.status \|\| "failed", s\.reason \|\| "a safety stop is pending", \{ cls: "safety", gate: s\.gate \|\| null, options: null, seq: i \}\)/);
   // 8.10.0 (#113): the engine's buildFromRef stub rebuilds the child's Stop with the child's class, gate, options and order
