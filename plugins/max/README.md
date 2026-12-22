@@ -1560,12 +1560,39 @@ also carries `auto_decisions` when it holds an entry. A second failure stops as 
 safety check runs on the repaired attempt again.
 
 - Transient (`transient`, `retry`): a read-only step (agent type `max:judge`) that returns no
-  result runs once more on the same model, agent type and label. The runtime returns no result
+  result runs once more on the same agent type and label. The runtime returns no result
   both for a terminal API error and for a skip in the UI, so a judge step that the user skips
   runs once more; a second skip stops the run. A write step (any other agent type) still stops
-  (`agent <label> returned no result`): its first attempt may have written. A role agent that
-  returns no result already gets its one retry on its fallback tier (see "Models"); there is no
-  further retry.
+  (`agent <label> returned no result`): its first attempt may have written. 9.0.8 (yaadgaar #126
+  car 8): the retry is the loop-back edge `retry.read`. It runs one model tier up (haiku to
+  sonnet, sonnet to opus, ADR-1364), at most once per label and three times per run, and never
+  after a swallowed safety stop; when it does not run, the stop is the 8.10.9 one. A judge-type
+  role that returns no result after its fallback tier (see "Models") gets the same one retry, one
+  tier above its own model, with a `model used:` gate line.
+- Judgment repair (`repair.judgment`, 9.0.8, yaadgaar #126 car 8; unattended runs only): a
+  rounds-exhausted stop re-plans once in the run: test or code rounds exhausted (`J_BUILD`),
+  review changes requested again after the review rounds (`J_FIX`), or CI still red after the
+  CI-fix rounds (`J_CI`). The other stops with those options (pre-freeze hooks, mutant rulings,
+  augmentation, the PR title, CI after update-branch) are never repaired. The stop's reason is a
+  plan finding, and in a test or code round so are the findings its last judge routed (the stop's
+  second option, "run plan again with the findings", taken by the script); the re-plan then runs as
+  for a `plan_wrong` verdict: plan audit, auto gates, and the build of the new plan in the same
+  run, once per run. It is refused, and the stop stands with its options, after update-branch,
+  after a repair or a re-plan (this run's or the loaded plan ref's), on a plan that touches an IaC
+  path, after a coder test conflict, after the held-out gate ran, after a swallowed safety stop and
+  with no agent headroom for the re-plan and a build as large as the stopped one; the
+  `auto_decisions` entry `repair.judgment: ask` names why. The repaired stop also stands (same
+  reason, options and `recover`; a later safety stop makes it safety) when the repair step stops,
+  when the re-plan stops before its reset step (`infra:replan-reset`) starts (the planner, the
+  plan audit, the plan commit, the hook gate), and when a judge or the review of a build of the
+  repaired plan approves the very tree the repair started from: the repair then changed nothing.
+  The repaired plan ref seals that stop and that tree in its `history.repaired`, so the check also
+  holds in an automatic re-run or a resume of that ref. A stop of the reset step or after it (the
+  re-plan's auto gates) keeps its own class and reason, because the branch may have moved (the old
+  head is saved as the superseded branch). Not covered: a relaunch by hand of the OLD plan ref
+  after the repaired stop was raised again; it builds the old ref, which holds no repair record,
+  so an unattended relaunch of it may repair once more. An attended run gets the stop and its
+  options as before.
 - PR body blocks (`pr-body`, `regenerate`): the test block (`infra:pr-tests*`) and the stats block
   (`infra:pr-stats*`) are written between their markers, so a second write is the same write. A
   refused block is written once more (`<label>:regen`) for a program `error` or a block sha256
@@ -1941,13 +1968,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/max:build-task probe`) on 9.0.7 shows the hook line in the debug log
+real auto-mode probe (`/max:build-task probe`) on 9.0.8 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.7/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.7/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.8/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.8/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/max/*/scripts`). A `*` there can

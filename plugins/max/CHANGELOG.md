@@ -1,5 +1,71 @@
 # Changelog
 
+## [9.0.8] - 2026-12-22
+
+max 9.0.8 (yaadgaar `#126` car 8, design 4, ADR-1397): `retry.read` and `repair.judgment`, the two
+new loop-back edges of the bounded-loop design. A null result of a read-only step gets one in-place
+retry one model tier up, then the 8.10.9 transient stop. An unattended `J_BUILD`, `J_FIX` or `J_CI`
+stop re-plans once in the run, with its reason (and in a test or code round the last judge's
+routed findings) as the plan findings. Attended runs are unchanged.
+
+### Added
+
+- `retry.read` (EDGES `["*", "*", 3]`, any state back to the same state; `MAX_READ_RETRIES` 3):
+  `readRetry(label)` allows one retry per label and three per run, with agent headroom and no
+  pending (swallowed) safety stop, and takes the edge (the run cap first). It runs at the three null sites of a
+  read-only (judge type) step: `dispatch` (it replaces the 8.7.0 same-tier retry: the same label,
+  the same prompt, now `RETRY_UP` of the label's tier), `callRole` and `retryOnDrift` (`roleRetry`:
+  after the role's DISPATCH fallback, one agent on `RETRY_UP` of the role's model, with a
+  `model used:` gate line). The `auto_decisions` entry `transient: retry` names the model. When no
+  retry runs (a used label, the run's third retry spent, no agent headroom), the site's
+  transient stop stands with the 8.10.9 reason and recover; a write step's null stays safety with no
+  retry. The census (#125) keeps its own rule: a relay that did not run gets no retry.
+- `repair.judgment` (EDGES `["TESTS CODE COMMIT PUSH REVIEW CI", "REPLAN", 1]`): only the
+  rounds-exhausted stops take it: test or code rounds exhausted (`J_BUILD_R`), review changes
+  requested again after `MAX_REVIEWS` (`J_FIX_R`), CI still red after the CI-fix rounds (`J_CI_R`).
+  Those consts carry `r: true` (`stop()` records the stop's seq in `state.repairSeq`); the other
+  `J_BUILD`, `J_FIX` and `J_CI` stops (pre-freeze hooks, mutant rulings, augmentation, the PR
+  title, CI after update-branch) keep the plain consts and are never repaired. The child's
+  `runChild` hands such a stop to `repairJ` (a closure of the child's `buildFromRef`, through
+  `opt.hold`). An unattended run takes the edge, reads the worktree head and tree (`hasher:repair`),
+  records the stop and that tree in `state.repaired`, and calls
+  `planWrong("repair", findings, head, tree)`, where the findings are the stop's reason and, for a
+  stop in `TESTS` or `CODE`, the findings the last test or code judge routed to a fix round (at
+  most 20; a review or CI stop's reason holds its findings). The parent's `drive()` runs
+  `replan` as for a plan_wrong verdict (plan audit, auto gates, the same ask branches), and builds
+  the new plan in this run. Refused, with one `repair.judgment: ask (<why>)` decision and the stop
+  as it was: after update-branch, after a repair or a re-plan (this run's, or the loaded ref's
+  `history.replans`), on a plan scope or a pushed diff that touches an IaC path, after a coder test
+  conflict, after the held-out gate ran, after a swallowed safety stop, and with no agent headroom
+  for the re-plan and a build as large as this one. Attended: no decision, the same options as
+  8.10.9.
+- The repaired stop stands again (its reason, gate, options and `recover`; a later safety stop
+  still makes the class safety, `finishStop`'s `worse()`), with an `ask` decision that names why:
+  - when the repair step (`hasher:repair`) stops;
+  - when the re-plan stops before its reset step (`infra:replan-reset`) starts (the planner, the
+    plan audit, the plan commit, the hook gate): the branch and worktree are still as the stop left
+    them. A stop of the reset step or after it (the re-plan's auto gates: the intent judge, the
+    hook surface) keeps its own class and reason: the branch may have moved, and the old head is
+    saved as the superseded branch. An unattended plan_wrong re-plan is unchanged;
+  - when, in a build of the repaired plan, the test judge, the code judge or the review approves
+    the tree the repair started from (`repairSame`): the repair changed nothing, so it moves no
+    human checkpoint (ADR-0645). Only a changed tree goes on. The repaired plan ref seals the stop
+    and the start tree in `history.repaired` (checked on load, `repairedProblem`), so an automatic
+    re-run or a resume of that ref keeps the check. A relaunch by hand of the old ref is not
+    covered. `repairedProblem` ships in the child only.
+
+### Changed
+
+- `edge()`: a `*` target keeps the state (`retry.read`). `planScopePaths` ships in the child too.
+- `tests/state_machine_doc.mjs`: accepts the in-place `["*", "*"]` row; `retry.read` has
+  `CAP_CONST` `MAX_READ_RETRIES`. The car-3 retry candidates are classified: `orchScan`'s error
+  retry, the test-judge scripted retry, the coder-file retry, the plan-ref part re-read,
+  `verifyPlanCommit` and `chunkRounds` are content or relay retries, not null results, and stay as
+  they are (a null inside any of them is a `dispatch` null and takes `retry.read` there).
+- `docs/stop-classes.md`: the dispatch and role null rows name the retry. No site changes class.
+- The other two transient sites (`hookReadStop`, CI unresolved at the watch deadline) are no null
+  results and keep their stop and the skill's whole-run re-run (ADR-1420).
+
 ## [9.0.7] - 2026-12-21
 
 max 9.0.7 (yaadgaar `#126` car 7, design 3.2): the budgets. The run cap of output tokens is

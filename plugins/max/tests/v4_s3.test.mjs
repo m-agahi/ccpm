@@ -586,7 +586,7 @@ test("5.0.0 R1 (was 4.0.0 1990 seal): plan mode seals history.preflight {fleet_v
   const ref = JSON.parse(s.__store[out.result.plan_ref.plan_commit]);
   const p = ref.history.preflight;
   assert.deepEqual(Object.keys(p).sort(), ["fleet_version", "role_sha256"]);
-  assert.equal(p.fleet_version, "9.0.7");
+  assert.equal(p.fleet_version, "9.0.8");
   assert.deepEqual(Object.keys(p.role_sha256).sort(), ROLE_NAMES.slice().sort());
   const text = JSON.stringify(ref);
   assert.ok(!text.includes("scripts_dir") && !text.includes("path_check") && !text.includes("/max/5.0.8/scripts"), "no scripts dir or PATH check sealed");
@@ -653,7 +653,7 @@ test("5.0.0 R1 (was 4.0.0 1990 page bumped): a role file that is not its pin at 
   const b = await runOne(s, BUILD(plan.result.plan_ref));
   assert.equal(b.result.status, "needs_human");
   assert.equal(b.result.stop_gate, "contract");
-  assert.match(b.result.reason, /fleet-test-judge\.md hashes e{64}, not [0-9a-f]{64}.*install max 9\.0\.7/);
+  assert.match(b.result.reason, /fleet-test-judge\.md hashes e{64}, not [0-9a-f]{64}.*install max 9\.0\.8/);
   assert.deepEqual(b.labels, ["preflight"]);
   assert.ok(!b.result.reason.includes("fresh_preflight"));
 });
@@ -703,7 +703,7 @@ test("4.0.0 1990 (8.10.2: #113 PR4): a build-mode re-plan seals this run's prefl
   const ref = JSON.parse(s.__store[PC2]);
   assert.equal(ref.history.replans, 1);
   assert.deepEqual(ref.history.preflight, JSON.parse(s.__store[plan.result.plan_ref.plan_commit]).history.preflight, JSON.stringify(ref.history));
-  assert.equal(ref.history.preflight.fleet_version, "9.0.7");
+  assert.equal(ref.history.preflight.fleet_version, "9.0.8");
   // the re-planned ref's build passes the cross-version check
   const b2 = await runOne(s, BUILD(b.result.plan_ref));
   assert.ok(!/never crosses fleet versions/.test(b2.result.reason || ""), b2.result.reason);

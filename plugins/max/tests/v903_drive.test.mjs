@@ -60,7 +60,8 @@ test("9.0.3 #126 car 4: drive() is the parent buildFromRef's loop: one child bui
   assert.equal(calls(b, "workflow"), 1, "one child call per round: workflow() nests one level");
   assert.equal(calls(b, "replan"), 1);
   assert.equal(calls(b, "buildFromRef"), 1, "the head only: no recursion");
-  assert.match(b, /\nif\(!r\.replan\)return r\.out;\nconst p=await replan\(r\.replan\);\nif\(!p\.build\)return p\.out;\n\[input,date,tiny,lay,ws,opt\]=p\.build;\nenter\("REPLAN"\);\nedge\("replan\.build",\+\+state\.loop\.replans\);\n\}\n\}\n$/);
+  // 9.0.8 (yaadgaar #126 car 8, ruling 2 of #205): a stop of a repair's re-plan before its reset raises the repaired stop
+  assert.match(b, /\nif\(!r\.replan\)return r\.out;\nlet p;\ntry\{\np=await replan\(r\.replan\);\n\}catch\(x\)\{\nconst o=state\.repaired;\nif\(!\(x instanceof Stop\)\|\|r\.replan\.source!=="repair"\|\|!o\|\|o\.reset\)throw x;\nautoDecide\([^\n]*\);\nthrow repairedStop\(o\);\n\}\nif\(!p\.build\)return p\.out;\n\[input,date,tiny,lay,ws,opt\]=p\.build;\nenter\("REPLAN"\);\nedge\("replan\.build",\+\+state\.loop\.replans\);\n\}\n\}\n$/);
   // the child has no loop over builds: its replan hands the context back
   const c = fnText(CHILD, "async function replan(ctx){");
   assert.equal(calls(c, "buildFromRef"), 0);

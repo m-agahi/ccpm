@@ -1005,6 +1005,13 @@ const READS = {
   },
   // 9.0.4 (yaadgaar #126 car 5): the loop codec reads a record from the run-state, the plan checkpoint or a sealed
   // ref's history (each digest- or sha-checked first); every read is the codec's own key, type and range check
+  // 9.0.8 (yaadgaar #126 car 8, round 3 of #205): a repair's sealed history.repaired (the ref's sha256 checked first)
+  repairedProblem: {
+    "x object": PARSED_REF,
+    "x array": PARSED_REF,
+    "x.options array": PARSED_REF,
+    "v string": PARSED_REF,
+  },
   loopProblem: {
     "o object": PARSED_LOOP,
     "o array": PARSED_LOOP,
@@ -1039,6 +1046,8 @@ const READS = {
   // 8.7.0: and the null retry's TAIL_RE count; 8.9.5 (yaadgaar #112): AUTO_READ_RE is gone (no auto reads)
   dispatch: { "label string-re": ["parsed: the script's own step label", 2] },
   callRole: { "label string-re": "parsed: the script's own step label" },
+  // 9.0.8 (yaadgaar #126 car 8): retry.read of a judge-type role: the TAIL_RE count of its retry
+  roleRetry: { "label string-re": "parsed: the script's own step label" },
   fmtDur: { "s number": "prog:pr_body_block:wall_s" },
   buildFromRef: {
     // 8.10.21 (review of #178): the open-decisions ask of a confirm auto build
@@ -1606,7 +1615,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.7\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.7\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.8\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.8\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);

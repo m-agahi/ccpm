@@ -26,14 +26,15 @@ const buildArgs = (plan) => {
 
 // ---------------------------------------------------------------- 1: transient
 
-test("8.7.0 transient: a null result of a read-only step is retried once on the same tier and type, and recorded", async () => {
+// 9.0.8 (yaadgaar #126 car 8): was "on the same tier"; the retry is retry.read now, one tier up (ADR-1364)
+test("8.7.0 transient: a null result of a read-only step is retried once (9.0.8: one tier up) on the same type, and recorded", async () => {
   const s = happy();
   s.intake = [null, s.intake];
   const out = await runOne(s, ARGS);
   assert.equal(out.result.status, "awaiting_confirmation", out.result.reason);
   assert.equal(count(out, "intake"), 2);
   const two = out.calls.filter((c) => c.label === "intake");
-  assert.equal(two[1].opts.model, two[0].opts.model);
+  assert.equal(two[1].opts.model, { haiku: "sonnet", sonnet: "opus", opus: "opus" }[two[0].opts.model]);
   assert.equal(two[1].opts.agentType, "max:judge");
   assert.match(two[1].prompt, /returned no result/);
   assert.deepEqual(autoOf(out), ["transient:retry"]);

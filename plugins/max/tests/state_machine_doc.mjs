@@ -60,7 +60,7 @@ export const ROUND_LOOPS = [
 // the loops inside a round loop that are no round loop: {fn, head, why}
 export const INNER = [
   { fn: "testLoop", head: "for (const p of pending)", why: "the pre-freeze hook failures of each pending writer" },
-  { fn: "testLoop", head: "for (let k = 0; ; k++)", why: "one scripted retry of the test judge in place (`if (k) halt`); an in-place retry, not a round" },
+  { fn: "testLoop", head: "for (let k = 0; ; k++)", why: "one scripted retry of the test judge in place (`if (k) halt`); an in-place retry, not a round. Not retry.read (car 8): a content retry (revise with no routable finding; the second stops safety), not a null" },
   { fn: "testLoop", head: "for (const f of routed)", why: "the routed findings by criterion" },
   { fn: "buildFromRef", head: 'for (const f of x.status === "ran" ? x.findings : [])', why: "the clippy findings of one round" },
   { fn: "ciStep", head: "for (const c of cl.checks)", why: "the classified causes of the failed checks" },
@@ -68,10 +68,10 @@ export const INNER = [
 const PLAIN_LOOPS = [
   // the loops with an await outside the scanned functions (delta review of #199): each awaits an agent, so each is
   // listed; a new one anywhere in the file is a scan problem
-  { fn: "chunkRounds", head: "for (let round = 0; ; round++)", why: "a chunk-rewrite retry of a program step: only the program's bad_chunks steer a round, at most MAX_CHUNK_RETRIES (a halt), never back to a role; car 8 retry.read territory" },
+  { fn: "chunkRounds", head: "for (let round = 0; ; round++)", why: "a chunk-rewrite retry of a program step: only the program's bad_chunks steer a round, at most MAX_CHUNK_RETRIES (a halt), never back to a role. Not retry.read (car 8): it retries a content check (the program's bad_chunks), not a null result" },
   { fn: "callerGrep", head: "for (let b = 0; queue.length; b++)", why: "the caller-check dispatches of a symbol queue; an over-cap part is split or moves to the disk path, bounded by the symbol count and the caller read budget" },
   { fn: "callerReadParts", head: "for (let k = 0; k < pages; k++)", why: "the pages of one on-disk caller list, at most the read budget left (checked before the loop)" },
-  { fn: "verifyPlanCommit", head: "for (let attempt = 0; attempt < 2; attempt++)", why: "one in-place retry of the read-only plan-commit check (2 attempts); car 8 retry.read territory" },
+  { fn: "verifyPlanCommit", head: "for (let attempt = 0; attempt < 2; attempt++)", why: "one in-place retry of the read-only plan-commit check (2 attempts) on a relay problem. Not retry.read (car 8): a relay check, not a null (a null of its dispatch takes retry.read inside dispatch)" },
   { fn: "readParts", head: "for (const k of ks)", why: "the parts of a parted relay, in order; a part that fails its check is read once more or stops" },
   { fn: "replanWithFindings", head: "for (const e of map || [])", why: "the symbols of the caller map: a pass over a list: it calls no role and goes back to no earlier step" },
   { fn: "replanWithFindings", head: "for (const f of findings)", why: "the symbols the findings name: a pass over a list: it calls no role and goes back to no earlier step" },
@@ -80,7 +80,7 @@ const PLAIN_LOOPS = [
   { fn: "planAndAudit", head: "for (const x of rx)", why: "the relaxed warnings: a pass over a list: it calls no role and goes back to no earlier step" },
   { fn: "planAndAudit", head: "for (const c of plan.criteria)", why: "the command allowlist of each criterion: a pass over a list: it calls no role and goes back to no earlier step" },
   { fn: "planAndAudit", head: "for (const f of audit.routed_findings || [])", why: "the audit's findings into the memory notes: a pass over a list: it calls no role and goes back to no earlier step" },
-  { fn: "buildFromRef", head: "for (let i = 1; i <= MAX_CHUNK_RETRIES && got.parts.some((r, k) => !partOk(r, k, got.count)); i++)", why: "an in-place re-read of the plan-ref parts that failed their check, at most MAX_CHUNK_RETRIES times; a re-read, not a round (car 8 territory)" },
+  { fn: "buildFromRef", head: "for (let i = 1; i <= MAX_CHUNK_RETRIES && got.parts.some((r, k) => !partOk(r, k, got.count)); i++)", why: "an in-place re-read of the plan-ref parts that failed their check, at most MAX_CHUNK_RETRIES times; a re-read, not a round. Not retry.read (car 8): a part check, not a null (a null part takes retry.read inside its dispatch)" },
   { fn: "buildFromRef", head: "for (let k = 0; k < got.count; k++)", why: "the parts of one re-read pass" },
   { fn: "buildFromRef", head: "for (const o of pf.repo_obligations)", why: "the sealed obligations: a pass over a list: it calls no role and goes back to no earlier step" },
   { fn: "buildFromRef", head: "for (const x of [subj.main, subj.fix(1)])", why: "the two commit subjects: a pass over a list: it calls no role and goes back to no earlier step" },
@@ -160,6 +160,7 @@ export const CAP_CONST = {
   "review.update": "MAX_UPDATE_REVIEWS",
   "review.body": "MAX_BODY_FIXES",
   "ci.fix": "MAX_CI_FIX",
+  "retry.read": "MAX_READ_RETRIES",
 };
 
 const WRAP = "async function __fleet_workflow_body__(){\n";
@@ -242,7 +243,9 @@ export function scan(source) {
       else {
         const from = v.elements[0].value.split(" ");
         const to = v.elements[1].value;
-        for (const s of from.concat([to])) if (stateNames.indexOf(s) < 0) problems.push("EDGES " + id + ": " + s + " is no STATES name");
+        // 9.0.8 (car 8): ["*", "*"] is an in-place edge (retry.read): any state, back to the same state; never one side only
+        const same = from.length === 1 && from[0] === "*" && to === "*";
+        if (!same) for (const s of from.concat([to])) if (stateNames.indexOf(s) < 0) problems.push("EDGES " + id + ": " + s + " is no STATES name");
         edges[id] = { from, to, cap: v.elements[2].value, why: commentsBetween(comments, prev, p.start) };
       }
       prev = p.end;
@@ -457,7 +460,7 @@ export function render(source) {
     "<!-- prettier-ignore -->",
     "| Edge | From | To | Round cap | Fingerprint | Trigger and bound |",
     "| --- | --- | --- | --- | --- | --- |",
-    ...Object.entries(s.edges).map(([id, e]) => "| `" + id + "` | " + e.from.join(", ") + " | " + e.to + " | " + e.cap + (CAP_CONST[id] ? " (`" + CAP_CONST[id] + "`)" : "") + " | " + (s.fpIds.indexOf(id) >= 0 ? "yes" : "no") + " | " + cell(e.why) + " |"),
+    ...Object.entries(s.edges).map(([id, e]) => "| `" + id + "` | " + (e.to === "*" ? "any" : e.from.join(", ")) + " | " + (e.to === "*" ? "the same state" : e.to) + " | " + e.cap + (CAP_CONST[id] ? " (`" + CAP_CONST[id] + "`)" : "") + " | " + (s.fpIds.indexOf(id) >= 0 ? "yes" : "no") + " | " + cell(e.why) + " |"),
     "",
     "## Edge sites",
     "",
@@ -493,8 +496,11 @@ export function render(source) {
     "",
     ...FORWARD.map((r) => "- `" + r.fn + "`, `if (" + r.test + ")`: " + r.why + "."),
     "",
-    "Not an edge yet (car 8, `retry.read`): `orchScan` retries itself once by recursion",
-    "(`return orchScan(head, ..., true)` on an error, `again` bounds it). The scan sees no loop there.",
+    "Not `retry.read` (car 8): `orchScan` retries itself once by recursion (`return orchScan(head, ..., true)`",
+    "on a program error, `again` bounds it); the second result counts, an error is a warning, never a stop.",
+    "The coder-file retry (the coder ran a role file that is not the shipped one) re-asks a write step once,",
+    "then stops safety. Neither is a null result of a read-only step. The scan sees no loop in either.",
+    "`retry.read` itself has no loop: `readRetry()` bounds it (once per label, `MAX_READ_RETRIES` per run).",
     "",
     "Re-entries whose edge was taken before, and the entries (the callers of each re-entry are pinned with",
     "their counts; a call of `planAndAudit`, `buildFromRef`, `replan`, `planWrong` or `replanWithFindings`",

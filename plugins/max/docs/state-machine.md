@@ -99,6 +99,8 @@ The round cap is the bound of the site that takes the edge; `edge()` checks it a
 | `ci.rerun` | CI | CI | 1 | no | CI red, not caused by the diff, every failure an Actions run: one rerun of the failed jobs per CI step |
 | `replan.judge` | TESTS, CODE, REVIEW | REPLAN | 1 | no | a plan_wrong verdict or a plan-target finding: the re-plan; drive() (the parent's buildFromRef) builds at most one re-plan per run (unattended, state.autoReplanned), else it returns awaiting_confirmation |
 | `replan.build` | REPLAN | LOAD | 1 | no | unattended: the re-plan passed its auto gates and builds in this run, once per run (state.autoReplanned); 9.0.3: taken in drive(), the parent's buildFromRef loop (replan no longer calls buildFromRef; drive() loops); 9.0.4: its round is the run's count of re-plan builds (state.loop.replans), so edge() caps the loop itself |
+| `repair.judgment` | TESTS, CODE, COMMIT, PUSH, REVIEW, CI | REPLAN | 1 | no | 9.0.8 (car 8, design 4): unattended, a rounds-exhausted J_BUILD, J_FIX or J_CI stop (J_BUILD_R, J_FIX_R, J_CI_R) re-plans once per run, its reason the plan finding (the consts' second option, taken by the script); refused after update-branch, after a re-plan (this run or the loaded ref's), on IaC, after a coder test conflict, after the held-out gate, with no agent headroom. Taken in the child's repairJ (runChild calls it with the stop); drive() then runs replan as for plan_wrong |
+| `retry.read` | any | the same state | 3 (`MAX_READ_RETRIES`) | no | 9.0.8 (car 8, design 4): a null result of a read-only step (judge agent type: dispatch, callRole, retryOnDrift) runs once more in place, one model tier up (ADR-1364): once per label, MAX_READ_RETRIES per run (readRetry). Any state, back to the same state (*). A second null stops as before (transient); a write step's null stays safety |
 
 ## Edge sites
 
@@ -107,33 +109,35 @@ Every `edge()` call, in source order, with the round the site passes.
 <!-- prettier-ignore -->
 | # | Function | Edge | Round | Fingerprint |
 | --- | --- | --- | --- | --- |
-| 1 | `planFindingsStop` | `plan.secret|plan.audit` | `eid ? 1 : r + 1` | yes |
-| 2 | `shipSteps` | `push.hook` | `state.rounds.code` | yes |
-| 3 | `shipSteps` | `replan.judge` | `1` | no |
-| 4 | `shipSteps` | `review.update` | `upd.reviews` | no |
-| 5 | `shipSteps` | `review.body` | `state.bodyFixes` | no |
-| 6 | `shipSteps` | `review.code` | `reviews - (state.bodyReviews \|\| 0)` | no |
-| 7 | `shipSteps` | `ci.update` | `1` | no |
-| 8 | `ciStep` | `ci.rewatch` | `1` | no |
-| 9 | `ciStep` | `ci.fix` | `nci` | yes |
-| 10 | `ciStep` | `ci.rerun` | `1` | no |
-| 11 | `testLoop` | `tests.fix` | `i + 1` | yes |
-| 12 | `testLoop` | `replan.judge` | `1` | no |
+| 1 | `readRetry` | `retry.read` | `++l.retries` | no |
+| 2 | `planFindingsStop` | `plan.secret|plan.audit` | `eid ? 1 : r + 1` | yes |
+| 3 | `shipSteps` | `push.hook` | `state.rounds.code` | yes |
+| 4 | `shipSteps` | `replan.judge` | `1` | no |
+| 5 | `shipSteps` | `review.update` | `upd.reviews` | no |
+| 6 | `shipSteps` | `review.body` | `state.bodyFixes` | no |
+| 7 | `shipSteps` | `review.code` | `reviews - (state.bodyReviews \|\| 0)` | no |
+| 8 | `shipSteps` | `ci.update` | `1` | no |
+| 9 | `ciStep` | `ci.rewatch` | `1` | no |
+| 10 | `ciStep` | `ci.fix` | `nci` | yes |
+| 11 | `ciStep` | `ci.rerun` | `1` | no |
+| 12 | `repairJ` | `repair.judgment` | `1` | no |
 | 13 | `testLoop` | `tests.fix` | `i + 1` | yes |
-| 14 | `buildFromRef` | `code.fix` | `m` | yes |
-| 15 | `buildFromRef` | `code.fix` | `m` | yes |
-| 16 | `buildFromRef` | `code.clippy` | `1` | no |
-| 17 | `buildFromRef` | `replan.judge` | `1` | no |
-| 18 | `buildFromRef` | `code.fix` | `m` | yes |
-| 19 | `buildFromRef` | `code.tests` | `m` | yes |
+| 14 | `testLoop` | `replan.judge` | `1` | no |
+| 15 | `testLoop` | `tests.fix` | `i + 1` | yes |
+| 16 | `buildFromRef` | `code.fix` | `m` | yes |
+| 17 | `buildFromRef` | `code.fix` | `m` | yes |
+| 18 | `buildFromRef` | `code.clippy` | `1` | no |
+| 19 | `buildFromRef` | `replan.judge` | `1` | no |
 | 20 | `buildFromRef` | `code.fix` | `m` | yes |
-| 21 | `buildFromRef` | `code.fix` | `m` | yes |
+| 21 | `buildFromRef` | `code.tests` | `m` | yes |
 | 22 | `buildFromRef` | `code.fix` | `m` | yes |
-| 23 | `buildFromRef` | `code.aug` | `1` | no |
+| 23 | `buildFromRef` | `code.fix` | `m` | yes |
 | 24 | `buildFromRef` | `code.fix` | `m` | yes |
-| 25 | `buildFromRef` | `code.fix` | `m` | yes |
-| 26 | `buildFromRef` | `commit.hook` | `m` | yes |
-| 27 | `buildFromRef` | `replan.build` | `++state.loop.replans` | no |
+| 25 | `buildFromRef` | `code.aug` | `1` | no |
+| 26 | `buildFromRef` | `code.fix` | `m` | yes |
+| 27 | `buildFromRef` | `code.fix` | `m` | yes |
+| 28 | `buildFromRef` | `commit.hook` | `m` | yes |
+| 29 | `buildFromRef` | `replan.build` | `++state.loop.replans` | no |
 
 ## Round loops and what is not an edge
 
@@ -155,17 +159,17 @@ statement, unless it is listed below.
 Loops inside a round loop that are not round loops:
 
 - `testLoop`: `for (const p of pending)`: the pre-freeze hook failures of each pending writer.
-- `testLoop`: `for (let k = 0; ; k++)`: one scripted retry of the test judge in place (`if (k) halt`); an in-place retry, not a round.
+- `testLoop`: `for (let k = 0; ; k++)`: one scripted retry of the test judge in place (`if (k) halt`); an in-place retry, not a round. Not retry.read (car 8): a content retry (revise with no routable finding; the second stops safety), not a null.
 - `testLoop`: `for (const f of routed)`: the routed findings by criterion.
 - `buildFromRef`: `for (const f of x.status === "ran" ? x.findings : [])`: the clippy findings of one round.
 - `ciStep`: `for (const c of cl.checks)`: the classified causes of the failed checks.
 
 Loops with no loop-back (PLAIN):
 
-- `chunkRounds`: `for (let round = 0; ; round++)`: a chunk-rewrite retry of a program step: only the program's bad_chunks steer a round, at most MAX_CHUNK_RETRIES (a halt), never back to a role; car 8 retry.read territory.
+- `chunkRounds`: `for (let round = 0; ; round++)`: a chunk-rewrite retry of a program step: only the program's bad_chunks steer a round, at most MAX_CHUNK_RETRIES (a halt), never back to a role. Not retry.read (car 8): it retries a content check (the program's bad_chunks), not a null result.
 - `callerGrep`: `for (let b = 0; queue.length; b++)`: the caller-check dispatches of a symbol queue; an over-cap part is split or moves to the disk path, bounded by the symbol count and the caller read budget.
 - `callerReadParts`: `for (let k = 0; k < pages; k++)`: the pages of one on-disk caller list, at most the read budget left (checked before the loop).
-- `verifyPlanCommit`: `for (let attempt = 0; attempt < 2; attempt++)`: one in-place retry of the read-only plan-commit check (2 attempts); car 8 retry.read territory.
+- `verifyPlanCommit`: `for (let attempt = 0; attempt < 2; attempt++)`: one in-place retry of the read-only plan-commit check (2 attempts) on a relay problem. Not retry.read (car 8): a relay check, not a null (a null of its dispatch takes retry.read inside dispatch).
 - `readParts`: `for (const k of ks)`: the parts of a parted relay, in order; a part that fails its check is read once more or stops.
 - `replanWithFindings`: `for (const e of map || [])`: the symbols of the caller map: a pass over a list: it calls no role and goes back to no earlier step.
 - `replanWithFindings`: `for (const f of findings)`: the symbols the findings name: a pass over a list: it calls no role and goes back to no earlier step.
@@ -174,7 +178,7 @@ Loops with no loop-back (PLAIN):
 - `planAndAudit`: `for (const x of rx)`: the relaxed warnings: a pass over a list: it calls no role and goes back to no earlier step.
 - `planAndAudit`: `for (const c of plan.criteria)`: the command allowlist of each criterion: a pass over a list: it calls no role and goes back to no earlier step.
 - `planAndAudit`: `for (const f of audit.routed_findings || [])`: the audit's findings into the memory notes: a pass over a list: it calls no role and goes back to no earlier step.
-- `buildFromRef`: `for (let i = 1; i <= MAX_CHUNK_RETRIES && got.parts.some((r, k) => !partOk(r, k, got.count)); i++)`: an in-place re-read of the plan-ref parts that failed their check, at most MAX_CHUNK_RETRIES times; a re-read, not a round (car 8 territory).
+- `buildFromRef`: `for (let i = 1; i <= MAX_CHUNK_RETRIES && got.parts.some((r, k) => !partOk(r, k, got.count)); i++)`: an in-place re-read of the plan-ref parts that failed their check, at most MAX_CHUNK_RETRIES times; a re-read, not a round. Not retry.read (car 8): a part check, not a null (a null part takes retry.read inside its dispatch).
 - `buildFromRef`: `for (let k = 0; k < got.count; k++)`: the parts of one re-read pass.
 - `buildFromRef`: `for (const o of pf.repo_obligations)`: the sealed obligations: a pass over a list: it calls no role and goes back to no earlier step.
 - `buildFromRef`: `for (const x of [subj.main, subj.fix(1)])`: the two commit subjects: a pass over a list: it calls no role and goes back to no earlier step.
@@ -219,8 +223,11 @@ Continues of a round loop that go forward:
 - `shipSteps`, `if (await tfGate("infra:tf-gate:push" + (pushes > 1 ? ":p" + pushes : ""), scanDiff))`: PUSH -> PR: Max pushed the IaC diff himself (ADR-1175).
 - `shipSteps`, `if (skipWb)`: WRITEBACK -> STATS: the update-branch re-review keeps the run's write-back.
 
-Not an edge yet (car 8, `retry.read`): `orchScan` retries itself once by recursion
-(`return orchScan(head, ..., true)` on an error, `again` bounds it). The scan sees no loop there.
+Not `retry.read` (car 8): `orchScan` retries itself once by recursion (`return orchScan(head, ..., true)`
+on a program error, `again` bounds it); the second result counts, an error is a warning, never a stop.
+The coder-file retry (the coder ran a role file that is not the shipped one) re-asks a write step once,
+then stops safety. Neither is a null result of a read-only step. The scan sees no loop in either.
+`retry.read` itself has no loop: `readRetry()` bounds it (once per label, `MAX_READ_RETRIES` per run).
 
 Re-entries whose edge was taken before, and the entries (the callers of each re-entry are pinned with
 their counts; a call of `planAndAudit`, `buildFromRef`, `replan`, `planWrong` or `replanWithFindings`
