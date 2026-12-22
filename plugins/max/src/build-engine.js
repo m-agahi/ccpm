@@ -166,7 +166,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "9.0.8";
+const FLEET_VERSION = "9.0.9";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "max";
 // ONLY_ENGINE_BEGIN
@@ -4178,6 +4178,8 @@ const state = {
   // the ROLE_SHA256 entries preflight found in the roles dir
   roleSha: null,
   refreezeLog: [],
+  // 9.0.9 (yaadgaar #243): the refreezeLog entries of builds a re-plan superseded (the log keeps them for the stats)
+  refreezeBase: 0,
   stopGate: null,
   stopClass: null,
   // 8.9.0: the class of every stop raised, in order (Stop.seq indexes it)
@@ -4190,6 +4192,9 @@ const state = {
   buildRef: null,
   // 8.9.3 (review of #119): the plan ref an in-run re-plan committed, until buildFromRef adopts it
   pendingReplanRef: null,
+  // 9.0.9 (yaadgaar #238): the open PR's head a re-plan's rebuilt build puts its first commit on (opt.prHead); no re-run
+  // resumes that build (resumeBlock)
+  prHead: null,
   milestone: null,
   dirty: null,
   parkDirty: false,
@@ -4233,6 +4238,8 @@ const state = {
   // the workspace step's checked gh_check
   gh: null,
   freezePlanRef: null,
+  // 9.0.9 (yaadgaar #242): the freeze digest binds a re-freeze (refrozen): a frozen resume always refuses it
+  freezeRefrozen: false,
   db: null,
   dbTarget: null,
   tail: 0,
@@ -4401,15 +4408,23 @@ const MAX_LOOPBACKS = 12;
 // where it ran them; the budget checks pass none (those lists say whether build mode can re-check a relaxed plan's
 // gates, which holds for the whole run after such a re-plan and loses no work: they would switch the checks off
 // for the rest of the run). rerunOf stays in recoverOf: it is the re-run guard's, not a handle question
-function resumeBlock(mid) {
-  if (state.prUpdated) return "the PR branch was updated in this run; a re-run cannot resume after update-branch";
+// 9.0.9 (yaadgaar #242, main ruled B'): refOnly: only the reasons that make the run's plan ref itself dead (no build of
+// it can resume, also after a hand clean); finishStop drops plan_ref there only
+function resumeBlock(mid, refOnly) {
+  if (!refOnly && state.prUpdated) return "the PR branch was updated in this run; a re-run cannot resume after update-branch";
   if (state.pendingReplanRef) return "an in-run re-plan committed a new plan ref that this run did not adopt";
+  // 9.0.9 (yaadgaar #238, main ruled): the rebuilt build of an open PR's re-plan never resumes. Before its commit a
+  // re-run commits on plan_base (its push to the PR is no fast-forward); after it, verify refuses the superseded
+  // build's commits under the PR head (their subjects are the old plan's, not this ref's fleet subjects). The agent cap
+  // (with OPEN_PR_SHIP_AGENTS reserved) bounds this build, so no run-cap stop without a handle is needed in it
+  if (state.prHead) return "the rebuilt build of an open PR's re-plan cannot be resumed: a re-run commits off the PR's head (before its commit) or meets the superseded build's commits, whose subjects are the old plan's (after it); finish it by hand on the PR branch, or re-plan it again";
+  if (refOnly) return null;
   if (state.launch === "plan" && !state.buildRef && !state.planRef) return state.parkDirty ? "the draft plan is still in the worktree (the park failed)" : null;
   if (state.launch === "probe") return null;
   const m = mid ? mid() : null;
   if (m) return m;
   if (state.milestone) return state.dirty ? "a coder or test writer ran after the run-state " + state.milestone : null;
-  if (state.freezeDigest) return state.dirty === "tests" || state.refreezeLog.length ? "the frozen tests changed after the freeze" : null;
+  if (state.freezeDigest) return state.dirty === "tests" || state.refreezeLog.length > (state.refreezeBase || 0) ? "the frozen tests changed after the freeze" : null;
   return state.dirty ? "the test writers wrote before the freeze" : null;
 }
 // a new run-cap check runs only where its stop has a handle; the next point with one catches the run (the "before
@@ -5198,6 +5213,8 @@ function recoverOf(status) {
   return { class: c, action: "rerun", args: a };
 }
 // ONLY_ENGINE_BEGIN
+// 9.0.9 (main ruled B'): the hand step of a stop whose plan_ref survives a blocked state (recover none)
+const BY_HAND = "clean the worktree by hand, then build with plan_ref and without freeze_digest";
 function finishStop(e) {
   enter("STOP");
   // the class, gate and options of the real stop; a later (swallowed) stop only makes the class more severe
@@ -5214,17 +5231,26 @@ function finishStop(e) {
     out.plan_ref_verified = false;
     out.reason = reason + " (plan_ref " + state.unverifiedPlanRef.plan_ref + " at " + state.unverifiedPlanRef.plan_commit + " returned unverified)";
   }
-  // a stop after a freeze returns its digest
+  // a stop after a freeze returns its digest. 9.0.9 (yaadgaar #239, #242, main ruled B': drop only dead handles): not
+  // where the ref itself is dead (resumeBlock refOnly: an unadopted re-plan ref, an open PR's rebuilt build), nor a
+  // refrozen digest (a frozen resume always refuses it). A digest blocked for a dirty tree stays: a hand clean (the
+  // refusal names the file) makes it resume, and after a run-state milestone the run-state wins over it
+  const usable = !resumeBlock();
+  const refLive = !resumeBlock(null, true);
   if (state.freezeDigest && status !== "ok" && status !== "awaiting_confirmation") {
-    out.freeze_digest = state.freezeDigest;
-    if (!out.plan_ref && state.freezePlanRef) out.plan_ref = state.freezePlanRef;
+    if (refLive && !state.freezeRefrozen) out.freeze_digest = state.freezeDigest;
+    if (!out.plan_ref && state.freezePlanRef && refLive) out.plan_ref = state.freezePlanRef;
   }
   // 9.0.7 (delta review 3 of #204, Max ruled): a build that adopted a ref this run sealed (a re-plan, or a plan
   // launch that built in the same run) returns that ref when nothing else did: a stop before its freeze had no handle.
   // Not while a re-plan's sealed ref waits for adoption (pendingReplanRef): buildRef is then the superseded ref, which
   // load refuses, and the pending ref's auto gates may not have passed. Not when the stop is that ref's own load
   // check (plan ref missing or changed): a re-run with it stops the same way
-  if (!out.plan_ref && state.buildRef && state.buildRef !== state.launchRef && !state.pendingReplanRef && !reason.startsWith("plan ref missing or changed; ") && status !== "ok" && status !== "awaiting_confirmation") out.plan_ref = state.buildRef;
+  // 9.0.9 (yaadgaar #242): and not where the ref itself is dead (resumeBlock refOnly, which holds pendingReplanRef)
+  if (!out.plan_ref && state.buildRef && state.buildRef !== state.launchRef && refLive && !reason.startsWith("plan ref missing or changed; ") && status !== "ok" && status !== "awaiting_confirmation") out.plan_ref = state.buildRef;
+  // 9.0.9 (main ruled B'): a plan_ref (with no freeze_digest) that survives a dirty-tree block is a hand step, never an automatic re-run (after
+  // update-branch the hand step is not a clean: no text)
+  if (out.plan_ref && !out.freeze_digest && !usable && !state.prUpdated && out.recover && out.recover.action === "none" && out.recover.why) out.recover.why += "; " + BY_HAND;
   return out;
 }
 // ONLY_ENGINE_END
@@ -7370,6 +7396,8 @@ async function commitPlanAndRef(ctx) {
   // 6.3.4 (2176): writers copy the chunks in batches; the commit step copies none and names any chunk file that is bad
   const pfx = "infra:plan-chunks" + sfx;
   await writeChunksParallel(pfx, chunkDir, c, c.chunks.map((x, i) => i), ctx.phaseName, 0, "plan ref");
+  // 9.0.9 (yaadgaar #241): the step that may move the plan ref starts here
+  if (ctx.onRefWrite) ctx.onRefWrite();
   const r = await chunkRounds(
     label, pfx, chunkDir, c, ctx.phaseName,
     async (lbl, round) => {
@@ -8787,6 +8815,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   let lastFindings = [];
   state.buildRef = tiny;
   state.pendingReplanRef = null;
+  state.prHead = opt.prHead || null;
   // 8.9.2 (#116 a): the relaxed list sealed in this ref (null until it loads, and for a ref sealed before 8.9.2)
   state.sealedRelaxed = null;
   const repo = cleanRepo(tiny.repo);
@@ -9576,7 +9605,10 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     const es = r.elapsed_s === undefined ? null : r.elapsed_s;
     if (es !== null && !(Number.isSafeInteger(es) && es >= 0)) halt("s", "failed", label + ": the program's elapsed_s " + JSON.stringify(es) + " is not a whole number of seconds");
     if (es !== null && state.lock && state.lock.claimedAt && r.claimed_at === state.lock.claimedAt) state.loop.elapsed = es;
-    if (frozen) frozen.git[FLEETREF + stateRef] = r.state_sha;
+    // 9.0.9 (yaadgaar #233): the moved ref goes into the frozen map the next coder round checks against: the freeze's,
+    // or on a resume before that is set, the hasher:resume map a resumed coder round takes as its frozen map
+    const fm = frozen || (resumeState && resumeState.hashes);
+    if (fm) fm.git[FLEETREF + stateRef] = r.state_sha;
     gate("run-state " + lastGate + " at " + approvedSha);
     state.milestone = lastGate;
     state.dirty = null;
@@ -9691,8 +9723,10 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       } else if (step === "review") {
         enter("REVIEW");
         if (!pr || !pr.pr_url || pr.pr_number == null) halt("s", "needs_human", "review: no PR to review (pr-opener returned no pr_url/pr_number)", "review");
-        // 8.7.0 (#108 step 4): after the pr_open run-state; a re-run resumes at the review
-        budgetStop("the review v" + (reviews + 1));
+        // 8.7.0 (#108 step 4): after the pr_open run-state; a re-run resumes at the review. 9.0.9 (main ruled on #237):
+        // after update-branch it stays, with no handle (no later stop has one; it is the run cap's last bound there). It
+        // skips only where the ref itself is dead (the rebuilt build of an open PR's re-plan: the agent cap bounds it)
+        if (!resumeBlock(null, true)) budgetStop("the review v" + (reviews + 1));
         reviews++;
         if (upd) upd.reviews++;
         const rv = await reviewStep(reviews, {
@@ -10660,8 +10694,9 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       const judgeFirst = !!codeFindings && i === 0;
       let roundOut = [];
       if (!judgeFirst) {
-        // 8.7.0 (#108 step 4): after a freeze only (a frozen resume); before it no state resumes a stop
-        if (freezes) budgetStop("test round " + n);
+        // 8.7.0 (#108 step 4): after a freeze only (a frozen resume); before it no state resumes a stop. 9.0.9 (yaadgaar
+        // #237): and only where its stop has a handle (not after a re-freeze, not after the writers changed frozen tests)
+        if (freezes && budgetHandle()) budgetStop("test round " + n);
         reserve((shortPath ? 1 : pending.length) + 5 + (last ? 0 : 1), "test round " + n);
         roundOut = await writerRound(n, pending, codeFindings);
         // 6.2.2 (2107, ADR-1237): a pre_freeze_hooks hook failing on the writers' files is a
@@ -10822,7 +10857,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
 
   function setFreezeDigest() {
     state.dirty = null;
-    state.freezeDigest = freezeDigestOf(tiny.ref_sha256, freezeTree, frozen, state.refreezeLog.length > 0);
+    state.freezeRefrozen = state.refreezeLog.length > (state.refreezeBase || 0);
+    state.freezeDigest = freezeDigestOf(tiny.ref_sha256, freezeTree, frozen, state.freezeRefrozen);
     state.freezePlanRef = tiny;
   }
 
@@ -10863,7 +10899,9 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     if (tl) return testJudgeReplan(tl);
     phase("Freeze");
     await freeze();
-    budgetStop("the coder");
+    // 9.0.9 (main ruled on #237, #242): only where its stop has a handle (not in the rebuilt build of an open PR's
+    // re-plan before its first run-state, not after a re-plan reset that kept a re-freeze); the next point with one catches the run
+    if (budgetHandle()) budgetStop("the coder");
   }
 
   // code
@@ -10904,7 +10942,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   try {
     for (;;) {
       if (state.rounds.code >= MAX_CODE_ROUNDS) codeOut("");
-      if (state.rounds.code > m0 && !commitsMade) budgetStop("code round " + (state.rounds.code + 1));
+      // 9.0.9 (yaadgaar #237): only where its stop has a handle (not after a re-freeze)
+      if (state.rounds.code > m0 && !commitsMade && budgetHandle()) budgetStop("code round " + (state.rounds.code + 1));
       state.rounds.code++;
       const m = state.rounds.code;
       enter("CODE");
@@ -11537,6 +11576,9 @@ async function replan(ctx) {
     suffix: ":replan",
     after: 2,
     onRefs: ctx.onPlanRefs,
+    // 9.0.9 (yaadgaar #241): the re-plan window opens when the plan ref may move, not when commitPlanAndRef returns:
+    // a stop in its verify steps has the superseded build's freeze and ref, which load refuses
+    onRefWrite: () => (state.pendingReplanRef = state.pendingReplanRef || { plan_ref: planRefName(names.taskId) }),
     planBase: ref.plan_base,
     expectHead: ref.plan_commit,
     auditedSha: p.auditedSha,
@@ -11618,7 +11660,10 @@ async function replan(ctx) {
     // per run or per PR and stays: bodyFixes (one body update per run), bodyFixed and bodyCheck (the open PR's body
     // findings and their facts), bodyPending and bodyPendingFacts (a mixed review's body findings for the next PR
     // step), bodyDemoted (read only with state.review, which resets here)
-    Object.assign(state, { rounds: { tests: 0, code: 0 }, seen: {}, freezeDigest: null, gatesNotRun: null, advisories: null, gates: {}, review: null, bodyReviews: 0 });
+    // 9.0.9 (yaadgaar #238): the run-state milestone and the dirty mark are the superseded build's: the reset left the
+    // branch at plan_base and the worktree clean, and the rebuilt build has written no run-state. #243: so are its
+    // re-freezes (refreezeBase: the rebuilt build's first freeze is no re-freeze)
+    Object.assign(state, { rounds: { tests: 0, code: 0 }, seen: {}, freezeDigest: null, gatesNotRun: null, advisories: null, gates: {}, review: null, bodyReviews: 0, milestone: null, dirty: null, refreezeBase: state.refreezeLog.length });
     return { build: [ctx.input, date, pc.tiny, lay, ctx.ws, { rerunGates: false, intent: g.intent, agentsBase: state.agents, full: pc.full, prHead }] };
   }
   return { out: awaiting(who + " plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref", p, pc, Object.assign({
@@ -12215,7 +12260,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "213e0a67be95bbb3edd7508873da0ee3dcda0f9a0f7c41dcdeeb0039552710ad";
+const RUN_SHA256 = "4010f51352329aa4732e710f86780f1149e05f43f1c926d9ef93084512c0289c";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

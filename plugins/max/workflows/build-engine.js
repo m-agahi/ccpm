@@ -107,7 +107,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.8";
+const FLEET_VERSION="9.0.9";
 const PLUGIN_NAME="max";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -3008,6 +3008,7 @@ gateTools:null,
 models:{},
 roleSha:null,
 refreezeLog:[],
+refreezeBase:0,
 stopGate:null,
 stopClass:null,
 stopLog:[],
@@ -3015,6 +3016,7 @@ launch:null,
 launchRef:null,
 buildRef:null,
 pendingReplanRef:null,
+prHead:null,
 milestone:null,
 dirty:null,
 parkDirty:false,
@@ -3042,6 +3044,7 @@ ownRefs:null,
 foreignRefs:null,
 gh:null,
 freezePlanRef:null,
+freezeRefrozen:false,
 db:null,
 dbTarget:null,
 tail:0,
@@ -3126,15 +3129,17 @@ const GROUP_TOKENS={plan:500000,build:1000000,ship:500000};
 const GROUP_AGENTS={plan:40,build:80,ship:40};
 const RUN_WALL_MINUTES=360;
 const MAX_LOOPBACKS=12;
-function resumeBlock(mid){
-if(state.prUpdated)return"the PR branch was updated in this run; a re-run cannot resume after update-branch";
+function resumeBlock(mid,refOnly){
+if(!refOnly&&state.prUpdated)return"the PR branch was updated in this run; a re-run cannot resume after update-branch";
 if(state.pendingReplanRef)return"an in-run re-plan committed a new plan ref that this run did not adopt";
+if(state.prHead)return"the rebuilt build of an open PR's re-plan cannot be resumed: a re-run commits off the PR's head (before its commit) or meets the superseded build's commits, whose subjects are the old plan's (after it); finish it by hand on the PR branch, or re-plan it again";
+if(refOnly)return null;
 if(state.launch==="plan"&&!state.buildRef&&!state.planRef)return state.parkDirty?"the draft plan is still in the worktree (the park failed)":null;
 if(state.launch==="probe")return null;
 const m=mid?mid():null;
 if(m)return m;
 if(state.milestone)return state.dirty?"a coder or test writer ran after the run-state "+state.milestone:null;
-if(state.freezeDigest)return state.dirty==="tests"||state.refreezeLog.length?"the frozen tests changed after the freeze":null;
+if(state.freezeDigest)return state.dirty==="tests"||state.refreezeLog.length>(state.refreezeBase||0)?"the frozen tests changed after the freeze":null;
 return state.dirty?"the test writers wrote before the freeze":null;
 }
 const budgetHandle=()=>!resumeBlock();
@@ -3759,6 +3764,7 @@ if(!state.milestone&&state.freezeDigest)a.freeze_digest=state.freezeDigest;
 a.rerun_of=state.nonce;
 return{class:c,action:"rerun",args:a};
 }
+const BY_HAND="clean the worktree by hand, then build with plan_ref and without freeze_digest";
 function finishStop(e){
 enter("STOP");
 state.stopClass=state.stopLog.slice(e.seq+1).reduce(worse,e.cls||"safety");
@@ -3774,11 +3780,14 @@ out.plan_ref=state.unverifiedPlanRef;
 out.plan_ref_verified=false;
 out.reason=reason+" (plan_ref "+state.unverifiedPlanRef.plan_ref+" at "+state.unverifiedPlanRef.plan_commit+" returned unverified)";
 }
+const usable=!resumeBlock();
+const refLive=!resumeBlock(null,true);
 if(state.freezeDigest&&status!=="ok"&&status!=="awaiting_confirmation"){
-out.freeze_digest=state.freezeDigest;
-if(!out.plan_ref&&state.freezePlanRef)out.plan_ref=state.freezePlanRef;
+if(refLive&&!state.freezeRefrozen)out.freeze_digest=state.freezeDigest;
+if(!out.plan_ref&&state.freezePlanRef&&refLive)out.plan_ref=state.freezePlanRef;
 }
-if(!out.plan_ref&&state.buildRef&&state.buildRef!==state.launchRef&&!state.pendingReplanRef&&!reason.startsWith("plan ref missing or changed; ")&&status!=="ok"&&status!=="awaiting_confirmation")out.plan_ref=state.buildRef;
+if(!out.plan_ref&&state.buildRef&&state.buildRef!==state.launchRef&&refLive&&!reason.startsWith("plan ref missing or changed; ")&&status!=="ok"&&status!=="awaiting_confirmation")out.plan_ref=state.buildRef;
+if(out.plan_ref&&!out.freeze_digest&&!usable&&!state.prUpdated&&out.recover&&out.recover.action==="none"&&out.recover.why)out.recover.why+="; "+BY_HAND;
 return out;
 }
 function cleanRepo(r){
@@ -5280,6 +5289,7 @@ const chunkDir=scratchOf(ctx.worktree)+"/chunks/plan-ref-"+safeName(state.nonce+
 const cpInputs=Object.assign({},base,{task_id:full.task_id,plan_base:ctx.planBase,chunk_dir:chunkDir},ctx.retire?{retire:ctx.retire}:{});
 const pfx="infra:plan-chunks"+sfx;
 await writeChunksParallel(pfx,chunkDir,c,c.chunks.map((x,i)=>i),ctx.phaseName,0,"plan ref");
+if(ctx.onRefWrite)ctx.onRefWrite();
 const r=await chunkRounds(
 label,pfx,chunkDir,c,ctx.phaseName,
 async(lbl,round)=>{
@@ -6237,6 +6247,7 @@ phaseName:"Re-plan",
 suffix:":replan",
 after:2,
 onRefs:ctx.onPlanRefs,
+onRefWrite:()=>(state.pendingReplanRef=state.pendingReplanRef||{plan_ref:planRefName(names.taskId)}),
 planBase:ref.plan_base,
 expectHead:ref.plan_commit,
 auditedSha:p.auditedSha,
@@ -6298,7 +6309,7 @@ reserve(autoGateAgents(p.planFacts.commands),"the re-plan's auto gates");
 if(p.relaxed.length)state.relaxed=p.relaxed;
 const g=await autoGates({sfx:":replan",common,mainWt:lay.mainWt,planCommit:newHead,brief,callerRepo:brief.repo,branch:lay.branch,defaultBranch:common.default_branch,criteria:p.criteria,planPath:p.planPath,planDiff:p.planDiff,planFacts:p.planFacts,files:p.testable.reduce((a,c)=>a.concat(c.test_files),[]),relaxed:p.relaxed});
 if(!g.ok)return{out:autoFailResult(g,p.planPath,pc.tiny,pc.sections)};
-Object.assign(state,{rounds:{tests:0,code:0},seen:{},freezeDigest:null,gatesNotRun:null,advisories:null,gates:{},review:null,bodyReviews:0});
+Object.assign(state,{rounds:{tests:0,code:0},seen:{},freezeDigest:null,gatesNotRun:null,advisories:null,gates:{},review:null,bodyReviews:0,milestone:null,dirty:null,refreezeBase:state.refreezeLog.length});
 return{build:[ctx.input,date,pc.tiny,lay,ctx.ws,{rerunGates:false,intent:g.intent,agentsBase:state.agents,full:pc.full,prHead}]};
 }
 return{out:awaiting(who+" plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref",p,pc,Object.assign({
@@ -6591,7 +6602,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "213e0a67be95bbb3edd7508873da0ee3dcda0f9a0f7c41dcdeeb0039552710ad";
+const RUN_SHA256 = "4010f51352329aa4732e710f86780f1149e05f43f1c926d9ef93084512c0289c";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

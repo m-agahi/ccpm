@@ -1534,7 +1534,13 @@ names at most 5 findings by an identifier-shaped symbol or criterion id, and lea
   returns `freeze_digest` and `plan_ref` (frozen resume at the coder; a stop before a review
   resumes from the run-state at the review). A resume after a fix_tests re-freeze is refused as
   for any other stop ("re-frozen after fix_tests"). Up to 9.0.6 the test rounds before the first
-  freeze are not checked: no saved state resumes them (the writers' files are uncommitted).
+  freeze are not checked: no saved state resumes them (the writers' files are uncommitted). From
+  9.0.9 (yaadgaar #237) the checks before a later code round, before a test-writer round after the
+  freeze and before the coder also run only where the stop has a handle, as the 9.0.7 checks do:
+  not after a re-freeze, not after the writers changed frozen tests. The next check with a handle
+  stops the run (the entry after the next run-state write), and the round caps bound the overshoot.
+  The check before a review still stops after update-branch, with no handle (no later stop has one;
+  it is the run cap's last bound there).
 - Budgets (9.0.7, yaadgaar #126 car 7). Every state entry (but `CONFIRM`, `DONE` and `STOP`) and
   every loop-back edge also checks the run budget ("spent before the <STATE> state", "spent before
   the loop-back <id> round <n>"), but only where the stop has a handle (the test `recover` uses:
@@ -1706,6 +1712,22 @@ re-run enters at or before the failed check:
   after the re-review wrote its run-state. An in-run re-plan committed a new plan ref and the stop
   came before the build adopted it, for example in its `:replan` auto gates ("an in-run re-plan
   committed a new plan ref that this run did not adopt"): the run's plan ref is still the old one.
+  Such a stop returns no `freeze_digest` and no `plan_ref` (9.0.9, yaadgaar #239, #241): the
+  freeze and its plan ref are the superseded build's, and load refuses that ref. The window opens
+  when the re-plan's plan-ref commit step starts.
+- A re-plan built in the run starts with no run-state milestone, no dirty mark and no re-freeze
+  (9.0.9, yaadgaar #238, #243): its reset left the branch at the plan base and the worktree clean. A
+  stop after the rebuilt build's freeze offers its frozen resume, and a stop before its writers
+  offers a build of the new ref. One exception: the rebuilt build of an open PR's re-plan cannot be
+  resumed (before its commit a re-run commits off the PR's head; after it, verify meets the
+  superseded build's commits, whose subjects are the old plan's): it answers `none` and returns no
+  handle. Finish it by hand on the PR branch, or re-plan it again.
+- A stop result carries no dead handle (9.0.9, yaadgaar #242): no `freeze_digest` or `plan_ref`
+  where the ref itself is dead (an unadopted re-plan ref, an open PR's rebuilt build), and no
+  refrozen `freeze_digest` (a frozen resume always refuses it). A handle blocked only by a dirty
+  tree stays, for a resume after a hand clean. When `plan_ref` stays on a `none` with no
+  `freeze_digest`, `recover.why` ends with "clean the worktree by hand, then build with plan_ref
+  and without freeze_digest".
 - A build that re-planned and built the new plan in the same run (unattended `plan_wrong`) also
   adds `confirm: "auto"`: no human confirmed that plan ref.
 - A relaxed plan built in the run (an unattended plan launch, or that in-run re-plan, whose gates
@@ -1968,13 +1990,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/max:build-task probe`) on 9.0.8 shows the hook line in the debug log
+real auto-mode probe (`/max:build-task probe`) on 9.0.9 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.8/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.8/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.9/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.9/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/max/*/scripts`). A `*` there can
