@@ -295,9 +295,11 @@ test("5.0.7 2020: a 19-file frozen map: the relay holds no per-file hash, only s
       allowed.add(relay.hashes[m].sha256);
       allowed.add(relay.hashes[m].file.match(/([0-9a-f]{64})\.json$/)[1]);
     }
+    // 9.0.10 (#21): another run's refs summary (its sha256, also in its file name)
+    allowed.add(relay.foreign_refs.sha256);
     const hex = r.stdout.match(/[0-9a-f]{64}/g);
     assert.deepEqual(hex.filter((x) => !allowed.has(x)), [], "every 64-hex value is a summary's or the program's own");
-    assert.ok(hex.length <= 13, hex.length + " 64-hex values");
+    assert.ok(hex.length <= 15, hex.length + " 64-hex values");
     for (const m of HASH_MAP_NAMES) {
       const map = JSON.parse(readFileSync(relay.hashes[m].file, "utf8"));
       for (const v of Object.values(map)) if (/^[0-9a-f]{64}$/.test(v)) assert.ok(!r.stdout.includes(v), m + " value relayed");

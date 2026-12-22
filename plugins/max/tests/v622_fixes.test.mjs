@@ -93,13 +93,14 @@ test("6.2.2 2106: replacement refs still stop every hasher read, own task or not
   assert.match(out.result.reason, /refs\/replace\/c{40} exists/);
 });
 
+// 9.0.10 (#21): hasher.py relays another run's refs as one summary, so the line names the counts and a sample of
+// at most 3 names, once per change of that summary (tests/v9010_foreign_refs.test.mjs)
 test("6.2.2 review N2: another run's ref that changes between hasher reads gets one gate line naming it, and no stop", async () => {
   const out = await run(writerRound({ "refs/fleet/y690/state": SHA_A }, { "refs/fleet/y690/state": SHA_B, "refs/fleet/y690/freeze": SHA_A }), ARGS);
   assert.equal(out.result.status, "ok", out.result.reason);
-  for (const ref of ["refs/fleet/y690/state", "refs/fleet/y690/freeze"]) {
-    const lines = out.result.gate_log.filter((g) => g.includes("another fleet run's ref changed: " + ref + " "));
-    assert.equal(lines.length, 1, ref + ": " + out.result.gate_log.filter((g) => /another fleet run/.test(g)).join("\n"));
-  }
+  const lines = out.result.gate_log.filter((g) => g.startsWith("another fleet run's refs changed: 1 -> 2 refs "));
+  assert.equal(lines.length, 1, out.result.gate_log.filter((g) => /another fleet run/.test(g)).join("\n"));
+  for (const ref of ["refs/fleet/y690/state", "refs/fleet/y690/freeze"]) assert.ok(lines[0].includes(ref), ref);
 });
 
 // ---------------------------------------------------------------- 2107 (ADR-1237)

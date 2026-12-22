@@ -166,7 +166,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "9.0.9";
+const FLEET_VERSION = "9.0.10";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "max";
 // ONLY_ENGINE_BEGIN
@@ -1085,6 +1085,9 @@ const HASHER_SCHEMA = {
     program: PROGRAM_PROP,
     file_sha256: STR,
     scripts: { type: ["object", "null"], required: ["count", "sha256"], properties: { count: INT, sha256: STR } },
+    // 9.0.10 (#21): the own ref prefixes used; another run's refs/fleet/* as a summary (in no gate's map)
+    own_refs: { type: ["array", "null"], items: STR },
+    foreign_refs: { type: "object", required: ["count", "sha256", "file", "sample"], properties: { count: INT, sha256: STR, file: STR, sample: STRS } },
     digest: STR,
     hashes: {
       type: "object",
@@ -1948,7 +1951,7 @@ const PROGRAM_SHA256 = {
   "gate_tools": "3f492577b49ecbebe80130029573b66faa9f137f717a0e933f0f26a71ee4cee6",
   "gh_identity": "76bd8c02e9d514abfa605585923e7b294405e71f9062cfe4d841b9c4562ffd7a",
   "hash_diff": "c2316c9d945dfdde8f085458f814fc3c7731f39db7e9df9d5b88d84b71702859",
-  "hasher": "abdbb68dae4255bd1d4a0300a1f635740a367c131d4e23541ac2608dbeed19bd",
+  "hasher": "5e34034db37d7b6bd285f7ef718c511f2ddcae4f54e9a39da33d4aab20ae97e2",
   "held_out": "bf0a828f8463a1029b29430e2e27c1d55b1df0cdb06bf193051a7d018103c8f0",
   "hook_surface": "d8a28270a5602a764355064efd169de1a5c7770ad3c335eb515b45073c139698",
   "mutants": "af3727818f66758e3996b527c5af76746149f99b701da8b53bdd3dadd5ee51c0",
@@ -2160,8 +2163,8 @@ const PROGRAM_KEYS = {
   "held_out:show": ["examples", "sha256", "store_digest", "args"],
   // 5.0.8
   "gh_identity": ["origin", "repos", "args"],
-  "hasher": ["fingerprint", "hashes", "scripts", "rc_none"],
-  "hasher:base": ["fingerprint", "hashes", "changed", "added", "scripts", "rc_none"],
+  "hasher": ["fingerprint", "hashes", "scripts", "rc_none", "own_refs", "foreign_refs"],
+  "hasher:base": ["fingerprint", "hashes", "changed", "added", "scripts", "rc_none", "own_refs", "foreign_refs"],
   "branch_scan": ["head", "commits", "refs", "plan_tip_time"],
   // 8.10.36 (yaadgaar #199): ci_tests, the CI test steps (always read)
   "test_db_decl": ["decl", "error", "args", "ci_db", "ci_tests"],
@@ -3003,7 +3006,8 @@ function hasherPrompt(inputs) {
   const beat = state.mode === "build" && state.lock ? state.lock.a.slice(1, 3) : [];
   // 8.10.5 (#176): a build passes the plan's runner_config (null in a ref with no runner_config field: nothing declared)
   const tf = state.mode === "build" ? { tests: inputs.test_files, runner_config: state.rc || null } : inputs.test_files;
-  const cmd = progCmd("hasher", [inputs.worktree, JSON.stringify(tf), inputs.base_tree || "", inputs.scratch_dir].concat(beat));
+  // 9.0.10 (#21): argv 5, the run's own ref prefixes ("" when none are known yet: every ref stays inline)
+  const cmd = progCmd("hasher", [inputs.worktree, JSON.stringify(tf), inputs.base_tree || "", inputs.scratch_dir, inputs.own_refs ? JSON.stringify(inputs.own_refs) : ""].concat(beat));
   const rules =
     "runner-config files hashed whole: " +
     RUNNER_CONFIG_FILES.join(", ") +
@@ -3027,6 +3031,7 @@ function hasherPrompt(inputs) {
     // scripts (the shipped programs' sha256s) is digested too
     PRINTS_ONE + printsKeys(hid) + ": `fingerprint` = {head, tree}, `hashes` = {files, sections, git, symlinks, ignored (a summary: count, sha256, settings, file), suspicious}, `scripts` = the sha256 of each shipped program" +
     (inputs.base_tree ? ", `changed` = the paths that differ from the base tree" : "") +
+    ", `own_refs` = the own ref prefixes it used, `foreign_refs` = {count, sha256, file, sample} of other runs' refs/fleet/*" +
     ', and `digest` (a sha256 over all of them). Return {status: "ok", ' + returnKeys(hid) + "} with those values copied exactly: every key of every map, nothing dropped or shortened (the script recomputes the digest and fails the step on any difference). " +
     "The tree is built in a temporary index (GIT_INDEX_FILE=<temp file>: git read-tree HEAD, git add -A, git write-tree); the real index is never touched and no hook runs. " +
     'If the command exits non-zero, return {status: "failed", reason: <its stderr>, fingerprint: {head: "", tree: ""}}. Run no other command.\n' +
@@ -4960,7 +4965,7 @@ function requireOk(who, r) {
   halt("s", r.status === "failed" ? "failed" : "needs_human", who + " returned " + r.status + ": " + (r.reason || "no reason"), "role");
 }
 async function hasher(label, worktree, testFiles, phaseName, baseTree) {
-  const inputs = { worktree, test_files: testFiles, scratch_dir: scratchOf(worktree) };
+  const inputs = { worktree, test_files: testFiles, scratch_dir: scratchOf(worktree), own_refs: state.ownRefs || null };
   if (baseTree) inputs.base_tree = baseTree;
   const r = await dispatch(label, hasherPrompt(inputs), {
     schema: HASHER_SCHEMA,
@@ -5000,24 +5005,28 @@ async function hasher(label, worktree, testFiles, phaseName, baseTree) {
   }
   const rr = Object.keys(view.git).filter((k) => k.indexOf(FLEETREF + "refs/replace/") === 0);
   if (rr.length) halt("s", "needs_human", "hasher " + label + ": " + rr[0].slice(FLEETREF.length) + " exists; replacement objects could change what a sealed object id reads as", "refs");
-  // 6.2.2 (2106, ADR-1235): only this run's refs/fleet/<own id>/* enter the gates; another run's refs in the shared git dir are not this run's roles'
-  const own = state.ownRefs;
+  // 6.2.2 (2106, ADR-1235): only this run's refs/fleet/<own id>/* enter the gates. 9.0.10 (#21): hasher.py relays only
+  // those inline; another run's refs are one summary in no gate's map. The prefixes it used are bound to the run's
+  const own = state.ownRefs || null;
+  const fr = r.foreign_refs;
+  const mine = (n) => !!own && own.some((p) => n.indexOf(p) === 0);
+  if (canonical(r.own_refs === undefined ? null : r.own_refs) !== canonical(own))
+    halt("s", "failed", "hasher " + label + " failed: the relayed own ref prefixes " + JSON.stringify(r.own_refs) + " are not this run's " + JSON.stringify(own));
+  // (a sample of min(3, count) names also refuses a negative count)
+  if (!fr || !Number.isInteger(fr.count) || (!own && fr.count) || !SHA256_RE.test(fr.sha256) || fr.file !== dir + "foreignrefs-" + fr.sha256 + ".json" ||
+      !Array.isArray(fr.sample) || fr.sample.length !== Math.min(3, fr.count) || !fr.sample.every((n) => typeof n === "string" && n.indexOf("refs/fleet/") === 0 && !mine(n)))
+    halt("s", "failed", "hasher " + label + " failed: the foreign_refs summary " + JSON.stringify(fr) + " is not {count, sha256, file, sample} under " + dir);
+  const stray = own && Object.keys(view.git).find((k) => k.indexOf(FLEETREF + "refs/fleet/") === 0 && !mine(k.slice(FLEETREF.length)));
+  if (stray) halt("s", "failed", "hasher " + label + " failed: the inline git map holds another run's ref " + stray.slice(FLEETREF.length));
+  // review N2: a change to another run's refs is logged once per change, never a stop
   if (own) {
-    const foreign = {};
-    for (const k of Object.keys(view.git))
-      if (k.indexOf(FLEETREF + "refs/fleet/") === 0 && !own.some((p) => k.indexOf(FLEETREF + p) === 0)) {
-        foreign[k] = view.git[k];
-        delete view.git[k];
-      }
-    // review N2: a change to another run's ref is logged once per ref, never a stop
     const seen = state.foreignRefs;
-    if (seen)
-      for (const k of Object.keys(Object.assign({}, seen.refs, foreign)))
-        if (seen.refs[k] !== foreign[k] && !seen.logged[k]) {
-          seen.logged[k] = true;
-          gate("another fleet run's ref changed: " + k.slice(FLEETREF.length) + " (" + (seen.refs[k] || "absent") + " -> " + (foreign[k] || "absent") + "); not this run's, ignored (ADR-1235)");
-        }
-    state.foreignRefs = { refs: foreign, logged: seen ? seen.logged : {} };
+    const now = fr.sha256 + "/" + fr.count;
+    if (seen && seen.at !== now && !seen.logged[seen.at + ">" + now]) {
+      seen.logged[seen.at + ">" + now] = true;
+      gate("another fleet run's refs changed: " + seen.at.split("/")[1] + " -> " + fr.count + " refs (" + seen.at.slice(0, 12) + " -> " + fr.sha256.slice(0, 12) + "; sample: " + (fr.sample.join(", ") || "none") + "); not this run's, ignored (ADR-1235)");
+    }
+    state.foreignRefs = { at: now, logged: seen ? seen.logged : {} };
   }
   return Object.assign({}, r, { hashes: Object.assign({}, h, view) });
 }
@@ -12280,7 +12289,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "ee5fd2d8643383488aea296ab717b48da3ec0a7862eb228dbef7af68de0b7023";
+const RUN_SHA256 = "070b4c35ac61cea803b1eaa7ab3ba1fd15c74c1b9b4675cb9027e9203b08950d";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

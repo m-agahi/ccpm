@@ -212,7 +212,7 @@ test("5.0.0 R1 (was preflight unreachable yadgar): a missing roles dir stops in 
   s.preflight = { scripts_probe: scriptsProbe({ hits: [{ hit: SCRIPTS_DIR, roles_real: "" }] }), scripts_dir: SCRIPTS_DIR };
   const out = await run(s, ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /roles dir .* resolves to "".*install max 9\.0\.9 from the marketplace/);
+  assert.match(out.result.reason, /roles dir .* resolves to "".*install max 9\.0\.10 from the marketplace/);
   assert.deepEqual(out.labels, ["preflight"]);
 });
 
@@ -5656,6 +5656,8 @@ function schemaAt(by, spec) {
 // undeclared field came back as the string "[]").
 const PARSED_SEALED_TYPES = "parsed: the sealed plan ref (sha256-checked tag message), re-filtered to plain words";
 const ARRAY_SITES = {
+  // 9.0.10 (#21): the sample names of another run's refs
+  "fr.sample @ hasher": "hasher:foreign_refs.sample",
   // 8.10.21 (ADR-1761): it only picks the keys a digest retry checks; the real check names the keys and the args
   "x.args @ slotKeyId": "parsed: a guard (picks plan_hash:sections for a sections relay; the caller checks args and digest)",
   // 8.10.0 (yaadgaar #113): the engine split seam reads the other workflow file's answer (a JSON clone of script-built values)
@@ -6220,6 +6222,9 @@ function hasherDigest(r, withChanged) {
   if (withChanged) o.added = r.added;
   // 8.10.6 (#182): rc_none
   if (r.rc_none !== undefined) o.rc_none = r.rc_none;
+  // 9.0.10 (#21): the own ref prefixes and another run's refs summary
+  if (r.own_refs !== undefined) o.own_refs = r.own_refs;
+  if (r.foreign_refs !== undefined) o.foreign_refs = r.foreign_refs;
   return sha256(canon(o));
 }
 
@@ -6387,7 +6392,7 @@ test("5.0.0 R1 (was 2.1.5 contract mismatch reload hint): an unusable scripts or
   const out = await runOne(s, ARGS);
   assert.equal(out.result.status, "needs_human");
   assert.match(out.result.reason, /roles dir .* resolves to ""/);
-  assert.match(out.result.reason, /this workflow is max 9\.0\.9; if the plugin was updated after this session started, run \/reload-plugins or start a new session/);
+  assert.match(out.result.reason, /this workflow is max 9\.0\.10; if the plugin was updated after this session started, run \/reload-plugins or start a new session/);
 });
 
 // 2.1.4 trial bug #7: a criterion about NBSP was written with a raw or
@@ -6576,7 +6581,7 @@ test("2.1.5 canonical JSON sorts keys by code point, as Python sort_keys does", 
     const out = runHasherRaw(wt, "hash", files);
     // the workflow accepts the program's digest for these keys
     const fn = new Function(extractCanonical() + "\nreturn canonical;")();
-    const o = { fingerprint: out.fingerprint, hashes: out.summaries, program: out.program, scripts: out.scripts, rc_none: out.rc_none };
+    const o = { fingerprint: out.fingerprint, hashes: out.summaries, program: out.program, scripts: out.scripts, rc_none: out.rc_none, own_refs: out.own_refs, foreign_refs: out.foreign_refs };
     assert.equal(sha256(fn(o)), out.digest);
     // 5.0.7: the keys are in the files map's file, in the same order
     assert.equal(fn(out.hashes.files), out.mapText.files);
@@ -7100,7 +7105,7 @@ test("2.1.6 review: a symbol over the cap stays flagged; narrower symbols only i
 test("5.0.0 R1 (was 2.1.6 page below pin): a role file off its pin names the file, the hashes and the install", async () => {
   const out = await runOne(offPin(happy(), "scope-and-plan"), ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /the shipped fleet role files were changed: \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.9\/roles\/scope-and-plan\.md hashes 1{64}, not [0-9a-f]{64}; install max 9\.0\.9 from the marketplace/);
+  assert.match(out.result.reason, /the shipped fleet role files were changed: \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.10\/roles\/scope-and-plan\.md hashes 1{64}, not [0-9a-f]{64}; install max 9\.0\.10 from the marketplace/);
 });
 
 test("2.1.6 review: a ref sealed before 2.1.6 still builds, and the run says it has no caller coverage", async () => {
@@ -8814,7 +8819,7 @@ test("5.0.0 R1 (was 4.0.0 pins): ROLE_SHA256 holds the sha256 of every shipped r
 test("5.0.0 R1 (was 4.0.0 pins deploy order): a role file off its pin names the install, not a deploy order", async () => {
   const out = await runOne(offPin(happy(), "fleet-code-judge"), ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /fleet-code-judge\.md hashes .*install max 9\.0\.9/);
+  assert.match(out.result.reason, /fleet-code-judge\.md hashes .*install max 9\.0\.10/);
   assert.doesNotMatch(out.result.reason, /deploy order|agent_prompt_get/);
 });
 

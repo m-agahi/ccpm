@@ -1,5 +1,43 @@
 # Changelog
 
+## [9.0.10] - 2026-12-22
+
+max 9.0.10 (yaadgaar `#126` car 9, `#21`): `hasher.py` relays this run's own `refs/fleet/*` refs
+only. The path lists of `#21` (`changed`, `verify_since`, `fleet_scan`, `tf_gate`, `review_paths`,
+`callers`, `changed_defs`) move to car 10, which pages them (coordinator ruling): every reader of
+them is script code that checks each path, so a sample cannot replace them before paging exists.
+
+### Changed
+
+- `hasher.py` takes the run's own ref prefixes as argv 5 (a JSON list of `refs/fleet/<id>/`, or `""`
+  when none are known: every ref stays inline, as before). Only refs under them stay in the git
+  map's `inline`. Another run's `refs/fleet/*` go to `<scratch>/hashes/foreignrefs-<sha256>.json`
+  and are relayed as `foreign_refs` = `{count, sha256, file, sample}` (sample: at most 3 names),
+  outside the hash maps the gates compare. The program echoes the prefixes as `own_refs`; both keys
+  are under its digest and in the prompt's printed and returned key lists. The lock heartbeat's
+  task id and nonce move to argv 6 and 7. `refs/replace/*` stay inline.
+- A repo with 500 foreign refs gives the relay of a repo with none, plus the count's digits and
+  the 3-name sample; 1000 give the relay of 500 plus one digit. Before, each foreign ref added about
+  75 B and the relay-size stop named the run-state refs.
+- The ADR-1235 log line is now one per change of the other runs' refs summary:
+  `another fleet run's refs changed: <n> -> <m> refs (<sha12> -> <sha12>; sample: ...)`. Before it
+  named each ref once.
+
+### Safety
+
+- The relayed `own_refs` must equal the run's prefixes (a narrower list would hide own refs among
+  the foreign); an inline `refs/fleet/*` ref outside them, and a `foreign_refs` summary that is not
+  `{count, sha256, file, sample}` under the scratch hashes dir (file named by its sha256, sample of
+  `min(3, count)` foreign names), stop the run (safety, `failed`). With no own prefixes the summary
+  must be empty.
+
+### Tests
+
+- `v9010_foreign_refs.test.mjs`: the program split, the relay-size pins (0, 500, 1000 foreign
+  refs), the legacy `""` form and malformed prefix lists, the prompt's argv and key lists, one
+  mutation check per guard clause, the null-prefix case (no hasher runs before `state.ownRefs` is
+  set, so a fault-injected source sets it null), and the ADR-1235 log. `v622_fixes.test.mjs` N2 reads the new log line.
+
 ## [9.0.9] - 2026-12-22
 
 max 9.0.9 (yaadgaar `#126`, the resume-hardening car: `#233`, `#237`, `#238`, `#239`, and `#241`,

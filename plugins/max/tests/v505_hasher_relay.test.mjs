@@ -111,7 +111,8 @@ test("5.0.5 2018: 3000 ignored target/ files: the relay stays under 16 KiB; the 
     assert.equal(ig.sha256, sha256(canon(rest(m))));
     assert.equal(ig.settings, m[SETTINGS]);
     // the digest covers the summary the relay carries
-    assert.equal(r.relay.digest, sha256(canon({ fingerprint: r.relay.fingerprint, hashes: r.relay.hashes, scripts: r.relay.scripts, program: r.relay.program, rc_none: r.relay.rc_none })));
+    // 9.0.10 (#21): and own_refs, foreign_refs
+    assert.equal(r.relay.digest, sha256(canon({ fingerprint: r.relay.fingerprint, hashes: r.relay.hashes, scripts: r.relay.scripts, program: r.relay.program, rc_none: r.relay.rc_none, own_refs: r.relay.own_refs, foreign_refs: r.relay.foreign_refs })));
   } finally {
     f.done();
   }
@@ -125,8 +126,8 @@ test("5.0.5 2018: no settings file -> settings null; the same tree twice gives t
     const b = hasherRun(f.wt, f.scratch).relay.hashes.ignored;
     assert.equal(a.settings, null);
     assert.deepEqual(a, b);
-    // 5.0.7: one file per map, the same five files twice
-    assert.equal(readdirSync(join(f.scratch, "hashes")).length, 5);
+    // 5.0.7: one file per map, the same five files twice; 9.0.10 (#21): and the foreign refs map
+    assert.equal(readdirSync(join(f.scratch, "hashes")).length, 6);
   } finally {
     f.done();
   }
