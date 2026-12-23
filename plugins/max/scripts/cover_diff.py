@@ -345,6 +345,21 @@ def rust_strip(d):
             shutil.rmtree(p)
         elif os.path.lexists(p):
             os.unlink(p)
+def rust_has_body(text):
+    # security review: True unless every fn token (outside whole-line // comments) is proved a bodiless signature: the
+    # first ; or { at () and [] depth 0 after it is a ;. An unbalanced bracket or no terminator counts as a body.
+    text = '\n'.join(x for x in text.split('\n') if not x.strip().startswith('//'))
+    for m in re.finditer(r'\bfn\b', text):
+        depth = 0
+        for ch in text[m.end():]:
+            depth += (ch in '([') - (ch in ')]')
+            if depth < 0 or (depth == 0 and ch == '{'):
+                return True
+            if depth == 0 and ch == ';':
+                break
+        else:
+            return True
+    return False
 def rust_lcov(text, root):
     # {path relative to root: {line: summed count}} of the lcov records under root; any other path is ignored
     root, got, cur = os.path.realpath(root), {}, None
@@ -363,6 +378,7 @@ def rust_lcov(text, root):
                 continue
             got[cur][l] = got[cur].get(l, 0) + max(c, 0)
     return got
+started = []
 def rust_gate(argv, cmd):
     global work, tmp
     if rust_blob(tree, 'Cargo.toml') is None:
@@ -481,6 +497,9 @@ def rust_gate(argv, cmd):
         r, w = host([cargo, 'fetch', '--locked', '--manifest-path', man], t)
         if r is None or r.returncode != 0:
             emit('not_run', 'cargo fetch prefill failed: ' + why(r, w, 'cargo fetch'))
+        # security review: the fetched cargo home stays pristine (hidden from the sandbox); each sandboxed step gets a fresh copy
+        pristine = os.path.join(work, 'cargo-pristine')
+        os.rename(chome, pristine)
         git(wt, 'worktree', 'add', '--detach', tmp, base + '^{commit}')
         added = True
         git(tmp, 'read-tree', '-u', '--reset', tree)
@@ -490,9 +509,13 @@ def rust_gate(argv, cmd):
         env.update({k: v for k, v in env_in.items() if k in ('DJANGO_SETTINGS_MODULE', 'PYTHONUNBUFFERED', 'TZ', 'LANG', 'LC_ALL', 'NO_COLOR', 'FORCE_COLOR', 'CI') or re.fullmatch(r'[A-Z][A-Z0-9_]{0,40}_TEST_DSN', k)})
         env.update({k: v for k, v in henv.items() if k != 'LANG'}, PATH=guard + ':' + path, CARGO_TARGET_DIR=target, CARGO_NET_OFFLINE='true', LLVM_COV=llvm[0], LLVM_PROFDATA=llvm[1])
         log, lcov = os.path.join(work, 'log'), os.path.join(rep, 'cov.lcov')
-        def fresh():
-            shutil.rmtree(target, ignore_errors=True)
-            os.mkdir(target)
+        def fresh(tgt=True):
+            for d in ((target, chome) if tgt else (chome,)):
+                if os.path.lexists(d):
+                    shutil.rmtree(d)
+            if tgt:
+                os.mkdir(target)
+            shutil.copytree(pristine, chome, symlinks=True)
         steps = ['cargo', 'llvm-cov', '--no-report', 'test'] + argv[2:]
         keep = dbsnap(env)
         try:
@@ -500,6 +523,7 @@ def rust_gate(argv, cmd):
             code, tail = run(['cargo', 'llvm-cov', '--version'], tmp, env, log, [chome, target], [home])
             if code != 0:
                 emit('not_run', 'no coverage tool: cargo llvm-cov --version exit %d' % code)
+            started.append(1)
             code, tail = run(steps, tmp, env, log, [chome, target], [home])
             if code != 0:
                 if rust_blob(base, 'Cargo.lock') != rust_blob(tree, 'Cargo.lock') or any(os.path.basename(x) == 'Cargo.toml' for x in names):
@@ -517,6 +541,7 @@ def rust_gate(argv, cmd):
                 if bc == 0:
                     emit('not_run', 'tree red, base green: the judged tree fails test_cmd in the scratch copy (exit %d)' % code)
                 emit('not_run', 'baseline red in scratch copy at the tree and at the base (exit %d, %d): the environment' % (code, bc))
+            fresh(False)
             code, tail = run(['cargo', 'llvm-cov', 'report', '--lcov', '--output-path', lcov], tmp, env, log, [target, rep], [home, chome])
             if code != 0:
                 sys.exit('cargo llvm-cov report exit %d: %s' % (code, tail[-500:]))
@@ -535,10 +560,14 @@ def rust_gate(argv, cmd):
                 # no record: cargo llvm-cov reports every compiled file that holds a fn body (unused ones at 0), so a
                 # file with no fn body (mod, use, struct, enum, const, trait signatures) has nothing to measure; one
                 # with a fn body was not compiled: every added line that is not blank or a // comment (fail closed)
-                with open(os.path.join(tmp, p), 'rb') as fh:
-                    text = fh.read().decode('utf-8', 'replace').split('\n')
-                body = re.search(r'\bfn\b[^;{]*\{', '\n'.join(x for x in text if not x.strip().startswith('//')))
-                lines = [x for x in want[p] if x <= len(text) and text[x - 1].strip() and not text[x - 1].strip().startswith('//')] if body else []
+                # security review: the judged tree object, never the copy the test step could change; a symlink, a
+                # missing or an unreadable blob fails closed (every added line)
+                b = rust_blob(tree, p)
+                if b is None or b[0] not in (b'100644', b'100755') or b[1] is None:
+                    lines = list(want[p])
+                else:
+                    text = b[1].decode('utf-8', 'replace').split('\n')
+                    lines = [x for x in want[p] if x <= len(text) and text[x - 1].strip() and not text[x - 1].strip().startswith('//')] if rust_has_body(b[1].decode('utf-8', 'replace')) else []
             if lines and n < CAP:
                 findings.append({'path': p, 'lines': lines[:CAP - n]})
             n += len(lines)
@@ -592,7 +621,10 @@ else:
     try:
         rust_gate(argv, cmd)
     except Exception as e:
-        # review F2: any unexpected error (MemoryError, an unreadable dir) is still a verdict, never a traceback
+        # review F2: an unexpected error before the first test step is a not_run verdict, never a traceback; after it
+        # (security review) a non-zero exit, so a red tree never ends as a plain not_run
+        if started:
+            sys.exit('Rust coverage gate error after the first test step: %s: %s' % (type(e).__name__, str(e)[:300]))
         emit('not_run', 'internal error in the Rust coverage gate: %s: %s' % (type(e).__name__, str(e)[:300]))
 if any(os.path.basename(x) in REFUSED for x in argv):
     sys.exit('refusing a terraform-family program in test_cmd')

@@ -21,6 +21,10 @@ max 9.0.14 (yaadgaar `#249`, child B of `#146`): the coverage gate has a Rust br
 - The plan base copy is streamed to disk (`git archive`), so large base files no longer exhaust the program's
   memory limit, and any unexpected error in the Rust branch still prints a `not_run` verdict.
 - An extension-less `rust-toolchain` in TOML form is read as `clippy_check.py` reads it.
+- Security review: the fetched cargo home stays pristine, and every sandboxed step (the test step, the base re-run
+  and the report step) gets a fresh copy of it. An unexpected error after the first test step exits non-zero, so a
+  red tree never ends as a plain `not_run`. The no-record check reads the judged tree object (a symlink or an
+  unreadable blob fails closed), and its fn-body scan is bracket-aware (`fn f(x: [u8; 4]) {` is a body).
 
 ## [9.0.13] - 2026-12-23
 

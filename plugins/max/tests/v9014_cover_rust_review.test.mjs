@@ -23,8 +23,8 @@ import { HERE, HAVE_PY, spawnSync, BWRAP_PASS, bwrapOk } from "./harness.mjs";
 const PROG = join(HERE, "..", "scripts", "cover_diff.py");
 const PY = HAVE_PY ? spawnSync("python3", ["-I", "-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).stdout.trim() : null;
 const which = (n) => spawnSync("sh", ["-c", "command -v " + n], { encoding: "utf8" }).stdout.trim();
-const [GIT, ENVBIN, GREP, READLINK, SH] = ["git", "env", "grep", "readlink", "sh"].map(which);
-const SKIP = !HAVE_PY || !GIT || !ENVBIN || !GREP || !READLINK || !SH;
+const [GIT, ENVBIN, GREP, READLINK, SH, CHMOD, MKDIR] = ["git", "env", "grep", "readlink", "sh", "chmod", "mkdir"].map(which);
+const SKIP = !HAVE_PY || !GIT || !ENVBIN || !GREP || !READLINK || !SH || !CHMOD || !MKDIR;
 
 function g(cwd, ...a) {
   const r = spawnSync(GIT, a, { cwd, encoding: "utf8", env: { PATH: process.env.PATH, HOME: cwd, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", GIT_CONFIG_NOSYSTEM: "1" } });
@@ -40,7 +40,8 @@ const LCOV = "SF:$(pwd)/src/lib.rs\nDA:1,1\nDA:2,1\nDA:3,1\nDA:5,0\nDA:6,0\nDA:7
 // opts: files ({path: text} added in the judged tree), links ({path: target} symlinks in the judged tree),
 //   baseFiles ({path: Buffer|string} in the base), treeExit (test step exit when src/lib.rs has 'uncovered'),
 //   env (plan env), cmd, mariadb (a stub mariadb on PATH), sysrootMode (mode of <sysroot>/lib/rustlib),
-//   ulimitKb (an address-space limit for the program)
+//   ulimitKb (an address-space limit for the program), hook (shell run first in every `cargo llvm-cov` call; $2 is
+//   the subcommand, @D@ the fixture dir)
 function fixture(opts = {}) {
   const d = realpathSync(mkdtempSync(join(tmpdir(), "fleet-9014r-")));
   const wt = join(d, "wt");
@@ -97,8 +98,10 @@ function fixture(opts = {}) {
     logCall("cargo") +
       'case "$1" in\n' +
       "  locate-project) shift; while [ \"$#\" -gt 0 ]; do if [ \"$1\" = --manifest-path ]; then " + READLINK + ' -f "$2"; exit 0; fi; shift; done; exit 1 ;;\n' +
-      "  fetch) exit 0 ;;\n" +
+      '  fetch) : > "$CARGO_HOME/fetched"; exit 0 ;;\n' +
       "  llvm-cov)\n" +
+      (opts.hook || "").replace(/@D@/g, d) +
+      "\n" +
       '    case "$2" in\n' +
       "      --version) exit 0 ;;\n" +
       "      --no-report) if " + GREP + " -q uncovered src/lib.rs; then exit " + (opts.treeExit || 0) + "; else exit 0; fi ;;\n" +
@@ -123,6 +126,11 @@ function fixture(opts = {}) {
     env: Object.assign({ PATH: bin, HOME: join(d, "home"), RUSTUP_HOME: join(d, "rustup") }, bwrapOk(bin)),
   });
   if (opts.sysrootMode !== undefined) chmodSync(rl, 0o755);
+  // a dir a hook made unreadable (its path in <d>/locked) is made removable again
+  if (existsSync(join(d, "locked"))) for (const p of readFileSync(join(d, "locked"), "utf8").split("\n").filter(Boolean)) if (existsSync(p)) {
+        chmodSync(p, 0o755);
+        rmSync(dirname(dirname(p)), { recursive: true, force: true });
+      }
   let out = null;
   try {
     out = JSON.parse(r.stdout);
@@ -145,7 +153,7 @@ function fixture(opts = {}) {
     bw.push({ argv: cur.slice(i + 1).join(" "), binds });
     cur = [];
   }
-  const res = { r, out, calls: lines(log), bw, envs: existsSync(envlog) ? readFileSync(envlog, "utf8") : "" };
+  const res = { r, out, calls: lines(log), bw, steps: lines(join(d, "steps.log")), envs: existsSync(envlog) ? readFileSync(envlog, "utf8") : "" };
   rmSync(d, { recursive: true, force: true });
   return res;
 }
@@ -296,4 +304,67 @@ test("9.0.14 review M26 (triangulation): a green tree makes no database reset", 
   const x = fixture({ env, mariadb: true });
   check(x, "ran", [LIB_FINDING], "3 uncovered added line(s) in 1 file(s)");
   assert.ok(!x.calls.some((l) => l.includes("DROP DATABASE")), x.calls.join("\n"));
+});
+
+// security review 1: the fetched cargo home stays pristine; every sandboxed step gets a fresh copy of it
+const STEPLOG = (extra) =>
+  '[ -e "$CARGO_HOME/planted" ] && p=yes || p=no; [ -e "$CARGO_HOME/fetched" ] && f=yes || f=no; echo "$2 planted=$p fetched=$f" >> \'@D@/steps.log\'\n' +
+  'if [ "$2" = --no-report ]; then : > "$CARGO_HOME/planted"; fi\n' +
+  (extra || "");
+
+test("9.0.14 security 1: a file the tree test step plants in CARGO_HOME is gone at the report step; the fetched files stay", { skip: SKIP }, () => {
+  const x = fixture({ hook: STEPLOG() });
+  check(x, "ran", [LIB_FINDING], "3 uncovered added line(s) in 1 file(s)");
+  assert.deepEqual(x.steps, ["--version planted=no fetched=yes", "--no-report planted=no fetched=yes", "report planted=no fetched=yes"]);
+});
+
+test("9.0.14 security 1 (red path): the base re-run does not see the tree run's planted file", { skip: SKIP }, () => {
+  const x = fixture({ hook: STEPLOG(), treeExit: 3 });
+  assert.equal(x.out?.reason, "tree red, base green: the judged tree fails test_cmd in the scratch copy (exit 3)", x.r.stdout + x.r.stderr);
+  assert.deepEqual(x.steps, ["--version planted=no fetched=yes", "--no-report planted=no fetched=yes", "--no-report planted=no fetched=yes"]);
+});
+
+// security review 2: after the first sandboxed test step an unexpected error is a non-zero exit, never a not_run
+const LOCK_TARGET =
+  'if [ "$2" = --no-report ]; then ' + MKDIR + ' -p "$CARGO_TARGET_DIR/x/y"; ' + CHMOD + ' 000 "$CARGO_TARGET_DIR/x"; echo "$CARGO_TARGET_DIR/x" >> \'@D@/locked\'; fi\n';
+
+test("9.0.14 security 2: a red tree whose test step leaves an undeletable target dir ends with a non-zero exit, no not_run verdict", { skip: SKIP || process.getuid?.() === 0 }, () => {
+  const x = fixture({ hook: LOCK_TARGET, treeExit: 3 });
+  assert.notEqual(x.r.status, 0, x.r.stdout);
+  assert.equal(x.out, null, x.r.stdout);
+  assert.match(x.r.stderr, /after the first test step/);
+});
+
+test("9.0.14 security 2 (triangulation): an error before any test step is still a not_run verdict", { skip: SKIP || process.getuid?.() === 0 }, () => {
+  const x = fixture({ sysrootMode: 0, treeExit: 3 });
+  assert.equal(x.r.status, 0, x.r.stderr);
+  assert.equal(x.out?.status, "not_run");
+});
+
+// security review 3: the fn-body scan is bracket-aware and fails closed
+test("9.0.14 security 3: a fn with a `;` inside a bracket in its signature and no record fails closed", { skip: SKIP }, () => {
+  const files = {
+    "src/arr.rs": "pub fn f(x: [u8; 4]) -> u8 {\n    x[0]\n}\n",
+    "src/cg.rs": "pub fn g<T: Copy, const N: usize>(a: [T; N]) -> [T; N] {\n    a\n}\n",
+  };
+  check(fixture({ files }), "ran", [{ path: "src/arr.rs", lines: [1, 2, 3] }, { path: "src/cg.rs", lines: [1, 2, 3] }, LIB_FINDING], "9 uncovered added line(s) in 3 file(s)");
+});
+
+test("9.0.14 security 3: bodiless trait and extern signatures with bracketed `;` give no finding; a fn in a block comment fails closed", { skip: SKIP }, () => {
+  const files = { "src/tr2.rs": "pub trait T {\n    fn h(&self, x: [u8; 2]) -> [u8; 2];\n}\nextern \"C\" {\n    fn ext(p: *const [u8; 4]);\n}\npub type F = fn([u8; 3]);\n" };
+  check(fixture({ files }), "ran", [LIB_FINDING], "3 uncovered added line(s) in 1 file(s)");
+  const files2 = { "src/bc.rs": "/*\nfn hidden() {}\n*/\npub struct Q;\n" };
+  check(fixture({ files: files2 }), "ran", [{ path: "src/bc.rs", lines: [1, 2, 3, 4] }, LIB_FINDING], "7 uncovered added line(s) in 2 file(s)");
+});
+
+// security review 4: the no-record check reads the judged tree object, not the copy the test step can change
+test("9.0.14 security 4: a test step that rewrites a no-record .rs file to be code-free does not hide its lines", { skip: SKIP }, () => {
+  const hook = 'if [ "$2" = --no-report ]; then printf "pub struct X;\\n" > src/extra.rs; fi\n';
+  const x = fixture({ files: { "src/extra.rs": "pub fn e() -> i32 {\n    1\n}\n" }, hook });
+  check(x, "ran", [{ path: "src/extra.rs", lines: [1, 2, 3] }, LIB_FINDING], "6 uncovered added line(s) in 2 file(s)");
+});
+
+test("9.0.14 security 4: a .rs symlink with no record fails closed (its added line is a finding)", { skip: SKIP }, () => {
+  const x = fixture({ links: { "src/link.rs": "struct_only.rs" } });
+  check(x, "ran", [LIB_FINDING, { path: "src/link.rs", lines: [1] }], "4 uncovered added line(s) in 2 file(s)");
 });
