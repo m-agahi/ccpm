@@ -5028,3 +5028,13 @@ Residual 1b (no code change, a known limitation): the host prefill drops every U
 included, on purpose. With a private or authenticated index the sync fails, wipes the gate cache and the
 gate gives not_run, never a pass.
 ```
+
+### 9.0.14 (yaadgaar #249)
+
+```text
+The sentence at line 4528 ("The program re-checks the pytest shape itself and runs nothing else") now holds only
+for a repo with no root Cargo.toml. With a root Cargo.toml in the judged tree and a `cargo test` test_cmd,
+cover_diff.py takes its Rust branch: one locked `cargo fetch` of the plan base into a per-run cargo home, then
+`cargo llvm-cov` in the sandbox (offline) over the copy, and a lcov report mapped onto the added lines of the
+changed production .rs files. The pytest and uv paths, the UV_PREFILL block and sandbox.py do not change.
+```

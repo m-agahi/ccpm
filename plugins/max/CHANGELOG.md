@@ -1,5 +1,38 @@
 # Changelog
 
+## [9.0.14] - 2026-12-23
+
+max 9.0.14 (yaadgaar `#249`, child B of `#146`): the coverage gate has a Rust branch.
+
+### Added
+
+- `cover_diff.py` measures a Rust change. With a root `Cargo.toml` in the judged tree and a `cargo test` test_cmd
+  (the arguments `--lib`, `--tests`, `--all-features`, `--workspace`, `-q`, `--test <name>`, `-p <name>`,
+  `--package <name>` and `-- <test names> --exact` only), it runs `cargo fetch --locked` once from the plan base
+  `Cargo.lock` into a per-run cargo home, then `cargo llvm-cov` offline in the sandbox, and lists the added lines
+  of changed production `.rs` files that the lcov report shows with a zero count. `tests/`, `examples/`,
+  `benches/` and `build.rs` files are named in the reason as not measured. No base `Cargo.lock`, no `cargo`,
+  `cargo-llvm-cov` or `rustc`, or a toolchain with no `llvm-tools` component: `not_run`, and nothing is installed.
+  Every `.cargo` entry and the root toolchain files are removed from both copies, a path toolchain is refused,
+  and the env of every cargo call is built from nothing. The Python and uv paths do not change.
+- A changed `.rs` file with no lcov record and no `fn` token in its raw text (a mod-only `lib.rs` or `mod.rs`, or a
+  struct, enum or const file) gives no finding: cargo llvm-cov reports every compiled file that holds a fn body. Any
+  `fn` token (a body, a bodiless trait fn, a comment or a string) fails closed: every added line is a finding.
+- The plan base copy is streamed to disk (`git archive`), so large base files no longer exhaust the program's
+  memory limit. An unexpected error before the first test step prints a `not_run` verdict.
+- An extension-less `rust-toolchain` in TOML form is read as `clippy_check.py` reads it.
+- Security review: the fetched cargo home stays pristine, and every sandboxed step (the test step, the base re-run
+  and the report step) gets a fresh copy of it. An unexpected error after the first test step exits non-zero, so a
+  red tree never ends as a plain `not_run`. The no-record check reads the judged tree object (a symlink or an
+  unreadable blob fails closed).
+- In a file with an lcov record, an added line with no DA row is a finding when the judged file names `cfg(` (other
+  than a plain `cfg(test)`), `cfg_attr(`, `coverage(off)` or `macro_rules!` anywhere, whitespace-tolerant: cargo
+  llvm-cov writes no DA row for an inactive cfg item or an unused macro arm. Whole lines that are blank, a lone
+  brace, a `//` comment, a bare attribute, or a `use`, `mod` or `extern crate` item are left out. Other files keep the rule that a line with no DA row is not
+  executable.
+- `tests/`, `examples/`, `benches/` and `build.rs` are left out only directly under a crate root (a dir with a
+  `Cargo.toml` in the judged tree), so `src/tests/mod.rs` is measured as production code.
+
 ## [9.0.13] - 2026-12-23
 
 max 9.0.13 (yaadgaar `#236`, car 11 of `#126`): the result reports the budget it spent.

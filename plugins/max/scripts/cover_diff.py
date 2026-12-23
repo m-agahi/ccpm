@@ -148,6 +148,13 @@ def fleet_git_c(cwd):
 # --no-install-project, and a sync inside would not outlive its fresh sandbox): the judged lock is not installed.
 # A failed probe there is not_run, and so is a red coverage run after a green plain baseline (the judged lock
 # needs packages the base lock does not provide, or the venv and the host test env differ), never an error.
+# 9.0.14 (yaadgaar #249, child B of #146): a Rust branch. A `cargo test` test_cmd (allowlisted arguments only) in a repo with a
+# Cargo.toml at the root of the judged tree runs `cargo llvm-cov` instead of the pytest shapes (rust_gate, defined before the
+# argv parse). One host `cargo fetch --locked` of the plan base files (cwd /, a base copy outside the worktree and the copy,
+# every .cargo entry and root toolchain file removed) fills a per-run cargo home; the sandboxed runs are offline with an env
+# built from nothing. The added lines of changed production .rs files whose lcov counts are all 0 are findings. No Cargo.lock
+# at the plan base, no cargo, cargo-llvm-cov or rustc, or a toolchain with no llvm-tools component: not_run (nothing is installed).
+# A changed .rs file with no lcov record and no fn token in its raw text is not executable (no finding); any fn token fails closed.
 import hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 DEADLINE, CAP = 540, 400
 SANDBOX_SHA256 = '4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b'
@@ -265,6 +272,321 @@ def run(argv, cwd, env, log, rw=(), ro=()):
     checked.append(1)
     with open(log, 'rb') as fh:
         return r['exit'], fh.read()[-2000:].decode('utf-8', 'replace')
+# 9.0.14 (yaadgaar #249): the Rust branch. A cargo test test_cmd in a repo with a Cargo.toml at its root runs here instead
+# of the pytest shapes below (the code under the markers further down and the pytest path do not change).
+def rust_blob(rev, n):
+    # (mode, bytes) of a root path of a tree; None when absent or not a blob; the bytes are None over 16 MiB
+    r = subprocess.run(G + [*fleet_git_c(wt), 'ls-tree', '-z', rev, '--', n], capture_output=True, stdin=subprocess.DEVNULL)
+    m = re.match(rb'(\d+) blob ([0-9a-f]{40,64})\t', r.stdout) if r.returncode == 0 else None
+    if not m:
+        return None
+    z = subprocess.run(G + [*fleet_git_c(wt), 'cat-file', '-s', m.group(2).decode()], capture_output=True, stdin=subprocess.DEVNULL)
+    if z.returncode != 0 or not z.stdout.strip().isdigit():
+        return None
+    if int(z.stdout) > 16777216:
+        return (m.group(1), None)
+    r = subprocess.run(G + [*fleet_git_c(wt), 'cat-file', 'blob', m.group(2).decode()], capture_output=True, stdin=subprocess.DEVNULL)
+    return (m.group(1), r.stdout) if r.returncode == 0 else None
+def rust_args(t):
+    # the first token of the cargo test arguments outside the allowlist, else None
+    i = 0
+    while i < len(t) and t[i] != '--':
+        if t[i] in ('--lib', '--tests', '--all-features', '--workspace', '-q'):
+            i += 1
+        elif t[i] in ('--test', '-p', '--package'):
+            if i + 1 >= len(t):
+                return t[i]
+            if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}', t[i + 1]):
+                return t[i + 1]
+            i += 2
+        else:
+            return t[i]
+    for x in t[i + 1:]:
+        if x != '--exact' and not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_:]{0,255}', x):
+            return x
+    return None
+def rust_rustup_home():
+    # the one RUSTUP_HOME rule of every call: the program's own value, else <HOME>/.rustup; only an absolute existing dir
+    v = os.environ.get('RUSTUP_HOME') or os.path.join(os.environ.get('HOME', ''), '.rustup')
+    return v if os.path.isabs(v) and os.path.isdir(v) else None
+def rust_toolchain(rev):
+    # (channel or None, the refused file name or None): rust-toolchain.toml first, then the one-line rust-toolchain
+    chan = None
+    for name in ('rust-toolchain.toml', 'rust-toolchain'):
+        b = rust_blob(rev, name)
+        if b is None:
+            continue
+        if b[0] not in (b'100644', b'100755') or b[1] is None:
+            return None, name
+        try:
+            # as clippy_check.py: a one-line plain channel in rust-toolchain, else the TOML form (no path key)
+            c = b[1].decode('utf-8').strip()
+            if name.endswith('.toml') or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', c):
+                import tomllib
+                t = tomllib.loads(b[1].decode('utf-8')).get('toolchain')
+                c = t.get('channel') if isinstance(t, dict) and 'path' not in t else None
+        except Exception:
+            c = None
+        if not isinstance(c, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', c):
+            return None, name
+        chan = chan or c
+    return chan, None
+def rust_strip(d):
+    # every .cargo entry at any depth and the root toolchain files: repo config never steers a cargo call
+    for root, dirs, files in os.walk(d):
+        for n in dirs + files:
+            p = os.path.join(root, n)
+            if n == '.cargo':
+                shutil.rmtree(p) if os.path.isdir(p) and not os.path.islink(p) else os.unlink(p)
+        dirs[:] = [x for x in dirs if x != '.cargo']
+    for n in ('rust-toolchain.toml', 'rust-toolchain'):
+        p = os.path.join(d, n)
+        if os.path.isdir(p) and not os.path.islink(p):
+            shutil.rmtree(p)
+        elif os.path.lexists(p):
+            os.unlink(p)
+def rust_lcov(text, root):
+    # {path relative to root: {line: summed count}} of the lcov records under root; any other path is ignored
+    root, got, cur = os.path.realpath(root), {}, None
+    for ln in text.split('\n'):
+        ln = ln.strip()
+        if ln.startswith('SF:'):
+            p = os.path.realpath(os.path.join(root, ln[3:]))
+            cur = os.path.relpath(p, root) if p.startswith(root + '/') else None
+            if cur is not None:
+                got.setdefault(cur, {})
+        elif ln.startswith('DA:') and cur is not None:
+            f = ln[3:].split(',')
+            try:
+                l, c = int(f[0]), int(f[1])
+            except (ValueError, IndexError):
+                continue
+            got[cur][l] = got[cur].get(l, 0) + max(c, 0)
+    return got
+started = []
+# review B2: whole-line forms of a bare attribute, a use item, a mod header and an extern crate item (no code after them)
+QUIET = (r'#!?\[[^\[\]]*(\[[^\[\]]*\][^\[\]]*)*\]', r'(pub(\([^)]*\))?\s+)?use\s[^;{}]*(\{[^;]*\})?[^;]*;',
+         r'(pub(\([^)]*\))?\s+)?mod\s+\w+\s*(;|\{)', r'extern\s+crate\s+\w+(\s+as\s+\w+)?\s*;')
+def rust_gate(argv, cmd):
+    global work, tmp
+    if rust_blob(tree, 'Cargo.toml') is None:
+        emit('not_run', 'unsupported: the coverage gate runs a pytest test_cmd only (got ' + cmd + ')')
+    if argv[:2] != ['cargo', 'test']:
+        emit('not_run', 'unsupported: the coverage gate runs only a cargo test test_cmd in a Rust repo (Cargo.toml at the root) (got ' + cmd + ')')
+    bad = rust_args(argv[2:])
+    if bad is not None:
+        emit('not_run', 'unsupported: cargo test argument ' + bad + ' (allowed: --lib, --tests, --all-features, --workspace, -q, --test <name>, -p <name>, --package <name>, then -- with test names and --exact)')
+    if any(os.path.basename(x) in REFUSED for x in argv):
+        sys.exit('refusing a terraform-family program in test_cmd')
+    lock = rust_blob(base, 'Cargo.lock')
+    if lock is None or lock[1] is None:
+        emit('not_run', 'no Cargo.lock at the plan base (a Cargo.lock under 16 MiB is needed: the locked fetch reads it)')
+    scratch = os.path.join(os.path.realpath(os.path.dirname(os.path.realpath(wt))), 'scratch')
+    path = host_path = clean_path((wt, scratch))
+    if 'PATH' in env_in:
+        ents = [e for e in env_in.pop('PATH').split(':') if e]
+        if not all(os.path.isabs(e) for e in ents) or any(os.path.lexists(os.path.join(e, n)) for e in ents for n in REFUSED):
+            sys.exit('refusing an env PATH with a relative entry or a terraform-family name')
+        path = ':'.join(ents + [path])
+    if any(shutil.which(n, path=path) != shutil.which(n, path=_RAW_PATH) for n in REFUSED):
+        sys.exit('refusing a PATH that resolves a terraform-family name differently from the agent PATH')
+    cargo, llvmcov, rustc = shutil.which('cargo', path=host_path), shutil.which('cargo-llvm-cov', path=path), shutil.which('rustc', path=host_path)
+    for tool, found in (('cargo', cargo), ('cargo-llvm-cov', llvmcov), ('rustc', rustc)):
+        if not found:
+            emit('not_run', 'no coverage tool: ' + tool + ' is not on PATH')
+    # the added lines of the changed production .rs files; .rs files cargo llvm-cov leaves out, and other source files, are listed
+    names = os.fsdecode(git(wt, 'diff', '--name-only', '-z', *D, base, tree)).split('\0')
+    want, other, unm, marked = {}, [], [], set()
+    # review H2: tests/, examples/, benches/ and build.rs are left out only directly under a crate root (a dir with a Cargo.toml)
+    roots = [x[:-len('Cargo.toml')] for x in os.fsdecode(git(wt, 'ls-tree', '-r', '-z', '--name-only', tree)).split('\0') if x == 'Cargo.toml' or x.endswith('/Cargo.toml')]
+    for n in os.fsdecode(git(wt, 'diff', '--name-only', '-z', '--diff-filter=AMT', *D, base, tree)).split('\0'):
+        if not n or n in exclude:
+            continue
+        if not n.endswith('.rs'):
+            if n.endswith(CODE + ('.py',)):
+                other.append(n)
+            continue
+        if any(n.startswith(r) and (n[len(r):] == 'build.rs' or n[len(r):].split('/')[0] in ('tests', 'examples', 'benches') and '/' in n[len(r):]) for r in roots):
+            unm.append(n)
+            continue
+        out = git(wt, 'diff', '-U0', *D, base, tree, '--', n)
+        if not out.startswith(b'diff --git '):
+            sys.exit('no diff section for a listed path: ' + show(n))
+        hunks = list(re.finditer(r'^@@ -\S+ \+(\d+)(?:,(\d+))? @@', out.decode('utf-8', 'replace'), re.M))
+        if hunks:
+            rows = [x for m in hunks for x in range(int(m.group(1)), int(m.group(1)) + int(m.group(2) if m.group(2) is not None else 1))]
+        else:
+            rows = list(range(1, len(git(wt, 'cat-file', 'blob', tree + ':' + n).decode('utf-8', 'replace').rstrip('\n').split('\n')) + 1))
+        if rows:
+            want[n] = rows
+        # review H1/B1: a judged file naming cfg(, cfg_attr(, coverage(off) or macro_rules! anywhere (whitespace-tolerant)
+        # can leave lines with no DA row; a plain cfg(test) does not count (cargo llvm-cov test compiles it, so its lines
+        # have DA rows). A missing or oversized blob counts as marked.
+        b = rust_blob(tree, n)
+        if b is None or b[1] is None or re.search(r'\bcfg_attr\s*\(|\bcfg\s*\(|\bcoverage\s*\(\s*off\s*\)|\bmacro_rules\s*!', re.sub(r'\bcfg\s*\(\s*test\s*\)', '', b[1].decode('utf-8', 'replace'))):
+            marked.add(n)
+    notes = [x for x in (('not measured (tests, examples, benches or build.rs): ' + ', '.join(sorted(unm))) if unm else None,
+                         ('not measured (not rust): ' + ', '.join(sorted(other))) if other else None) if x]
+    if not want:
+        emit('partial' if other else 'ran', '; '.join(['no added line in a production .rs file'] + notes))
+    chan, refused = rust_toolchain(tree)
+    if refused:
+        emit('not_run', refused + ' is refused (a symlink, a path toolchain, or no plain channel of at most 64 characters)')
+    shown = chan or 'default'
+    os.makedirs(scratch, exist_ok=True)
+    work = tempfile.mkdtemp()
+    guard = tempfile.mkdtemp(prefix='guard-', dir=scratch)
+    tmp = tempfile.mkdtemp(prefix='copy-', dir=scratch)
+    added = False
+    try:
+        for n in REFUSED:
+            os.symlink(shutil.which(n, path=_RAW_PATH) or shutil.which('false', path=_RAW_PATH) or '/bin/false', os.path.join(guard, n))
+        home, chome, rep, target, src = (os.path.join(work, x) for x in ('home', 'cargo-home', 'rep', 'target', 'base-src'))
+        for x in (home, chome, rep, src):
+            os.mkdir(x)
+        rh = rust_rustup_home()
+        # the host calls: cwd /, an env built from nothing, no network switch off, the toolchain pinned by the judged tree
+        henv = {'PATH': host_path, 'HOME': home, 'CARGO_HOME': chome, 'RUSTUP_AUTO_INSTALL': '0', 'CARGO_TERM_COLOR': 'never', 'LANG': 'C.UTF-8'}
+        henv.update(({'RUSTUP_HOME': rh} if rh else {}), **({'RUSTUP_TOOLCHAIN': chan} if chan else {}))
+        def host(av, t):
+            try:
+                return subprocess.run(av, cwd='/', env=henv, stdin=subprocess.DEVNULL, capture_output=True, preexec_fn=lift, timeout=t), None
+            except subprocess.TimeoutExpired:
+                return None, 'timed out after %d s' % t
+            except OSError as e:
+                return None, str(e)
+        def why(r, w, what):
+            return what + ' ' + (w or 'exit %d: %s' % (r.returncode, (r.stdout + r.stderr).decode('utf-8', 'replace').strip()[-300:]))
+        r, w = host([rustc, '--print', 'sysroot'], max(1, min(60, left() - 60)))
+        root = r.stdout.decode('utf-8', 'replace').strip() if r is not None and r.returncode == 0 else ''
+        if not os.path.isabs(root):
+            emit('not_run', 'no coverage tool: toolchain %s is not installed or not usable (%s)' % (shown, why(r, w, 'rustc --print sysroot') if r is None or r.returncode else 'rustc printed no absolute sysroot'))
+        llvm = None
+        rl = os.path.join(root, 'lib', 'rustlib')
+        for t in sorted(os.listdir(rl)) if os.path.isdir(rl) else []:
+            fs = [os.path.join(rl, t, 'bin', x) for x in ('llvm-cov', 'llvm-profdata')]
+            if all(os.path.isfile(f) and os.stat(f).st_mode & 0o111 for f in fs):
+                llvm = fs
+                break
+        if not llvm:
+            emit('not_run', 'no coverage tool: toolchain %s has no llvm-tools component (nothing is installed)' % shown)
+        # B2: the plan base's files (never the judged tree) in the work dir, then one locked fetch into the run's cargo home
+        # streamed (git archive | tarfile, one member at a time): regular files only, nothing buffered whole
+        import tarfile
+        ar = subprocess.Popen(G + [*fleet_git_c(wt), 'archive', '--format=tar', base + '^{tree}'], stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with tarfile.open(fileobj=ar.stdout, mode='r|') as tf:
+            for m in tf:
+                if m.isfile():
+                    tf.extract(m, src, filter='data')
+        if ar.wait() != 0:
+            sys.exit('git archive of the plan base failed')
+        rust_strip(src)
+        man = os.path.join(src, 'Cargo.toml')
+        r, w = host([cargo, 'locate-project', '--workspace', '--message-format', 'plain', '--manifest-path', man], max(1, min(60, left() - 60)))
+        if r is None or r.returncode != 0:
+            emit('not_run', 'cargo fetch prefill failed: ' + why(r, w, 'cargo locate-project'))
+        got = r.stdout.decode('utf-8', 'replace').strip()
+        if not os.path.isabs(got) or os.path.realpath(got) != os.path.realpath(man):
+            emit('not_run', 'cargo fetch prefill refused: cargo locate-project printed ' + (got or 'nothing') + ', not the plan base Cargo.toml (an ancestor workspace root)')
+        t = max(1, min(300, left() - 60))
+        r, w = host([cargo, 'fetch', '--locked', '--manifest-path', man], t)
+        if r is None or r.returncode != 0:
+            emit('not_run', 'cargo fetch prefill failed: ' + why(r, w, 'cargo fetch'))
+        # security review: the fetched cargo home stays pristine (hidden from the sandbox); each sandboxed step gets a fresh copy
+        pristine = os.path.join(work, 'cargo-pristine')
+        os.rename(chome, pristine)
+        git(wt, 'worktree', 'add', '--detach', tmp, base + '^{commit}')
+        added = True
+        git(tmp, 'read-tree', '-u', '--reset', tree)
+        rust_strip(tmp)
+        # the sandbox env, built from nothing: the allowlisted plan names, the *_TEST_DSN names and this program's own values
+        env = {'LANG': 'C.UTF-8'}
+        env.update({k: v for k, v in env_in.items() if k in ('DJANGO_SETTINGS_MODULE', 'PYTHONUNBUFFERED', 'TZ', 'LANG', 'LC_ALL', 'NO_COLOR', 'FORCE_COLOR', 'CI') or re.fullmatch(r'[A-Z][A-Z0-9_]{0,40}_TEST_DSN', k)})
+        env.update({k: v for k, v in henv.items() if k != 'LANG'}, PATH=guard + ':' + path, CARGO_TARGET_DIR=target, CARGO_NET_OFFLINE='true', LLVM_COV=llvm[0], LLVM_PROFDATA=llvm[1])
+        log, lcov = os.path.join(work, 'log'), os.path.join(rep, 'cov.lcov')
+        def fresh(tgt=True):
+            for d in ((target, chome) if tgt else (chome,)):
+                if os.path.lexists(d):
+                    shutil.rmtree(d)
+            if tgt:
+                os.mkdir(target)
+            shutil.copytree(pristine, chome, symlinks=True)
+        steps = ['cargo', 'llvm-cov', '--no-report', 'test'] + argv[2:]
+        keep = dbsnap(env)
+        try:
+            fresh()
+            code, tail = run(['cargo', 'llvm-cov', '--version'], tmp, env, log, [chome, target], [home])
+            if code != 0:
+                emit('not_run', 'no coverage tool: cargo llvm-cov --version exit %d' % code)
+            started.append(1)
+            code, tail = run(steps, tmp, env, log, [chome, target], [home])
+            if code != 0:
+                if rust_blob(base, 'Cargo.lock') != rust_blob(tree, 'Cargo.lock') or any(os.path.basename(x) == 'Cargo.toml' for x in names):
+                    emit('not_run', 'tree red with a Cargo.lock or Cargo.toml that differs from the plan base (exit %d): the sandbox has no network and the gate cargo home holds the plan base lock only' % code)
+                git(tmp, 'read-tree', '-u', '--reset', base)
+                git(tmp, 'clean', '-ffdxq')
+                rust_strip(tmp)
+                cmd2, res = helper('dbreset', {'env': env, 'keep': keep})
+                subprocess.run(cmd2, env=os.environ, stdin=subprocess.DEVNULL, capture_output=True, preexec_fn=lift, timeout=max(1, left()))
+                r = result(res)
+                if not r or not r.get('ok'):
+                    emit('not_run', 'tree red, base not re-run: ' + (r['reason'] if r else 'the database reset gave no result'))
+                fresh()
+                bc, tail = run(steps, tmp, env, log, [chome, target], [home])
+                if bc == 0:
+                    emit('not_run', 'tree red, base green: the judged tree fails test_cmd in the scratch copy (exit %d)' % code)
+                emit('not_run', 'baseline red in scratch copy at the tree and at the base (exit %d, %d): the environment' % (code, bc))
+            fresh(False)
+            code, tail = run(['cargo', 'llvm-cov', 'report', '--lcov', '--output-path', lcov], tmp, env, log, [target, rep], [home, chome])
+            if code != 0:
+                sys.exit('cargo llvm-cov report exit %d: %s' % (code, tail[-500:]))
+        except Late:
+            emit('partial', 'the %d s deadline was hit before the coverage report' % DEADLINE)
+        try:
+            with open(lcov, 'rb') as fh:
+                recs = rust_lcov(fh.read().decode('utf-8', 'replace'), tmp)
+        except OSError:
+            sys.exit('cargo llvm-cov report wrote no lcov file')
+        findings, n = [], 0
+        for p in sorted(want):
+            if p in recs:
+                lines = [x for x in want[p] if recs[p].get(x) == 0]
+                if p in marked:
+                    # review H1/B1/B2: fail closed: an added line with no DA row is a finding too, unless the WHOLE line
+                    # is blank, a lone brace or bracket, a // comment, a bare attribute, or a use, mod or extern crate item
+                    b = rust_blob(tree, p)
+                    text = b[1].decode('utf-8', 'replace').split('\n') if b and b[1] is not None else []
+                    def quiet(x):
+                        t = text[x - 1].strip() if x <= len(text) else 'x'
+                        return t in ('', '}', '};', ')', ']', '{') or t.startswith('//') or any(re.fullmatch(r, t) for r in QUIET)
+                    lines = sorted(set(lines) | {x for x in want[p] if x not in recs[p] and not quiet(x)})
+            else:
+                # no record: cargo llvm-cov reports every compiled file that holds a fn body (unused ones at 0), so a
+                # file whose raw text has no fn token at all (mod, use, struct, enum, const) has nothing to measure;
+                # any fn token (code, comment or string; a bodiless trait too) fails closed: every added line that is
+                # not blank or a // comment
+                # security review: the judged tree object, never the copy the test step could change; a symlink, a
+                # missing or an unreadable blob fails closed (every added line)
+                b = rust_blob(tree, p)
+                if b is None or b[0] not in (b'100644', b'100755') or b[1] is None:
+                    lines = list(want[p])
+                else:
+                    text = b[1].decode('utf-8', 'replace').split('\n')
+                    lines = [x for x in want[p] if x <= len(text) and text[x - 1].strip() and not text[x - 1].strip().startswith('//')] if re.search(r'\bfn\b', b[1].decode('utf-8', 'replace')) else []
+            if lines and n < CAP:
+                findings.append({'path': p, 'lines': lines[:CAP - n]})
+            n += len(lines)
+            if n > CAP:
+                emit('partial', 'more than %d uncovered added lines: the first %d are listed' % (CAP, CAP), findings)
+        note = '%d uncovered added line(s) in %d file(s)' % (n, len(findings)) if n else None
+        emit('partial' if other else 'ran', '; '.join(x for x in [note] + notes if x) or None, findings)
+    finally:
+        if added:
+            subprocess.run(G + [*fleet_git_c(wt), 'worktree', 'remove', '--force', tmp], capture_output=True)
+        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(guard, ignore_errors=True)
+        subprocess.run(G + [*fleet_git_c(wt), 'worktree', 'prune'], capture_output=True)
 a = sys.argv[1:]
 if len(a) not in (6, 7):
     sys.exit('usage: cover_diff.py <worktree> <base> <tree> <test_cmd> <env json> <exclude json> [<tier>]')
@@ -301,7 +623,14 @@ elif argv[:1] in (['python'], ['python3']) and argv[1:3] == ['-m', 'pytest']:
     # still gives the test run the cwd, as python -m pytest does
     head, i, shown = argv[:1] + ['-I', '-c', LAUNCH], 2, argv[0] + ' -m coverage'
 else:
-    emit('not_run', 'unsupported: the coverage gate runs a pytest test_cmd only (got ' + cmd + ')')
+    try:
+        rust_gate(argv, cmd)
+    except Exception as e:
+        # review F2: an unexpected error before the first test step is a not_run verdict, never a traceback; after it
+        # (security review) a non-zero exit, so a red tree never ends as a plain not_run
+        if started:
+            sys.exit('Rust coverage gate error after the first test step: %s: %s' % (type(e).__name__, str(e)[:300]))
+        emit('not_run', 'internal error in the Rust coverage gate: %s: %s' % (type(e).__name__, str(e)[:300]))
 if any(os.path.basename(x) in REFUSED for x in argv):
     sys.exit('refusing a terraform-family program in test_cmd')
 # the child PATH: an env PATH (absolute entries, none holding a terraform-family name) first, then

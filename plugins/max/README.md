@@ -2007,13 +2007,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/max:build-task probe`) on 9.0.13 shows the hook line in the debug log
+real auto-mode probe (`/max:build-task probe`) on 9.0.14 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.13/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.13/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.14/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.14/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/max/*/scripts`). A `*` there can
@@ -3181,7 +3181,7 @@ The script pins the role contract, not the prose:
   the sealed pytest `test_cmd` once plain and once under the coverage module (the host
   `coverage`, `python -m coverage`, or the plan's `uv run` prefix), within 540 s, and lists the
   added lines of changed production `.py` files that no test ran. Its own rcfile ignores the
-  repo's omit list and `# pragma: no cover`. No tool, another runner (npm, go, cargo, make, jest)
+  repo's omit list and `# pragma: no cover`. No tool, another runner (npm, go, make, jest)
   or a red baseline: `not_run`; the deadline or more than 400 lines: `partial`; a tool that errs
   after a green baseline: one retry, then `gates`. The code judge rules each line: it routes it,
   or exempts it in `exemptions: [{gate, path, lines, reason}]` with a non-blank reason. An approve
@@ -3190,6 +3190,11 @@ The script pins the role contract, not the prose:
   and no `COVERAGE_*` variable reaches the tests, and git attributes cannot hide an added line.
   Limit: code under test runs in the same process as the tracer and can still tamper with it, so
   the gate is advisory to the judge and does not stand against a hostile coder.
+  Rust (9.0.14): with a `Cargo.toml` at the root of the judged tree and a `cargo test` test_cmd, the gate runs
+  `cargo llvm-cov` in the sandbox instead. It first runs one `cargo fetch --locked` of the plan base `Cargo.lock`
+  outside the sandbox, then lists the added lines of changed production `.rs` files with a zero lcov count. Test,
+  example, bench and `build.rs` files are named as not measured. No base `Cargo.lock`, no `llvm-tools`
+  component in the toolchain, or another test command in that repo: `not_run`.
 - **Mutation gate (8.0.0, G5).** The same `infra:gates:r<n>` agent runs `mutants.py` as its second
   Bash call (no new agent). It is a built-in mutator (no mutmut or other tool) for python and
   pytest only. In a throwaway copy of the judged tree at the plan base it mutates the added lines
