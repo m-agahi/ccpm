@@ -39,7 +39,7 @@ const TREE_LIB = BASE_LIB + "\npub fn uncovered() -> i32 {\n    3\n}\n";
 const LCOV = "SF:$(pwd)/src/lib.rs\nDA:1,1\nDA:2,1\nDA:3,1\nDA:5,0\nDA:6,0\nDA:7,0\nend_of_record\n";
 
 // opts: files ({path: text} added in the judged tree), links ({path: target} symlinks in the judged tree),
-//   baseFiles ({path: Buffer|string} in the base), treeExit (test step exit when src/lib.rs has 'uncovered'),
+//   baseFiles ({path: Buffer|string} in the base), baseLib (the base src/lib.rs), lib (the judged src/lib.rs), lcov, treeExit (test step exit when src/lib.rs has 'uncovered'),
 //   env (plan env), cmd, mariadb (a stub mariadb on PATH), sysrootMode (mode of <sysroot>/lib/rustlib),
 //   ulimitKb (an address-space limit for the program), hook (shell run first in every `cargo llvm-cov` call; $2 is
 //   the subcommand, @D@ the fixture dir)
@@ -60,7 +60,7 @@ function fixture(opts = {}) {
   }
   writeFileSync(join(wt, "Cargo.toml"), '[package]\nname = "p"\nversion = "0.1.0"\n');
   writeFileSync(join(wt, "Cargo.lock"), "# base lock\n");
-  writeFileSync(join(wt, "src", "lib.rs"), BASE_LIB);
+  writeFileSync(join(wt, "src", "lib.rs"), opts.baseLib === undefined ? BASE_LIB : opts.baseLib);
   for (const [p, t] of Object.entries(opts.baseFiles || {})) {
     mkdirSync(dirname(join(wt, p)), { recursive: true });
     writeFileSync(join(wt, p), t);
@@ -399,14 +399,15 @@ const CFG_LIB = BASE_LIB + '\n#[cfg(not(test))]\npub fn prod_only() -> i32 {\n  
 // lines 1-3 covered; 5-9 (the cfg'd-out fn) and 10 (a struct) have no DA row
 const CFG_LCOV = "SF:$(pwd)/src/lib.rs\nDA:1,1\nDA:2,1\nDA:3,1\nend_of_record\n";
 
-test("9.0.14 review H1: a #[cfg(not(test))] fn with no DA rows in a recorded file: every added non-blank line is a finding", { skip: SKIP }, () => {
-  check(fixture({ lib: CFG_LIB, lcov: CFG_LCOV }), "ran", [{ path: "src/lib.rs", lines: [5, 6, 7, 8, 9, 10] }], "6 uncovered added line(s) in 1 file(s)");
+test("9.0.14 review H1: a #[cfg(not(test))] fn with no DA rows in a recorded file: its added lines are findings (not the #[ line or a lone })", { skip: SKIP }, () => {
+  check(fixture({ lib: CFG_LIB, lcov: CFG_LCOV }), "ran", [{ path: "src/lib.rs", lines: [6, 7, 8, 10] }], "4 uncovered added line(s) in 1 file(s)");
 });
 
 test("9.0.14 review H1 (triangulation): cfg_attr(, coverage(off) and macro_rules! in the added lines trigger it too", { skip: SKIP }, () => {
-  for (const mark of ['#[cfg_attr(test, derive(Debug))]', "#[coverage(off)]", "macro_rules! m { () => { 1 } }"]) {
+  // a #[ line is never itself a finding; a macro_rules! line is
+  for (const [mark, lines] of [['#[cfg_attr(test, derive(Debug))]', [6]], ["#[coverage(off)]", [6]], ["macro_rules! m { () => { 1 } }", [5, 6]]]) {
     const lib = BASE_LIB + "\n" + mark + "\npub struct S;\n";
-    check(fixture({ lib, lcov: CFG_LCOV }), "ran", [{ path: "src/lib.rs", lines: [5, 6] }], "2 uncovered added line(s) in 1 file(s)", mark);
+    check(fixture({ lib, lcov: CFG_LCOV }), "ran", [{ path: "src/lib.rs", lines }], lines.length + " uncovered added line(s) in 1 file(s)", mark);
   }
 });
 
@@ -420,7 +421,7 @@ test("9.0.14 review H1 (boundary): a plain struct-plus-fn change with no cfg kee
   check(fixture({ lib: lib3, lcov: lcov3 }), "ran", [{ path: "src/lib.rs", lines: [8, 9, 10] }], "3 uncovered added line(s) in 1 file(s)");
   // but cfg(all(test, ...)) does
   const lib4 = lib + "#[cfg(all(test, unix))]\nmod t {}\n";
-  check(fixture({ lib: lib4, lcov }), "ran", [{ path: "src/lib.rs", lines: [5, 6, 7, 8, 9, 10, 11, 12] }], "8 uncovered added line(s) in 1 file(s)");
+  check(fixture({ lib: lib4, lcov }), "ran", [{ path: "src/lib.rs", lines: [5, 6, 8, 9, 10] }], "5 uncovered added line(s) in 1 file(s)");
 });
 
 // review H2: tests/, examples/, benches/ and build.rs are not measured only directly under a crate root (a dir with a
@@ -450,4 +451,49 @@ test("9.0.14 review H2: a workspace member's tests/ and build.rs are not measure
     [LIB_FINDING, { path: "src/x/build.rs", lines: [1] }, { path: "sub/src/benches/b.rs", lines: [1] }],
     "5 uncovered added line(s) in 3 file(s); not measured (tests, examples, benches or build.rs): sub/build.rs, sub/tests/t.rs, tests/it.rs",
   );
+});
+
+// review B1: the H1 mark is read from the whole judged blob (whitespace-tolerant), not from the added lines; in a marked
+// file an added line with no DA row is not a finding when it is blank, a lone brace or bracket, a // or #[ line, or a
+// use / mod / extern crate line
+const FEAT = '#[cfg(feature = "extra")]\npub fn feat() -> i32 {\n    1\n}\n';
+const FEAT2 = '#[cfg(feature = "extra")]\npub fn feat() -> i32 {\n    let x = 40;\n    let y = x * 2;\n    y + 1\n}\n';
+// base lib 1-3 covered, lines 4-7 the cfg'd-out fn; judged: lines 6-8 replace the body line 6
+const B1_LCOV = "SF:$(pwd)/src/lib.rs\nDA:1,1\nDA:2,1\nDA:3,1\nend_of_record\n";
+
+test("9.0.14 review B1: an edit inside an existing cfg'd-out fn (the attribute unchanged) gives findings", { skip: SKIP }, () => {
+  const x = fixture({ baseLib: BASE_LIB + FEAT, lib: BASE_LIB + FEAT2, lcov: B1_LCOV });
+  check(x, "ran", [{ path: "src/lib.rs", lines: [6, 7, 8] }], "3 uncovered added line(s) in 1 file(s)");
+});
+
+test("9.0.14 review B1b: a new arm in an existing macro_rules! gives findings", { skip: SKIP }, () => {
+  const base = BASE_LIB + "macro_rules! m {\n    (a) => { 1 };\n}\n";
+  const lib = BASE_LIB + "macro_rules! m {\n    (a) => { 1 };\n    (b) => {{\n        let z = 5;\n        z * 3\n    }};\n}\n";
+  // added lines 6-9: '(b) => {{', 'let z = 5;', 'z * 3', '}};' (no DA rows; '}};' is not a lone brace)
+  check(fixture({ baseLib: base, lib, lcov: B1_LCOV }), "ran", [{ path: "src/lib.rs", lines: [6, 7, 8, 9] }], "4 uncovered added line(s) in 1 file(s)");
+});
+
+test("9.0.14 review B1 F1: whitespace and split-line variants of cfg, cfg_attr, coverage(off) and macro_rules! mark the file", { skip: SKIP }, () => {
+  const body = "pub fn feat() -> i32 {\n    let x = 40;\n    x + 2\n}\n";
+  for (const mark of ['#[cfg (feature = "extra")]\n', '#[cfg\n(feature = "extra")]\n', "#[cfg_attr (test, derive(Debug))]\n", "#[coverage (off)]\n", "macro_rules ! n { () => {} }\n"]) {
+    // base: lib + the mark + a one-line stub fn; judged: the fn body grows (lines after the mark)
+    const base = BASE_LIB + mark + "pub fn feat() -> i32 { 1 }\n";
+    const lib = BASE_LIB + mark + body;
+    const n = 4 + mark.split("\n").length - 1;
+    check(fixture({ baseLib: base, lib, lcov: B1_LCOV }), "ran", [{ path: "src/lib.rs", lines: [n, n + 1, n + 2] }], "3 uncovered added line(s) in 1 file(s)", JSON.stringify(mark));
+  }
+});
+
+test("9.0.14 review B1: a file whose only cfg is #[cfg(test)] (any spacing) is not marked", { skip: SKIP }, () => {
+  for (const t of ["#[cfg(test)]", "#[cfg( test )]", "#[cfg (test)]"]) {
+    const lib = BASE_LIB + "pub struct S {\n    pub a: i32,\n}\n" + t + "\nmod tests {\n    #[test]\n    fn t() {}\n}\n";
+    const lcov = "SF:$(pwd)/src/lib.rs\nDA:1,1\nDA:2,1\nDA:3,1\nDA:10,1\nDA:11,1\nend_of_record\n";
+    check(fixture({ lib, lcov }), "ran", [], null, t);
+  }
+});
+
+test("9.0.14 review B1: in a marked file, blank, lone-brace, //, #[, use, mod and extern crate lines with no DA row are not findings", { skip: SKIP }, () => {
+  const lib = BASE_LIB + "#[cfg(unix)]\nuse std::fmt;\npub use std::io;\nmod m {\n}\npub mod n {}\nextern crate core;\n// note\n]\n)\n};\npub struct S;\n";
+  // added lines 4-15, none with a DA row; only 'pub struct S;' (15) is not on the list, so it is the one finding
+  check(fixture({ lib, lcov: B1_LCOV }), "ran", [{ path: "src/lib.rs", lines: [15] }], "1 uncovered added line(s) in 1 file(s)");
 });

@@ -25,9 +25,10 @@ max 9.0.14 (yaadgaar `#249`, child B of `#146`): the coverage gate has a Rust br
   and the report step) gets a fresh copy of it. An unexpected error after the first test step exits non-zero, so a
   red tree never ends as a plain `not_run`. The no-record check reads the judged tree object (a symlink or an
   unreadable blob fails closed).
-- In a file with an lcov record, an added non-blank line with no DA row is a finding when the file's added lines name
-  `cfg(` (other than a plain `cfg(test)`), `cfg_attr(`, `coverage(off)` or `macro_rules!`: cargo llvm-cov writes no
-  DA row for an inactive cfg item or an unused macro arm. Other files keep the rule that a line with no DA row is not
+- In a file with an lcov record, an added line with no DA row is a finding when the judged file names `cfg(` (other
+  than a plain `cfg(test)`), `cfg_attr(`, `coverage(off)` or `macro_rules!` anywhere, whitespace-tolerant: cargo
+  llvm-cov writes no DA row for an inactive cfg item or an unused macro arm. Blank, lone-brace, `//`, `#[`, `use`,
+  `mod` and `extern crate` lines are left out. Other files keep the rule that a line with no DA row is not
   executable.
 - `tests/`, `examples/`, `benches/` and `build.rs` are left out only directly under a crate root (a dir with a
   `Cargo.toml` in the judged tree), so `src/tests/mod.rs` is measured as production code.

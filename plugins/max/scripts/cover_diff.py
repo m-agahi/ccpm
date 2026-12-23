@@ -416,9 +416,11 @@ def rust_gate(argv, cmd):
             rows = list(range(1, len(git(wt, 'cat-file', 'blob', tree + ':' + n).decode('utf-8', 'replace').rstrip('\n').split('\n')) + 1))
         if rows:
             want[n] = rows
-        # review H1: an added line naming cfg(, cfg_attr(, coverage(off) or macro_rules! can leave lines with no DA row
-        # (a plain cfg(test) does not count: cargo llvm-cov test compiles it, so its lines have DA rows)
-        if re.search(r'^\+(?!\+\+ ).*(cfg\(|cfg_attr\(|coverage\(off\)|macro_rules!)', out.decode('utf-8', 'replace').replace('cfg(test)', ''), re.M):
+        # review H1/B1: a judged file naming cfg(, cfg_attr(, coverage(off) or macro_rules! anywhere (whitespace-tolerant)
+        # can leave lines with no DA row; a plain cfg(test) does not count (cargo llvm-cov test compiles it, so its lines
+        # have DA rows). A missing or oversized blob counts as marked.
+        b = rust_blob(tree, n)
+        if b is None or b[1] is None or re.search(r'\bcfg_attr\s*\(|\bcfg\s*\(|\bcoverage\s*\(\s*off\s*\)|\bmacro_rules\s*!', re.sub(r'\bcfg\s*\(\s*test\s*\)', '', b[1].decode('utf-8', 'replace'))):
             marked.add(n)
     notes = [x for x in (('not measured (tests, examples, benches or build.rs): ' + ', '.join(sorted(unm))) if unm else None,
                          ('not measured (not rust): ' + ', '.join(sorted(other))) if other else None) if x]
@@ -547,10 +549,14 @@ def rust_gate(argv, cmd):
             if p in recs:
                 lines = [x for x in want[p] if recs[p].get(x) == 0]
                 if p in marked:
-                    # review H1: fail closed: every added non-blank line with no DA row is a finding too
+                    # review H1/B1: fail closed: an added line with no DA row is a finding too, unless it is blank, a
+                    # lone brace or bracket, a // or #[ line, or a use, mod or extern crate line
                     b = rust_blob(tree, p)
                     text = b[1].decode('utf-8', 'replace').split('\n') if b and b[1] is not None else []
-                    lines = sorted(set(lines) | {x for x in want[p] if x not in recs[p] and (x > len(text) or text[x - 1].strip())})
+                    def quiet(x):
+                        t = text[x - 1].strip() if x <= len(text) else 'x'
+                        return t in ('', '}', '};', ')', ']', '{') or t.startswith(('//', '#[', 'use ', 'pub use ', 'mod ', 'pub mod ', 'extern crate'))
+                    lines = sorted(set(lines) | {x for x in want[p] if x not in recs[p] and not quiet(x)})
             else:
                 # no record: cargo llvm-cov reports every compiled file that holds a fn body (unused ones at 0), so a
                 # file whose raw text has no fn token at all (mod, use, struct, enum, const) has nothing to measure;
