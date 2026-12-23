@@ -1,5 +1,27 @@
 # Changelog
 
+## [9.0.14] - 2026-12-23
+
+max 9.0.14 (yaadgaar `#249`, child B of `#146`): the coverage gate has a Rust branch.
+
+### Added
+
+- `cover_diff.py` measures a Rust change. With a root `Cargo.toml` in the judged tree and a `cargo test` test_cmd
+  (the arguments `--lib`, `--tests`, `--all-features`, `--workspace`, `-q`, `--test <name>`, `-p <name>`,
+  `--package <name>` and `-- <test names> --exact` only), it runs `cargo fetch --locked` once from the plan base
+  `Cargo.lock` into a per-run cargo home, then `cargo llvm-cov` offline in the sandbox, and lists the added lines
+  of changed production `.rs` files that the lcov report shows with a zero count. `tests/`, `examples/`,
+  `benches/` and `build.rs` files are named in the reason as not measured. No base `Cargo.lock`, no `cargo`,
+  `cargo-llvm-cov` or `rustc`, or a toolchain with no `llvm-tools` component: `not_run`, and nothing is installed.
+  Every `.cargo` entry and the root toolchain files are removed from both copies, a path toolchain is refused,
+  and the env of every cargo call is built from nothing. The Python and uv paths do not change.
+- A changed `.rs` file with no lcov record and no fn body (a mod-only `lib.rs` or `mod.rs`, or a struct, enum,
+  const or trait-signature-only file) gives no finding: cargo llvm-cov reports every compiled file that holds a fn
+  body. A file with a fn body and no record still fails closed.
+- The plan base copy is streamed to disk (`git archive`), so large base files no longer exhaust the program's
+  memory limit, and any unexpected error in the Rust branch still prints a `not_run` verdict.
+- An extension-less `rust-toolchain` in TOML form is read as `clippy_check.py` reads it.
+
 ## [9.0.13] - 2026-12-23
 
 max 9.0.13 (yaadgaar `#236`, car 11 of `#126`): the result reports the budget it spent.

@@ -1,0 +1,299 @@
+// fleet 9.0.14 (yaadgaar #249, max #146-B): the Rust coverage gate, review round. Pins the review findings and the
+// surviving mutants:
+// - F1: a changed .rs file with no lcov record and no fn body (mod-only, struct, enum, const or trait-signature-only)
+//   gives no finding; a file with a fn body and no record still fails closed (every non-blank, non-// added line).
+// - F2: the base copy is streamed to disk (no whole-tree buffer in memory), and an unexpected error still prints the
+//   gate's JSON verdict (not_run), never a traceback.
+// - F3: an extension-less rust-toolchain in TOML form is read as clippy_check.py reads it.
+// - M17/M18: the test step binds the cargo home and the target dir rw and HOME ro; the report step binds the target
+//   dir and the report dir rw and HOME and the cargo home ro.
+// - M23: a rust-toolchain symlink whose target text is a plain channel is still refused.
+// - M24: `cargo test -p terraform` is refused before any tool runs.
+// - M26: the red path resets the test database before the base re-run.
+// Stub cargo, rustc and rustup run on a stub-only PATH behind a pass-through bwrap that logs its arguments.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, chmodSync, rmSync, mkdirSync, readFileSync, existsSync, symlinkSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { randomBytes } from "node:crypto";
+import { HERE, HAVE_PY, spawnSync, BWRAP_PASS, bwrapOk } from "./harness.mjs";
+
+const PROG = join(HERE, "..", "scripts", "cover_diff.py");
+const PY = HAVE_PY ? spawnSync("python3", ["-I", "-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).stdout.trim() : null;
+const which = (n) => spawnSync("sh", ["-c", "command -v " + n], { encoding: "utf8" }).stdout.trim();
+const [GIT, ENVBIN, GREP, READLINK, SH] = ["git", "env", "grep", "readlink", "sh"].map(which);
+const SKIP = !HAVE_PY || !GIT || !ENVBIN || !GREP || !READLINK || !SH;
+
+function g(cwd, ...a) {
+  const r = spawnSync(GIT, a, { cwd, encoding: "utf8", env: { PATH: process.env.PATH, HOME: cwd, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", GIT_CONFIG_NOSYSTEM: "1" } });
+  if (r.status !== 0) throw new Error(a.join(" ") + ": " + r.stderr);
+  return r.stdout.trim();
+}
+
+const BASE_LIB = "pub fn a() -> i32 {\n    1\n}\n";
+const TREE_LIB = BASE_LIB + "\npub fn uncovered() -> i32 {\n    3\n}\n";
+// lib.rs lines 1-3 covered, 5-7 uncovered
+const LCOV = "SF:$(pwd)/src/lib.rs\nDA:1,1\nDA:2,1\nDA:3,1\nDA:5,0\nDA:6,0\nDA:7,0\nend_of_record\n";
+
+// opts: files ({path: text} added in the judged tree), links ({path: target} symlinks in the judged tree),
+//   baseFiles ({path: Buffer|string} in the base), treeExit (test step exit when src/lib.rs has 'uncovered'),
+//   env (plan env), cmd, mariadb (a stub mariadb on PATH), sysrootMode (mode of <sysroot>/lib/rustlib),
+//   ulimitKb (an address-space limit for the program)
+function fixture(opts = {}) {
+  const d = realpathSync(mkdtempSync(join(tmpdir(), "fleet-9014r-")));
+  const wt = join(d, "wt");
+  const bin = join(d, "bin");
+  mkdirSync(join(wt, "src"), { recursive: true });
+  mkdirSync(bin);
+  mkdirSync(join(d, "home"));
+  mkdirSync(join(d, "rustup"));
+  const rl = join(d, "sysroot", "lib", "rustlib");
+  const ll = join(rl, "x86_64-unknown-linux-gnu", "bin");
+  mkdirSync(ll, { recursive: true });
+  for (const n of ["llvm-cov", "llvm-profdata"]) {
+    writeFileSync(join(ll, n), "#!/bin/sh\nexit 0\n");
+    chmodSync(join(ll, n), 0o755);
+  }
+  writeFileSync(join(wt, "Cargo.toml"), '[package]\nname = "p"\nversion = "0.1.0"\n');
+  writeFileSync(join(wt, "Cargo.lock"), "# base lock\n");
+  writeFileSync(join(wt, "src", "lib.rs"), BASE_LIB);
+  for (const [p, t] of Object.entries(opts.baseFiles || {})) {
+    mkdirSync(dirname(join(wt, p)), { recursive: true });
+    writeFileSync(join(wt, p), t);
+  }
+  g(wt, "init", "-q", "-b", "master");
+  g(wt, "add", "-A");
+  g(wt, "commit", "-qm", "base");
+  const base = g(wt, "rev-parse", "HEAD");
+  writeFileSync(join(wt, "src", "lib.rs"), TREE_LIB);
+  for (const [p, t] of Object.entries(opts.files || {})) {
+    mkdirSync(dirname(join(wt, p)), { recursive: true });
+    writeFileSync(join(wt, p), t);
+  }
+  for (const [p, t] of Object.entries(opts.links || {})) symlinkSync(t, join(wt, p));
+  const idx = join(d, "idx");
+  const ie = { PATH: process.env.PATH, GIT_INDEX_FILE: idx };
+  spawnSync(GIT, ["read-tree", "HEAD"], { cwd: wt, env: ie });
+  spawnSync(GIT, ["add", "-A"], { cwd: wt, env: ie });
+  const tree = spawnSync(GIT, ["write-tree"], { cwd: wt, env: ie, encoding: "utf8" }).stdout.trim();
+  rmSync(idx, { force: true });
+
+  const log = join(d, "calls.log");
+  const envlog = join(d, "env.log");
+  const blog = join(d, "bwrap.log");
+  symlinkSync(GIT, join(bin, "git"));
+  // the pass-through bwrap, logging every argument on its own line and @@END after each call
+  writeFileSync(join(bin, "bwrap"), "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done >> '" + blog + "'\necho @@END >> '" + blog + "'\n" + BWRAP_PASS.replace(/^#!\/bin\/sh\n/, ""));
+  chmodSync(join(bin, "bwrap"), 0o755);
+  const put = (n, body) => {
+    writeFileSync(join(bin, n), "#!/bin/sh\n" + body);
+    chmodSync(join(bin, n), 0o755);
+  };
+  const logCall = (n) => 'echo "' + n + ' $*" >> \'' + log + "'\n" + '(echo "' + n + ' $* | pwd=$PWD"; ' + ENVBIN + ") >> '" + envlog + "'\n";
+  put(
+    "cargo",
+    logCall("cargo") +
+      'case "$1" in\n' +
+      "  locate-project) shift; while [ \"$#\" -gt 0 ]; do if [ \"$1\" = --manifest-path ]; then " + READLINK + ' -f "$2"; exit 0; fi; shift; done; exit 1 ;;\n' +
+      "  fetch) exit 0 ;;\n" +
+      "  llvm-cov)\n" +
+      '    case "$2" in\n' +
+      "      --version) exit 0 ;;\n" +
+      "      --no-report) if " + GREP + " -q uncovered src/lib.rs; then exit " + (opts.treeExit || 0) + "; else exit 0; fi ;;\n" +
+      "      report)\n" +
+      '        shift 2; f=; while [ "$#" -gt 0 ]; do if [ "$1" = --output-path ]; then f=$2; fi; shift; done\n' +
+      '        printf "' + LCOV.replace(/\n/g, "\\n") + '" > "$f"; exit 0 ;;\n' +
+      "    esac ;;\n" +
+      "esac\n" +
+      "exit 0\n",
+  );
+  put("cargo-llvm-cov", "exit 0\n");
+  put("rustc", logCall("rustc") + 'if [ "$1" = --print ] && [ "$2" = sysroot ]; then echo \'' + join(d, "sysroot") + "'; exit 0; fi\nexit 0\n");
+  put("rustup", logCall("rustup") + "exit 0\n");
+  if (opts.mariadb) put("mariadb", 'echo "mariadb $*" >> \'' + log + "'\ncase \"$*\" in *'SHOW DATABASES'*) echo gate ;; esac\nexit 0\n");
+  if (opts.sysrootMode !== undefined) chmodSync(rl, opts.sysrootMode);
+
+  const args = [wt, base, tree, opts.cmd || "cargo test", JSON.stringify(opts.env || { TZ: "UTC" }), JSON.stringify([])];
+  const pre = opts.ulimitKb ? [SH, ["-c", "ulimit -v " + opts.ulimitKb + ' && exec "$0" "$@"', PY, "-I", PROG].concat(args)] : [PY, ["-I", PROG].concat(args)];
+  const r = spawnSync(pre[0], pre[1], {
+    encoding: "utf8",
+    maxBuffer: 1 << 26,
+    env: Object.assign({ PATH: bin, HOME: join(d, "home"), RUSTUP_HOME: join(d, "rustup") }, bwrapOk(bin)),
+  });
+  if (opts.sysrootMode !== undefined) chmodSync(rl, 0o755);
+  let out = null;
+  try {
+    out = JSON.parse(r.stdout);
+  } catch {
+    out = null;
+  }
+  const lines = (f) => (existsSync(f) ? readFileSync(f, "utf8").trim().split("\n") : []);
+  // each bwrap call: {argv (after --), binds: [[flag, dest]]}
+  const bw = [];
+  let cur = [];
+  for (const l of lines(blog)) {
+    if (l !== "@@END") {
+      cur.push(l);
+      continue;
+    }
+    const i = cur.indexOf("--");
+    const head = cur.slice(0, i);
+    const binds = [];
+    for (let k = 0; k < head.length; k++) if (head[k] === "--bind" || head[k] === "--ro-bind") binds.push([head[k], head[k + 2]]);
+    bw.push({ argv: cur.slice(i + 1).join(" "), binds });
+    cur = [];
+  }
+  const res = { r, out, calls: lines(log), bw, envs: existsSync(envlog) ? readFileSync(envlog, "utf8") : "" };
+  rmSync(d, { recursive: true, force: true });
+  return res;
+}
+
+function check(x, status, findings, reason) {
+  assert.equal(x.r.status, 0, x.r.stderr);
+  assert.ok(x.out, x.r.stdout + x.r.stderr);
+  assert.equal(x.out.status, status, JSON.stringify(x.out));
+  assert.deepEqual(x.out.findings, findings, JSON.stringify(x.out));
+  assert.equal(x.out.reason, reason, JSON.stringify(x.out));
+}
+const LIB_FINDING = { path: "src/lib.rs", lines: [5, 6, 7] };
+
+// F1
+test("9.0.14 review F1: a struct, enum, const or static file with no record gives no finding (a fn in a doc comment does not count)", { skip: SKIP }, () => {
+  const types = "/// A struct.\n/// ```\n/// fn x() {}\n/// ```\n#[derive(Debug, Clone)]\npub struct S {\n    pub a: i32,\n}\npub enum E { A, B }\npub const C: i32 = 3;\npub static T: &str = \"x\";\n";
+  check(fixture({ files: { "src/types.rs": types } }), "ran", [LIB_FINDING], "3 uncovered added line(s) in 1 file(s)");
+});
+
+test("9.0.14 review F1: a mod-only mod.rs and a trait with signatures only give no finding", { skip: SKIP }, () => {
+  const files = { "src/m/mod.rs": "//! Module docs.\npub mod x;\npub use x::Y;\n", "src/tr.rs": "pub trait T {\n    fn f(&self) -> i32;\n    fn g<U: Into<i32>>(&self, u: U)\n    where\n        U: Copy;\n}\n" };
+  check(fixture({ files }), "ran", [LIB_FINDING], "3 uncovered added line(s) in 1 file(s)");
+});
+
+test("9.0.14 review F1: a file with a fn body and no record still fails closed (orphan file, trait default, cfg-gated fn)", { skip: SKIP }, () => {
+  const files = {
+    "src/orphan.rs": "pub fn orphan() -> i32 { 9 }\n",
+    "src/trd.rs": "pub trait D {\n    fn d(&self) -> i32 {\n        7\n    }\n}\n",
+    "src/feat.rs": '#[cfg(feature = "x")]\npub fn gated() -> i32 {\n    3\n}\n',
+  };
+  check(
+    fixture({ files }),
+    "ran",
+    [{ path: "src/feat.rs", lines: [1, 2, 3, 4] }, LIB_FINDING, { path: "src/orphan.rs", lines: [1] }, { path: "src/trd.rs", lines: [1, 2, 3, 4, 5] }],
+    "13 uncovered added line(s) in 4 file(s)",
+  );
+});
+
+// F2
+test("9.0.14 review F2: an unexpected error (an unreadable sysroot lib/rustlib) prints a not_run JSON verdict, never a traceback", { skip: SKIP || process.getuid?.() === 0 }, () => {
+  const x = fixture({ sysrootMode: 0 });
+  assert.equal(x.r.status, 0, x.r.stderr);
+  assert.ok(x.out, "no JSON verdict: " + x.r.stdout + x.r.stderr);
+  assert.equal(x.out.status, "not_run");
+  assert.match(x.out.reason, /^internal error in the Rust coverage gate: PermissionError/);
+  assert.doesNotMatch(x.r.stderr, /Traceback/);
+});
+
+test("9.0.14 review F2: large base blobs are streamed to the base copy: the gate runs under a tight address-space limit", { skip: SKIP }, () => {
+  // 6 incompressible 24 MiB base files: buffering them in the program needs well over the 320 MiB limit
+  const baseFiles = {};
+  for (let i = 0; i < 6; i++) baseFiles["assets/blob" + i + ".bin"] = randomBytes(24 << 20);
+  const x = fixture({ baseFiles, ulimitKb: 320 * 1024 });
+  check(x, "ran", [LIB_FINDING], "3 uncovered added line(s) in 1 file(s)");
+  assert.equal(x.calls.filter((l) => l.startsWith("cargo fetch --locked")).length, 1);
+});
+
+// F3
+test("9.0.14 review F3: an extension-less rust-toolchain in TOML form pins RUSTUP_TOOLCHAIN to its channel", { skip: SKIP }, () => {
+  const x = fixture({ files: { "rust-toolchain": '[toolchain]\nchannel = "stable"\ncomponents = ["llvm-tools"]\n' } });
+  check(x, "ran", [LIB_FINDING], "3 uncovered added line(s) in 1 file(s)");
+  assert.ok(x.calls.some((l) => l === "rustc --print sysroot"));
+  // every logged call (host and sandbox) carries the channel
+  const blocks = x.envs.split(/^(?=(?:cargo|rustc|rustup) )/m).filter(Boolean);
+  assert.ok(blocks.length >= 5, x.envs);
+  for (const b of blocks) assert.match(b, /^RUSTUP_TOOLCHAIN=stable$/m, b.split("\n")[0]);
+});
+
+test("9.0.14 review F3: an extension-less TOML rust-toolchain with a path is still refused, no tool runs", { skip: SKIP }, () => {
+  const x = fixture({ files: { "rust-toolchain": '[toolchain]\npath = "/opt/tc"\n' } });
+  assert.equal(x.out.status, "not_run");
+  assert.match(x.out.reason, /^rust-toolchain is refused/);
+  assert.deepEqual(x.calls, []);
+});
+
+// M23
+test("9.0.14 review M23: a rust-toolchain symlink whose target text is a plain channel is refused, no tool runs", { skip: SKIP }, () => {
+  const x = fixture({ links: { "rust-toolchain": "stable" } });
+  assert.equal(x.out.status, "not_run", JSON.stringify(x.out));
+  assert.match(x.out.reason, /^rust-toolchain is refused/);
+  assert.deepEqual(x.calls, []);
+});
+
+// M24
+test("9.0.14 review M24: `cargo test -p terraform` is refused before any tool runs", { skip: SKIP }, () => {
+  const x = fixture({ cmd: "cargo test -p terraform" });
+  assert.notEqual(x.r.status, 0);
+  assert.match(x.r.stderr, /refusing a terraform-family program in test_cmd/);
+  assert.equal(x.out, null);
+  assert.deepEqual(x.calls, []);
+  assert.deepEqual(x.bw, []);
+});
+
+test("9.0.14 review M24 (triangulation): `cargo test -p tofu` and `--package digger` are refused too; `-p terra` runs", { skip: SKIP }, () => {
+  for (const cmd of ["cargo test -p tofu", "cargo test --package digger"]) {
+    const x = fixture({ cmd });
+    assert.notEqual(x.r.status, 0, cmd);
+    assert.deepEqual(x.calls, [], cmd);
+  }
+  const ok = fixture({ cmd: "cargo test -p terra" });
+  check(ok, "ran", [LIB_FINDING], "3 uncovered added line(s) in 1 file(s)");
+});
+
+// M17 / M18
+const kinds = (call) => {
+  // the gate's private dirs (siblings of its cargo home), by their last path segment, per bind flag
+  const ch = call.binds.find(([, p]) => p.endsWith("/cargo-home"));
+  assert.ok(ch, JSON.stringify(call.binds));
+  const work = dirname(ch[1]);
+  const out = { rw: [], ro: [] };
+  for (const [f, p] of call.binds) if (dirname(p) === work) out[f === "--bind" ? "rw" : "ro"].push(p.split("/").pop());
+  out.rw.sort();
+  out.ro.sort();
+  return out;
+};
+
+test("9.0.14 review M17: the test step binds the cargo home and the target dir rw, HOME ro, and never the report dir", { skip: SKIP }, () => {
+  const x = fixture();
+  check(x, "ran", [LIB_FINDING], "3 uncovered added line(s) in 1 file(s)");
+  const steps = x.bw.filter((c) => c.argv.includes("llvm-cov --no-report test"));
+  assert.equal(steps.length, 1, JSON.stringify(x.bw.map((c) => c.argv)));
+  assert.deepEqual(kinds(steps[0]), { rw: ["cargo-home", "target"], ro: ["home"] }, JSON.stringify(steps[0].binds));
+  const ver = x.bw.filter((c) => c.argv.includes("llvm-cov --version"));
+  assert.deepEqual(kinds(ver[0]), { rw: ["cargo-home", "target"], ro: ["home"] });
+});
+
+test("9.0.14 review M18: the report step binds the target dir and the report dir rw, HOME and the cargo home ro", { skip: SKIP }, () => {
+  const x = fixture();
+  const rep = x.bw.filter((c) => c.argv.includes("llvm-cov report --lcov"));
+  assert.equal(rep.length, 1, JSON.stringify(x.bw.map((c) => c.argv)));
+  assert.deepEqual(kinds(rep[0]), { rw: ["rep", "target"], ro: ["cargo-home", "home"] }, JSON.stringify(rep[0].binds));
+});
+
+// M26
+test("9.0.14 review M26: a red tree resets the test database between the tree and the base test steps", { skip: SKIP }, () => {
+  const env = { TZ: "UTC", P_TEST_DSN: "mysql://u:pw@127.0.0.1:3306/gate" };
+  const x = fixture({ treeExit: 3, env, mariadb: true });
+  assert.equal(x.out?.status, "not_run", x.r.stdout + x.r.stderr);
+  assert.equal(x.out.reason, "tree red, base green: the judged tree fails test_cmd in the scratch copy (exit 3)");
+  const steps = x.calls.map((l, i) => [l, i]).filter(([l]) => l === "cargo llvm-cov --no-report test").map(([, i]) => i);
+  assert.equal(steps.length, 2, x.calls.join("\n"));
+  const drop = x.calls.findIndex((l) => l.startsWith("mariadb ") && l.includes("DROP DATABASE `gate`;") && l.includes("CREATE DATABASE `gate`;"));
+  assert.ok(drop > steps[0] && drop < steps[1], x.calls.join("\n"));
+});
+
+test("9.0.14 review M26 (triangulation): a green tree makes no database reset", { skip: SKIP }, () => {
+  const env = { TZ: "UTC", P_TEST_DSN: "mysql://u:pw@127.0.0.1:3306/gate" };
+  const x = fixture({ env, mariadb: true });
+  check(x, "ran", [LIB_FINDING], "3 uncovered added line(s) in 1 file(s)");
+  assert.ok(!x.calls.some((l) => l.includes("DROP DATABASE")), x.calls.join("\n"));
+});
