@@ -1,5 +1,16 @@
 # Changelog
 
+## [9.0.13] - 2026-12-23
+
+max 9.0.13 (yaadgaar `#236`, car 11 of `#126`): the result reports the budget it spent.
+
+### Added
+
+- The run result carries `capped_agents` (the value of `capped()` at finish: the count the 100-agent cap reads,
+  which leaves out path checks, census agents, build resets, tail agents, page reads and the lock claim) and
+  `loopbacks` (`state.loop.loopbacks` at finish; `null` when there is no loop state), next to `agents`.
+  Report-only: no cap, limit or stop changes.
+
 ## [9.0.12] - 2026-12-23
 
 max 9.0.12 (yaadgaar `#230`): a CI test step that calls a runner or script by path
