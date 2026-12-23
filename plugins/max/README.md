@@ -2007,13 +2007,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/max:build-task probe`) on 9.0.12 shows the hook line in the debug log
+real auto-mode probe (`/max:build-task probe`) on 9.0.13 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.12/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.12/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.13/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.13/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/max/*/scripts`). A `*` there can
@@ -3583,6 +3583,8 @@ Build mode, `status: "ok"`:
   "path": "full",
   "rounds": { "tests": 1, "code": 1 },
   "agents": 14,
+  "capped_agents": 11,
+  "loopbacks": 1,
   "cumulative": { "runs": 2, "replans": 0, "agents": 20 },
   "gates_not_run": [{ "gate": "held_out", "reason": "..." }],
   "stop_gate": null,
@@ -3623,6 +3625,11 @@ Build mode, `status: "ok"`:
 `memory_notes` collects each role's optional notes; `follow_ups` is the last accepted coder
 result's optional list of work it saw and left (`[]` when none). The workflow writes neither
 anywhere: they are for the caller.
+
+`agents` is the raw count of agents the run started. `capped_agents` (9.0.13, yaadgaar `#236`) is the
+count the 100-agent cap reads: `agents` less path checks, census agents, build resets, tail agents, page reads
+and the run lock claim. `loopbacks` is the run's loop-back count (the count the 12-per-run cap reads; `null`
+when the run has no loop state). Both are report-only: no cap, limit or stop changes.
 
 `status: "awaiting_confirmation"` (plan mode, or build mode after `plan_wrong`) adds `tldr`,
 `plan_diff`, `fleet_size`, `plan_path`, `commands`, `plan_ref` and `cumulative`; after `plan_wrong` also

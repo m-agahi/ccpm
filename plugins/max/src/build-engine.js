@@ -168,7 +168,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "9.0.12";
+const FLEET_VERSION = "9.0.13";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "max";
 // ONLY_ENGINE_BEGIN
@@ -5257,6 +5257,9 @@ function finish(status, reason) {
     path: state.path,
     rounds: { tests: state.rounds.tests, code: state.rounds.code },
     agents: state.agents,
+    // 9.0.13 (#236): the budget as the caps read it: capped() is the 100-agent cap's count, loopbacks the 12-per-run cap's
+    capped_agents: capped(),
+    loopbacks: state.loop ? state.loop.loopbacks : null,
     gates_not_run: state.gatesNotRun,
     ...(state.advisories && state.advisories.length ? { advisories: state.advisories } : {}),
     ...(state.judgeAdvisories && state.judgeAdvisories.length ? { judge_advisories: state.judgeAdvisories } : {}),
@@ -12384,7 +12387,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "95e196ed034f5fa85ed46036409957f629b58b3b7c7cb2f4073ef40390513fc0";
+const RUN_SHA256 = "7cd129cb0f67dc93c525ab636204da0f58faf048314d3c2180e5b1c4f579084b";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

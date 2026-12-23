@@ -108,7 +108,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.12";
+const FLEET_VERSION="9.0.13";
 const PLUGIN_NAME="max";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -3790,6 +3790,8 @@ pr_number:state.pr?state.pr.pr_number:null,
 path:state.path,
 rounds:{tests:state.rounds.tests,code:state.rounds.code},
 agents:state.agents,
+capped_agents:capped(),
+loopbacks:state.loop?state.loop.loopbacks:null,
 gates_not_run:state.gatesNotRun,
 ...(state.advisories&&state.advisories.length?{advisories:state.advisories}:{}),
 ...(state.judgeAdvisories&&state.judgeAdvisories.length?{judge_advisories:state.judgeAdvisories}:{}),
@@ -6676,7 +6678,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "95e196ed034f5fa85ed46036409957f629b58b3b7c7cb2f4073ef40390513fc0";
+const RUN_SHA256 = "7cd129cb0f67dc93c525ab636204da0f58faf048314d3c2180e5b1c4f579084b";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
