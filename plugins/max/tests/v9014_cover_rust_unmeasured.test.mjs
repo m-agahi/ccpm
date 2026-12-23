@@ -129,11 +129,12 @@ test("AC12 main: only tests/, examples/ and build.rs files changed: ran, named i
   assert.deepEqual(x.calls, []);
 });
 
-test("AC12 triangulation of main: another set of files, sorted, a nested tests dir segment", opt, () => {
-  const x = fixture({ tree: { "crates/a/tests/other.rs": "fn t() {}\n", "benches/x.rs": "fn b() {}\n", "src/build.rs": "fn main() {}\n" } });
+// review H2: a tests dir and build.rs count only directly under a crate root (here the workspace member crates/a)
+test("AC12 triangulation of main: another set of files, sorted, a tests dir under a member crate root", opt, () => {
+  const x = fixture({ tree: { "crates/a/Cargo.toml": '[package]\nname = "a"\n', "crates/a/tests/other.rs": "fn t() {}\n", "benches/x.rs": "fn b() {}\n", "crates/a/build.rs": "fn main() {}\n" } });
   assert.equal(x.out.status, "ran", x.out.reason);
   assert.deepEqual(x.out.findings, []);
-  assert.equal(x.out.reason, "no added line in a production .rs file; " + NOTM + "benches/x.rs, crates/a/tests/other.rs, src/build.rs");
+  assert.equal(x.out.reason, "no added line in a production .rs file; " + NOTM + "benches/x.rs, crates/a/build.rs, crates/a/tests/other.rs");
   assert.deepEqual(x.calls, []);
 });
 

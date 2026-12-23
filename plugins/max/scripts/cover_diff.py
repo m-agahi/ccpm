@@ -393,7 +393,9 @@ def rust_gate(argv, cmd):
             emit('not_run', 'no coverage tool: ' + tool + ' is not on PATH')
     # the added lines of the changed production .rs files; .rs files cargo llvm-cov leaves out, and other source files, are listed
     names = os.fsdecode(git(wt, 'diff', '--name-only', '-z', *D, base, tree)).split('\0')
-    want, other, unm = {}, [], []
+    want, other, unm, marked = {}, [], [], set()
+    # review H2: tests/, examples/, benches/ and build.rs are left out only directly under a crate root (a dir with a Cargo.toml)
+    roots = [x[:-len('Cargo.toml')] for x in os.fsdecode(git(wt, 'ls-tree', '-r', '-z', '--name-only', tree)).split('\0') if x == 'Cargo.toml' or x.endswith('/Cargo.toml')]
     for n in os.fsdecode(git(wt, 'diff', '--name-only', '-z', '--diff-filter=AMT', *D, base, tree)).split('\0'):
         if not n or n in exclude:
             continue
@@ -401,8 +403,7 @@ def rust_gate(argv, cmd):
             if n.endswith(CODE + ('.py',)):
                 other.append(n)
             continue
-        parts = n.split('/')
-        if parts[-1] == 'build.rs' or any(x in ('tests', 'examples', 'benches') for x in parts[:-1]):
+        if any(n.startswith(r) and (n[len(r):] == 'build.rs' or n[len(r):].split('/')[0] in ('tests', 'examples', 'benches') and '/' in n[len(r):]) for r in roots):
             unm.append(n)
             continue
         out = git(wt, 'diff', '-U0', *D, base, tree, '--', n)
@@ -415,6 +416,10 @@ def rust_gate(argv, cmd):
             rows = list(range(1, len(git(wt, 'cat-file', 'blob', tree + ':' + n).decode('utf-8', 'replace').rstrip('\n').split('\n')) + 1))
         if rows:
             want[n] = rows
+        # review H1: an added line naming cfg(, cfg_attr(, coverage(off) or macro_rules! can leave lines with no DA row
+        # (a plain cfg(test) does not count: cargo llvm-cov test compiles it, so its lines have DA rows)
+        if re.search(r'^\+(?!\+\+ ).*(cfg\(|cfg_attr\(|coverage\(off\)|macro_rules!)', out.decode('utf-8', 'replace').replace('cfg(test)', ''), re.M):
+            marked.add(n)
     notes = [x for x in (('not measured (tests, examples, benches or build.rs): ' + ', '.join(sorted(unm))) if unm else None,
                          ('not measured (not rust): ' + ', '.join(sorted(other))) if other else None) if x]
     if not want:
@@ -541,6 +546,11 @@ def rust_gate(argv, cmd):
         for p in sorted(want):
             if p in recs:
                 lines = [x for x in want[p] if recs[p].get(x) == 0]
+                if p in marked:
+                    # review H1: fail closed: every added non-blank line with no DA row is a finding too
+                    b = rust_blob(tree, p)
+                    text = b[1].decode('utf-8', 'replace').split('\n') if b and b[1] is not None else []
+                    lines = sorted(set(lines) | {x for x in want[p] if x not in recs[p] and (x > len(text) or text[x - 1].strip())})
             else:
                 # no record: cargo llvm-cov reports every compiled file that holds a fn body (unused ones at 0), so a
                 # file whose raw text has no fn token at all (mod, use, struct, enum, const) has nothing to measure;

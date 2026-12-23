@@ -69,7 +69,7 @@ function fixture(opts = {}) {
   g(wt, "add", "-A");
   g(wt, "commit", "-qm", "base");
   const base = g(wt, "rev-parse", "HEAD");
-  writeFileSync(join(wt, "src", "lib.rs"), TREE_LIB);
+  writeFileSync(join(wt, "src", "lib.rs"), opts.lib === undefined ? TREE_LIB : opts.lib);
   for (const [p, t] of Object.entries(opts.files || {})) {
     mkdirSync(dirname(join(wt, p)), { recursive: true });
     writeFileSync(join(wt, p), t);
@@ -108,7 +108,7 @@ function fixture(opts = {}) {
       "      --no-report) if " + GREP + " -q uncovered src/lib.rs; then exit " + (opts.treeExit || 0) + "; else exit 0; fi ;;\n" +
       "      report)\n" +
       '        shift 2; f=; while [ "$#" -gt 0 ]; do if [ "$1" = --output-path ]; then f=$2; fi; shift; done\n' +
-      '        printf "' + LCOV.replace(/\n/g, "\\n") + '" > "$f"; exit 0 ;;\n' +
+      '        printf "' + (opts.lcov || LCOV).replace(/\n/g, "\\n") + '" > "$f"; exit 0 ;;\n' +
       "    esac ;;\n" +
       "esac\n" +
       "exit 0\n",
@@ -159,10 +159,10 @@ function fixture(opts = {}) {
   return res;
 }
 
-function check(x, status, findings, reason) {
+function check(x, status, findings, reason, msg = "") {
   assert.equal(x.r.status, 0, x.r.stderr);
   assert.ok(x.out, x.r.stdout + x.r.stderr);
-  assert.equal(x.out.status, status, JSON.stringify(x.out));
+  assert.equal(x.out.status, status, msg + JSON.stringify(x.out));
   assert.deepEqual(x.out.findings, findings, JSON.stringify(x.out));
   assert.equal(x.out.reason, reason, JSON.stringify(x.out));
 }
@@ -391,4 +391,63 @@ test("9.0.14 security 5: `// */ fn f() {` after an open /* fails closed; a lifet
   // a bodiless trait fn with a lifetime: a fn token, so it fails closed
   const files2 = { "src/lt.rs": "pub trait L {\n    fn g<'a>(x: &'a str) -> &'a str;\n}\n" };
   check(fixture({ files: files2 }), "ran", [LIB_FINDING, { path: "src/lt.rs", lines: [1, 2, 3] }], "6 uncovered added line(s) in 2 file(s)");
+});
+
+// review H1: in a file WITH a record, an added line with no DA row is a finding when the file's added lines name cfg(,
+// cfg_attr(, coverage(off) or macro_rules! (cargo llvm-cov writes no DA row for an inactive cfg item or an unused arm)
+const CFG_LIB = BASE_LIB + '\n#[cfg(not(test))]\npub fn prod_only() -> i32 {\n    let k = 2;\n    k * 21\n}\npub struct S;\n';
+// lines 1-3 covered; 5-9 (the cfg'd-out fn) and 10 (a struct) have no DA row
+const CFG_LCOV = "SF:$(pwd)/src/lib.rs\nDA:1,1\nDA:2,1\nDA:3,1\nend_of_record\n";
+
+test("9.0.14 review H1: a #[cfg(not(test))] fn with no DA rows in a recorded file: every added non-blank line is a finding", { skip: SKIP }, () => {
+  check(fixture({ lib: CFG_LIB, lcov: CFG_LCOV }), "ran", [{ path: "src/lib.rs", lines: [5, 6, 7, 8, 9, 10] }], "6 uncovered added line(s) in 1 file(s)");
+});
+
+test("9.0.14 review H1 (triangulation): cfg_attr(, coverage(off) and macro_rules! in the added lines trigger it too", { skip: SKIP }, () => {
+  for (const mark of ['#[cfg_attr(test, derive(Debug))]', "#[coverage(off)]", "macro_rules! m { () => { 1 } }"]) {
+    const lib = BASE_LIB + "\n" + mark + "\npub struct S;\n";
+    check(fixture({ lib, lcov: CFG_LCOV }), "ran", [{ path: "src/lib.rs", lines: [5, 6] }], "2 uncovered added line(s) in 1 file(s)", mark);
+  }
+});
+
+test("9.0.14 review H1 (boundary): a plain struct-plus-fn change with no cfg keeps today's rule (no DA row is not a finding)", { skip: SKIP }, () => {
+  const lib = BASE_LIB + "\npub struct S {\n    pub a: i32,\n}\npub fn b() -> i32 {\n    2\n}\n";
+  const lcov = "SF:$(pwd)/src/lib.rs\nDA:1,1\nDA:2,1\nDA:3,1\nDA:8,0\nDA:9,0\nDA:10,0\nend_of_record\n";
+  check(fixture({ lib, lcov }), "ran", [{ path: "src/lib.rs", lines: [8, 9, 10] }], "3 uncovered added line(s) in 1 file(s)");
+  // a plain #[cfg(test)] module does not trigger it: cargo llvm-cov test compiles it
+  const lib3 = lib + "#[cfg(test)]\nmod t {\n    #[test]\n    fn t() {}\n}\n";
+  const lcov3 = lcov.replace("end_of_record", "DA:14,1\nDA:15,1\nend_of_record");
+  check(fixture({ lib: lib3, lcov: lcov3 }), "ran", [{ path: "src/lib.rs", lines: [8, 9, 10] }], "3 uncovered added line(s) in 1 file(s)");
+  // but cfg(all(test, ...)) does
+  const lib4 = lib + "#[cfg(all(test, unix))]\nmod t {}\n";
+  check(fixture({ lib: lib4, lcov }), "ran", [{ path: "src/lib.rs", lines: [5, 6, 7, 8, 9, 10, 11, 12] }], "8 uncovered added line(s) in 1 file(s)");
+});
+
+// review H2: tests/, examples/, benches/ and build.rs are not measured only directly under a crate root (a dir with a
+// Cargo.toml in the judged tree)
+test("9.0.14 review H2: src/tests/mod.rs and src/examples/mod.rs are production code and give findings", { skip: SKIP }, () => {
+  const files = { "src/tests/mod.rs": "pub fn untested_prod() -> i32 {\n    let z = 3;\n    z + 4\n}\n", "src/examples/mod.rs": "pub fn untested_prod2() -> i32 {\n    5\n}\n" };
+  check(
+    fixture({ files }),
+    "ran",
+    [{ path: "src/examples/mod.rs", lines: [1, 2, 3] }, LIB_FINDING, { path: "src/tests/mod.rs", lines: [1, 2, 3, 4] }],
+    "10 uncovered added line(s) in 3 file(s)",
+  );
+});
+
+test("9.0.14 review H2: a workspace member's tests/ and build.rs are not measured; its src/benches/ and a nested build.rs are", { skip: SKIP }, () => {
+  const files = {
+    "sub/Cargo.toml": '[package]\nname = "s"\nversion = "0.1.0"\n',
+    "sub/tests/t.rs": "fn t() {}\n",
+    "sub/build.rs": "fn main() {}\n",
+    "tests/it.rs": "fn it() {}\n",
+    "sub/src/benches/b.rs": "pub fn b() {}\n",
+    "src/x/build.rs": "pub fn y() {}\n",
+  };
+  check(
+    fixture({ files }),
+    "ran",
+    [LIB_FINDING, { path: "src/x/build.rs", lines: [1] }, { path: "sub/src/benches/b.rs", lines: [1] }],
+    "5 uncovered added line(s) in 3 file(s); not measured (tests, examples, benches or build.rs): sub/build.rs, sub/tests/t.rs, tests/it.rs",
+  );
 });
