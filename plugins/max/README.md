@@ -2141,6 +2141,8 @@ segment (so `poetry run python -m pytest` is `pytest`):
 - So the check asks only when CI was read cleanly and every test segment has a known runner kind,
   none of them the test_cmd's. CI file names, commands and calls reach the log
   and the advisory through `capPath` (control characters as `?`), for `ci_db` too.
+  A path call after an interpreter or wrapper word (`bash ./ci/check.sh`, `exec ./ci/check.sh`,
+  `env -u X ./ci/check.sh`) or after a shell keyword (`if ./ci/check.sh; then`) is still not kept, so rule on such an ask with the Build answer.
 
 ### Run lock (8.0.1, yaadgaar #76)
 

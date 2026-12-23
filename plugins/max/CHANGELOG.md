@@ -19,6 +19,7 @@ max 9.0.12 (yaadgaar `#230`): a CI test step that calls a runner or script by pa
   `github-script` block; (B) a heredoc body after `<< EOF`; (C) a piece of `${{ }}` split at `||` or `&&`; (D)
   lines of a sibling key after a `- run: |` step; (E) a PowerShell backtick continuation; (F) YAML escaped
   double quotes; (G) a multi-line backtick substitution. Not pinned by a test.
+- `README.md` names the path calls the CI check still misses (interpreter or wrapper word, shell keyword). Docs only.
 
 ## [9.0.11] - 2026-12-22
 
