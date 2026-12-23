@@ -364,6 +364,9 @@ def rust_lcov(text, root):
             got[cur][l] = got[cur].get(l, 0) + max(c, 0)
     return got
 started = []
+# review B2: whole-line forms of a bare attribute, a use item, a mod header and an extern crate item (no code after them)
+QUIET = (r'#!?\[[^\[\]]*(\[[^\[\]]*\][^\[\]]*)*\]', r'(pub(\([^)]*\))?\s+)?use\s[^;{}]*(\{[^;]*\})?[^;]*;',
+         r'(pub(\([^)]*\))?\s+)?mod\s+\w+\s*(;|\{)', r'extern\s+crate\s+\w+(\s+as\s+\w+)?\s*;')
 def rust_gate(argv, cmd):
     global work, tmp
     if rust_blob(tree, 'Cargo.toml') is None:
@@ -549,13 +552,13 @@ def rust_gate(argv, cmd):
             if p in recs:
                 lines = [x for x in want[p] if recs[p].get(x) == 0]
                 if p in marked:
-                    # review H1/B1: fail closed: an added line with no DA row is a finding too, unless it is blank, a
-                    # lone brace or bracket, a // or #[ line, or a use, mod or extern crate line
+                    # review H1/B1/B2: fail closed: an added line with no DA row is a finding too, unless the WHOLE line
+                    # is blank, a lone brace or bracket, a // comment, a bare attribute, or a use, mod or extern crate item
                     b = rust_blob(tree, p)
                     text = b[1].decode('utf-8', 'replace').split('\n') if b and b[1] is not None else []
                     def quiet(x):
                         t = text[x - 1].strip() if x <= len(text) else 'x'
-                        return t in ('', '}', '};', ')', ']', '{') or t.startswith(('//', '#[', 'use ', 'pub use ', 'mod ', 'pub mod ', 'extern crate'))
+                        return t in ('', '}', '};', ')', ']', '{') or t.startswith('//') or any(re.fullmatch(r, t) for r in QUIET)
                     lines = sorted(set(lines) | {x for x in want[p] if x not in recs[p] and not quiet(x)})
             else:
                 # no record: cargo llvm-cov reports every compiled file that holds a fn body (unused ones at 0), so a

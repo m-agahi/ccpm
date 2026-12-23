@@ -1394,7 +1394,7 @@ const PROGRAM_SHA256 = {
 "changed_defs": "e8c8ffed26ba7d6ff45de0ddc67f1f6b79b94516ad869294a018f84a08750c64",
 "ci_watch": "23838fa468ec93a14c1ef094f9ab82388780ca903cab26c826faf4cd5663ac1b",
 "clippy_check": "c97b84796656b69c930474539297fc5320a3163ee77f9910ed4f4a93506ebb91",
-"cover_diff": "0100e9af4e1445298b8c8919a234f85d73476fc8341737baad8ef2e60cf304a4",
+"cover_diff": "39c4786c462b4ecefcb6beb8e4a5a9a5a21dc2a0529024caa91b41f3511a11b5",
 "db_down": "ededfa1ee5ca70cdf5e12dae831fb46a4f0b27ee246ff19cb81924f5480d092b",
 "db_sweep": "f557b6d5d55d0139b0340a5d6653847566e6d105ab476e017c7f1bc2213a3f80",
 "db_up": "02675bec7b81431aebca49fb129baed379ff3b1f53f2bb6ba5fba26678e17c3c",
@@ -6678,7 +6678,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "d9397236a3616f608039aea98682ef875ae10a8101055addfbe7268151dd7a0d";
+const RUN_SHA256 = "e70b78861706a3f55b896d14382ff50a1189c9ebc26a2df498128a15070cca64";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

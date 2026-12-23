@@ -421,7 +421,7 @@ test("9.0.14 review H1 (boundary): a plain struct-plus-fn change with no cfg kee
   check(fixture({ lib: lib3, lcov: lcov3 }), "ran", [{ path: "src/lib.rs", lines: [8, 9, 10] }], "3 uncovered added line(s) in 1 file(s)");
   // but cfg(all(test, ...)) does
   const lib4 = lib + "#[cfg(all(test, unix))]\nmod t {}\n";
-  check(fixture({ lib: lib4, lcov }), "ran", [{ path: "src/lib.rs", lines: [5, 6, 8, 9, 10] }], "5 uncovered added line(s) in 1 file(s)");
+  check(fixture({ lib: lib4, lcov }), "ran", [{ path: "src/lib.rs", lines: [5, 6, 8, 9, 10, 12] }], "6 uncovered added line(s) in 1 file(s)");
 });
 
 // review H2: tests/, examples/, benches/ and build.rs are not measured only directly under a crate root (a dir with a
@@ -494,6 +494,21 @@ test("9.0.14 review B1: a file whose only cfg is #[cfg(test)] (any spacing) is n
 
 test("9.0.14 review B1: in a marked file, blank, lone-brace, //, #[, use, mod and extern crate lines with no DA row are not findings", { skip: SKIP }, () => {
   const lib = BASE_LIB + "#[cfg(unix)]\nuse std::fmt;\npub use std::io;\nmod m {\n}\npub mod n {}\nextern crate core;\n// note\n]\n)\n};\npub struct S;\n";
-  // added lines 4-15, none with a DA row; only 'pub struct S;' (15) is not on the list, so it is the one finding
-  check(fixture({ lib, lcov: B1_LCOV }), "ran", [{ path: "src/lib.rs", lines: [15] }], "1 uncovered added line(s) in 1 file(s)");
+  // added lines 4-15, none with a DA row; 'pub mod n {}' (9, something after the {) and 'pub struct S;' (15) are findings
+  check(fixture({ lib, lcov: B1_LCOV }), "ran", [{ path: "src/lib.rs", lines: [9, 15] }], "2 uncovered added line(s) in 1 file(s)");
+});
+
+// review B2: the skip list matches whole lines; code after an attribute, a mod header or a use is a finding
+test("9.0.14 review B2: one-line code behind #[...], mod m { ... } or use ...; is a finding", { skip: SKIP }, () => {
+  for (const ln of ["#[cfg(not(test))] pub fn f() -> i32 { 1 }", "mod m { pub fn f() -> i32 { 1 } }", "use a::{b, c}; fn g() {}"]) {
+    const lib = BASE_LIB + "#[cfg(unix)]\n" + ln + "\n";
+    // line 4 is a bare attribute (skipped); line 5 holds code with no DA row
+    check(fixture({ lib, lcov: B1_LCOV }), "ran", [{ path: "src/lib.rs", lines: [5] }], "1 uncovered added line(s) in 1 file(s)", ln);
+  }
+});
+
+test("9.0.14 review B2: bare attributes, mod and use declarations and extern crate stay skipped", { skip: SKIP }, () => {
+  const lib = BASE_LIB + '#[cfg(feature = "x")]\npub mod m;\nmod n {\n}\nuse a::{b, c};\npub(crate) use d::e;\nextern crate x;\nextern crate y as z;\n#![allow(dead_code)]\npub struct S;\n';
+  // added lines 4-13; only 'pub struct S;' (13) is a finding
+  check(fixture({ lib, lcov: B1_LCOV }), "ran", [{ path: "src/lib.rs", lines: [13] }], "1 uncovered added line(s) in 1 file(s)");
 });
