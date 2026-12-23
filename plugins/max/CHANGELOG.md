@@ -24,7 +24,8 @@ max 9.0.14 (yaadgaar `#249`, child B of `#146`): the coverage gate has a Rust br
 - Security review: the fetched cargo home stays pristine, and every sandboxed step (the test step, the base re-run
   and the report step) gets a fresh copy of it. An unexpected error after the first test step exits non-zero, so a
   red tree never ends as a plain `not_run`. The no-record check reads the judged tree object (a symlink or an
-  unreadable blob fails closed), and its fn-body scan is bracket-aware (`fn f(x: [u8; 4]) {` is a body).
+  unreadable blob fails closed), and its fn-body scan is bracket-aware (`fn f(x: [u8; 4]) {` is a body). A
+  comment, string or char quote inside a signature, or any `/*` in a file with a fn, counts as a body (fail closed).
 
 ## [9.0.13] - 2026-12-23
 

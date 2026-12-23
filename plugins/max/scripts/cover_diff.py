@@ -347,11 +347,17 @@ def rust_strip(d):
             os.unlink(p)
 def rust_has_body(text):
     # security review: True unless every fn token (outside whole-line // comments) is proved a bodiless signature: the
-    # first ; or { at () and [] depth 0 after it is a ;. An unbalanced bracket or no terminator counts as a body.
+    # first ; or { at () and [] depth 0 after it is a ;. An unbalanced bracket, no terminator, or a comment, string or
+    # char quote before the ; counts as a body (fail closed), and so does any /* in a file with a fn token.
+    if '/*' in text and re.search(r'\bfn\b', text):
+        return True
     text = '\n'.join(x for x in text.split('\n') if not x.strip().startswith('//'))
     for m in re.finditer(r'\bfn\b', text):
-        depth = 0
+        depth, prev = 0, ''
         for ch in text[m.end():]:
+            if ch in '"\'' or (prev == '/' and ch == '/'):
+                return True
+            prev = ch
             depth += (ch in '([') - (ch in ')]')
             if depth < 0 or (depth == 0 and ch == '{'):
                 return True

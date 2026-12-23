@@ -368,3 +368,21 @@ test("9.0.14 security 4: a .rs symlink with no record fails closed (its added li
   const x = fixture({ links: { "src/link.rs": "struct_only.rs" } });
   check(x, "ran", [LIB_FINDING, { path: "src/link.rs", lines: [1] }], "4 uncovered added line(s) in 2 file(s)");
 });
+
+// security review 5: a comment, string or char literal inside a fn signature never ends the scan early (fail closed)
+test("9.0.14 security 5: a `;` in a block comment or a trailing // comment of a signature does not hide the fn body", { skip: SKIP }, () => {
+  const files = {
+    "src/bc2.rs": "pub fn f() /* ; */ -> i32 {\n    1\n}\n",
+    "src/tc.rs": "pub fn f() -> i32 // a; b\n{\n    1\n}\n",
+  };
+  check(fixture({ files }), "ran", [{ path: "src/bc2.rs", lines: [1, 2, 3] }, LIB_FINDING, { path: "src/tc.rs", lines: [1, 2, 3, 4] }], "10 uncovered added line(s) in 3 file(s)");
+});
+
+test("9.0.14 security 5: `// */ fn f() {` after an open /* fails closed; a lifetime in a bodiless trait fn fails closed too", { skip: SKIP }, () => {
+  // the whole-line // line is code here (the /* block ends at its */); the file fails closed, // lines are never listed
+  const files = { "src/open.rs": "/*\n// */ pub fn f() -> i32 {\n    1\n}\n" };
+  check(fixture({ files }), "ran", [LIB_FINDING, { path: "src/open.rs", lines: [1, 3, 4] }], "6 uncovered added line(s) in 2 file(s)");
+  // the crude quote rule: a ' before the ending ; counts as code (accepted: fail closed)
+  const files2 = { "src/lt.rs": "pub trait L {\n    fn g<'a>(x: &'a str) -> &'a str;\n}\n" };
+  check(fixture({ files: files2 }), "ran", [LIB_FINDING, { path: "src/lt.rs", lines: [1, 2, 3] }], "6 uncovered added line(s) in 2 file(s)");
+});
