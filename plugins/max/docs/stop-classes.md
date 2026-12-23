@@ -1,4 +1,4 @@
-# Stop classes of build-engine.js (max 9.0.11)
+# Stop classes of build-engine.js (max 9.0.12)
 
 yaadgaar #108 step 5, ADR-1397. Every stop site of `src/build-engine.js` names its stop class in
 script code, as the first argument of `halt`, `stop` or `planFindingsStop`. No LLM sets or

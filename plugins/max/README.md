@@ -2007,13 +2007,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/max:build-task probe`) on 9.0.11 shows the hook line in the debug log
+real auto-mode probe (`/max:build-task probe`) on 9.0.12 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.11/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.11/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.12/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.12/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/max/*/scripts`). A `*` there can
@@ -2110,7 +2110,14 @@ files, with or without a `.fleet-test-db.json`. It lists the command segments of
 steps (inline, or a `|` or `>` block) and GitLab `script:`, `before_script:` and `after_script:`
 values, split on `&&`, `||`, `;`, `|` and `&`, that hold a test word (`pytest`, `jest`, `vitest`,
 `tox`, `nox`, `gotestsum`, `nextest`, `test` or `test:<name>`, quotes stripped) or whose command
-word is a variable (`$X`, `${{ }}`), at most 64 (more sets `truncated`). Reusable workflows, local actions
+word is a variable (`$X`, `${{ }}`), or that starts a command by path (9.0.12, yaadgaar `#230`: the command word
+holds a `/`, holds no `<`, `>`, `(` or `)`, and does not start with `-`; the segment is not a continuation
+line (after a backslash line, in a folded paragraph, under a GitLab plain item), does not start inside a quote
+or an open parenthesis, and is not in a heredoc body or a `case`...`esac` statement; `./ci/test.sh`,
+`./node_modules/.bin/jest`, `bin/run-tests`), at most 64 (more sets `truncated`). Such a path segment has no
+runner kind, so it reads as unknown. The line scan can also read some non-command lines as path calls (a JS
+comment in a `github-script` block, a heredoc written `<< EOF`, a piece of `${{ }}`): they read as unknown
+too (no ask). Reusable workflows, local actions
 (`uses: ./...` outside the workflows dir) and GitLab `include:` are calls, never followed. After the
 plan, the engine classifies each segment with the test_cmd's own runner table, at any word of the
 segment (so `poetry run python -m pytest` is `pytest`):
@@ -2132,8 +2139,7 @@ segment (so `poetry run python -m pytest` is `pytest`):
   check above. With no `.fleet-test-db.json`, a CI file git cannot list or read is a skipped row
   (unknown), never an error; with one, it is the database check's error, as before.
 - So the check asks only when CI was read cleanly and every test segment has a known runner kind,
-  none of them the test_cmd's. A script with no test word in its name (`./ci/check.sh`) is not
-  seen; rule on such an ask with the Build answer. CI file names, commands and calls reach the log
+  none of them the test_cmd's. CI file names, commands and calls reach the log
   and the advisory through `capPath` (control characters as `?`), for `ci_db` too.
 
 ### Run lock (8.0.1, yaadgaar #76)

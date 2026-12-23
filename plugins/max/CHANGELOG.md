@@ -1,5 +1,25 @@
 # Changelog
 
+## [9.0.12] - 2026-12-23
+
+max 9.0.12 (yaadgaar `#230`): a CI test step that calls a runner or script by path
+(`./ci/test.sh`, `./node_modules/.bin/jest`, `bin/run-tests`) makes the CI test check unknown, not a false ask.
+
+### Fixed
+
+- `test_db_decl.py` keeps in `ci_tests` a segment that starts a command by path. Rules: the command word
+  (after `env` and `NAME=value` words) holds a `/`, holds no `<`, `>`, `(` or `)`, and does not start with `-`;
+  the segment is not a continuation line (after a backslash line, in a folded `>` or headless block paragraph,
+  under a GitLab plain list item); it starts outside a quote and an open parenthesis (state carried across the
+  pieces of a line and the lines of a block); it is outside a heredoc body and outside a `case`...`esac`
+  statement. The state restarts at each `run:` or `script:` value, block and GitLab item. The test-word and `$`
+  rules are unchanged. The engine gives such a segment no runner kind, so `ciTestAdvice` returns unknown (a
+  gate line, no `ci_test_advisory`).
+- Accepted over-inclusion (task ruling, plan-audit round 3), each reads as unknown: (A) a JS comment in a
+  `github-script` block; (B) a heredoc body after `<< EOF`; (C) a piece of `${{ }}` split at `||` or `&&`; (D)
+  lines of a sibling key after a `- run: |` step; (E) a PowerShell backtick continuation; (F) YAML escaped
+  double quotes; (G) a multi-line backtick substitution. Not pinned by a test.
+
 ## [9.0.11] - 2026-12-22
 
 max 9.0.11 (yaadgaar `#126` car 10: `#118` and the path-list half of `#21`): one paged relay for
