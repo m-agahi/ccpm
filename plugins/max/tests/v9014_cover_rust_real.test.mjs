@@ -1,7 +1,8 @@
 // fleet 9.0.14 (yaadgaar #249, max #146-B): the Rust coverage gate end to end with the real tools (opt-in: skipped
 // when cargo-llvm-cov, the stable toolchain's llvm-tools or bwrap is not on the host). One crate with no dependency
 // (the prefill fetch needs no network), one judged tree:
-// - a mod-only src/m/mod.rs and a struct-only src/types.rs with a doc test: no lcov record, no finding (review F1);
+// - a mod-only src/m/mod.rs and a struct-only src/types.rs: no lcov record, no fn token, no finding (review F1);
+// - a trait with fn signatures only (src/tr.rs): no lcov record, but a fn token: fails closed (known limit);
 // - src/code.rs with a used and an unused fn: only the unused fn's lines are findings;
 // - an extension-less rust-toolchain in TOML form naming stable (review F3).
 
@@ -35,7 +36,7 @@ const put = (root, files) => {
   }
 };
 
-test("9.0.14 review: real cargo llvm-cov: mod-only and struct-only files give no finding, the unused fn does, a TOML rust-toolchain is read", { skip: SKIP, timeout: 600000 }, () => {
+test("9.0.14 review: real cargo llvm-cov: mod-only and struct-only files give no finding, the unused fn and a bodiless trait do, a TOML rust-toolchain is read", { skip: SKIP, timeout: 600000 }, () => {
   const d = realpathSync(mkdtempSync(join(tmpdir(), "fleet-9014real-")));
   try {
     const wt = join(d, "wt");
@@ -50,10 +51,11 @@ test("9.0.14 review: real cargo llvm-cov: mod-only and struct-only files give no
     const base = g(wt, {}, "rev-parse", "HEAD");
     put(wt, {
       "src/lib.rs":
-        "pub mod code;\npub mod m;\npub mod types;\npub fn a() -> i32 {\n    1\n}\n#[cfg(test)]\nmod t {\n    #[test]\n    fn ta() {\n        assert_eq!(super::a() + super::code::used() + super::m::inner::i(), 7);\n    }\n}\n",
+        "pub mod code;\npub mod m;\npub mod tr;\npub mod types;\npub fn a() -> i32 {\n    1\n}\n#[cfg(test)]\nmod t {\n    #[test]\n    fn ta() {\n        assert_eq!(super::a() + super::code::used() + super::m::inner::i(), 7);\n    }\n}\n",
       "src/m/mod.rs": "//! Module docs.\npub mod inner;\npub use inner::i;\n",
       "src/m/inner.rs": "pub fn i() -> i32 {\n    4\n}\n",
-      "src/types.rs": "/// S.\n/// ```\n/// fn x() {}\n/// ```\n#[derive(Debug, Clone)]\npub struct S {\n    pub a: i32,\n}\npub enum E {\n    A,\n    B,\n}\n",
+      "src/types.rs": "/// S.\n#[derive(Debug, Clone)]\npub struct S {\n    pub a: i32,\n}\npub enum E {\n    A,\n    B,\n}\n",
+      "src/tr.rs": "pub trait T {\n    fn f(&self) -> i32;\n}\n",
       "src/code.rs": "pub fn used() -> i32 {\n    2\n}\n\npub fn unused() -> i32 {\n    3\n}\n",
       "rust-toolchain": '[toolchain]\nchannel = "stable"\n',
     });
@@ -65,8 +67,9 @@ test("9.0.14 review: real cargo llvm-cov: mod-only and struct-only files give no
     assert.equal(r.status, 0, r.stderr);
     const out = JSON.parse(r.stdout);
     assert.equal(out.status, "ran", r.stdout);
-    assert.deepEqual(out.findings, [{ path: "src/code.rs", lines: [5, 6, 7] }], r.stdout);
-    assert.equal(out.reason, "3 uncovered added line(s) in 1 file(s)");
+    // src/tr.rs has no record in the real report (a bodiless trait), so its fn token makes it fail closed
+    assert.deepEqual(out.findings, [{ path: "src/code.rs", lines: [5, 6, 7] }, { path: "src/tr.rs", lines: [1, 2, 3] }], r.stdout);
+    assert.equal(out.reason, "6 uncovered added line(s) in 2 file(s)");
   } finally {
     rmSync(d, { recursive: true, force: true });
   }

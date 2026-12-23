@@ -15,17 +15,16 @@ max 9.0.14 (yaadgaar `#249`, child B of `#146`): the coverage gate has a Rust br
   `cargo-llvm-cov` or `rustc`, or a toolchain with no `llvm-tools` component: `not_run`, and nothing is installed.
   Every `.cargo` entry and the root toolchain files are removed from both copies, a path toolchain is refused,
   and the env of every cargo call is built from nothing. The Python and uv paths do not change.
-- A changed `.rs` file with no lcov record and no fn body (a mod-only `lib.rs` or `mod.rs`, or a struct, enum,
-  const or trait-signature-only file) gives no finding: cargo llvm-cov reports every compiled file that holds a fn
-  body. A file with a fn body and no record still fails closed.
+- A changed `.rs` file with no lcov record and no `fn` token in its raw text (a mod-only `lib.rs` or `mod.rs`, or a
+  struct, enum or const file) gives no finding: cargo llvm-cov reports every compiled file that holds a fn body. Any
+  `fn` token (a body, a bodiless trait fn, a comment or a string) fails closed: every added line is a finding.
 - The plan base copy is streamed to disk (`git archive`), so large base files no longer exhaust the program's
-  memory limit, and any unexpected error in the Rust branch still prints a `not_run` verdict.
+  memory limit. An unexpected error before the first test step prints a `not_run` verdict.
 - An extension-less `rust-toolchain` in TOML form is read as `clippy_check.py` reads it.
 - Security review: the fetched cargo home stays pristine, and every sandboxed step (the test step, the base re-run
   and the report step) gets a fresh copy of it. An unexpected error after the first test step exits non-zero, so a
   red tree never ends as a plain `not_run`. The no-record check reads the judged tree object (a symlink or an
-  unreadable blob fails closed), and its fn-body scan is bracket-aware (`fn f(x: [u8; 4]) {` is a body). A
-  comment, string or char quote inside a signature, or any `/*` in a file with a fn, counts as a body (fail closed).
+  unreadable blob fails closed).
 
 ## [9.0.13] - 2026-12-23
 

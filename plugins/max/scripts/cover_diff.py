@@ -154,7 +154,7 @@ def fleet_git_c(cwd):
 # every .cargo entry and root toolchain file removed) fills a per-run cargo home; the sandboxed runs are offline with an env
 # built from nothing. The added lines of changed production .rs files whose lcov counts are all 0 are findings. No Cargo.lock
 # at the plan base, no cargo, cargo-llvm-cov or rustc, or a toolchain with no llvm-tools component: not_run (nothing is installed).
-# A changed .rs file with no lcov record and no fn body is not executable (no finding); one with a fn body fails closed.
+# A changed .rs file with no lcov record and no fn token in its raw text is not executable (no finding); any fn token fails closed.
 import hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 DEADLINE, CAP = 540, 400
 SANDBOX_SHA256 = '4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b'
@@ -345,27 +345,6 @@ def rust_strip(d):
             shutil.rmtree(p)
         elif os.path.lexists(p):
             os.unlink(p)
-def rust_has_body(text):
-    # security review: True unless every fn token (outside whole-line // comments) is proved a bodiless signature: the
-    # first ; or { at () and [] depth 0 after it is a ;. An unbalanced bracket, no terminator, or a comment, string or
-    # char quote before the ; counts as a body (fail closed), and so does any /* in a file with a fn token.
-    if '/*' in text and re.search(r'\bfn\b', text):
-        return True
-    text = '\n'.join(x for x in text.split('\n') if not x.strip().startswith('//'))
-    for m in re.finditer(r'\bfn\b', text):
-        depth, prev = 0, ''
-        for ch in text[m.end():]:
-            if ch in '"\'' or (prev == '/' and ch == '/'):
-                return True
-            prev = ch
-            depth += (ch in '([') - (ch in ')]')
-            if depth < 0 or (depth == 0 and ch == '{'):
-                return True
-            if depth == 0 and ch == ';':
-                break
-        else:
-            return True
-    return False
 def rust_lcov(text, root):
     # {path relative to root: {line: summed count}} of the lcov records under root; any other path is ignored
     root, got, cur = os.path.realpath(root), {}, None
@@ -564,8 +543,9 @@ def rust_gate(argv, cmd):
                 lines = [x for x in want[p] if recs[p].get(x) == 0]
             else:
                 # no record: cargo llvm-cov reports every compiled file that holds a fn body (unused ones at 0), so a
-                # file with no fn body (mod, use, struct, enum, const, trait signatures) has nothing to measure; one
-                # with a fn body was not compiled: every added line that is not blank or a // comment (fail closed)
+                # file whose raw text has no fn token at all (mod, use, struct, enum, const) has nothing to measure;
+                # any fn token (code, comment or string; a bodiless trait too) fails closed: every added line that is
+                # not blank or a // comment
                 # security review: the judged tree object, never the copy the test step could change; a symlink, a
                 # missing or an unreadable blob fails closed (every added line)
                 b = rust_blob(tree, p)
@@ -573,7 +553,7 @@ def rust_gate(argv, cmd):
                     lines = list(want[p])
                 else:
                     text = b[1].decode('utf-8', 'replace').split('\n')
-                    lines = [x for x in want[p] if x <= len(text) and text[x - 1].strip() and not text[x - 1].strip().startswith('//')] if rust_has_body(b[1].decode('utf-8', 'replace')) else []
+                    lines = [x for x in want[p] if x <= len(text) and text[x - 1].strip() and not text[x - 1].strip().startswith('//')] if re.search(r'\bfn\b', b[1].decode('utf-8', 'replace')) else []
             if lines and n < CAP:
                 findings.append({'path': p, 'lines': lines[:CAP - n]})
             n += len(lines)

@@ -1,7 +1,8 @@
 // fleet 9.0.14 (yaadgaar #249, max #146-B): the Rust coverage gate, review round. Pins the review findings and the
 // surviving mutants:
-// - F1: a changed .rs file with no lcov record and no fn body (mod-only, struct, enum, const or trait-signature-only)
-//   gives no finding; a file with a fn body and no record still fails closed (every non-blank, non-// added line).
+// - F1: a changed .rs file with no lcov record and no fn token in its raw text (mod-only, struct, enum, const) gives
+//   no finding; any fn token (a body, a bodiless trait fn, a comment or a string) fails closed (every non-blank,
+//   non-// added line).
 // - F2: the base copy is streamed to disk (no whole-tree buffer in memory), and an unexpected error still prints the
 //   gate's JSON verdict (not_run), never a traceback.
 // - F3: an extension-less rust-toolchain in TOML form is read as clippy_check.py reads it.
@@ -168,14 +169,19 @@ function check(x, status, findings, reason) {
 const LIB_FINDING = { path: "src/lib.rs", lines: [5, 6, 7] };
 
 // F1
-test("9.0.14 review F1: a struct, enum, const or static file with no record gives no finding (a fn in a doc comment does not count)", { skip: SKIP }, () => {
-  const types = "/// A struct.\n/// ```\n/// fn x() {}\n/// ```\n#[derive(Debug, Clone)]\npub struct S {\n    pub a: i32,\n}\npub enum E { A, B }\npub const C: i32 = 3;\npub static T: &str = \"x\";\n";
+test("9.0.14 review F1: a struct, enum, const or static file with no record and no fn token gives no finding", { skip: SKIP }, () => {
+  const types = "/// A struct.\n#[derive(Debug, Clone)]\npub struct S {\n    pub a: i32,\n}\npub enum E { A, B }\npub const C: i32 = 3;\npub static T: &str = \"x\";\n";
   check(fixture({ files: { "src/types.rs": types } }), "ran", [LIB_FINDING], "3 uncovered added line(s) in 1 file(s)");
 });
 
-test("9.0.14 review F1: a mod-only mod.rs and a trait with signatures only give no finding", { skip: SKIP }, () => {
+test("9.0.14 review F1: a fn token in a doc comment fails closed (the raw text is read; // lines are never listed)", { skip: SKIP }, () => {
+  const types = "/// A struct.\n/// ```\n/// fn x() {}\n/// ```\n#[derive(Debug, Clone)]\npub struct S {\n    pub a: i32,\n}\n";
+  check(fixture({ files: { "src/types.rs": types } }), "ran", [LIB_FINDING, { path: "src/types.rs", lines: [5, 6, 7, 8] }], "7 uncovered added line(s) in 2 file(s)");
+});
+
+test("9.0.14 review F1: a mod-only mod.rs gives no finding; a trait with signatures only fails closed (known limit)", { skip: SKIP }, () => {
   const files = { "src/m/mod.rs": "//! Module docs.\npub mod x;\npub use x::Y;\n", "src/tr.rs": "pub trait T {\n    fn f(&self) -> i32;\n    fn g<U: Into<i32>>(&self, u: U)\n    where\n        U: Copy;\n}\n" };
-  check(fixture({ files }), "ran", [LIB_FINDING], "3 uncovered added line(s) in 1 file(s)");
+  check(fixture({ files }), "ran", [LIB_FINDING, { path: "src/tr.rs", lines: [1, 2, 3, 4, 5, 6] }], "9 uncovered added line(s) in 2 file(s)");
 });
 
 test("9.0.14 review F1: a file with a fn body and no record still fails closed (orphan file, trait default, cfg-gated fn)", { skip: SKIP }, () => {
@@ -341,7 +347,7 @@ test("9.0.14 security 2 (triangulation): an error before any test step is still 
   assert.equal(x.out?.status, "not_run");
 });
 
-// security review 3: the fn-body scan is bracket-aware and fails closed
+// security review 3: any fn token fails closed (no signature parsing)
 test("9.0.14 security 3: a fn with a `;` inside a bracket in its signature and no record fails closed", { skip: SKIP }, () => {
   const files = {
     "src/arr.rs": "pub fn f(x: [u8; 4]) -> u8 {\n    x[0]\n}\n",
@@ -350,9 +356,9 @@ test("9.0.14 security 3: a fn with a `;` inside a bracket in its signature and n
   check(fixture({ files }), "ran", [{ path: "src/arr.rs", lines: [1, 2, 3] }, { path: "src/cg.rs", lines: [1, 2, 3] }, LIB_FINDING], "9 uncovered added line(s) in 3 file(s)");
 });
 
-test("9.0.14 security 3: bodiless trait and extern signatures with bracketed `;` give no finding; a fn in a block comment fails closed", { skip: SKIP }, () => {
+test("9.0.14 security 3: bodiless trait and extern signatures and a fn type fail closed too; so does a fn in a block comment", { skip: SKIP }, () => {
   const files = { "src/tr2.rs": "pub trait T {\n    fn h(&self, x: [u8; 2]) -> [u8; 2];\n}\nextern \"C\" {\n    fn ext(p: *const [u8; 4]);\n}\npub type F = fn([u8; 3]);\n" };
-  check(fixture({ files }), "ran", [LIB_FINDING], "3 uncovered added line(s) in 1 file(s)");
+  check(fixture({ files }), "ran", [LIB_FINDING, { path: "src/tr2.rs", lines: [1, 2, 3, 4, 5, 6, 7] }], "10 uncovered added line(s) in 2 file(s)");
   const files2 = { "src/bc.rs": "/*\nfn hidden() {}\n*/\npub struct Q;\n" };
   check(fixture({ files: files2 }), "ran", [{ path: "src/bc.rs", lines: [1, 2, 3, 4] }, LIB_FINDING], "7 uncovered added line(s) in 2 file(s)");
 });
@@ -369,7 +375,7 @@ test("9.0.14 security 4: a .rs symlink with no record fails closed (its added li
   check(x, "ran", [LIB_FINDING, { path: "src/link.rs", lines: [1] }], "4 uncovered added line(s) in 2 file(s)");
 });
 
-// security review 5: a comment, string or char literal inside a fn signature never ends the scan early (fail closed)
+// security review 5: comments and strings are not parsed: any fn token fails closed
 test("9.0.14 security 5: a `;` in a block comment or a trailing // comment of a signature does not hide the fn body", { skip: SKIP }, () => {
   const files = {
     "src/bc2.rs": "pub fn f() /* ; */ -> i32 {\n    1\n}\n",
@@ -382,7 +388,7 @@ test("9.0.14 security 5: `// */ fn f() {` after an open /* fails closed; a lifet
   // the whole-line // line is code here (the /* block ends at its */); the file fails closed, // lines are never listed
   const files = { "src/open.rs": "/*\n// */ pub fn f() -> i32 {\n    1\n}\n" };
   check(fixture({ files }), "ran", [LIB_FINDING, { path: "src/open.rs", lines: [1, 3, 4] }], "6 uncovered added line(s) in 2 file(s)");
-  // the crude quote rule: a ' before the ending ; counts as code (accepted: fail closed)
+  // a bodiless trait fn with a lifetime: a fn token, so it fails closed
   const files2 = { "src/lt.rs": "pub trait L {\n    fn g<'a>(x: &'a str) -> &'a str;\n}\n" };
   check(fixture({ files: files2 }), "ran", [LIB_FINDING, { path: "src/lt.rs", lines: [1, 2, 3] }], "6 uncovered added line(s) in 2 file(s)");
 });
