@@ -235,7 +235,10 @@ USES = re.compile(r'^\s*(?:-\s+)?uses\s*:\s*["\']?([^"\'\s#]+)')
 # split into segments on && || ; | & and a segment is kept (spaces collapsed, at most 300 characters) when one of
 # its words (quotes stripped) is a test word: pytest, jest, vitest, tox, nox, gotestsum, nextest, test or
 # test:<name>, or when its command word (after env and NAME=value words) is a variable ($X, ${{ }}): the review of
-# #194 makes the engine read such a segment as unknown, never as absent. The engine decides the runner; this
+# #194 makes the engine read such a segment as unknown, never as absent. 9.0.12 (yaadgaar #230): a segment that
+# starts a command by path is kept too (the command word holds a "/", no < > ( ) and not a leading "-"; the
+# segment is no continuation line, starts outside a quote and a parenthesis, and is outside a heredoc body and a
+# case statement), so the engine reads it as unknown. The engine decides the runner; this
 # program only reports. A reusable workflow, a local action (uses: ./ outside the workflows dir) and a GitLab
 # include: are calls, never followed. At most CI_MAX_ROWS segments: more sets truncated.
 RUN_KEY = re.compile(r'^(\s*)(?:-\s+)?run\s*:(?:\s+(\S.*))?$')
@@ -244,28 +247,83 @@ BLOCK_HEAD = re.compile(r'[|>][-+0-9]{0,2}')
 SEG = re.compile(r'&&|\|\||[;|&]')
 TEST_WORD = re.compile(r'pytest|jest|vitest|tox|nox|gotestsum|nextest|test(?::[A-Za-z0-9_.-]+)?')
 ENV_WORD = re.compile(r'env|[A-Za-z_][A-Za-z0-9_]*=.*')
-def test_like(words):
+def test_like(words, path_ok=False):
     if any(TEST_WORD.fullmatch(w.strip('"\'')) for w in words):
         return True
     i = 0
     while i < len(words) and ENV_WORD.fullmatch(words[i]):
         i += 1
-    return i < len(words) and words[i].startswith('$')
+    if i >= len(words):
+        return False
+    if words[i].startswith('$'):
+        return True
+    c = words[i].strip('"\'')
+    return path_ok and '/' in c and not set('<>()') & set(c) and not c.startswith('-')
 def unquote(v):
     v = v.strip()
     if len(v) >= 2 and v[0] == v[-1] and v[0] in '"\'':
         v = v[1:-1]
     return v
 tests = {'files': [], 'runs': [], 'calls': [], 'skipped': skipped_rows(), 'truncated': False}
-def test_cmd_line(name, cmd):
-    for seg in SEG.split(cmd):
-        words = seg.split()
-        if not test_like(words):
+def test_cmd_line(name, cmd, st=None, cont=False):
+    # st: the shell state carried across the lines of a block: q (open quote), par (open parentheses), doc (heredoc
+    # word whose body is next), case (open case statements). cont: this line continues the line above.
+    if st is None:
+        st = {}
+    if 'q' not in st:
+        st.update(q=None, par=0, doc=None, case=0)
+    body = st['doc'] is not None
+    if body and cmd.strip() == st['doc']:
+        st['doc'] = None
+    def scan(t):
+        i = 0
+        while i < len(t):
+            ch = t[i]
+            if st['q'] == "'":
+                if ch == "'":
+                    st['q'] = None
+            elif ch == '\\':
+                i += 1
+            elif st['q'] == '"':
+                if ch == '"':
+                    st['q'] = None
+            elif ch in '\'"':
+                st['q'] = ch
+            elif ch == '(':
+                st['par'] += 1
+            elif ch == ')':
+                st['par'] = max(0, st['par'] - 1)
+            elif t.startswith('<<<', i):
+                i += 2
+            elif t.startswith('<<', i):
+                h = re.match(r"<<-?(?:'([A-Za-z_]\w*)'|\"([A-Za-z_]\w*)\"|([A-Za-z_]\w*))", t[i:])
+                if h:
+                    st['doc'] = h.group(1) or h.group(2) or h.group(3)
+                    i += h.end() - 1
+            i += 1
+    cuts = [m.span() for m in SEG.finditer(cmd)]
+    start = scanned = 0
+    for k in range(len(cuts) + 1):
+        end, nxt = cuts[k] if k < len(cuts) else (len(cmd), len(cmd))
+        words = cmd[start:end].split()
+        path_ok = False
+        if not body:
+            scan(cmd[scanned:start])
+            scanned = start
+            path_ok = st['q'] is None and st['par'] == 0 and st['case'] == 0 and (k > 0 or not cont)
+            if st['q'] is None:
+                cw = next((w for w in words if not ENV_WORD.fullmatch(w)), '')
+                st['case'] += cw == 'case'
+                st['case'] = max(0, st['case'] - (cw == 'esac'))
+        start = nxt
+        if not test_like(words, path_ok):
             continue
         if len(tests['runs']) >= CI_MAX_ROWS:
             tests['truncated'] = True
             return
         tests['runs'].append({'file': name, 'cmd': ' '.join(words)[:300]})
+    if not body:
+        scan(cmd[scanned:])
 def test_call(name, uses):
     if len(tests['calls']) < CI_MAX_ROWS:
         tests['calls'].append({'file': name, 'uses': uses[:300]})
@@ -274,7 +332,8 @@ for row in ci_read:
         continue
     name, text = row[1], row[2]
     tests['files'].append(name)
-    # block: (indent of the key, gitlab list) while inside a run: block or a script list
+    # block: [indent of the key, gitlab list, shell state, folds, last non-empty line] while inside a run: block or
+    # a script list; the shell state and the last line restart at each GitLab item
     block = None
     for line in text.split('\n'):
         line = strip_comment(line).rstrip()
@@ -282,10 +341,17 @@ for row in ci_read:
             ind = len(line) - len(line.lstrip())
             if not line or ind > block[0] or (block[1] and ind == block[0] and line.lstrip().startswith('- ')):
                 v = line.strip()
-                if block[1] and v.startswith('- '):
+                if not v:
+                    block[4] = None
+                    continue
+                item = block[1] and v.startswith('- ')
+                if item:
                     v = v[2:]
-                if v:
-                    test_cmd_line(name, unquote(v))
+                    block[2:] = [{}, not BLOCK_HEAD.fullmatch(v) or v.startswith('>'), None]
+                    if BLOCK_HEAD.fullmatch(v):
+                        continue
+                test_cmd_line(name, unquote(v), block[2], not item and block[4] is not None and (block[4].endswith('\\') or block[3]))
+                block[4] = v
                 continue
             block = None
         u = USES.match(line)
@@ -301,7 +367,7 @@ for row in ci_read:
         gl = m.re is SCRIPT_KEY
         v = m.group(2)
         if v is None or BLOCK_HEAD.fullmatch(v):
-            block = (len(m.group(1)), gl)
+            block = [len(m.group(1)), gl, {}, v is None or v.startswith('>'), None]
         else:
             v = unquote(v)
             if gl and v.startswith('[') and v.endswith(']'):
