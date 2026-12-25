@@ -109,6 +109,8 @@ test("9.0.19 #259 item 3: did_not_start: exit 126 or 127, or a fixed missing-mod
     ["node:internal/modules/cjs/loader:1228\n  throw err;\n  ^\n\nError: Cannot find module 'left-pad'\nRequire stack:", 1, true, "node CommonJS"],
     ["Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'zod' imported from /x/t.mjs", 1, true, "node ESM package"],
     [nodeSum("ℹ", 3, 1) + "\n  Error: Cannot find module './gen/x.js'", 1, true, "node, a summary too: the copy's missing module wins over the counts"],
+    ["# Error: Cannot find module 'dep9019'\n# Require stack:", 1, true, "node --test, tap reporter (measured)"],
+    ["#   code: 'MODULE_NOT_FOUND',", 1, true, "node --test, tap reporter, the code line (measured)"],
     ["E   ModuleNotFoundError: No module named 'requests'", 2, true, "pytest collection"],
     ["ModuleNotFoundError: No module named 'yaml'", 1, true, "python import"],
     ["/bin/sh: 1: jest: not found", 1, false, "free text with exit 1 is not a start failure by itself"],
@@ -256,20 +258,44 @@ test("9.0.19 #259 item 2: the retry is once per round: a red retry record goes t
   assert.equal(out.logs.filter((l) => /^edge code\.suite /.test(l)).length, 1, out.logs.join(LF));
 });
 
-test("9.0.19 #259 item 1: a red record is a red suite_result whatever the judge says; an approve on it is a fix_code (the suite gate)", async () => {
-  // the retry pass is red too; its judge approves and claims a green run of its own
-  const s = retry(happy({ script: { [SUITE(1)]: relay(RED), [SUITE("1s")]: relay(RED) } }), { verdict: "approve", suite_result: { command: "pytest", exit_code: 0, passed: 12, failed: 0, errors: 0 } });
-  s["role:fleet-coder:r2"] = s["role:fleet-coder:r1"];
-  round2(s);
-  s[SUITE(2)] = relay();
+test("9.0.19 #259 item 1: a red record is the suite_result when the judge echoes it or reports exit 0 with no counts; an approve on it is a fix_code (the suite gate)", async () => {
+  for (const [why, own] of [
+    ["exit 0, no counts (the harness judge)", { command: "pytest", exit_code: 0 }],
+    ["exit 0, passed 0", { command: "pytest", exit_code: 0, passed: 0, failed: 0, errors: 0 }],
+    ["exit 0, failed null", { command: "pytest", exit_code: 0, passed: 12, failed: null }],
+    ["no suite_result", null],
+  ]) {
+    // the retry pass is red too; its judge approves
+    const s = retry(happy({ script: { [SUITE(1)]: relay(RED), [SUITE("1s")]: relay(RED) } }), { verdict: "approve", suite_result: own });
+    if (own === null) delete s["role:fleet-code-judge:r1s"].suite_result;
+    s["role:fleet-coder:r2"] = s["role:fleet-coder:r1"];
+    round2(s);
+    s[SUITE(2)] = relay();
+    const out = await run(s, ARGS);
+    assert.equal(out.result.status, "ok", why + ": " + out.result.reason);
+    assert.ok(out.logs.some((l) => /role:fleet-code-judge:r1s: suite_result from the red suite record/.test(l)), why + LF + out.logs.join(LF));
+    assert.ok(out.logs.some((l) => /code round 1: suite gate: code-judge approve converted to fix_code \(exit 1, 10 passed, 2 failed, errors not reported\)/.test(l)), why);
+    assert.ok(!out.labels.includes("infra:commit:r1s"), why + ": the red tree is never committed");
+    const f = inputsOf(call(out, "role:fleet-coder:r2").prompt).routed_findings;
+    assert.ok(f.some((x) => /^suite record: /.test(x.finding)), JSON.stringify(f));
+    assert.ok(out.labels.includes("infra:commit:r2"), out.labels.join(", "));
+  }
+});
+
+test("9.0.19 #259 item 1: red in the copy, green in the judge's own full run with counts: the judge's run decides (as in 9.0.18); no later retry", async () => {
+  const own = { command: "pytest", exit_code: 0, passed: 14, failed: 0, errors: 0 };
+  const s = retry(happy({ script: { [SUITE(1)]: relay(RED), [SUITE("1s")]: relay(RED) } }), { verdict: "approve", suite_result: own });
   const out = await run(s, ARGS);
   assert.equal(out.result.status, "ok", out.result.reason);
-  assert.ok(out.logs.some((l) => /role:fleet-code-judge:r1s: suite_result from the red suite record/.test(l)), out.logs.join(LF));
-  assert.ok(out.logs.some((l) => /code round 1: suite gate: code-judge approve converted to fix_code \(exit 1, 10 passed, 2 failed, errors not reported\)/.test(l)), out.logs.join(LF));
-  assert.ok(!out.labels.includes("infra:commit:r1s"), "the red tree is never committed");
-  const f = inputsOf(call(out, "role:fleet-coder:r2").prompt).routed_findings;
-  assert.ok(f.some((x) => /^suite record: /.test(x.finding)), JSON.stringify(f));
-  assert.ok(out.labels.includes("infra:commit:r2"), out.labels.join(", "));
+  assert.ok(out.logs.some((l) => /role:fleet-code-judge:r1s: suite_result kept \(red in the suite copy, green in the judge's own run\)/.test(l)), out.logs.join(LF));
+  assert.ok(!out.logs.some((l) => /suite gate/.test(l)), out.logs.join(LF));
+  assert.ok(out.labels.includes("infra:commit:r1s"), out.labels.join(", "));
+  // the PR opener sees the judge's own run
+  const op = out.calls.find((c) => c.label.startsWith("role:fleet-pr-opener"));
+  assert.equal(inputsOf(op.prompt).suite_result.passed, 14);
+  // the source: a copy mismatch turns later retries off, and the suite gate skips it
+  assert.match(SOURCE, /if \(suitePreFail\(cj\.suite_result\) \|\| jc\.suiteMismatch\) suitePre = true;/);
+  assert.match(SOURCE, /if \(sRec && sRec\.red && !jc\.suiteMismatch && !suitePreFail\(cj\.suite_result\)\) \{/);
 });
 
 test("9.0.19 #259 item 1: no retry for the test-only pass, a test conflict or a coder that is not ok; null or ambiguous counts are no record", async () => {

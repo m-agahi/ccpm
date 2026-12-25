@@ -244,7 +244,9 @@ def counts(text, kind):
 # not_run with the fixed reason NOT_STARTED, before the counts decide anything (a missing module can still print a red
 # summary). Only a bool leaves this check, never the matched text. Text the code under test writes can match too; that
 # only makes the run not_run (no record, the judge runs the suite), never a record.
-NOT_STARTED_RE = re.compile(r"^(?:E\s+)?ModuleNotFoundError: No module named |^\s*Error: Cannot find module '|\[ERR_MODULE_NOT_FOUND\]: Cannot find (?:module|package) '", re.M)
+# (measured 2026-12-25 on node --test (spec and tap reporters), npm test and pytest: the tap reporter puts "# " before
+# the subprocess's stderr lines)
+NOT_STARTED_RE = re.compile(r"^(?:E\s+)?ModuleNotFoundError: No module named |^(?:#\s*)?\s*Error: Cannot find module '|\bcode: 'MODULE_NOT_FOUND'|\[ERR_MODULE_NOT_FOUND\]: Cannot find (?:module|package) '", re.M)
 def did_not_start(text, code):
     if not isinstance(code, int) or isinstance(code, bool) or code == 0:
         return False
