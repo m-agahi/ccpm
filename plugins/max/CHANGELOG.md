@@ -33,8 +33,12 @@ freeze, hash, digest or stop gets weaker; a missing or mismatched record still m
 - Review of #217 (B1, fail-closed): code under test can no longer turn a red run into no record. `did_not_start`
   counts only when the parsed passed count is null or 0 (a summary with passing tests proves the run started), and a
   `ran` record with a non-zero exit and counts that did not parse (a summary printed twice, none) is a red record
-  with null counts (`exit N, counts not parsed`). Accepted residual (inherent to item 3): a run with no passing test
-  and a missing-module line, or a hard exit 126 or 127, is still `not_run`, and the judge decides.
+  with null counts (`exit N, counts not parsed`). Security review of c42e942: any runner summary line in the output
+  (parsed or not, twice or conflicting) means the run started, so it is never `not_run`; the module rule applies only
+  to a known runner with no summary, and an unknown runner is `not_run` only on exit 126 or 127. Accepted residual
+  (inherent to item 3): a known runner with no summary and a missing-module line, or a hard exit 126 or 127 with no
+  summary, is still `not_run`, and the judge decides. Accepted cost: pytest's banner line after a collection error
+  is a summary, so a copy that lacks a Python dependency gives a red record there.
 - Review of #217: a code judge that names `preexisting_failures` turns later suite retries off (it only skips work);
   the rounds-exhausted stop names the last red suite record and says to run the full suite on that tree by hand.
 

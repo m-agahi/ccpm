@@ -5137,7 +5137,7 @@ red record: claimGreen or suitePreFail(cj.suite_result) halts needs_human (J_BUI
 fix_code (gate "suite"). No agent claim skips the red handling. suite_run.py: did_not_start(text, code) after the deadline check,
 before emit('ran'); NOT_STARTED is fixed text; LAUNCH maps an exec OSError to exit 127.
 Review of #217: suiteRecord returns a red record with null counts for status ran, an integer exit != 0 and counts
-that did not parse; suiteRedText then says "counts not parsed". suite_run.py calls did_not_start(text, code, passed)
-with the parsed passed count: passed > 0 is never not_run. preNamed (a judge's suitePreFail) only gates sRetry.
+that did not parse; suiteRedText then says "counts not parsed". suite_run.py calls did_not_start(text, code, kind):
+any LOOSE or NODE_RE match is never not_run; the module rule needs a known kind. preNamed (a judge's suitePreFail) only gates sRetry.
 lastSuiteRed ({tree, text}, reset at each pass, set after the judge) adds the hint to codeOut's reason.
 ```

@@ -248,16 +248,19 @@ def counts(text, kind):
 # (measured 2026-12-25 on node --test (spec and tap reporters), npm test and pytest: the tap reporter puts "# " before
 # the subprocess's stderr lines)
 NOT_STARTED_RE = re.compile(r"^(?:E\s+)?ModuleNotFoundError: No module named |^(?:#\s*)?\s*Error: Cannot find module '|\bcode: 'MODULE_NOT_FOUND'|\[ERR_MODULE_NOT_FOUND\]: Cannot find (?:module|package) '", re.M)
-# Review of #217 (B1, fail-closed): a parsed summary with passing tests proves the command started, so passed > 0 is
-# never not_run (a test that prints the module line, or a change that deletes a module, stays a red record). Accepted
-# residual: a run with no passing test (or no counts) and the line, or a hard exit 126 or 127, is not_run (the judge
-# decides)
-def did_not_start(text, code, passed=None):
+# Review of #217 and the security review of c42e942 (fail-closed): any runner summary in the text (a LOOSE or NODE_RE
+# line of any runner, parsed or not, twice or conflicting) means the command started, so the run is never not_run (a
+# test that prints the module line, or a change that deletes a module, stays a red record: ran with its counts, or
+# null counts, which the workflow takes as red). The module rule applies only to a known runner (kind) with no summary
+# at all; for an unknown runner only exit 126 or 127 counts. Accepted residual: a known runner with no summary and the
+# line, or a hard exit 126 or 127 with no summary, is not_run (the judge decides). Accepted cost: pytest's banner line
+# after a collection error is a summary, so that run stays red in the copy
+def did_not_start(text, code, kind):
     if not isinstance(code, int) or isinstance(code, bool) or code == 0:
         return False
-    if isinstance(passed, int) and not isinstance(passed, bool) and passed > 0:
+    if any(r.search(text) for r in LOOSE.values()) or NODE_RE.search(text):
         return False
-    return code in (126, 127) or bool(NOT_STARTED_RE.search(text))
+    return code in (126, 127) or (kind is not None and bool(NOT_STARTED_RE.search(text)))
 # COUNTS_END
 def subreaper():
     # B1 follow-up: orphans of the run (the namespace's processes once its init is gone) reparent to this program, not
@@ -434,8 +437,9 @@ try:
     if late:
         emit('not_run', 'the suite hit the %d s deadline' % DEADLINE, None, True, counts(text, runner(argv)))
     # 9.0.19 (#259 item 3): a run that did not start in the copy is no record, whatever its summary says
-    got = counts(text, runner(argv))
-    if did_not_start(text, code, got[0]):
+    kind = runner(argv)
+    got = counts(text, kind)
+    if did_not_start(text, code, kind):
         emit('not_run', NOT_STARTED, code)
     emit('ran', 'exit %d' % code, code, False, got)
 finally:

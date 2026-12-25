@@ -1539,7 +1539,7 @@ const PROGRAM_SHA256 = {
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
 "state_write": "16a7acb9755f646396e0d4d3646a3bb82e65a2d3d6b82da67d540f3298aad637",
-"suite_run": "7f871f7a3347622ff38af526ae5f358273d2ee05c91a8302bd8777bf3c852a82",
+"suite_run": "29053ebc93adb12b65a913fe177c9501814cfbd4d38631cc175bb892a71244d8",
 "test_db_decl": "ef9f162cdef75a138e7e7b38d72162cac7eaae245d3e1a4c296c6fc9a96696d9",
 "tf_gate": "247b64e4a6232cad1547e5a3e59d3c93239ad95f639d53926ef66191c779c431",
 "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -1553,7 +1553,7 @@ return PROGRAM_SHA256;
 // ROLE_SHA256_BEGIN
 const ROLE_SHA256 = {
 "fleet-ci-classifier": "362eec412ce0ee49a76a24c39053a5114f66ab94853cfa37d54a5510fbd24a1a",
-"fleet-code-judge": "7f7fac9617c13e8f15e2a826c0e51fb9ce92522a37ce5998864c12a98d23122f",
+"fleet-code-judge": "8e43c9f20d465f2307f8da2701588cb3fe77dce7c744ebc732e58841da65b24b",
 "fleet-coder": "002a1629afbf42304d377cc8262d18d5b2f9742a0125c7d25a6d823e1e621fd5",
 "fleet-held-out-runner": "ad20c17b87e8fc9842c4f4e0ae355c1e84cd4c475409288a18000a1317f0da69",
 "fleet-intent-judge": "8359606da781c47ef9e21866c4a5cc7e833857ea68d6f15d71220638dcea65ca",
@@ -8322,7 +8322,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "652f9a1a6d559f61f4a3ed20efb1dc4c98e3e7c0c0f51be96ef6274bcdd36e81";
+const RUN_SHA256 = "36556157347f2709db7d2a384fbef59d65813455f3bf5f7f1e57d4364dfb1791";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

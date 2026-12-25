@@ -108,11 +108,14 @@ test("9.0.19 #259 item 3: did_not_start: exit 126 or 127, or a fixed missing-mod
     ["", 126, true, "not executable (exit 126)"],
     ["node:internal/modules/cjs/loader:1228\n  throw err;\n  ^\n\nError: Cannot find module 'left-pad'\nRequire stack:", 1, true, "node CommonJS"],
     ["Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'zod' imported from /x/t.mjs", 1, true, "node ESM package"],
-    [nodeSum("ℹ", 0, 1) + "\n  Error: Cannot find module './gen/x.js'", 1, true, "node, a summary with no passing test: the missing module decides", 0],
+    [nodeSum("ℹ", 0, 1) + "\n  Error: Cannot find module './gen/x.js'", 1, false, "node, any summary: the run started (security review of c42e942)"],
     ["# Error: Cannot find module 'dep9019'\n# Require stack:", 1, true, "node --test, tap reporter (measured)"],
     ["#   code: 'MODULE_NOT_FOUND',", 1, true, "node --test, tap reporter, the code line (measured)"],
-    ["E   ModuleNotFoundError: No module named 'requests'", 2, true, "pytest collection"],
-    ["ModuleNotFoundError: No module named 'yaml'", 1, true, "python import"],
+    ["E   ModuleNotFoundError: No module named 'requests'", 2, true, "pytest collection", "pytest"],
+    ["ModuleNotFoundError: No module named 'yaml'", 1, true, "python import", "pytest"],
+    ["E   ModuleNotFoundError: No module named 'requests'\n=========== 1 error in 0.07s ===========", 2, false, "pytest with its banner summary: started (the accepted cost)", "pytest"],
+    ["ModuleNotFoundError: No module named 'yaml'", 1, false, "an unknown runner: the module rule never applies", null],
+    ["", 127, true, "an unknown runner: exit 127 still did not start", null],
     ["/bin/sh: 1: jest: not found", 1, false, "free text with exit 1 is not a start failure by itself"],
     ["Error: Cannot find module 'x'", 0, false, "a green run is never not started"],
     [nodeSum("ℹ", 3, 1), 1, false, "a plain red run started"],
@@ -120,7 +123,7 @@ test("9.0.19 #259 item 3: did_not_start: exit 126 or 127, or a fixed missing-mod
     ["", 5, false, "exit 5"],
     ["", null, false, "no exit code"],
   ];
-  const got = py(cases.map((c) => ["did_not_start", c[0], c[1], c[4] === undefined ? null : c[4]]));
+  const got = py(cases.map((c) => ["did_not_start", c[0], c[1], c[4] === undefined ? "node" : c[4]]));
   cases.forEach((c, i) => assert.equal(got[i], c[2], c[3]));
 });
 
@@ -130,7 +133,7 @@ test("9.0.19 #259 item 3: the program's not-started reason is fixed text: no mod
   assert.match(reason, /did not start in the copy/);
   assert.doesNotMatch(reason, /%|\{|\+/);
   // the program emits it from did_not_start(), before the counts decide anything
-  const at = TEXT.indexOf("if did_not_start(text, code, got[0])");
+  const at = TEXT.indexOf("if did_not_start(text, code, kind)");
   assert.ok(at > 0 && at < TEXT.indexOf("emit('ran', 'exit %d' % code"), "the check runs before the ran record");
   // the launcher turns a failed exec into exit 127 (no traceback)
   assert.match(TEXT, /except OSError:\\n"\n\s*"    os\._exit\(127\)\\n"/);
@@ -162,9 +165,8 @@ function prog(args) {
   return { code: r.status, out: r.stdout ? JSON.parse(r.stdout) : null, err: r.stderr };
 }
 
-test("9.0.19 #259 item 3: a copy without the ignored node_modules is not_run with the fixed reason, even with a red summary", { skip: !HAVE_PY || NO_NS }, () => {
-  const sum = nodeSum("ℹ", 0, 1);
-  const f = fixture("console.log(" + JSON.stringify(sum) + "); require('dep')\n");
+test("9.0.19 #259 item 3: a copy without the ignored node_modules is not_run with the fixed reason (no summary printed)", { skip: !HAVE_PY || NO_NS }, () => {
+  const f = fixture("require('dep')\n");
   try {
     // the worktree runs it (node_modules is there); the copy has tracked files only
     assert.equal(spawnSync("node", ["t.js"], { cwd: f.wt }).status, 0);
@@ -311,18 +313,42 @@ test("9.0.19 #259 item 1 (security review): a red record and a judge approve wit
 });
 
 // independent review of #217, B1: code under test must not turn a red run into no record
-test("9.0.19 #259 B1 (a): a parsed summary with passing tests proves the run started: a module line never makes it not_run", { skip: !HAVE_PY }, () => {
+test("9.0.19 #259 B1 (a), security review of c42e942: any runner summary in the text means the run started; only a known runner with no summary uses the module rule", { skip: !HAVE_PY }, () => {
   const line = "\nError: Cannot find module 'x'";
   const cases = [
-    [nodeSum("ℹ", 49, 1) + line, 1, 49, false, "pass 49, fail 1, a test-printed module line"],
-    ["E   ModuleNotFoundError: No module named 'x'\n==== 1 failed, 5 passed in 0.1s ====", 1, 5, false, "pytest, passing tests"],
-    ["", 127, 3, false, "exit 127 with passing tests"],
-    [nodeSum("ℹ", 0, 1) + line, 1, 0, true, "no passing test: the residual (the judge decides)"],
-    [line, 1, null, true, "no counts: the residual (the judge decides)"],
+    [nodeSum("ℹ", 49, 1) + line, 1, "node", false, "pass 49, fail 1, a test-printed module line"],
+    [nodeSum("ℹ", 4, 1) + "\n" + nodeSum("ℹ", 4, 1) + line, 1, "node", false, "the summary twice (counts null) and the module line"],
+    ["ℹ pass 4\nℹ fail 1" + line, 1, "node", false, "a broken summary and the module line"],
+    ["# tests 3" + line, 1, "node", false, "a tap summary line only"],
+    ["test result: FAILED. 1 passed; 1 failed;" + line, 1, "node", false, "another runner's summary"],
+    ["E   ModuleNotFoundError: No module named 'x'\n==== 1 failed, 5 passed in 0.1s ====", 1, "pytest", false, "pytest, a banner"],
+    [line, 1, null, false, "an unknown runner and the module line"],
+    [line, 1, "node", true, "a known runner, no summary: the residual (the judge decides)"],
   ];
   const got = py(cases.map((c) => ["did_not_start", c[0], c[1], c[2]]));
   cases.forEach((c, i) => assert.equal(got[i], c[3], c[4]));
-  assert.ok(TEXT.includes("if did_not_start(text, code, got[0]):"), "the program passes the parsed passed count");
+  assert.ok(TEXT.includes("if did_not_start(text, code, kind):"), "the program passes the runner kind");
+});
+
+const progCase = (js, cmd) => {
+  const f = fixture(js);
+  try {
+    return prog([f.wt, f.tree, cmd, "{}"]).out;
+  } finally {
+    rmSync(f.d, { recursive: true, force: true });
+  }
+};
+test("9.0.19 #259 security review of c42e942: the program: a summary twice, a broken summary or an unknown runner with the module line stays ran; a known runner with no summary is not_run", { skip: !HAVE_PY || NO_NS }, () => {
+  const say = (t) => "console.log(" + JSON.stringify(t) + "); process.exit(1)\n";
+  const line = "\nError: Cannot find module 'x'";
+  let o = progCase(say(nodeSum("ℹ", 4, 1) + "\n" + nodeSum("ℹ", 4, 1) + line), "node t.js --test");
+  assert.deepEqual([o.status, o.exit_code, o.passed, o.failed], ["ran", 1, null, null], "the summary twice");
+  o = progCase(say("ℹ pass 4\nℹ fail 1" + line), "node t.js --test");
+  assert.deepEqual([o.status, o.exit_code, o.passed], ["ran", 1, null], "a broken summary");
+  o = progCase(say(line), "node t.js");
+  assert.deepEqual([o.status, o.exit_code], ["ran", 1], "an unknown runner");
+  o = progCase(say(line), "node t.js --test");
+  assert.equal(o.status, "not_run", "a known runner with no summary: the residual");
 });
 
 test("9.0.19 #259 B1 (a): the program keeps a red node run with passing tests and a module line as ran with its counts", { skip: !HAVE_PY || NO_NS }, () => {
@@ -334,6 +360,21 @@ test("9.0.19 #259 B1 (a): the program keeps a red node run with passing tests an
   } finally {
     rmSync(f.d, { recursive: true, force: true });
   }
+});
+
+test("9.0.19 #259 delta review probe: module line + the summary printed twice + exit 1 is ran with null counts, and the workflow takes that record as red", { skip: !HAVE_PY || NO_NS }, async () => {
+  const o = progCase("console.log(" + JSON.stringify(nodeSum("ℹ", 4, 1) + "\n" + nodeSum("ℹ", 4, 1) + "\nError: Cannot find module 'x'") + "); process.exit(1)\n", "node t.js --test");
+  assert.deepEqual([o.status, o.reason, o.exit_code, o.timed_out, o.passed, o.failed, o.errors], ["ran", "exit 1", 1, false, null, null, null]);
+  // the same record through the workflow: a red suite_record with null counts
+  const over = { status: o.status, reason: o.reason, exit_code: o.exit_code, timed_out: o.timed_out, passed: o.passed, failed: o.failed, errors: o.errors };
+  const s = retry(happy({ script: { [SUITE(1)]: relay(over), [SUITE("1s")]: relay(over) } }), { verdict: "fix_code", routed_findings: [{ target: "code", criterion: null, finding: "suite" }] });
+  s["role:fleet-coder:r2"] = s["role:fleet-coder:r1"];
+  round2(s);
+  s[SUITE(2)] = relay();
+  const out = await run(s, ARGS);
+  assert.equal(out.result.status, "ok", out.result.reason);
+  assert.ok(out.logs.some((l) => /suite record r1: ran \(exit 1\) -> red: the coder runs once more/.test(l)), out.logs.join(LF));
+  assert.deepEqual([judgeIn(out, "1s").suite_record.exit_code, judgeIn(out, "1s").suite_record.passed], [1, null]);
 });
 
 test("9.0.19 #259 B1 (b): a ran record with a non-zero exit and null counts is a red record (counts not parsed)", async () => {
