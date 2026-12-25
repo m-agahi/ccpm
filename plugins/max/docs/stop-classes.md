@@ -373,7 +373,7 @@ three stops that return without `halt` are listed after the table.
 | 333 | `buildFromRef` | hash | safety | "re-freeze: " + MORE_OUTSIDE + " (" + k.more + " more)" | a hash, freeze or refs check (hash rule) |
 | 334 | `buildFromRef` | hash | safety | "re-freeze touched unrouted path " + logPath(k.map === "ignored" && (k.expanded \|\| k.unavailable) ? keyNames | a hash, freeze or refs check (hash rule) |
 | 335 | `buildFromRef` | - | safety | "infra:freeze-ref:f" + freezes + ": the freeze ref " + freezeRefName + " is at " + JSON.stringify(fr.ref_targe | a ref or head is not the expected one |
-| 336 | `buildFromRef` | updRound ? review : rounds | judgment | "code rounds exhausted (" + (why \|\| MAX_CODE_ROUNDS) + ") without code-judge approval" + (updRound ? " in th | the code rounds are spent without code-judge approval |
+| 336 | `buildFromRef` | updRound ? review : rounds | judgment | "code rounds exhausted (" + (why \|\| MAX_CODE_ROUNDS) + ") without code-judge approval" + (updRound ? " in th | the code judge approves on a run of its own over a verified red suite record (the copy and the worktree disagree, or pre-existing failures): no agent report clears the record; a human runs the suite |
 | 337 | `buildFromRef` | - | safety | "agent " + rl + " returned no result" | a write step returned no result; its attempt may have written |
 | 338 | `buildFromRef` | ownership | safety | "coder committed: HEAD moved from " + expectedHead + " to " + h.fingerprint.head + " in code round " + m + ";  | a role touched a path it does not own (ownership rule) |
 | 339 | `buildFromRef` | hash | safety | "code round " + m + ": hash violation on " + logPath(viol.join(", ")) + " (frozen paths changed since freeze t | a hash, freeze or refs check (hash rule) |

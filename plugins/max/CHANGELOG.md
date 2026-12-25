@@ -30,10 +30,19 @@ freeze, hash, digest or stop gets weaker; a missing or mismatched record still m
   and `# COUNTS_END`; `v9019_suite_followups` runs that text with a driver, so the node, pytest and cargo summary
   rules and the did-not-start check are covered on hosts with no user namespace. The program has no parse mode.
 
+- Review of #217 (B1, fail-closed): code under test can no longer turn a red run into no record. `did_not_start`
+  counts only when the parsed passed count is null or 0 (a summary with passing tests proves the run started), and a
+  `ran` record with a non-zero exit and counts that did not parse (a summary printed twice, none) is a red record
+  with null counts (`exit N, counts not parsed`). Accepted residual (inherent to item 3): a run with no passing test
+  and a missing-module line, or a hard exit 126 or 127, is still `not_run`, and the judge decides.
+- Review of #217: a code judge that names `preexisting_failures` turns later suite retries off (it only skips work);
+  the rounds-exhausted stop names the last red suite record and says to run the full suite on that tree by hand.
+
 ### Changed
 
 - Roles: the code judge's check 2 treats a red `suite_record` as a failing suite (never approve on it; its own run
-  never clears it, and an approve on its own green or pre-existing-only run stops for a human); the coder runs the full test command once on a `suite record:`
+  never clears it). When every failure is A/B-proven pre-existing (or its own run is green), it approves with its own
+  run and `preexisting_failures`, which stops for a human in that round, and never returns `fix_code` for them; the coder runs the full test command once on a `suite record:`
   finding.
 - Tests: `v9019_suite_followups` (new); `v9016_suite_record` takes the red record (a red run with integer counts is
   a record now) and `roundNeed`; `state_machine_doc` caps `code.suite` by `MAX_CODE_ROUNDS`. Version pins 9.0.19.

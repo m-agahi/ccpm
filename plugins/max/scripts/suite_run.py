@@ -105,10 +105,11 @@ def fleet_git_c(cwd):
 # FLEET_GITDIR_END
 # max 9.0.16 (yaadgaar #256): the suite record of a code round. Args: <worktree> <tree> <test_cmd> <env json>.
 # The workflow runs it in its own relay (infra:suite:r<m>), after the gates step and before the code judge, on the judged tree; the code
-# judge reads its digest-checked record instead of running the full suite itself. Only a green record of the exact
-# judged tree is used; any other record, or none, and the judge runs the suite as before (the workflow checks the
-# record, never an agent). 9.0.19 (#259): a red record with integer counts is used too (a fail: the coder's in-round
-# retry, then the judge), and a run that did not start in the copy is not_run (did_not_start). A throwaway detached worktree <dirname(worktree)>/scratch/copy-* at the worktree's HEAD
+# judge reads its digest-checked record instead of running the full suite itself. The workflow (never an agent)
+# checks the record against the exact judged tree, command and env: a green record (exit 0, parsed counts, passed > 0)
+# stands for the judge's run; since 9.0.19 (#259) a red one (a non-zero exit, or failed or errors > 0, counts parsed or
+# not) is a fail: the coder's in-round retry, then the judge. Any other result, or none, and the judge runs the suite
+# as before. A run that did not start in the copy is not_run (did_not_start). A throwaway detached worktree <dirname(worktree)>/scratch/copy-* at the worktree's HEAD
 # with <tree> read in (read-tree -u --reset; the main worktree is never touched); its write-tree must be <tree>.
 # <test_cmd> runs ONCE there (shlex argv, no shell, <paths> dropped), with the env added, the caps lifted, in its own
 # process group, which dies at the deadline (540 s, under the suite relay's 600 s Bash call; FLEET_SUITE_RUN_DEADLINE
@@ -247,8 +248,14 @@ def counts(text, kind):
 # (measured 2026-12-25 on node --test (spec and tap reporters), npm test and pytest: the tap reporter puts "# " before
 # the subprocess's stderr lines)
 NOT_STARTED_RE = re.compile(r"^(?:E\s+)?ModuleNotFoundError: No module named |^(?:#\s*)?\s*Error: Cannot find module '|\bcode: 'MODULE_NOT_FOUND'|\[ERR_MODULE_NOT_FOUND\]: Cannot find (?:module|package) '", re.M)
-def did_not_start(text, code):
+# Review of #217 (B1, fail-closed): a parsed summary with passing tests proves the command started, so passed > 0 is
+# never not_run (a test that prints the module line, or a change that deletes a module, stays a red record). Accepted
+# residual: a run with no passing test (or no counts) and the line, or a hard exit 126 or 127, is not_run (the judge
+# decides)
+def did_not_start(text, code, passed=None):
     if not isinstance(code, int) or isinstance(code, bool) or code == 0:
+        return False
+    if isinstance(passed, int) and not isinstance(passed, bool) and passed > 0:
         return False
     return code in (126, 127) or bool(NOT_STARTED_RE.search(text))
 # COUNTS_END
@@ -427,9 +434,10 @@ try:
     if late:
         emit('not_run', 'the suite hit the %d s deadline' % DEADLINE, None, True, counts(text, runner(argv)))
     # 9.0.19 (#259 item 3): a run that did not start in the copy is no record, whatever its summary says
-    if did_not_start(text, code):
+    got = counts(text, runner(argv))
+    if did_not_start(text, code, got[0]):
         emit('not_run', NOT_STARTED, code)
-    emit('ran', 'exit %d' % code, code, False, counts(text, runner(argv)))
+    emit('ran', 'exit %d' % code, code, False, got)
 finally:
     shutil.rmtree(guard, ignore_errors=True)
     if added:

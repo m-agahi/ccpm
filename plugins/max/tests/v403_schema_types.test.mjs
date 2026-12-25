@@ -273,6 +273,8 @@ const READS = {
     "x.preexisting_failures array": "parsed: an optional key of the judge's suite_result, read only through Array.isArray and a per-entry string check",
     "t string": "parsed: an entry of preexisting_failures, string-checked here",
   },
+  // 9.0.19 (review of #217): a suite record built by suiteRecord (script code)
+  suiteRedText: { "r.passed integer": PARSED_LOCAL, "r.failed integer": PARSED_LOCAL },
   // 9.0.16 (#256): the suite record of the gates step's suite slot (digest- and args-checked by runGate)
   suiteRecord: {
     "x.passed integer": "prog:suite_run:passed",
@@ -280,7 +282,7 @@ const READS = {
     "x.errors integer": "prog:suite_run:errors",
     "x.timed_out boolean": "prog:suite_run:timed_out",
     "x.exit_code integer": "prog:suite_run:exit_code",
-    "x.exit_code number-literal": "prog:suite_run:exit_code",
+    "x.exit_code number-literal": ["prog:suite_run:exit_code", 2],
     "tree string": PARSED_LOCAL,
   },
   // 9.0.16: the PR test block's command text (testsBlock before)

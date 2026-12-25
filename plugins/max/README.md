@@ -2262,14 +2262,15 @@ the program's stdout through `/proc/<pid>/fd`; without a usable unshare the reco
 code under test can print, as it can when the judge runs the suite. The coder never runs the full suite; its `suite_result` is its last run of all
 frozen tests and is never a record. A suite relay that is missing, failed or broken is not retried and never stops the run.
 
-**Red records (9.0.19, yaadgaar #259).** A red run with integer counts (exit != 0, failed > 0 or errors > 0), under
-the same binding, is a record too. It first sends the coder back once in the same code round (labels `r<n>s`, edge
+**Red records (9.0.19, yaadgaar #259).** A red run (exit != 0 with counts parsed or not, or failed > 0 or errors >
+0), under the same binding, is a record too. It first sends the coder back once in the same code round (labels `r<n>s`, edge
 `code.suite`, no new round counted) with the counts only; the format, hash, gate and suite steps then run again. A red
 record that is left goes to the judge, whose `suite_result` it then is (no agent report clears it). An approve on it
 is converted to `fix_code`; an approve on a run of the judge's own that would clear it (green with counts, or
 pre-existing failures only) stops at `needs_human`. A run that did not start in the copy (exit 126
-or 127, or a missing-module line in a red run: the copy has no ignored `node_modules` or `.venv`) is `not_run` with a
-fixed reason, so it never becomes a red record.
+or 127, or a missing-module line in a red run with no passing test: the copy has no ignored `node_modules` or
+`.venv`) is `not_run` with a fixed reason, so it never becomes a red record; a summary with passing tests stays a red
+record.
 
 - **Coverage** (gate 5): the added lines of the changed production `.py` files that no test ran,
   under the sealed pytest `test_cmd` and the coverage module, with the fleet's own rcfile (no

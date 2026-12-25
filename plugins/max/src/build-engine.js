@@ -2004,7 +2004,7 @@ const PROGRAM_SHA256 = {
   "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
   "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
   "state_write": "16a7acb9755f646396e0d4d3646a3bb82e65a2d3d6b82da67d540f3298aad637",
-  "suite_run": "93bad2a47622bcaeb91c9685b463eb967ba4a41d71bf0ed6f6930fbcd8f7f402",
+  "suite_run": "7f871f7a3347622ff38af526ae5f358273d2ee05c91a8302bd8777bf3c852a82",
   "test_db_decl": "ef9f162cdef75a138e7e7b38d72162cac7eaae245d3e1a4c296c6fc9a96696d9",
   "tf_gate": "247b64e4a6232cad1547e5a3e59d3c93239ad95f639d53926ef66191c779c431",
   "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -2020,7 +2020,7 @@ function programTable() {
 // ROLE_SHA256_BEGIN
 const ROLE_SHA256 = {
   "fleet-ci-classifier": "362eec412ce0ee49a76a24c39053a5114f66ab94853cfa37d54a5510fbd24a1a",
-  "fleet-code-judge": "6566fb20b42676159be6cfa140255a1b4892d1e07b92a767954e90d07837bfd7",
+  "fleet-code-judge": "7f7fac9617c13e8f15e2a826c0e51fb9ce92522a37ce5998864c12a98d23122f",
   "fleet-coder": "002a1629afbf42304d377cc8262d18d5b2f9742a0125c7d25a6d823e1e621fd5",
   "fleet-held-out-runner": "ad20c17b87e8fc9842c4f4e0ae355c1e84cd4c475409288a18000a1317f0da69",
   "fleet-intent-judge": "8359606da781c47ef9e21866c4a5cc7e833857ea68d6f15d71220638dcea65ca",
@@ -5785,7 +5785,9 @@ function suiteRecord(x, args, tree) {
   if (!x || x.status !== "ran" || x.timed_out !== false || !Number.isInteger(x.exit_code)) return null;
   if (typeof tree !== "string" || x.tree !== tree || args[1] !== tree || canonical(x.args) !== canonical(args)) return null;
   const ints = Number.isInteger(x.passed) && x.passed >= 0 && Number.isInteger(x.failed) && x.failed >= 0 && (x.errors === null || (Number.isInteger(x.errors) && x.errors >= 0));
-  if (!ints) return null;
+  // review of #217 (B1, fail-closed): a non-zero exit with counts that did not parse (a summary printed twice, no
+  // summary) is a red record with null counts, never no record
+  if (!ints) return x.exit_code !== 0 ? { tree, exit_code: x.exit_code, passed: null, failed: null, errors: null, command: args[2], source: "suite_run", red: true } : null;
   const rec = { tree, exit_code: x.exit_code, passed: x.passed, failed: x.failed, errors: x.errors, command: args[2], source: "suite_run" };
   if (x.exit_code !== 0 || x.failed > 0 || x.errors > 0) return Object.assign(rec, { red: true });
   return x.passed > 0 ? Object.assign(rec, { red: false }) : null;
@@ -5796,6 +5798,7 @@ function suitePreFail(x) {
 }
 // 9.0.19 (#259 items 1, 2): a red record as a finding: the counts only (ADR-1826: no text of the run)
 function suiteRedText(r) {
+  if (!Number.isInteger(r.passed) || !Number.isInteger(r.failed)) return "exit " + r.exit_code + ", counts not parsed";
   return "exit " + r.exit_code + ", " + r.passed + " passed, " + r.failed + " failed, " + (r.errors === null ? "errors not reported" : r.errors + " errors");
 }
 // 8.0.0 (G1, ADR-1316): the findings no ruling covers; a ruling names the finding's id and gives a reason
@@ -11395,6 +11398,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   // 8.7.0 (#108 step 4): the budget is checked before each later round of this loop until the first commit (a frozen
   // resume keeps the coder's edits; after a commit the run-state resume refuses them, and the review check bounds each cycle)
   const m0 = state.rounds.code;
+  // 9.0.19 (review of #217): the last judged round's red suite record ({tree, text}), for the rounds stop's hint
+  let lastSuiteRed = null;
   // 9.0.6 (car 6): the code rounds' stop: the rounds are spent (why ""), or no progress
   const codeOut = (why) =>
     halt(updRound ? J_BASE : J_BUILD_R(state.branch),
@@ -11403,6 +11408,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         // 6.1.0 review S1: after update-branch it is a review outcome (CI stop code review)
         (updRound ? " in the code rounds after update-branch" : "") +
         (lastRoundGate ? "; last round rejected by the " + lastRoundGate + " gate" : "") +
+        (lastSuiteRed ? "; the suite record of tree " + lastSuiteRed.tree + " was red (" + lastSuiteRed.text + "): run the full suite on that tree by hand" : "") +
         (updRound ? "; re-plan on the new base or fix by hand" : ""),
       updRound ? "review" : "rounds",
     );
@@ -11411,6 +11417,9 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   // 9.0.19 (#259 item 2): the code round whose red suite record sent the coder back once (r<m>s)
   let suiteRetryAt = 0;
   let suiteRetry = false;
+  // review of #217: a code judge of this build named pre-existing suite failures: no later suite retry. It only skips
+  // work (the red record still goes to the judge, and an approve on it still stops); it never leads to a commit
+  let preNamed = false;
   // the capped agents a code round reserves (the same sum as its reserve() call below; the retry pass checks it)
   const roundNeed = 11 + (planFacts.changed_symbols ? 1 : 0) + (scriptPathsOf(planFacts.repo_obligations).length ? 1 : 0);
   try {
@@ -11431,6 +11440,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       const rk = ex ? m + "t" : sr ? m + "s" : String(m);
       enter("CODE");
       lastRoundGate = null;
+      lastSuiteRed = null;
       reserve(11 + (planFacts.changed_symbols ? 1 : 0) + (scriptPathsOf(planFacts.repo_obligations).length ? 1 : 0), "code round " + m);
       const codeInputs = Object.assign({}, common, planCtx, planFacts, {
         criteria,
@@ -11608,7 +11618,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       // 9.0.19 (#259 item 2): a red record sends the coder back once in this round, before the held-out runner and the
       // judge: an ok coder, not the test-only pass, no test conflict, once per round, and the headroom for the retry
       // pass's reserve (the retry never adds a cap stop); else the red record goes to the judge
-      const sRetry = !!sRec && sRec.red && !ex && !tc && coder.status === "ok" && suiteRetryAt !== m && capped() + roundNeed <= MAX_AGENTS;
+      const sRetry = !!sRec && sRec.red && !ex && !tc && coder.status === "ok" && suiteRetryAt !== m && !preNamed && capped() + roundNeed <= MAX_AGENTS;
       gate("suite record r" + rk + ": " + (sx ? sx.status + " (" + sx.reason + ")" : "no digest-checked relay") + (sRetry ? " -> red: the coder runs once more in code round " + m + " (r" + m + "s)" : sRec ? " -> the code judge reads it" + (sRec.red ? " (red)" : "") : " -> the code judge runs the suite"));
       if (sRetry) {
         suiteRetryAt = m;
@@ -11648,6 +11658,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         { buildKeys: ["cjudge-r" + rk], suiteRecord: sRec ? { exit_code: sRec.exit_code, passed: sRec.passed, failed: sRec.failed, errors: sRec.errors, command: testCmdText(tc0), red: sRec.red } : null },
       );
       const cj = jc.r;
+      if (suitePreFail(cj.suite_result)) preNamed = true;
+      lastSuiteRed = sRec && sRec.red ? { tree: sRec.tree, text: suiteRedText(sRec) } : null;
       last = jc.state;
       codeTree = jc.state.fingerprint.tree;
       const routed = cj.routed_findings || [];
@@ -12811,7 +12823,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "2908a465d4290f6c7707f912f4cb48bd0f19be80e299b3bdd30fce1e014ceba2";
+const RUN_SHA256 = "652f9a1a6d559f61f4a3ed20efb1dc4c98e3e7c0c0f51be96ef6274bcdd36e81";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

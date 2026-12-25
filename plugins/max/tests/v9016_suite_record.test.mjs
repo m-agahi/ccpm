@@ -487,7 +487,6 @@ test("9.0.16 #256 design change: a failed, empty or missing suite relay is no re
 test("9.0.16 #256: no suite slot, a timed-out, null-count or not_run record is no record: the judge runs the suite", async () => {
   for (const [why, script] of [
     ["no slot", {}],
-    ["exit 1, null counts", { [SUITE_L]: gates({ exit_code: 1, reason: "exit 1", passed: null, failed: null }) }],
     ["exit null", { [SUITE_L]: gates({ exit_code: null }) }],
     ["timed out", { [SUITE_L]: gates({ status: "not_run", exit_code: null, timed_out: true }) }],
     ["failed count, passed null", { [SUITE_L]: gates({ failed: 2, passed: null }) }],

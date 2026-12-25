@@ -108,7 +108,7 @@ test("9.0.19 #259 item 3: did_not_start: exit 126 or 127, or a fixed missing-mod
     ["", 126, true, "not executable (exit 126)"],
     ["node:internal/modules/cjs/loader:1228\n  throw err;\n  ^\n\nError: Cannot find module 'left-pad'\nRequire stack:", 1, true, "node CommonJS"],
     ["Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'zod' imported from /x/t.mjs", 1, true, "node ESM package"],
-    [nodeSum("ℹ", 3, 1) + "\n  Error: Cannot find module './gen/x.js'", 1, true, "node, a summary too: the copy's missing module wins over the counts"],
+    [nodeSum("ℹ", 0, 1) + "\n  Error: Cannot find module './gen/x.js'", 1, true, "node, a summary with no passing test: the missing module decides", 0],
     ["# Error: Cannot find module 'dep9019'\n# Require stack:", 1, true, "node --test, tap reporter (measured)"],
     ["#   code: 'MODULE_NOT_FOUND',", 1, true, "node --test, tap reporter, the code line (measured)"],
     ["E   ModuleNotFoundError: No module named 'requests'", 2, true, "pytest collection"],
@@ -120,7 +120,7 @@ test("9.0.19 #259 item 3: did_not_start: exit 126 or 127, or a fixed missing-mod
     ["", 5, false, "exit 5"],
     ["", null, false, "no exit code"],
   ];
-  const got = py(cases.map((c) => ["did_not_start", c[0], c[1]]));
+  const got = py(cases.map((c) => ["did_not_start", c[0], c[1], c[4] === undefined ? null : c[4]]));
   cases.forEach((c, i) => assert.equal(got[i], c[2], c[3]));
 });
 
@@ -130,7 +130,7 @@ test("9.0.19 #259 item 3: the program's not-started reason is fixed text: no mod
   assert.match(reason, /did not start in the copy/);
   assert.doesNotMatch(reason, /%|\{|\+/);
   // the program emits it from did_not_start(), before the counts decide anything
-  const at = TEXT.indexOf("if did_not_start(text, code)");
+  const at = TEXT.indexOf("if did_not_start(text, code, got[0])");
   assert.ok(at > 0 && at < TEXT.indexOf("emit('ran', 'exit %d' % code"), "the check runs before the ran record");
   // the launcher turns a failed exec into exit 127 (no traceback)
   assert.match(TEXT, /except OSError:\\n"\n\s*"    os\._exit\(127\)\\n"/);
@@ -310,11 +310,83 @@ test("9.0.19 #259 item 1 (security review): a red record and a judge approve wit
   assert.ok(out.labels.includes("infra:commit:r2"), out.labels.join(", "));
 });
 
+// independent review of #217, B1: code under test must not turn a red run into no record
+test("9.0.19 #259 B1 (a): a parsed summary with passing tests proves the run started: a module line never makes it not_run", { skip: !HAVE_PY }, () => {
+  const line = "\nError: Cannot find module 'x'";
+  const cases = [
+    [nodeSum("ℹ", 49, 1) + line, 1, 49, false, "pass 49, fail 1, a test-printed module line"],
+    ["E   ModuleNotFoundError: No module named 'x'\n==== 1 failed, 5 passed in 0.1s ====", 1, 5, false, "pytest, passing tests"],
+    ["", 127, 3, false, "exit 127 with passing tests"],
+    [nodeSum("ℹ", 0, 1) + line, 1, 0, true, "no passing test: the residual (the judge decides)"],
+    [line, 1, null, true, "no counts: the residual (the judge decides)"],
+  ];
+  const got = py(cases.map((c) => ["did_not_start", c[0], c[1], c[2]]));
+  cases.forEach((c, i) => assert.equal(got[i], c[3], c[4]));
+  assert.ok(TEXT.includes("if did_not_start(text, code, got[0]):"), "the program passes the parsed passed count");
+});
+
+test("9.0.19 #259 B1 (a): the program keeps a red node run with passing tests and a module line as ran with its counts", { skip: !HAVE_PY || NO_NS }, () => {
+  const f = fixture("console.log(" + JSON.stringify(nodeSum("ℹ", 49, 1) + "\nError: Cannot find module 'x'") + "); process.exit(1)\n");
+  try {
+    const r = prog([f.wt, f.tree, "node t.js --test", "{}"]);
+    assert.equal(r.out.status, "ran", JSON.stringify(r.out));
+    assert.deepEqual([r.out.exit_code, r.out.passed, r.out.failed], [1, 49, 1]);
+  } finally {
+    rmSync(f.d, { recursive: true, force: true });
+  }
+});
+
+test("9.0.19 #259 B1 (b): a ran record with a non-zero exit and null counts is a red record (counts not parsed)", async () => {
+  for (const [why, over] of [
+    ["exit 1, null counts", { exit_code: 1, reason: "exit 1", passed: null, failed: null, errors: null }],
+    ["exit 1, failed null", { exit_code: 1, reason: "exit 1", passed: 3, failed: null }],
+  ]) {
+    const s = retry(happy({ script: { [SUITE(1)]: relay(over), [SUITE("1s")]: relay(over) } }), { verdict: "fix_code", routed_findings: [{ target: "code", criterion: null, finding: "suite" }] });
+    s["role:fleet-coder:r2"] = s["role:fleet-coder:r1"];
+    round2(s);
+    s[SUITE(2)] = relay();
+    const out = await run(s, ARGS);
+    assert.equal(out.result.status, "ok", why + ": " + out.result.reason);
+    const f = inputsOf(call(out, "role:fleet-coder:r1s").prompt).routed_findings;
+    assert.match(f[f.length - 1].finding, /is red: exit 1, counts not parsed\./, why);
+    const rec = judgeIn(out, "1s").suite_record;
+    assert.deepEqual([rec.exit_code, rec.passed, rec.failed, rec.errors], [1, null, null, null], why);
+  }
+});
+
+test("9.0.19 #259 review: a judge that names pre-existing failures turns later suite retries off; the rounds stop names a red suite record", async () => {
+  // r1: red, retry; r1s: red, the judge returns fix_code naming pre-existing failures; r2: red, no retry
+  const pre = { command: "pytest", exit_code: 1, passed: 10, failed: 2, errors: 0, preexisting_failures: ["tests/test_old.py::t"] };
+  const s = retry(happy({ script: { [SUITE(1)]: relay(RED), [SUITE("1s")]: relay(RED) } }), { verdict: "fix_code", routed_findings: [{ target: "code", criterion: null, finding: "other" }], suite_result: pre });
+  s["role:fleet-coder:r2"] = s["role:fleet-coder:r1"];
+  round2(s);
+  s[SUITE(2)] = relay(RED);
+  const out = await run(s, ARGS);
+  assert.ok(!out.labels.includes("role:fleet-coder:r2s"), out.labels.join(", "));
+  // the rounds stop: a red suite record caused the last rejection
+  const F = retry(happy({ script: { [SUITE(1)]: relay(RED), [SUITE("1s")]: relay(RED) } }));
+  for (const m of [2, 3]) {
+    F["role:fleet-coder:r" + m] = F["role:fleet-coder:r1"];
+    const fp = (k) => Object.assign({}, F[k].fingerprint, { tree: "K" + m });
+    F["hasher:post-coder:r" + m] = Object.assign({}, F["hasher:post-coder:r1"], { fingerprint: fp("hasher:post-coder:r1") });
+    F["role:fleet-code-judge:r" + m] = F["role:fleet-code-judge:r1"];
+    F["hasher:fp-post:code-judge:r" + m] = Object.assign({}, F["hasher:fp-post:code-judge:r1"], { fingerprint: fp("hasher:fp-post:code-judge:r1") });
+    F["infra:suite:r" + m] = relay(Object.assign({}, RED, { failed: m }));
+    F["infra:suite:r" + m + "s"] = relay(Object.assign({}, RED, { failed: m + 3 }));
+    F["role:fleet-coder:r" + m + "s"] = F["role:fleet-coder:r1s"];
+    F["role:fleet-held-out-runner:r" + m + "s"] = F["role:fleet-held-out-runner:r1s"];
+    F["hasher:post-coder:r" + m + "s"] = Object.assign({}, F["hasher:post-coder:r1"], { fingerprint: Object.assign(fp("hasher:post-coder:r1"), { tree: "K" + m + "s" }) });
+    F["role:fleet-code-judge:r" + m + "s"] = F["role:fleet-code-judge:r1"];
+    F["hasher:fp-post:code-judge:r" + m + "s"] = Object.assign({}, F["hasher:fp-post:code-judge:r1"], { fingerprint: Object.assign(fp("hasher:fp-post:code-judge:r1"), { tree: "K" + m + "s" }) });
+  }
+  const o2 = await run(F, ARGS);
+  assert.equal(o2.result.status, "needs_human", o2.result.reason);
+  assert.match(o2.result.reason, /^code rounds exhausted .*; last round rejected by the suite gate; the suite record of tree K3s was red \(exit 1, 10 passed, 6 failed, errors not reported\): run the full suite on that tree by hand/);
+});
+
 test("9.0.19 #259 item 1: no retry for the test-only pass, a test conflict or a coder that is not ok; null or ambiguous counts are no record", async () => {
   // null counts: no record, no retry, the judge runs the suite (today's path)
   for (const [why, over] of [
-    ["exit 1, null counts", { exit_code: 1, passed: null, failed: null }],
-    ["exit 1, failed null", { exit_code: 1, passed: 3, failed: null }],
     ["exit null", { exit_code: null }],
     ["timed out", { status: "not_run", exit_code: null, timed_out: true, failed: 2 }],
     ["not_run", { status: "not_run", reason: "x", exit_code: 1, failed: 2 }],
