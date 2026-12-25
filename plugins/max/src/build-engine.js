@@ -170,7 +170,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "9.0.16";
+const FLEET_VERSION = "9.0.17";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "max";
 // ONLY_ENGINE_BEGIN
@@ -2016,7 +2016,7 @@ const ROLE_SHA256 = {
   "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
   "plan-audit": "061c3b74847bd794c3591e3221d44e2a11e8f793e4e79e6fde26f6f3565f82ea",
   "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
-  "scope-and-plan": "bd528dceeefaaef4f6692b7151d3a32cf0b2d77bc6dc238be81c62f90da1bd47"
+  "scope-and-plan": "7a48018b71ed32806586876b404d4edc30f2467d06e7a0da11e7d83de8b951d5"
 };
 // ROLE_SHA256_END
 // ONLY_ENGINE_BEGIN
@@ -4873,8 +4873,9 @@ function followUpsOf(r) {
     .map((x) => ({ summary: x.summary, path: typeof x.path === "string" ? x.path : null }));
 }
 // ONLY_RUN_END
-async function callRole(role, label, inputs, phaseName, agentType, deferCheck, noRetry, buildKeys) {
-  const opts = { schema: SCHEMAS[role], phase: phaseName };
+// 9.0.17 (yaadgaar #258): schema, a fix round's planner delta schema in place of SCHEMAS[role] (plannerOut)
+async function callRole(role, label, inputs, phaseName, agentType, deferCheck, noRetry, buildKeys, schema) {
+  const opts = { schema: schema || SCHEMAS[role], phase: phaseName };
   if (agentType) opts.agentType = agentType;
   if (TAIL_RE.test(label)) state.tail++;
   reserve(1, label);
@@ -6326,6 +6327,168 @@ const MAX_AUDIT_ROUNDS = 2;
 function roundSuffix(base, n) {
   return (base || "") + (n === 0 ? "" : n === 1 ? ":audit-fix" : ":audit-fix-" + n);
 }
+// 9.0.17 (yaadgaar #258, option e): a fix round's planner returns a delta in place of the full output (84-94 KB in
+// #249). The script merges it onto the last output that cleared the contract checks (ctx.deltaBase); planAndAudit
+// then runs every check of a full output on the merged object, and the audit reads the merged criteria and the real
+// plan file. A delta that does not apply cleanly gets one full re-emission in the same round, never a pass.
+// The lists merge by their stable ids: an upsert entry replaces the entry with its id in place, or is appended.
+const DELTA_LISTS = { criteria: "id", changed_symbols: "symbol", repo_obligations: "id" };
+// the keys of the reply itself (never merged from the base)
+const DELTA_OWN = ["status", "reason", "role_file", "shared_file", "artefacts", "memory_notes"];
+// the whole fields a delta may replace (plan_path never: a draft stays at its path)
+const DELTA_SET = ["est_diff_lines", "new_behaviour", "change_kind", "component", "merge_after", "touches_gate", "allowed_additions", "test_cmd", HELD_OUT_KEY, "tldr", "plan_diff", "fleet_estimate"];
+// review of #215 (B1, nit 1): the set keys every delta must carry. The held-out examples (whole list, for the
+// criteria as they now stand: the planner never sees the base's), the tldr Max confirms and the plan_diff the audit
+// reads; a delta without one is refused (the full re-emission)
+const DELTA_REQUIRED = [HELD_OUT_KEY, "tldr", "plan_diff"];
+// entries per upsert or remove list
+const DELTA_MAX = 500;
+function jclone(v) {
+  return v === undefined ? undefined : JSON.parse(JSON.stringify(v));
+}
+// the base as the planner sees it: no held-out example, none of the reply's own keys
+function deltaBaseView(base) {
+  const o = stripHeldOut(base);
+  for (const k of DELTA_OWN) delete o[k];
+  return o;
+}
+// 9.0.17 (#258): the rules of the planner's self-check (option b) and of its delta (option e), sent as inputs (the
+// role file is at its size cap)
+const PLANNER_SELF_CHECK =
+  "Run the workflow's own caller grep on your draft, one Bash call per batch of at most " + CALLER_BATCH_SYMBOLS + " symbols: <callers_cmd> <worktree> <plan_path> '<symbols json>' <callers_cap> '<runtime_docs json>' " +
+  "(<plan_path>: the plan doc you write; <symbols json>: a JSON list of your symbol names; <runtime_docs json>: runtime_docs as JSON). " +
+  "It prints one JSON object: occurrences (per symbol, every hit as <path>:<line>), capped, auto_dont_care (per symbol, the doc and lock hits the workflow maps itself) and doctest_md. " +
+  "Map every hit in occurrences that is not in auto_dont_care, remove every mapped `at` that is no hit, and run it again until nothing is left. Keep a capped symbol and name it in the plan's risks. " +
+  "An exit that starts with FLEET_CALLERS_ON_DISK or FLEET_CALLERS_RELAY_CAP: run smaller batches, one symbol at the least. Any other non-zero exit: note it in reason and go on. " +
+  "The workflow runs its own check after you; this run only lets you fix a miss before it costs a round.";
+const PLANNER_DELTA_RULES =
+  "Edit the plan doc on disk as usual. Then return status, reason, role_file, shared_file and one delta object in place of the full keys (artefacts and memory_notes stay optional); never a full-output key beside delta. " +
+  "The workflow applies the delta to delta_base and runs every check on the result, as on a full object. " +
+  "delta.set: whole fields to replace, any of " + DELTA_SET.join(", ") + "; a field left out keeps its delta_base value; plan_path never changes. " +
+  "Every delta must set " + DELTA_REQUIRED.join(", ") + ": " + HELD_OUT_KEY + " as the whole list for the criteria as they now stand (delta_base does not show the earlier list), tldr and plan_diff as the plan doc now reads. " +
+  'delta.criteria and delta.repo_obligations (by id), delta.changed_symbols (by symbol): {"upsert": [<whole entry>], "remove": ["<id>"]}. ' +
+  "An upsert entry replaces the entry with its id, or is appended when the id is new; send whole entries, never part of one. Remove only ids delta_base holds; never name one id twice. " +
+  'Example: {"set": {"plan_diff": ["..."]}, "criteria": {"upsert": [{"id": "AC2", "text": "...", "test_files": ["..."]}]}}. ' +
+  "A delta that does not apply cleanly (an unknown key, an id collision, a schema miss) costs one more full run in the same round.";
+// the full keys stay optional properties: a full reply in a fix round is still valid (today's path)
+const PLANNER_DELTA_SCHEMA = (() => {
+  const full = SCHEMAS["scope-and-plan"];
+  const P = full.properties;
+  const list = (k) => ({ type: "object", additionalProperties: false, properties: { upsert: { type: "array", maxItems: DELTA_MAX, items: P[k].items }, remove: { type: "array", maxItems: DELTA_MAX, items: STR } } });
+  const set = {};
+  for (const k of DELTA_SET) set[k] = P[k];
+  const delta = { type: "object", additionalProperties: false, properties: { set: { type: "object", additionalProperties: false, properties: set } } };
+  for (const k of Object.keys(DELTA_LISTS)) delta.properties[k] = list(k);
+  return Object.assign({}, full, { properties: Object.assign({}, P, { delta }) });
+})();
+// the first place a value misses a schema (the keywords SCHEMAS use), or null
+function schemaMiss(sc, v, at) {
+  if (!sc || typeof sc !== "object") return null;
+  if (sc.type !== undefined && !typeMatches(sc, v)) return at + ": type " + jsType(v);
+  if (sc.enum && v !== null && sc.enum.indexOf(v) < 0) return at + ": value " + JSON.stringify(v);
+  if (Array.isArray(v)) {
+    if (typeof sc.maxItems === "number" && v.length > sc.maxItems) return at + ": over " + sc.maxItems + " entries";
+    if (sc.items) for (let i = 0; i < v.length; i++) {
+      const m = schemaMiss(sc.items, v[i], at + "[" + i + "]");
+      if (m) return m;
+    }
+  } else if (v && typeof v === "object") {
+    for (const k of sc.required || []) if (!(k in v)) return at + ": missing " + k;
+    const props = sc.properties || {};
+    for (const k of Object.keys(v)) {
+      const sub = Object.prototype.hasOwnProperty.call(props, k) ? props[k] : sc.additionalProperties;
+      if (sub === false) return at + ": unknown key " + k;
+      const m = schemaMiss(sub, v[k], at ? at + "." + k : k);
+      if (m) return m;
+    }
+  }
+  return null;
+}
+// {plan} the merged object, or {why} the reason the delta does not apply cleanly
+function applyPlannerDelta(base, r) {
+  const d = r.delta;
+  const why = (w) => ({ why: w });
+  if (!d || typeof d !== "object" || Array.isArray(d)) return why("delta is not an object");
+  for (const k of Object.keys(r)) if (k !== "delta" && DELTA_OWN.indexOf(k) < 0) return why("full-output key " + k + " beside the delta");
+  for (const k of Object.keys(d)) if (k !== "set" && !(k in DELTA_LISTS)) return why("unknown delta key " + JSON.stringify(k));
+  const out = jclone(base);
+  const set = d.set == null ? {} : d.set;
+  if (typeof set !== "object" || Array.isArray(set)) return why("set is not an object");
+  for (const k of DELTA_REQUIRED) if (!(k in set)) return why("set." + k + " is required in every delta");
+  for (const k of Object.keys(set)) {
+    if (DELTA_SET.indexOf(k) < 0) return why("unknown set key " + JSON.stringify(k));
+    out[k] = jclone(set[k]);
+  }
+  for (const k of Object.keys(DELTA_LISTS)) {
+    const ops = d[k];
+    if (ops == null) continue;
+    const idk = DELTA_LISTS[k];
+    if (typeof ops !== "object" || Array.isArray(ops) || Object.keys(ops).some((x) => x !== "upsert" && x !== "remove")) return why(k + ": only upsert and remove");
+    const up = ops.upsert == null ? [] : ops.upsert;
+    const rm = ops.remove == null ? [] : ops.remove;
+    if (!Array.isArray(up) || !Array.isArray(rm) || up.length > DELTA_MAX || rm.length > DELTA_MAX) return why(k + ": upsert and remove are lists of at most " + DELTA_MAX);
+    const cur = Array.isArray(out[k]) ? out[k] : null;
+    const ids = cur ? cur.map((e) => (e && typeof e === "object" && !Array.isArray(e) ? e[idk] : undefined)) : [];
+    if (!cur || ids.some((x) => typeof x !== "string") || new Set(ids).size !== ids.length) return why(k + ": the base has no list of unique " + idk + " keys");
+    const seen = {};
+    for (const x of rm) {
+      if (typeof x !== "string" || ids.indexOf(x) < 0) return why(k + ": remove names " + JSON.stringify(x) + ", which the base does not hold");
+      if (seen[x]) return why(k + ": " + idk + " " + JSON.stringify(x) + " twice");
+      seen[x] = true;
+    }
+    for (const e of up) {
+      if (!e || typeof e !== "object" || Array.isArray(e) || typeof e[idk] !== "string") return why(k + ": an upsert entry has no string " + idk);
+      if (seen[e[idk]]) return why(k + ": " + idk + " " + JSON.stringify(e[idk]) + " collides (twice, or in upsert and remove)");
+      seen[e[idk]] = true;
+    }
+    const merged = cur.filter((e) => rm.indexOf(e[idk]) < 0);
+    for (const e of up) {
+      const i = merged.findIndex((x) => x[idk] === e[idk]);
+      if (i >= 0) merged[i] = jclone(e);
+      else merged.push(jclone(e));
+    }
+    out[k] = merged;
+  }
+  // the reply's own keys come from the reply only (its role and shared file, never the base's)
+  for (const k of DELTA_OWN) {
+    if (k in r) out[k] = jclone(r[k]);
+    else delete out[k];
+  }
+  const miss = schemaMiss(SCHEMAS["scope-and-plan"], out, "");
+  if (miss) return why("the merged object misses the schema at " + (miss.replace(/^: /, "") || "the root"));
+  return { plan: out };
+}
+// the planner's output of this round: round 0 (and a round with no delta base) as today; a fix round's delta merged
+async function plannerOut(ctx, plannerIn, sfx) {
+  const role = "scope-and-plan";
+  const label = "role:" + role + sfx;
+  if (!plannerIn.output_mode) return requireOk(role, await callRole(role, label, plannerIn, "Plan"));
+  const r = await callRole(role, label, plannerIn, "Plan", null, true, true, null, PLANNER_DELTA_SCHEMA);
+  if (r.status !== "ok") return requireOk(role, checkRole(role, r));
+  if (!("delta" in r)) {
+    // a full reply: today's path, its one drift retry included (the tool validated its keys against the same
+    // property schemas)
+    // review of #215 (nit 2): the retry asks for the full object under the full schema (never a delta)
+    const r2 = await retryOnDrift(role, label, rolePrompt(role, plannerIn), { schema: SCHEMAS[role], phase: "Plan" }, r);
+    checkRole(role, r2);
+    collect(role, r2);
+    return requireOk(role, r2);
+  }
+  const m = applyPlannerDelta(ctx.deltaBase, r);
+  const why = m.why || contractProblem(role, m.plan);
+  if (!why) {
+    gate(label + ": delta merged onto the last validated output (" + Object.keys(r.delta).sort().join(", ") + ")");
+    collect(role, m.plan);
+    return m.plan;
+  }
+  // one full re-emission in the same round; its drift stops on the contract (it is the round's one retry)
+  gate(label + ": delta refused (" + why + "); one full re-emission");
+  const full = Object.assign({}, plannerIn, { delta_refused: String(why).slice(0, 500) });
+  delete full.output_mode;
+  delete full.delta_base;
+  delete full.delta_rules;
+  return requireOk(role, await callRole(role, label + ":full", full, "Plan", null, false, true));
+}
 function roundSnapshot(plan) {
   const crit = plan && Array.isArray(plan.criteria) ? plan.criteria : [];
   return {
@@ -6417,6 +6580,9 @@ function replanWithFindings(ctx, planPath, what, findings, fallback, rawMap, pla
   return planAndAudit(
     Object.assign({}, ctx, {
       resume: null,
+      // 9.0.17 (#258, option e): the next round's delta base (null: a full output)
+      deltaBase: ctx.validatedOut || null,
+      validatedOut: null,
       auditRound: round + 1,
       priorRound: next,
       suffix: roundSuffix(ctx.baseSuffix, round + 1),
@@ -7196,6 +7362,11 @@ async function planAndAudit(ctx0) {
   }, dbInputs("plan"));
   if (ctx.priorDraft) plannerIn.prior_draft = ctx.priorDraft;
   if (ctx.priorRound) plannerIn.prior_round = priorRoundView(ctx.priorRound);
+  // 9.0.17 (#258, option b): the shipped callers program, for the planner's own check of changed_symbols before it
+  // hands off; the script caller check below stays binding
+  Object.assign(plannerIn, { callers_cmd: scratchCopyCmd("callers"), callers_cap: MAX_SYMBOL_HITS, self_check_rules: PLANNER_SELF_CHECK, runtime_docs: ctx.runtimeDocs });
+  // 9.0.17 (#258, option e): a fix round after a round that cleared the contract checks returns a delta onto that output
+  if (ctx.deltaBase && !ctx.resume) Object.assign(plannerIn, { output_mode: "delta", delta_base: deltaBaseView(ctx.deltaBase), delta_rules: PLANNER_DELTA_RULES });
   // #95: a re-plan round sees the required checks an earlier round's ruleset read found
   if (ctx.planRs && ctx.planRs.checks.length) plannerIn.required_checks = ctx.planRs.checks;
   // 8.5.6 (#108 step 3, ADR-1397): a proven checkpoint replaces the planner (its draft back in the worktree) and the audit; every other check runs
@@ -7210,7 +7381,11 @@ async function planAndAudit(ctx0) {
     requireProgram(u, "parked", "infra:unpark-plan");
     if (!relayDigestOk(u, progKeys("parked:unpark"), "parked") || canonical(u.args) !== canonical(a)) halt("s", "failed", "infra:unpark-plan: the relay" + NOT_DIGEST + " or arguments", "contract");
   }
-  const plan = rs ? JSON.parse(rs.plan) : requireOk("scope-and-plan", await callRole("scope-and-plan", "role:scope-and-plan" + sfx, plannerIn, "Plan"));
+  // 9.0.17 (#258, option e): a fix round's delta, merged onto the last validated output; every check below runs on
+  // the merged object as on a full one
+  const plan = rs ? JSON.parse(rs.plan) : await plannerOut(ctx, plannerIn, sfx);
+  // the reply as returned (merged), before red() and keptSymbols change it in place: the next fix round's delta base
+  const outSnap = rs ? null : jclone(plan);
   if (typeof plan.plan_path !== "string" || !normPath(plan.plan_path) || !Array.isArray(plan.criteria))
     halt("s", "failed", "scope-and-plan returned no plan_path/criteria");
   const ppBad = planPathProblem(plan.plan_path);
@@ -7248,6 +7423,9 @@ async function planAndAudit(ctx0) {
     for (const x of rx) if (!ws.some((w) => w.gate === "re-plan-relaxed" && w.reason === x)) ws.push({ gate: "re-plan-relaxed", criterion: (/^criterion (\S+) /.exec(x) || [])[1] || null, round: ctx.auditRound || 0, reason: x });
     ctx = Object.assign({}, ctx, { relaxed: rx });
   }
+  // 9.0.17 (#258, option e): only a round that cleared the contract checks above is a delta base (else the next round
+  // returns the full object)
+  ctx = Object.assign({}, ctx, { validatedOut: drift.length ? null : outSnap });
   // PR #110 review B1: the command allowlists halt before any re-plan return, in every round
   const tc0 = plan.test_cmd && typeof plan.test_cmd === "object" && typeof plan.test_cmd.command === "string" && plan.test_cmd.command.trim() ? plan.test_cmd : null;
   const tcProblem = tc0 ? testCmdProblem(tc0) : null;
@@ -12495,7 +12673,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "74f2381eb9c053021b8cd7a3231bc5a6a138044c6aa2bd1a3c8a808247b405a1";
+const RUN_SHA256 = "563381928e638c2e7026f3a80d3f4850fde5f978da2ce92f6709684ea2a04b00";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

@@ -177,10 +177,18 @@ const PARSED_LOOP = "parsed: a loop record (run-state, plan checkpoint or sealed
 // 8.10.0 (#113): the engine split seam
 const PARSED_SEAM = "parsed: the other workflow file's envelope or answer (a JSON clone of script-built values)";
 const PARSED_TOKEN = "parsed: a token the script split from a typed string";
+const PD = "parsed: a fix round's planner delta (the delta schema at the tool layer); applyPlannerDelta refuses any other shape (a full re-emission)";
+const SM = "parsed: a schema of SCHEMAS, or the value checked against it (the merged planner delta)";
 
 // fn -> {"<expr> <kind>": spec}. A read with no entry fails; so does an
 // entry the source no longer has, and an agent path not typed for the read.
 const READS = {
+  // 9.0.17 (#258, option e): the planner delta merge and the schema check of the merged object
+  applyPlannerDelta: {
+    "d object": PD, "d array": PD, "set object": PD, "set array": PD, "ops object": PD, "ops array": PD, "up array": PD, "rm array": PD,
+    "out[k] array": "parsed: a clone of the last validated planner output", "e object": [PD, 2], "e array": [PD, 2], "x string": [PD, 2], "e[idk] string": PD,
+  },
+  schemaMiss: { "sc object": SM, "v array": SM, "sc.maxItems number": SM, "v object": SM, "sub boolean": SM },
   // 8.10.17 (#191.7): the exit code of the warm step's `uv lock --check` (1: a stale or missing lock stops)
   // 8.10.32 (#206): the lock check program's slot
   uvWarm: { "lc.exit_code number-literal": "prog:uv_lock_check:exit_code" },
@@ -1646,7 +1654,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.16\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.16\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.17\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.17\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);
