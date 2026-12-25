@@ -1456,7 +1456,7 @@ return PROGRAM_SHA256;
 // ROLE_SHA256_BEGIN
 const ROLE_SHA256 = {
 "fleet-ci-classifier": "362eec412ce0ee49a76a24c39053a5114f66ab94853cfa37d54a5510fbd24a1a",
-"fleet-code-judge": "265d58e0f596f89381b1d9fb2f4d36ad77af7cb61a724da9fa3f44a3951640be",
+"fleet-code-judge": "6566fb20b42676159be6cfa140255a1b4892d1e07b92a767954e90d07837bfd7",
 "fleet-coder": "002a1629afbf42304d377cc8262d18d5b2f9742a0125c7d25a6d823e1e621fd5",
 "fleet-held-out-runner": "ad20c17b87e8fc9842c4f4e0ae355c1e84cd4c475409288a18000a1317f0da69",
 "fleet-intent-judge": "8359606da781c47ef9e21866c4a5cc7e833857ea68d6f15d71220638dcea65ca",
@@ -3841,16 +3841,16 @@ halt("s","needs_human","judge mutated worktree: "+role+" ("+label+") changed "+l
 checkRole(role,r);
 collect(role,r);
 if(!(opts&&opts.allowNotOk))requireOk(role,r);
-let suiteMismatch=false;
+let claimGreen=false;
 if(role==="fleet-code-judge"&&opts&&opts.suiteRecord&&r.status==="ok"){
 const own=r.suite_result&&typeof r.suite_result==="object"?r.suite_result:{};
 const red=(Number.isInteger(own.exit_code)&&own.exit_code!==0)||(Number.isInteger(own.failed)&&own.failed>0)||(Number.isInteger(own.errors)&&own.errors>0);
 const recRed=opts.suiteRecord.red===true;
-suiteMismatch=recRed&&!red&&own.exit_code===0&&Number.isInteger(own.passed)&&own.passed>0&&own.failed===0&&(own.errors===0||own.errors===null||own.errors===undefined);
+claimGreen=recRed&&!red&&own.exit_code===0&&Number.isInteger(own.passed)&&own.passed>0&&own.failed===0;
 const rec=Object.assign({},opts.suiteRecord);
 delete rec.red;
-if(!red&&!suiteMismatch)r.suite_result=rec;
-gate(label+": suite_result "+(red?"kept (the judge reports a failing run of its own)":suiteMismatch?"kept (red in the suite copy, green in the judge's own run)":recRed?"from the red suite record":"from the suite record"));
+if(!red)r.suite_result=rec;
+gate(label+": suite_result "+(red?"kept (the judge reports a failing run of its own)":recRed?"from the red suite record"+(claimGreen?" (the judge claims a green run of its own)":""):"from the suite record"));
 }
 if(role==="fleet-code-judge"&&r.verdict==="fix_code"){
 const isTag=(f)=>
@@ -3865,7 +3865,7 @@ r.routed_findings=rest;
 if(!rest.length)r.verdict="approve";
 }
 }
-return{r,state:after,suiteMismatch};
+return{r,state:after,claimGreen};
 }
 function finish(status,reason){
 return{
@@ -6889,7 +6889,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "358b901560830bb2baa03dd227a87b7a6052abe15656e6c88f24325444f3cd77";
+const RUN_SHA256 = "2908a465d4290f6c7707f912f4cb48bd0f19be80e299b3bdd30fce1e014ceba2";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

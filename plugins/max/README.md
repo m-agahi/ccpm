@@ -2265,9 +2265,9 @@ frozen tests and is never a record. A suite relay that is missing, failed or bro
 **Red records (9.0.19, yaadgaar #259).** A red run with integer counts (exit != 0, failed > 0 or errors > 0), under
 the same binding, is a record too. It first sends the coder back once in the same code round (labels `r<n>s`, edge
 `code.suite`, no new round counted) with the counts only; the format, hash, gate and suite steps then run again. A red
-record that is left goes to the judge, whose `suite_result` it then is, unless the judge's own run is red or a full
-green run with counts (red in the copy, green in the worktree: the judge's own run decides, as in 9.0.18); an approve
-on a kept red record is converted to `fix_code` unless the judge's own red run names A/B-proven pre-existing failures. A run that did not start in the copy (exit 126
+record that is left goes to the judge, whose `suite_result` it then is (no agent report clears it). An approve on it
+is converted to `fix_code`; an approve on a run of the judge's own that would clear it (green with counts, or
+pre-existing failures only) stops at `needs_human`. A run that did not start in the copy (exit 126
 or 127, or a missing-module line in a red run: the copy has no ignored `node_modules` or `.venv`) is `not_run` with a
 fixed reason, so it never becomes a red record.
 

@@ -154,6 +154,8 @@ const SPECIAL = [
   [/^"m"$/, "a deterministic repair with no judgment"],
 ];
 const JREASON = [
+  // 9.0.19 (#259 item 1, security review)
+  [/the suite record of tree/, "the code judge approves on a run of its own over a verified red suite record (the copy and the worktree disagree, or pre-existing failures): no agent report clears the record; a human runs the suite"],
   [/full path but no testable criteria/, "no criterion names a test file: the task or plan needs a human edit"],
   [/CALLER_SUMMARY_CAP_ONE/, "one symbol has too many callers to relay: a narrower name or scope is a human choice"],
   [/plan-audit verdict/, "the plan audit did not approve (a human reads its findings); a missing verdict is a relay contract break (safety)"],

@@ -261,10 +261,9 @@ const READS = {
     "own.exit_code number-literal": [CJ + "suite_result.exit_code", 2],
     "own.failed integer": CJ + "suite_result.failed",
     "own.errors integer": CJ + "suite_result.errors",
-    // 9.0.19 (#259 item 1): the judge's own full green run (counts) over a red suite record
+    // 9.0.19 (#259 item 1): the judge's own green claim over a red suite record (only ever a reason to stop)
     "own.passed integer": CJ + "suite_result.passed",
     "own.failed number-literal": CJ + "suite_result.failed",
-    "own.errors number-literal": CJ + "suite_result.errors",
     // 9.0.19 (#259 item 1): set by script code (suiteRecord), never an agent value
     "opts.suiteRecord.red boolean": PARSED_LOCAL,
   },

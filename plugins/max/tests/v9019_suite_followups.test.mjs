@@ -282,20 +282,32 @@ test("9.0.19 #259 item 1: a red record is the suite_result when the judge echoes
   }
 });
 
-test("9.0.19 #259 item 1: red in the copy, green in the judge's own full run with counts: the judge's run decides (as in 9.0.18); no later retry", async () => {
-  const own = { command: "pytest", exit_code: 0, passed: 14, failed: 0, errors: 0 };
-  const s = retry(happy({ script: { [SUITE(1)]: relay(RED), [SUITE("1s")]: relay(RED) } }), { verdict: "approve", suite_result: own });
+test("9.0.19 #259 item 1 (security review): a judge's green self-report never clears a red record: approve stops needs_human, no commit", async () => {
+  for (const own of [
+    { command: "pytest", exit_code: 0, passed: 14, failed: 0, errors: 0 },
+    { command: "pytest", exit_code: 0, passed: 14, failed: 0, errors: null },
+  ]) {
+    const s = retry(happy({ script: { [SUITE(1)]: relay(RED), [SUITE("1s")]: relay(RED) } }), { verdict: "approve", suite_result: own });
+    const out = await run(s, ARGS);
+    assert.equal(out.result.status, "needs_human", out.result.reason);
+    assert.match(out.result.reason, /^code round 1: the suite record of tree K1s is red \(exit 1, 10 passed, 2 failed, errors not reported\) and the code judge approves on a run of its own; an agent's report never clears a verified red record/);
+    assert.ok(!out.labels.some((l) => /^infra:commit:/.test(l)), out.labels.join(", "));
+    assert.ok(out.logs.some((l) => /role:fleet-code-judge:r1s: suite_result from the red suite record/.test(l)), out.logs.join(LF));
+  }
+  // the source: no agent claim sets a flag that skips the red handling
+  assert.doesNotMatch(SOURCE, /suiteMismatch|suitePre\b/);
+});
+
+test("9.0.19 #259 item 1 (security review): a red record and a judge approve with red counts of its own is fix_code, as before", async () => {
+  const s = retry(happy({ script: { [SUITE(1)]: relay(RED), [SUITE("1s")]: relay(RED) } }), { verdict: "approve", suite_result: { command: "pytest", exit_code: 1, passed: 11, failed: 1, errors: 0 } });
+  s["role:fleet-coder:r2"] = s["role:fleet-coder:r1"];
+  round2(s);
+  s[SUITE(2)] = relay();
   const out = await run(s, ARGS);
   assert.equal(out.result.status, "ok", out.result.reason);
-  assert.ok(out.logs.some((l) => /role:fleet-code-judge:r1s: suite_result kept \(red in the suite copy, green in the judge's own run\)/.test(l)), out.logs.join(LF));
-  assert.ok(!out.logs.some((l) => /suite gate/.test(l)), out.logs.join(LF));
-  assert.ok(out.labels.includes("infra:commit:r1s"), out.labels.join(", "));
-  // the PR opener sees the judge's own run
-  const op = out.calls.find((c) => c.label.startsWith("role:fleet-pr-opener"));
-  assert.equal(inputsOf(op.prompt).suite_result.passed, 14);
-  // the source: a copy mismatch turns later retries off, and the suite gate skips it
-  assert.match(SOURCE, /if \(suitePreFail\(cj\.suite_result\) \|\| jc\.suiteMismatch\) suitePre = true;/);
-  assert.match(SOURCE, /if \(sRec && sRec\.red && !jc\.suiteMismatch && !suitePreFail\(cj\.suite_result\)\) \{/);
+  assert.ok(out.logs.some((l) => /code round 1: suite gate: code-judge approve converted to fix_code/.test(l)), out.logs.join(LF));
+  assert.ok(!out.labels.includes("infra:commit:r1s"));
+  assert.ok(out.labels.includes("infra:commit:r2"), out.labels.join(", "));
 });
 
 test("9.0.19 #259 item 1: no retry for the test-only pass, a test conflict or a coder that is not ok; null or ambiguous counts are no record", async () => {
@@ -339,21 +351,11 @@ test("9.0.19 #259 items 1, 2: the roles: the code judge fails on a red suite_rec
   assert.match(coder, /`suite record:` finding/);
 });
 
-test("9.0.19 #259 item 1: the judge's own red run naming A/B-proven pre-existing failures may approve on a red record (as before 9.0.19)", async () => {
+test("9.0.19 #259 item 1 (security review): a judge's pre-existing-failure claim never clears a red record: approve stops needs_human, no commit", async () => {
   const own = { command: "pytest", exit_code: 1, passed: 10, failed: 2, errors: 0, preexisting_failures: ["tests/test_old.py::test_flaky"] };
   const s = retry(happy({ script: { [SUITE(1)]: relay(RED), [SUITE("1s")]: relay(RED) } }), { verdict: "approve", suite_result: own });
   const out = await run(s, ARGS);
-  assert.equal(out.result.status, "ok", out.result.reason);
-  assert.ok(out.logs.some((l) => /role:fleet-code-judge:r1s: suite_result kept \(the judge reports a failing run of its own\)/.test(l)), out.logs.join(LF));
-  assert.ok(!out.logs.some((l) => /suite gate/.test(l)), out.logs.join(LF));
-  assert.ok(out.labels.includes("infra:commit:r1s"), out.labels.join(", "));
-  // an empty or blank list is no such claim
-  for (const pre of [[], [" "]]) {
-    const s2 = retry(happy({ script: { [SUITE(1)]: relay(RED), [SUITE("1s")]: relay(RED) } }), { verdict: "approve", suite_result: Object.assign({}, own, { preexisting_failures: pre }) });
-    s2["role:fleet-coder:r2"] = s2["role:fleet-coder:r1"];
-    round2(s2);
-    s2[SUITE(2)] = relay();
-    const o2 = await run(s2, ARGS);
-    assert.ok(o2.logs.some((l) => /suite gate: code-judge approve converted to fix_code/.test(l)), JSON.stringify(pre));
-  }
+  assert.equal(out.result.status, "needs_human", out.result.reason);
+  assert.match(out.result.reason, /the code judge approves on a run of its own; an agent's report never clears a verified red record/);
+  assert.ok(!out.labels.some((l) => /^infra:commit:/.test(l)), out.labels.join(", "));
 });

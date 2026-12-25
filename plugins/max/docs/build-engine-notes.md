@@ -5131,9 +5131,9 @@ red when exit != 0, failed > 0 or errors > 0, else green only with passed > 0. T
 reserve; after the suite relay, sRetry (red, !ex, !tc, coder ok, suiteRetryAt !== m, !suitePre, capped() + roundNeed
 <= MAX_AGENTS) appends a counts-only "suite record:" finding to coderFindings, takes edge("code.suite", m) and
 continues; the loop top reads suiteRetry: no cap check, no budgetStop (edge already ran it), no round increment, rk
-m + "s". judged() strips red from opts.suiteRecord and sets suite_result from it unless the judge's own run is red, or (red
-record) a full green run with counts: suiteMismatch, returned with {r, state}. After the approve check: a red record
-with no suiteMismatch and no suitePreFail(cj.suite_result) is fix_code (gate "suite"). suitePre is set by a judge
-result naming preexisting_failures or by suiteMismatch. suite_run.py: did_not_start(text, code) after the deadline check,
+m + "s". judged() strips red from opts.suiteRecord and sets suite_result from it unless the judge's own run is red; claimGreen
+(a green run with counts the judge claims over a red record) is returned with {r, state}. After the approve check, a
+red record: claimGreen or suitePreFail(cj.suite_result) halts needs_human (J_BUILD, "gates", fixed reason); else
+fix_code (gate "suite"). No agent claim skips the red handling or the retry. suite_run.py: did_not_start(text, code) after the deadline check,
 before emit('ran'); NOT_STARTED is fixed text; LAUNCH maps an exec OSError to exit 127.
 ```

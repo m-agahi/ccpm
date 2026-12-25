@@ -11,18 +11,15 @@ freeze, hash, digest or stop gets weaker; a missing or mismatched record still m
   and failed counts, errors an integer or null, and exit != 0, failed > 0 or errors > 0) under the same binding as a
   green one (digest, program sha, args: tree, command and env). Null or ambiguous counts are still no record. The code
   judge gets it as `suite_record` with its real `exit_code`; `judged()` sets `suite_result` from it unless the judge
-  reports a run of its own that is red (red either way) or a full green run with counts (exit 0, passed > 0, failed
-  0, errors 0 or null): red in the copy and green in the worktree (an ignored file the copy lacks, a flaky test) is
-  decided by the judge's own run, as in 9.0.18, and logged as
-  `kept (red in the suite copy, green in the judge's own run)`. A judge that echoes the record, or reports exit 0
-  with no counts, gets the red record. An approve on a kept red record is `fix_code` (the suite gate, `lastRoundGate` `suite`, edge `code.fix`), unless the judge's own red run
-  lists A/B-proven `preexisting_failures` (the rule the judge role already had for its own run).
+  reports a red run of its own (red either way). No agent report clears a verified red record (security review).
+  An approve on a red record is `fix_code` (the suite gate, `lastRoundGate` `suite`, edge `code.fix`). An approve
+  on a red record with a run of the judge's own that would clear it (a green run with counts: the copy and the
+  worktree disagree, or named `preexisting_failures`) stops at `needs_human` with a fixed reason, never a pass.
 - Item 2, the in-round retry: a red record sends the coder back once in the same code round, before the held-out
   runner and the judge: labels `r<m>s`, the plain edge `code.suite` (cap `MAX_CODE_ROUNDS`, no fingerprint, not in
   `FP_EDGES` or `FP_COUNTER`), no new round counted. The coder gets the counts only (ADR-1826) and its earlier
   findings; the format, hash, gate and suite steps then run again on its new tree. Only for an ok coder, not the
-  test-only pass, no test conflict, once per round, no pre-existing failures named and no copy mismatch seen by an
-  earlier judge, and with the headroom for the retry pass's reserve (the retry never adds a cap stop). A red retry record goes to the judge.
+  test-only pass, no test conflict, once per round, and with the headroom for the retry pass's reserve (the retry never adds a cap stop). A red retry record goes to the judge.
 - Item 3, did not start: `suite_run.py` returns `not_run` with the fixed reason `NOT_STARTED` when the run exits 126
   or 127, or a red run prints a fixed missing-module line (`ModuleNotFoundError: No module named`,
   `Error: Cannot find module '` with or without the tap reporter's `# `, `code: 'MODULE_NOT_FOUND'`,
@@ -35,8 +32,8 @@ freeze, hash, digest or stop gets weaker; a missing or mismatched record still m
 
 ### Changed
 
-- Roles: the code judge's check 2 treats a red `suite_record` as a failing suite (never approve on it as it stands;
-  its own full green run with counts, or its own red run with A/B-proven pre-existing failures, may approve); the coder runs the full test command once on a `suite record:`
+- Roles: the code judge's check 2 treats a red `suite_record` as a failing suite (never approve on it; its own run
+  never clears it, and an approve on its own green or pre-existing-only run stops for a human); the coder runs the full test command once on a `suite record:`
   finding.
 - Tests: `v9019_suite_followups` (new); `v9016_suite_record` takes the red record (a red run with integer counts is
   a record now) and `roundNeed`; `state_machine_doc` caps `code.suite` by `MAX_CODE_ROUNDS`. Version pins 9.0.19.
