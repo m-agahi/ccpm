@@ -9,7 +9,9 @@ max 9.0.15 (yaadgaar `#255` with `#253`): the last code round.
 - A test loop-back in the last code round no longer runs work the run cannot use (`#255`). A `fix_tests` verdict
   with a code finding, a clippy round and an augmentation round in code round 3 stop at once with the stop the run
   gave after the loop-back (the same reason, class, gate and options), before any test writer, test judge or
-  freeze. Run wf_831642b1-1ae spent 580 s on such a loop-back.
+  freeze. Run wf_831642b1-1ae spent 580 s on such a loop-back. Every stop that fires before that point today
+  still fires first: the fix_tests and clippy stops come after their loop-back edge (no-progress and budget stops
+  win), the augmentation stop after its own site, owner and file-name checks (their contract and gates stops win).
 - A last code round whose `fix_tests` verdict routes tests only no longer ends the run on the round limit
   (`#253`). Its tests and re-freeze run, then one test-only pass of round 3 (labels `r3t`, once per run; the
   round count stays 3, so every loop record bound holds): the coder is told to change no file, then the gates,

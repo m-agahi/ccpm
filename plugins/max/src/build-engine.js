@@ -11220,11 +11220,11 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         if (ids.length && !clippyAt) {
           clippyAt = m;
           lastRoundGate = "clippy";
-          // 9.0.15 (#255): no round is left for the coder after the clippy round: no writer, test judge or freeze
-          if (m >= MAX_CODE_ROUNDS) codeOut("");
           coderFindings = [];
           judgePrior = [];
           edge("code.clippy", 1);
+          // 9.0.15 (#255): no round is left for the coder after the clippy round: no writer, test judge or freeze
+          if (m >= MAX_CODE_ROUNDS) codeOut("");
           phase("Tests");
           clipRound = { findings: [].concat(...ids.map((id) => by[id])), rule: "narrow lint fix on the cited lines; a weakened or removed assertion means revise" };
           const tl = await testLoop(ids.map((id) => ({ criterion: testable.find((t) => t.id === id), findings: [{ target: "tests", criterion: id, finding: "cargo clippy (-D warnings), run by the workflow after the coder, reports lint(s) in your frozen test file(s): " + by[id].join(", ") + ". Fix these lines and keep what each test checks. Change only the cited lines (and at most 2 lines around each); the workflow refuses any other edit." }] })), null);
@@ -11384,12 +11384,6 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
             "code round " + m + ": the code judge ruled surviving mutant(s) " + mutT.map((f) => f.mutant.id).join(", ") + " target tests " + (updRound ? "after update-branch" : "after the augmentation round of this run") + "; one round per run",
             updRound ? "review" : "gates",
           );
-        // 9.0.15 (#255): no round is left after the augmentation round: no writer, test judge or freeze; the stop
-        // the round gave after it (the mutation gate's)
-        if (m >= MAX_CODE_ROUNDS) {
-          lastRoundGate = "mutation";
-          codeOut("");
-        }
         augAt = m;
         // 8.9.38 (#181): the owner, the testable criterion the most of these tests rulings name (a tie: plan order; none
         // named: the first testable criterion); the round's new file: its first test file, _mut<m> before its suffix
@@ -11402,6 +11396,12 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         const files = [augName(c0, m)];
         // 8.10.6 (#185 item 6): the run-state path's check (aug_files), in the run
         if (frozenFiles.includes(files[0])) halt("s", "needs_human", "code round " + m + ": the augmentation file " + logPath(files[0]) + " of " + c0.id + " is already a frozen test file; rename that test file in the plan", "gates");
+        // 9.0.15 (#255): no round is left after the augmentation round: no writer, test judge or freeze; the stop
+        // the round gave after it (the mutation gate's), after the augmentation's own checks above
+        if (m >= MAX_CODE_ROUNDS) {
+          lastRoundGate = "mutation";
+          codeOut("");
+        }
         aug = { c: Object.assign({}, c0, { test_files: files }), orig: frozenFiles.slice(), files, mut: mutT.map((f) => f.mutant), t: [] };
         frozenFiles.push(...(state.augFiles = files));
         // 8.10.6 (#185 item 3): kept for the run: a later equivalent ruling on one of them stops
@@ -12424,7 +12424,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "13df4841fa9f3b975185977b18ccd5567d2f675d3484a536e088abc35ace255b";
+const RUN_SHA256 = "411ce932c1950e8857aa14c734f40cf57a3f84fef068ac9b4f43e6dfb5afa62f";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

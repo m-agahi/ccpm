@@ -7317,10 +7317,10 @@ gate("clippy r"+rk+": "+x.status+" ("+x.reason+")"+(ids.length?(clippyAt?"; not 
 if(ids.length&&!clippyAt){
 clippyAt=m;
 lastRoundGate="clippy";
-if(m>=MAX_CODE_ROUNDS)codeOut("");
 coderFindings=[];
 judgePrior=[];
 edge("code.clippy",1);
+if(m>=MAX_CODE_ROUNDS)codeOut("");
 phase("Tests");
 clipRound={findings:[].concat(...ids.map((id)=>by[id])),rule:"narrow lint fix on the cited lines; a weakened or removed assertion means revise"};
 const tl=await testLoop(ids.map((id)=>({criterion:testable.find((t)=>t.id===id),findings:[{target:"tests",criterion:id,finding:"cargo clippy (-D warnings), run by the workflow after the coder, reports lint(s) in your frozen test file(s): "+by[id].join(", ")+". Fix these lines and keep what each test checks. Change only the cited lines (and at most 2 lines around each); the workflow refuses any other edit."}]})),null);
@@ -7458,10 +7458,6 @@ halt(updRound?J_BASE:J_BUILD(state.branch),
 "code round "+m+": the code judge ruled surviving mutant(s) "+mutT.map((f)=>f.mutant.id).join(", ")+" target tests "+(updRound?"after update-branch":"after the augmentation round of this run")+"; one round per run",
 updRound?"review":"gates",
 );
-if(m>=MAX_CODE_ROUNDS){
-lastRoundGate="mutation";
-codeOut("");
-}
 augAt=m;
 const cn=cj.mutant_rulings.filter((r)=>r&&mutT.some((f)=>f.mutant.id===r.id)).map((r)=>r.criterion);
 const nOf=(c)=>cn.filter((x)=>x===c.id).length;
@@ -7470,6 +7466,10 @@ const ns=mutT.filter((f)=>typeof f.mutant.site!=="string");
 if(ns.length)halt("s","needs_human","code round "+m+": the mutation gate relayed surviving mutant(s) "+ns.map((f)=>f.mutant.id).join(", ")+" with no site; mutants.py prints one for each","contract");
 const files=[augName(c0,m)];
 if(frozenFiles.includes(files[0]))halt("s","needs_human","code round "+m+": the augmentation file "+logPath(files[0])+" of "+c0.id+" is already a frozen test file; rename that test file in the plan","gates");
+if(m>=MAX_CODE_ROUNDS){
+lastRoundGate="mutation";
+codeOut("");
+}
 aug={c:Object.assign({},c0,{test_files:files}),orig:frozenFiles.slice(),files,mut:mutT.map((f)=>f.mutant),t:[]};
 frozenFiles.push(...(state.augFiles=files));
 state.augMut=aug.mut.map((v)=>({path:v.path,line:v.line,op:v.op,site:v.site}));
@@ -8163,7 +8163,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "13df4841fa9f3b975185977b18ccd5567d2f675d3484a536e088abc35ace255b";
+const RUN_SHA256 = "411ce932c1950e8857aa14c734f40cf57a3f84fef068ac9b4f43e6dfb5afa62f";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

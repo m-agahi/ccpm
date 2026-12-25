@@ -317,6 +317,28 @@ test("8.0.0 G6-4: the round counts against MAX_CODE_ROUNDS: an augmentation in r
   assert.ok(!out.build.labels.includes("role:fleet-coder:r4"));
 });
 
+test("9.0.15 #255: in round 3 the augmentation's own checks still stop first (a survivor with no site is the contract stop, not the rounds stop)", async () => {
+  const fix = (n) => ({ status: "ok", reason: "x", verdict: "fix_code", routed_findings: [{ target: "code", criterion: null, finding: "tidy " + n }], hash_check: { match: true, mismatched: [] }, suite_result: { command: "pytest", exit_code: 0 } });
+  const bare = Object.assign({}, SURV.survived[1]);
+  delete bare.site;
+  const s = aug({
+    "role:fleet-code-judge:r1": fix(1),
+    "role:fleet-coder:r2": { status: "ok", reason: "x", changed_paths: ["src/x.py"] },
+    "hasher:post-coder:r2": { status: "ok", fingerprint: FP_K2, hashes: HASHES },
+    "role:fleet-code-judge:r2": fix(2),
+    "role:fleet-coder:r3": { status: "ok", reason: "x", changed_paths: ["src/x.py"] },
+    "hasher:post-coder:r3": { status: "ok", fingerprint: FP_M3, hashes: HASHES },
+    "infra:gates:r3": gates(Object.assign({}, SURV, { survived: [SURV.survived[0], bare] })),
+    "role:fleet-code-judge:r3": approve([EQ1, T3]),
+    "hasher:fp-post:code-judge:r3": { status: "ok", fingerprint: FP_M3 },
+  });
+  delete s["infra:gates:r1"];
+  const out = await run(s, ARGS);
+  assert.equal(out.result.status, "needs_human", out.result.reason);
+  assert.equal(out.result.stop_gate, "contract", out.result.reason);
+  assert.match(out.result.reason, /^code round 3: the mutation gate relayed surviving mutant\(s\) m3 with no site/);
+});
+
 test("8.0.0 G6 cap: the round costs 13 more agents (10 capped) than the same round 2 by fix_code; the existing reserves cover it", async () => {
   const a = await run(aug(), ARGS);
   const b = await run(aug({ "role:fleet-code-judge:r1": approve([EQ1, { id: "m3", target: "code", reason: "x" }]), "hasher:post-coder:r2": { status: "ok", fingerprint: FP_K2, hashes: HASHES } }), ARGS);

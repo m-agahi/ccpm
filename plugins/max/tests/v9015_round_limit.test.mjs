@@ -94,9 +94,11 @@ test("9.0.15 #255: a fix_tests in round 1 still runs its test loop-back (only th
 
 test("9.0.15 #255: the source guards the clippy and augmentation loop-backs of the last code round", () => {
   const loop = SOURCE.slice(SOURCE.indexOf("  const codeOut = (why) =>"), SOURCE.indexOf("  return finishOk(frozenResume"));
-  const clip = loop.slice(loop.indexOf('lastRoundGate = "clippy";'), loop.indexOf('edge("code.clippy", 1);'));
+  // after the clippy edge (a budget stop there still wins), before its writers
+  const clip = loop.slice(loop.indexOf('edge("code.clippy", 1);'), loop.indexOf("clipRound = {"));
   assert.match(clip, /if \(m >= MAX_CODE_ROUNDS\) codeOut\(""\);/);
-  const aug = loop.slice(loop.indexOf("if (mutT.length) {"), loop.indexOf("augAt = m;"));
+  // after the augmentation's own checks (site, owner, file name), before its writer
+  const aug = loop.slice(loop.indexOf("if (frozenFiles.includes(files[0]))"), loop.indexOf("aug = { c: "));
   assert.match(aug, /if \(m >= MAX_CODE_ROUNDS\) \{\s*lastRoundGate = "mutation";\s*codeOut\(""\);/);
 });
 

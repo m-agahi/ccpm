@@ -6680,7 +6680,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "13df4841fa9f3b975185977b18ccd5567d2f675d3484a536e088abc35ace255b";
+const RUN_SHA256 = "411ce932c1950e8857aa14c734f40cf57a3f84fef068ac9b4f43e6dfb5afa62f";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
