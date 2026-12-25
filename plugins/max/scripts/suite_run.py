@@ -117,16 +117,18 @@ def fleet_git_c(cwd):
 # name as the agent PATH does, with a guard dir first (as scratch_copy.py run).
 # Prints {status: ran|not_run, reason, tree, exit_code (null at the deadline), timed_out, passed, failed, errors
 # (counts read from the runner's own summary, see counts(); null when absent, repeated or mixed with another runner's),
-# log (the run's last 64 KiB, a file in the scratch dir outside the copy; null before the run), args}. A git or argument error: non-zero exit.
-import hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile
+# log (the run's last 64 KiB, a file in the scratch dir outside the copy, written after the process group is gone;
+# null before the run), log_sha256, log_bytes, args}. A git or argument error: non-zero exit.
+import hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 G = ['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotePath=false']
 REFUSED = {'terraform', 'tofu', 'tfp', 'terragrunt', 'digger', 'atlantis'}
 HEX = re.compile(r'^(?:[0-9a-f]{40}|[0-9a-f]{64})$')
 os.environ['GIT_TERMINAL_PROMPT'] = '0'
-LOG = [None]
+LOG = [None, None, None]
 def emit(status, reason, exit_code=None, timed_out=False, counts=(None, None, None)):
     out = {'status': status, 'reason': reason, 'tree': sys.argv[2] if len(sys.argv) > 2 else None, 'exit_code': exit_code, 'timed_out': timed_out,
-           'passed': counts[0], 'failed': counts[1], 'errors': counts[2], 'log': LOG[0], 'args': sys.argv[1:], 'program': _PROG}
+           'passed': counts[0], 'failed': counts[1], 'errors': counts[2], 'log': LOG[0], 'log_sha256': LOG[1], 'log_bytes': LOG[2],
+           'args': sys.argv[1:], 'program': _PROG}
     out['digest'] = hashlib.sha256(json.dumps(out, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
     print(json.dumps(out, ensure_ascii=False))
     sys.exit(0)
@@ -139,9 +141,19 @@ def git(cwd, *a):
 # judge's own run can be fooled the same way). Hardened: the parser is the test command's own runner's (runner());
 # the counts are null unless that runner's summary appears exactly once (cargo: its per-binary lines, summed) and no
 # other runner's summary format appears in the output. Null counts are no record (suiteRecord in the workflow).
-NODE_RE = re.compile(r'^(ℹ|#) (pass|fail) (\d+)\s*$', re.M)
-PY_RE = re.compile(r'^=+ (.* )?in [0-9.]+s( \([0-9:.]+\))? =+\s*$', re.M)
-CARGO_RE = re.compile(r'^test result: \w+\. (\d+) passed; (\d+) failed;', re.M)
+# third review: each runner's summary only in the exact form the parser knows (null otherwise)
+# - node --test (spec or tap reporter): the whole summary block, each of tests, pass, fail, cancelled, skipped, todo
+#   once, one prefix, tests = pass + fail + cancelled + skipped + todo; a cancelled test counts as failed
+# - pytest: one banner summary line whose parts are all known kinds ("3 passed, 1 warning"); -q output has no banner
+# - cargo: every `test result:` line paired with the `running N tests` line before it, N = passed + failed + ignored
+#   + measured; an unpaired line or a mismatch is null
+# Another runner's format anywhere in the output (the loose patterns) is null too.
+LOOSE = {'node': re.compile(r'^(ℹ|#) (tests|pass|fail) \d+', re.M), 'pytest': re.compile(r'^=+ .* in [0-9.]+s', re.M), 'cargo': re.compile(r'^test result: ', re.M)}
+NODE_RE = re.compile(r'^(ℹ|#) (tests|suites|pass|fail|cancelled|skipped|todo|duration_ms) ([0-9.]+)\s*$', re.M)
+PY_RE = re.compile(r'^=+ (.+?) in [0-9.]+s(?: \([0-9:.]+\))? =+\s*$')
+PY_PART = re.compile(r'^(\d+) (passed|failed|errors?|skipped|xfailed|xpassed|warnings?|deselected|rerun)$')
+CARGO_RUN = re.compile(r'^running (\d+) tests?\s*$')
+CARGO_RES = re.compile(r'^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured; \d+ filtered out;')
 def runner(argv):
     # node, pytest, cargo or None, from the test command's argv (a leading env and NAME=VALUE words skipped)
     a = list(argv)
@@ -158,34 +170,90 @@ def runner(argv):
         return 'node'
     return None
 def counts(text, kind):
-    # (passed, failed, errors); (None, None, None) unless the runner's own summary is the only one
+    # (passed, failed, errors); (None, None, None) unless the runner's own summary is the only one, in its exact form
     none = (None, None, None)
-    found = {'node': NODE_RE.findall(text), 'pytest': PY_RE.findall(text), 'cargo': CARGO_RE.findall(text)}
-    if kind is None or any(v for k, v in found.items() if k != kind):
+    if kind is None or any(r.search(text) for k, r in LOOSE.items() if k != kind):
         return none
     if kind == 'node':
-        rows = found['node']
-        p = [r for r in rows if r[1] == 'pass']
-        f = [r for r in rows if r[1] == 'fail']
-        if len(p) != 1 or len(f) != 1 or len(rows) != 2 or p[0][0] != f[0][0]:
+        rows = NODE_RE.findall(text)
+        if len({r[0] for r in rows}) != 1:
             return none
-        return int(p[0][2]), int(f[0][2]), None
+        v = {}
+        for _, k, n in rows:
+            if k in v:
+                return none
+            v[k] = n
+        want = ('tests', 'pass', 'fail', 'cancelled', 'skipped', 'todo')
+        if not all(re.fullmatch(r'\d+', v.get(k, '')) for k in want) or len(LOOSE['node'].findall(text)) != 3:
+            return none
+        n = {k: int(v[k]) for k in want}
+        if n['tests'] != n['pass'] + n['fail'] + n['cancelled'] + n['skipped'] + n['todo']:
+            return none
+        return n['pass'], n['fail'] + n['cancelled'], None
+    lines = text.splitlines()
     if kind == 'pytest':
-        ln = [m.group(0) for m in PY_RE.finditer(text)]
-        if len(ln) != 1:
+        ms = [PY_RE.match(x) for x in lines if LOOSE['pytest'].match(x)]
+        if len(ms) != 1 or not ms[0]:
             return none
-        g = lambda w: sum(int(x) for x in re.findall(r'(\d+) ' + w + r'\b', ln[0]))
-        return g('passed'), g('failed'), g('errors?')
-    rows = found['cargo']
-    if not rows:
+        got = {'passed': 0, 'failed': 0, 'errors': 0}
+        for part in ms[0].group(1).split(', '):
+            m = PY_PART.match(part)
+            if not m:
+                return none
+            k = 'errors' if m.group(2).startswith('error') else m.group(2)
+            if k in got:
+                got[k] += int(m.group(1))
+        return got['passed'], got['failed'], got['errors']
+    pend, tot, blocks = None, [0, 0], 0
+    for x in lines:
+        m = CARGO_RUN.match(x)
+        if m:
+            if pend is not None:
+                return none
+            pend = int(m.group(1))
+            continue
+        if LOOSE['cargo'].match(x):
+            m = CARGO_RES.match(x)
+            if not m or pend is None:
+                return none
+            p, f, i, me = (int(g) for g in m.groups())
+            if pend != p + f + i + me:
+                return none
+            tot, pend, blocks = [tot[0] + p, tot[1] + f], None, blocks + 1
+    if pend is not None or not blocks:
         return none
-    return sum(int(a) for a, _ in rows), sum(int(b) for _, b in rows), None
+    return tot[0], tot[1], None
 def lift():
     # the repo's own commands are not bound by this program's caps
     for k in (_r.RLIMIT_AS, _r.RLIMIT_CPU):
         _r.setrlimit(k, (_r.getrlimit(k)[1],) * 2)
+# third review: check <worktree> <log> <sha256> <bytes>, run by the workflow right before the code judge: the log must
+# be a regular file suite-*.log directly in the scratch dir, of that length and sha256. Prints {ok, reason, args}.
+if len(sys.argv) == 6 and sys.argv[1] == 'check':
+    def done(ok, why):
+        out = {'ok': ok, 'reason': why, 'args': sys.argv[1:], 'program': _PROG}
+        out['digest'] = hashlib.sha256(json.dumps(out, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
+        print(json.dumps(out, ensure_ascii=False))
+        sys.exit(0)
+    cw, lg, want, nb = sys.argv[2:6]
+    if not os.path.isabs(cw) or not os.path.isdir(cw) or not os.path.isabs(lg) or not re.fullmatch(r'[0-9a-f]{64}', want) or not re.fullmatch(r'\d+', nb):
+        sys.exit('bad check arguments')
+    sd = os.path.join(os.path.realpath(os.path.dirname(os.path.realpath(cw))), 'scratch')
+    if os.path.dirname(lg) != sd or not re.fullmatch(r'suite-[A-Za-z0-9_]+\.log', os.path.basename(lg)):
+        done(False, 'the log is not a suite-*.log file of the scratch dir')
+    try:
+        st = os.lstat(lg)
+        if not __import__('stat').S_ISREG(st.st_mode):
+            done(False, 'the log is not a regular file')
+        with open(lg, 'rb') as fh:
+            data = fh.read(65537)
+    except OSError as e:
+        done(False, 'the log cannot be read: ' + str(e)[:200])
+    if len(data) != int(nb) or hashlib.sha256(data).hexdigest() != want:
+        done(False, 'the log changed after the run')
+    done(True, 'the log is as recorded')
 if len(sys.argv) != 5:
-    sys.exit('usage: suite_run.py <worktree> <tree> <test_cmd> <env json>')
+    sys.exit('usage: suite_run.py <worktree> <tree> <test_cmd> <env json> | check <worktree> <log> <sha256> <bytes>')
 wt, tree, cmd = sys.argv[1], sys.argv[2], sys.argv[3]
 try:
     env_in = json.loads(sys.argv[4])
@@ -248,12 +316,32 @@ try:
         except OSError:
             pass
         p.wait()
+        # third review: no process of the test command's group may outlive the run (it could rewrite the log or the
+        # copy); killed again and probed for up to 5 s; still there, or no answer, is no record
+        gone = None
+        for _ in range(50):
+            try:
+                os.killpg(p.pid, 0)
+            except ProcessLookupError:
+                gone = True
+                break
+            except OSError:
+                break
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            time.sleep(0.1)
         out.seek(0)
         text = out.read().decode('utf-8', 'replace')
-    # the run's output for the code judge: its last 64 KiB in a log outside the copy (the record names it)
-    fd, LOG[0] = tempfile.mkstemp(prefix='suite-', suffix='.log', dir=scratch)
+    if gone is not True:
+        emit('not_run', 'a process of the test command is still alive after the run, or its group cannot be checked', None, late)
+    # the run's output for the code judge: its last 64 KiB in a log outside the copy; its sha256 and length are digested
+    data = text.encode('utf-8', 'replace')[-65536:]
+    fd, path_ = tempfile.mkstemp(prefix='suite-', suffix='.log', dir=scratch)
     with os.fdopen(fd, 'wb') as fh:
-        fh.write(text.encode('utf-8', 'replace')[-65536:])
+        fh.write(data)
+    LOG[:] = [path_, hashlib.sha256(data).hexdigest(), len(data)]
     if late:
         emit('not_run', 'the suite hit the %d s deadline' % DEADLINE, None, True, counts(text, runner(argv)))
     emit('ran', 'exit %d' % code, code, False, counts(text, runner(argv)))

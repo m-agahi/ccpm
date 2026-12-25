@@ -5072,5 +5072,11 @@ counts are free text the code under test can also print (as it can fool the judg
 runner() format of the test command (node, pytest, cargo; any other runner: null), exactly once (cargo: its lines
 summed), with no other runner's format in the output; else null, and suiteRecord() rejects null counts. A structured
 report (junitxml, a reporter file) was not added: no one form covers node --test via npm, pytest and cargo, and code
-under test can write that file too.
+under test can write that file too. Third review: log_sha256 and log_bytes are digested; the program kills and probes
+the process group (os.killpg(pid, 0), up to 5 s) before it writes the log; resetBuild(..., logCheck) runs
+`suite_run.py check <wt> <log> <sha256> <bytes>` as a 3rd command of the code judge's reset (slot suite_log, soft:
+returned, never a stop) and the record is used only when that relay is digest- and args-checked with ok true. The
+counts parsers are exact (node's whole summary block, a pytest banner of known parts, cargo results paired with
+their running lines). judged() gets a clean suite_result (counts and testCmdText(test_cmd), the PR test block's
+command); the judge alone gets the log.
 ```

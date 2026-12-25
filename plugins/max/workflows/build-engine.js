@@ -1438,7 +1438,7 @@ const PROGRAM_SHA256 = {
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
 "state_write": "16a7acb9755f646396e0d4d3646a3bb82e65a2d3d6b82da67d540f3298aad637",
-"suite_run": "47624882ad7ec26196e7ce64707d280649ca76f9fcbab686b8df1fdc4e4bce62",
+"suite_run": "1d23cbb1824f1f9567db2e6954c8886467834526cce232ad552d5408d16c56eb",
 "test_db_decl": "ef9f162cdef75a138e7e7b38d72162cac7eaae245d3e1a4c296c6fc9a96696d9",
 "tf_gate": "247b64e4a6232cad1547e5a3e59d3c93239ad95f639d53926ef66191c779c431",
 "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -1572,7 +1572,7 @@ const PROGRAM_SLOTS=[
 [/^infra:db-up/,[["sweep","db_sweep"],["up","db_up"]]],
 [/^infra:db-down$/,[["down","db_down"]]],
 [/^infra:hash-diff:/,[[null,"hash_diff"]]],
-[/^infra:build-reset:/,[[null,"build_dir"],["path_check","path_check"]]],
+[/^infra:build-reset:/,[[null,"build_dir"],["path_check","path_check"],["suite_log","suite_run"]]],
 [/^infra:build-/,[[null,"build_dir"]]],
 [/^infra:purge-bytecode:/,[[null,"purge"]]],
 ];
@@ -1586,7 +1586,8 @@ const PROGRAM_KEYS={
 "mutants":["status","reason","killed","survived","not_run","budget_hit","args"],
 "sec_scan":["status","reason","findings","args"],
 "clippy_check":["status","reason","findings","args"],
-"suite_run":["status","reason","tree","exit_code","timed_out","passed","failed","errors","log","args"],
+"suite_run":["status","reason","tree","exit_code","timed_out","passed","failed","errors","log","log_sha256","log_bytes","args"],
+"suite_run:check":["ok","reason","args"],
 "held_out:write":["sha256","count","per_criterion","dropped","args"],
 "held_out:show":["examples","sha256","store_digest","args"],
 "gh_identity":["origin","repos","args"],
@@ -1691,7 +1692,7 @@ digest:STR,
 },
 held_out:{store_digest:STR,sha256:STR_OR_NULL,count:INT,per_criterion:{type:"object",additionalProperties:INT},dropped:{type:"array",items:{type:"object",properties:{criterion:STR_OR_NULL,index:INT,why:STR}}},examples:{type:"array",items:{type:"object",properties:{criterion_id:STR,given:STR,when:STR,then:STR}}},args:STRS,digest:STR},
 cover_diff:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT}}}},args:STRS,digest:STR},
-suite_run:{status:STR,reason:STR,tree:STR_OR_NULL,exit_code:INT_OR_NULL,timed_out:BOOL,passed:INT_OR_NULL,failed:INT_OR_NULL,errors:INT_OR_NULL,log:STR_OR_NULL,args:STRS,digest:STR},
+suite_run:{status:STR,reason:STR,tree:STR_OR_NULL,exit_code:INT_OR_NULL,timed_out:BOOL,passed:INT_OR_NULL,failed:INT_OR_NULL,errors:INT_OR_NULL,log:STR_OR_NULL,log_sha256:STR_OR_NULL,log_bytes:INT_OR_NULL,ok:BOOL,args:STRS,digest:STR},
 clippy_check:{status:STR,reason:STR,findings:{type:"array",items:{type:"object",properties:{path:STR,line:INT,lint:STR}}},args:STRS,digest:STR},
 sec_scan:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT},rule:STR,kind:STR}}},args:STRS,digest:STR},
 mutants:{status:STR,reason:STR_OR_NULL,killed:INT,survived:{type:"array",items:{type:"object",properties:{id:STR,path:STR,line:INT,op:STR,site:STR}}},not_run:INT,budget_hit:BOOL,args:STRS,digest:STR},
@@ -2797,17 +2798,20 @@ PRINTS_ONE+printsKeys("build_dir:"+mode)+COPY_DIGEST+
 ?"2. "+progCmd("path_check",[inputs.repo,inputs.token])+"\n"+
 PRINTS_ONE+printsKeys("path_check")+": "+relayAs("path_check")+RECOMPUTES+". Non-zero exit -> path_check null and its stderr in reason.\n"
 :"")+
-"Return {status, reason, "+returnKeys("build_dir:"+mode)+(pc?", path_check":"")+"}."
+(pc&&inputs.log_check
+?"3. "+progCmd("suite_run",inputs.log_check)+"\n"+PRINTS_ONE+printsKeys("suite_run:check")+": "+relayAs("suite_log")+". Non-zero exit -> suite_log null.\n"
+:"")+
+"Return {status, reason, "+returnKeys("build_dir:"+mode)+(pc?", path_check":"")+(pc&&inputs.log_check?", suite_log":"")+"}."
 );
 }
-async function resetBuild(tag,keys,phaseName,site){
+async function resetBuild(tag,keys,phaseName,site,logCheck){
 const label="infra:build-reset:"+tag;
 const args=["reset",state.buildScratch,safeName(state.nonce)].concat(keys);
 const chk=site===undefined?tag:site;
 state.buildResets++;
 const token="reset-"+state.buildResets+":"+state.nonce+":"+chk;
 state.agents++;
-const ic=infraCall(label,buildDirPrompt({args,repo:state.repo,token}),{schema:INFRA_SCHEMA,agentType:INFRA_AGENT,phase:phaseName});
+const ic=infraCall(label,buildDirPrompt(Object.assign({args,repo:state.repo,token},logCheck?{log_check:logCheck}:{})),{schema:INFRA_SCHEMA,agentType:INFRA_AGENT,phase:phaseName});
 const r=await agentT(ic.prompt,Object.assign({},ic.opts,{label,model:infraModel(label)}));
 if(!r||r.status!=="ok")halt("s","failed",label+" returned "+(r?r.status+": "+(r.reason||"no reason"):"no result")+"; the build dirs were not emptied");
 requireProgram(r,"build_dir",label);
@@ -2819,6 +2823,8 @@ gate(label+": no usable path_check; checking once more on "+RELAY_RETRY_MODEL);
 return pathRecheckRetry(chk,phaseName);
 }
 pathCheck(pc,state.repo,{label,args:[state.repo,token]});
+const sl=logCheck&&r.suite_log;
+return{suiteLog:sl&&relayDigestOk(sl,progKeys("suite_run:check"),"suite_run")&&canonical(sl.args)===canonical(logCheck)?sl:null};
 }
 async function buildTeardown(){
 const sc=state.buildScratch;
@@ -3773,7 +3779,7 @@ if(role==="fleet-code-judge"&&opts&&opts.suiteRecord&&r.status==="ok"){
 const own=r.suite_result&&typeof r.suite_result==="object"?r.suite_result:{};
 const red=(Number.isInteger(own.exit_code)&&own.exit_code!==0)||(Number.isInteger(own.failed)&&own.failed>0)||(Number.isInteger(own.errors)&&own.errors>0);
 if(!red)r.suite_result=Object.assign({},opts.suiteRecord);
-gate(label+": suite_result "+(red?"kept (the judge reports a failing run of its own)":"from the suite record of tree "+opts.suiteRecord.tree));
+gate(label+": suite_result "+(red?"kept (the judge reports a failing run of its own)":"from the suite record"));
 }
 if(role==="fleet-code-judge"&&r.verdict==="fix_code"){
 const isTag=(f)=>
@@ -6689,7 +6695,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "12ce7eaed575da2868d15c8d0773185a377548c0bcf5a6bdb80b77802277b635";
+const RUN_SHA256 = "3b09bdd6fab052b145d17e853cf4773d42eb478d75f7f546ba986ce68455cfb8";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

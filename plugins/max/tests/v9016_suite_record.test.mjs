@@ -9,12 +9,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, rmSync, readFileSync, readdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { HERE, HAVE_PY, SOURCE, ARGS, FP_K1, happy, run, inputsOf, call, spawnSync, mutOut, coverOut, suiteOut, suiteArgsOf } from "./harness.mjs";
+import { HERE, HAVE_PY, SOURCE, ARGS, FP_K1, happy, run, inputsOf, call, spawnSync, mutOut, coverOut, suiteOut, suiteArgsOf, suiteLogOut, buildDirOut, pathSlotOut } from "./harness.mjs";
 
 const PROG = join(HERE, "..", "scripts", "suite_run.py");
 const ROLES = join(HERE, "..", "roles");
 const LF = String.fromCharCode(10);
+const sha256hex = (b) => createHash("sha256").update(b).digest("hex");
 
 // ---------------------------------------------------------------- the program
 
@@ -48,7 +50,7 @@ function prog(args, env) {
 const status = (wt) => g(wt, "status", "--porcelain", "--untracked-files=all");
 
 test("9.0.16 #256 suite_run.py: a green run of the judged tree (tracked and untracked files) prints ran, exit 0, the tree and the args", { skip: !HAVE_PY }, () => {
-  const f = fixture("require('./n.js'); console.log('ℹ pass 4'); console.log('ℹ fail 0')\n");
+  const f = fixture("require('./n.js'); console.log(" + JSON.stringify(nodeSum("ℹ", 4, 0)) + ")\n");
   try {
     const before = status(f.wt);
     const r = prog([f.wt, f.tree, "node <paths> t.js --test", "{}"]);
@@ -109,9 +111,17 @@ function stubBin(d, name, text) {
   spawnSync("chmod", ["+x", join(bin, name)]);
   return bin;
 }
-const NODE_SUM = "ℹ pass 4\nℹ fail 0";
+// 9.0.16 third review: node's whole summary block (tests = pass + fail + cancelled + skipped + todo), cargo's
+// `running N tests` line paired with each `test result:` line
+function nodeSum(p, pass, fail, o = {}) {
+  const c = o.cancelled || 0, sk = o.skipped || 0, td = o.todo || 0;
+  const tests = o.tests === undefined ? pass + fail + c + sk + td : o.tests;
+  return [p + " tests " + tests, p + " suites 0", p + " pass " + pass, p + " fail " + fail, p + " cancelled " + c, p + " skipped " + sk, p + " todo " + td, p + " duration_ms 12.5"].join("\n");
+}
+const NODE_SUM = nodeSum("ℹ", 4, 0);
 const PY_SUM = "======== 3 passed in 0.12s ========";
-const CARGO_SUM = "test result: ok. 2 passed; 0 failed; 0 ignored";
+const cargoBlock = (n, p, f, i = 0) => "running " + n + " tests\ntest a ... ok\ntest result: ok. " + p + " passed; " + f + " failed; " + i + " ignored; 0 measured; 0 filtered out; finished in 0.00s";
+const CARGO_SUM = cargoBlock(2, 2, 0);
 const say = (t) => "console.log(" + JSON.stringify(t) + ")\n";
 
 test("9.0.16 #256 security review: the parser is the runner's own; another runner's summary gives null counts", { skip: !HAVE_PY }, () => {
@@ -146,11 +156,11 @@ test("9.0.16 #256 security review: the parser is the runner's own; another runne
 
 test("9.0.16 #256 security review: two summaries, or two formats in one run, give null counts", { skip: !HAVE_PY }, () => {
   for (const [why, text] of [
-    ["two node summaries, different counts", NODE_SUM + "\nℹ pass 9\nℹ fail 0"],
+    ["two node summaries, different counts", NODE_SUM + "\n" + nodeSum("ℹ", 9, 0)],
     ["two node summaries, same counts", NODE_SUM + "\n" + NODE_SUM],
     ["node and pytest formats", NODE_SUM + "\n" + PY_SUM],
     ["node and cargo formats", NODE_SUM + "\n" + CARGO_SUM],
-    ["node and tap formats mixed", "ℹ pass 4\n# fail 0"],
+    ["node and tap formats mixed", nodeSum("ℹ", 4, 0).replace("ℹ fail", "# fail")],
   ]) {
     const f = fixture(say(text));
     try {
@@ -176,6 +186,62 @@ test("9.0.16 #256 security review: the run's output is kept in a bounded log out
   } finally {
     rmSync(f.d, { recursive: true, force: true });
   }
+});
+
+test("9.0.16 #256 third review: only a summary in a form the parser knows exactly gives counts", { skip: !HAVE_PY }, () => {
+  const f = fixture("\n");
+  try {
+    const run = (name, cmd, text) => prog([f.wt, f.tree, cmd, JSON.stringify({ PATH: stubBin(f.d, name, text) })]).out;
+    const c = (o) => [o.passed, o.failed, o.errors];
+    // node: the whole spec or tap summary block, consistent
+    assert.deepEqual(c(run("npm", "npm test", nodeSum("#", 4, 0))), [4, 0, null], "the tap block");
+    assert.deepEqual(c(run("npm", "npm test", nodeSum("ℹ", 3, 0, { skipped: 2, todo: 1 }))), [3, 0, null], "skipped and todo");
+    assert.deepEqual(c(run("npm", "npm test", "ℹ pass 4\nℹ fail 0")), [null, null, null], "pass and fail lines only (another reporter)");
+    assert.deepEqual(c(run("npm", "npm test", nodeSum("ℹ", 4, 0, { tests: 9 }))), [null, null, null], "tests is not the sum");
+    assert.deepEqual(c(run("npm", "npm test", nodeSum("ℹ", 4, 0, { cancelled: 1 }))), [4, 1, null], "a cancelled test counts as failed");
+    assert.deepEqual(c(run("npm", "npm test", "..........\n")), [null, null, null], "the dot reporter");
+    // pytest: the banner summary line with known parts only
+    assert.deepEqual(c(run("pytest", "pytest", "==== 3 passed, 1 warning in 0.10s ====")), [3, 0, 0], "a warning part");
+    assert.deepEqual(c(run("pytest", "pytest", "==== 1 failed, 3 passed, 2 errors in 0.10s ====")), [3, 1, 2], "failed and errors");
+    assert.deepEqual(c(run("pytest", "pytest -q", "3 passed in 0.10s")), [null, null, null], "-q output with no banner");
+    assert.deepEqual(c(run("pytest", "pytest", "==== 3 passed, 2 bogus in 0.10s ====")), [null, null, null], "an unknown part");
+    // cargo: each `test result:` line paired with its `running N tests` line, N = passed + failed + ignored + measured
+    assert.deepEqual(c(run("cargo", "cargo test", cargoBlock(2, 2, 0) + "\n" + cargoBlock(3, 2, 0, 1))), [4, 0, null], "two paired blocks");
+    assert.deepEqual(c(run("cargo", "cargo test", "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out")), [null, null, null], "no running line");
+    assert.deepEqual(c(run("cargo", "cargo test", cargoBlock(3, 2, 0))), [null, null, null], "running 3, result 2");
+    assert.deepEqual(c(run("cargo", "cargo test", cargoBlock(2, 2, 0) + "\nrunning 4 tests\n")), [null, null, null], "a running line with no result");
+  } finally {
+    rmSync(f.d, { recursive: true, force: true });
+  }
+});
+
+test("9.0.16 #256 third review: the log is written after the process group is gone; its sha256 and length are in the digest", { skip: !HAVE_PY }, () => {
+  // a child the test command leaves behind would write LATE after the parent exits
+  const js = "const cp = require('child_process'); cp.spawn('sh', ['-c', 'sleep 1; echo LATE'], { stdio: 'inherit' }).unref(); console.log(" + JSON.stringify(NODE_SUM) + ")\n";
+  const f = fixture(js);
+  try {
+    const o = prog([f.wt, f.tree, "node t.js --test", "{}"]).out;
+    assert.equal(o.status, "ran");
+    const buf = readFileSync(o.log);
+    assert.equal(o.log_bytes, buf.length);
+    assert.equal(o.log_sha256, sha256hex(buf));
+    spawnSync("sleep", ["1.5"]);
+    assert.doesNotMatch(readFileSync(o.log, "utf8"), /LATE/, "the left-behind child was killed before the log was written");
+    assert.equal(sha256hex(readFileSync(o.log)), o.log_sha256, "nothing rewrote the log");
+    // check mode: the file as recorded, then changed, then a path outside the scratch dir
+    const chk = (p, sha, n) => prog(["check", f.wt, p, sha, String(n)]).out;
+    assert.equal(chk(o.log, o.log_sha256, o.log_bytes).ok, true);
+    writeFileSync(o.log, buf.toString("utf8") + "x");
+    assert.equal(chk(o.log, o.log_sha256, o.log_bytes).ok, false, "a rewritten log");
+    writeFileSync(join(f.d, "suite-x.log"), buf);
+    assert.equal(chk(join(f.d, "suite-x.log"), o.log_sha256, o.log_bytes).ok, false, "a log outside the scratch dir");
+  } finally {
+    rmSync(f.d, { recursive: true, force: true });
+  }
+  // a process of the group that is still alive, or a group the program cannot check, is not_run with a reason
+  const src = readFileSync(PROG, "utf8");
+  assert.match(src, /os\.killpg\(p\.pid, 0\)/);
+  assert.match(src, /a process of the test command is still alive/);
 });
 
 test("9.0.16 #256 suite_run.py: bad arguments and a refused program name exit non-zero", { skip: !HAVE_PY }, () => {
@@ -222,9 +288,38 @@ test("9.0.16 #256: a green digest-checked record of the judged tree reaches the 
   const out = await build({ "infra:gates:r1": gates() });
   const j = judgeIn(out);
   assert.deepEqual(j.suite_record, { tree: FP_K1.tree, exit_code: 0, passed: 12, failed: 0, errors: null, command: "pytest <paths>", log: "/scratch/suite-x.log", source: "suite_run" });
+  // third review: the code judge's reset re-checked the log, by its digested sha256 and length
+  const rp = call(out, "infra:build-reset:code-judge:r1").prompt;
+  assert.deepEqual(inputsOf(rp).log_check, ["check", judgeIn(out).worktree, "/scratch/suite-x.log", "a".repeat(64), "40"]);
+  assert.match(rp, /suite_run\.py' 'check'/);
   assert.ok(out.logs.some((l) => /suite record r1: ran \(exit 0\) -> the code judge reads it/.test(l)), out.logs.join(LF));
   // the harness judge reports no counts; the PR test block carries the record's
   assert.match(blockOf(out), /12 passed, 0 failed, errors not reported, 12 total\./);
+});
+
+test("9.0.16 #256 third review: no log fields, a changed log or no usable check relay is no record", async () => {
+  const reset = "infra:build-reset:code-judge:r1";
+  for (const [why, script] of [
+    ["no log_sha256", { "infra:gates:r1": gates({ log_sha256: null }) }],
+    ["no log_bytes", { "infra:gates:r1": gates({ log_bytes: null }) }],
+    ["no log", { "infra:gates:r1": gates({ log: null }) }],
+    ["the log changed", { "infra:gates:r1": gates(), __mutate: { label: reset, fn: (r) => Object.assign(r, { suite_log: null }) } }],
+    ["check says no", { "infra:gates:r1": gates(), [reset]: (prompt) => {
+      const i = inputsOf(prompt);
+      return Object.assign(buildDirOut(i.args), { path_check: pathSlotOut({}, [i.repo, i.token]), suite_log: suiteLogOut(i.log_check, { ok: false, reason: "the log changed after the run" }) });
+    } }],
+  ]) {
+    const out = await build(script);
+    assert.ok(!("suite_record" in judgeIn(out)), why);
+  }
+});
+
+test("9.0.16 #256 review nit: the suite_result the PR opener sees carries no log or source, and the PR test block's command", async () => {
+  const out = await build({ "infra:gates:r1": gates() });
+  const op = out.calls.find((c) => c.label.startsWith("role:fleet-pr-opener"));
+  assert.ok(op, out.labels.join(", "));
+  const sr = inputsOf(op.prompt).suite_result;
+  assert.deepEqual(sr, { exit_code: 0, passed: 12, failed: 0, errors: null, command: "pytest" });
 });
 
 test("9.0.16 #256: no suite slot, a red, timed-out or failing-count record is no record: the judge runs the suite", async () => {

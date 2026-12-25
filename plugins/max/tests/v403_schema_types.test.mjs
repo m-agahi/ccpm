@@ -199,7 +199,6 @@ const READS = {
     "suite object": CJ + "suite_result",
     "suite array": "parsed: suite_result, the code judge's (or the run-state's) object; an array is refused here",
     "n integer": "parsed: a suite_result count, checked as an integer >= 0 here",
-    "testCmd.env object": PARSED_REF,
   },
   // 8.9.17 (#133): the code judge's advisories; review of 9824547: only the array is drift, each entry is checked
   // at the commit (advisoriesIn), and a resumed run-state's copy as advisoriesIn wrote it (advisoriesStored)
@@ -255,10 +254,15 @@ const READS = {
     "x.failed number-literal": "prog:suite_run:failed",
     "x.errors number-literal": "prog:suite_run:errors",
     "x.log string": "prog:suite_run:log",
+    "x.log_sha256 string": "prog:suite_run:log_sha256",
+    "x.log_sha256 string-re": "prog:suite_run:log_sha256",
+    "x.log_bytes integer": "prog:suite_run:log_bytes",
     "x.timed_out boolean": "prog:suite_run:timed_out",
     "x.exit_code number-literal": "prog:suite_run:exit_code",
     "tree string": PARSED_LOCAL,
   },
+  // 9.0.16: the PR test block's command text (testsBlock before)
+  testCmdText: { "testCmd.env object": PARSED_REF },
   // 7.3.0 (#50): a required role key, checked here against its STRICT schema one level down
   driftOf: { "r[k] object": "parsed: a role result key, type-checked here against STRICT", "r[k] array": "parsed: a role result key, type-checked here against STRICT" },
   // 5.0.0 (R1): the DISPATCH line comes from ROLE_DISPATCH (gen.mjs, from the pinned files)
@@ -1081,6 +1085,8 @@ const READS = {
   roleRetry: { "label string-re": "parsed: the script's own step label" },
   fmtDur: { "s number": "prog:pr_body_block:wall_s" },
   buildFromRef: {
+    // 9.0.16 third review: the suite log check of the code judge's reset (digest- and args-checked by resetBuild)
+    "sLog.suiteLog.ok boolean": "prog:suite_run:ok",
     // 8.10.21 (review of #178): the open-decisions ask of a confirm auto build
     "ref.plan_facts.commands array": PARSED_REF,
     // 8.10.5 (#176): the sealed runner config declaration, an object or absent
