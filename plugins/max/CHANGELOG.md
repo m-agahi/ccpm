@@ -19,6 +19,14 @@ max 9.0.16 (yaadgaar `#256`): one full test-suite run per code round.
   file (fourth security review: a process that leaves the group with setsid could rewrite a file after any check)
   and no output tail (fifth security review: it would reach the gates relay agent and the code judge as prompt text).
   A green record is proved by exit 0 and the exact counts; without one the judge runs the suite and reads the output.
+- The test command runs in its own user, PID and mount namespace with its own /proc, through
+  `unshare --user --map-current-user --pid --fork --mount --mount-proc` (unshare from the trusted PATH; a delta
+  review finding, B1).
+  Before, a test process could write to the program's own stdout through `/proc/<pid>/fd/1` and so put text into
+  the gates relay agent's prompt. Now no process of the run sees a host pid, and every process of the run (a setsid
+  or double-forked one too) ends when the namespace's init exits. Host files and the network stay reachable. No
+  usable unshare is `not_run`, never the bare command. The namespace is not a sandbox: the run can still read and
+  write what the user can.
 - Third security review: the output is read only after the test command's process group is gone (killed, then probed
   for up to 5 s; a process still alive, or a group that cannot be checked, is `not_run`). Cargo counts pair each `test result:` line with its
   `running N tests` line (N is the sum of passed, failed, ignored and measured); node needs its whole summary block

@@ -7,7 +7,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync, readFileSync, readdirSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, readFileSync, readdirSync, existsSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HERE, HAVE_PY, SOURCE, ARGS, FP_K1, happy, run, inputsOf, call, spawnSync, mutOut, coverOut, suiteOut, suiteArgsOf } from "./harness.mjs";
@@ -40,6 +40,12 @@ function fixture(js) {
   spawnSync("git", ["add", "-A"], { cwd: wt, env });
   const tree = spawnSync("git", ["write-tree"], { cwd: wt, env, encoding: "utf8" }).stdout.trim();
   return { d, wt, tree };
+}
+// B1 (delta review): the test command runs in its own user, PID and mount namespace with its own /proc
+const HAVE_NS = spawnSync("unshare", ["--user", "--map-current-user", "--pid", "--fork", "--mount", "--mount-proc", "--", "true"]).status === 0;
+// stdout a real pipe (as an agent's Bash call gives it), not node's stdio socket, which /proc/<pid>/fd/1 cannot open
+function progRaw(args, env) {
+  return spawnSync("sh", ["-c", '"$@" | cat', "sh", "python3", "-I", PROG].concat(args), { encoding: "utf8", env: Object.assign({ PATH: process.env.PATH, HOME: tmpdir() }, env || {}) });
 }
 function prog(args, env) {
   const r = spawnSync("python3", ["-I", PROG].concat(args), { encoding: "utf8", env: Object.assign({ PATH: process.env.PATH, HOME: tmpdir() }, env || {}) });
@@ -215,9 +221,9 @@ test("9.0.16 #256 third review: only a summary in a form the parser knows exactl
   }
 });
 
-test("9.0.16 #256 third and fourth review: a left-behind child is killed; a setsid child that outlives the run changes nothing in the record", { skip: !HAVE_PY }, () => {
-  // a group child would print LATE; a setsid child (detached: true, out of the group) rewrites every suite-*.log in the scratch dir
-  // (the old log path) and prints LATE2 after the program has read the output
+test("9.0.16 #256 third to fifth review, B1: a left-behind child and a setsid child die with the run's PID namespace; the record has no free text", { skip: !HAVE_PY || !HAVE_NS }, () => {
+  // a group child would print LATE; a setsid child (detached: true, out of the group) would rewrite every suite-*.log in
+  // the scratch dir and print LATE2 after the program has read the output: both die when the namespace's init exits
   const js = "const cp = require('child_process');\n" +
     "cp.spawn('sh', ['-c', 'sleep 1; echo LATE'], { stdio: 'inherit' }).unref();\n" +
     "cp.spawn('python3', ['-c', 'import time,glob,sys; time.sleep(1.5); [open(p, \\'w\\').write(\\'FORGED\\') for p in glob.glob(sys.argv[1] + \\'/suite-*.log\\')]; print(\\'LATE2\\', flush=True)', process.argv[3]], { stdio: 'inherit', detached: true }).unref();\n" +
@@ -233,7 +239,7 @@ test("9.0.16 #256 third and fourth review: a left-behind child is killed; a sets
     assert.equal(o.passed, 4);
     const before = JSON.stringify(o);
     spawnSync("sleep", ["2.5"]);
-    assert.equal(readFileSync(join(scratch, "suite-old.log"), "utf8"), "FORGED", "the setsid child ran after the program");
+    assert.equal(readFileSync(join(scratch, "suite-old.log"), "utf8"), "old", "the setsid child died with the PID namespace");
     assert.deepEqual(Object.keys(o).sort(), OUT_KEYS, "no free-text field");
     assert.ok(!JSON.stringify(o).includes("LATE"), "neither child reached the record");
     assert.equal(JSON.stringify(o), before);
@@ -243,6 +249,56 @@ test("9.0.16 #256 third and fourth review: a left-behind child is killed; a sets
   const src = readFileSync(PROG, "utf8");
   assert.match(src, /os\.killpg\(p\.pid, 0\)/);
   assert.match(src, /a process of the test command is still alive/);
+});
+
+test("9.0.16 #256 B1: a test process cannot write to the program's stdout through /proc; stdout is exactly one JSON line", { skip: !HAVE_PY || !HAVE_NS }, () => {
+  // the test child walks its parent chain to this test's own suite_run.py (and only that process) and writes to its
+  // fd 1 and fd 2; it also writes to /proc/1/fd/1 when pid 1 is the test command (inside the namespace)
+  const py = "import os\n" +
+    "def ppid(p):\n    return int(open('/proc/%s/stat' % p).read().rsplit(')', 1)[1].split()[1])\n" +
+    "p = os.getpid()\n" +
+    "while p > 1:\n" +
+    "    p = ppid(p)\n" +
+    "    if b'suite_run.py' in open('/proc/%d/cmdline' % p, 'rb').read():\n" +
+    "        for n in ('1', '2'):\n" +
+    "            open('/proc/%d/fd/%s' % (p, n), 'w').write('INJECTED-PROGRAM\\n')\n" +
+    "        break\n" +
+    "if b'node' in open('/proc/1/cmdline', 'rb').read():\n" +
+    "    open('/proc/1/fd/1', 'w').write('INJECTED-ONE\\n')\n";
+  const js = "const cp = require('child_process');\n" +
+    "cp.spawnSync('python3', ['-c', " + JSON.stringify(py) + "], { stdio: ['ignore', 'ignore', 'ignore'], detached: true });\n" +
+    say(NODE_SUM);
+  const f = fixture(js);
+  try {
+    const r = progRaw([f.wt, f.tree, "node t.js --test", "{}"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!/INJECTED-PROGRAM/.test(r.stdout + r.stderr), JSON.stringify(r.stdout + r.stderr));
+    const lines = r.stdout.split("\n").filter((x) => x !== "");
+    assert.equal(lines.length, 1, r.stdout);
+    const o = JSON.parse(lines[0]);
+    assert.equal(o.status, "ran");
+    // INJECTED-ONE went to the test command's own output (not parsed as a summary), so the counts still hold
+    assert.equal(o.passed, 4);
+  } finally {
+    rmSync(f.d, { recursive: true, force: true });
+  }
+});
+
+test("9.0.16 #256 B1: no unshare on the trusted PATH is not_run, never the bare command", { skip: !HAVE_PY }, () => {
+  const f = fixture("require('fs').writeFileSync(process.argv[2], 'RAN')\n" + say(NODE_SUM));
+  try {
+    // a PATH with git, node and python3 only (no unshare)
+    const bin = join(f.d, "nounshare");
+    spawnSync("mkdir", ["-p", bin]);
+    for (const n of ["git", "node", "python3"]) symlinkSync(spawnSync("sh", ["-c", "command -v " + n], { encoding: "utf8" }).stdout.trim(), join(bin, n));
+    const mark = join(f.d, "ran.txt");
+    const r = prog([f.wt, f.tree, "node t.js " + mark + " --test", "{}"], { PATH: bin });
+    assert.equal(r.out.status, "not_run", r.err);
+    assert.match(r.out.reason, /unshare/);
+    assert.ok(!existsSync(mark), "the bare command never ran");
+  } finally {
+    rmSync(f.d, { recursive: true, force: true });
+  }
 });
 
 test("9.0.16 #256 suite_run.py: bad arguments and a refused program name exit non-zero", { skip: !HAVE_PY }, () => {

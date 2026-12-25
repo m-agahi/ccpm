@@ -5080,6 +5080,9 @@ every slot) and the judge as prompt text. The record holds only program-made val
 command, source); a green record is proved by exit 0 and the exact counts. The counts parsers are
 exact (node's whole summary block, a pytest banner of known parts, cargo results paired with
 their running lines). judged() gets a clean suite_result (counts and testCmdText(test_cmd), the PR test block's
-command). The drift re-dispatch (retryOnDrift) reuses the first prompt, so it carries the
+command). B1 (delta review): Popen runs [unshare, --user, --map-current-user, --pid, --fork, --mount, --mount-proc,
+--, argv...]; unshare comes from clean_path((wt, scratch)) and passes a self-check (python -I -S -c '') first, else
+not_run. Inside, /proc shows only the run's pids, and the procfs mount cannot be unmounted there (EPERM, checked on
+this host), so /proc/<host pid>/fd is out of reach. The drift re-dispatch (retryOnDrift) reuses the first prompt, so it carries the
 same suite_record.
 ```

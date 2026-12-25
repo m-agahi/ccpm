@@ -111,16 +111,21 @@ def fleet_git_c(cwd):
 # with <tree> read in (read-tree -u --reset; the main worktree is never touched); its write-tree must be <tree>.
 # <test_cmd> runs ONCE there (shlex argv, no shell, <paths> dropped), with the env added, the caps lifted, in its own
 # process group, which dies at the deadline (540 s, under the gates step's 600 s Bash call; FLEET_SUITE_RUN_DEADLINE
-# may only lower it). NOT sandboxed: it replaces the code judge's own suite run, which runs unsandboxed in the
-# worktree (ccpm's suite is red in the sandbox.py sandbox and green on the host, measured 2026-12-25); the gate runs
-# stay sandboxed (ADR-1319). No refused name (REFUSED) runs: refused in argv, and the child PATH resolves each such
+# may only lower it). Not in the sandbox.py sandbox (ccpm's suite is red there and green on the host, measured
+# 2026-12-25; the gate runs stay sandboxed, ADR-1319), but in its own user, PID and mount namespace with its own /proc
+# (B1, delta review): `unshare --user --map-current-user --pid --fork --mount --mount-proc`, unshare resolved on the
+# trusted PATH (no worktree, scratch or env PATH entry). Host files and the network stay reachable, so the suite
+# behaves as on the host; no process of the run sees a host pid, so none can write to this program's stdout (or any
+# other host process's fds) through /proc/<pid>/fd, and every process of the run (a setsid or double-forked one
+# too) dies when the namespace's init exits. No usable unshare (missing, or a failed self-check): not_run, never the
+# bare command. No refused name (REFUSED) runs: refused in argv, and the child PATH resolves each such
 # name as the agent PATH does, with a guard dir first (as scratch_copy.py run).
 # Prints {status: ran|not_run, reason, tree, exit_code (null at the deadline), timed_out, passed, failed, errors
 # (counts read from the runner's own summary, see counts(); null when absent, repeated or mixed with another runner's),
 # args}. No text the code under test writes is printed (fifth review: it would reach the gates relay agent and the
-# judge); the counts are parsed here. The process group is killed and probed before the output is read; a process that
-# left the group (setsid) is not seen, but it can change nothing the record holds (no file is evidence) and the
-# judge's worktree check stops on a worktree change. A git or argument error: non-zero exit.
+# judge); the counts are parsed here. The process group is killed and probed before the output is read (a defence in
+# depth: the PID namespace already ends every process of the run when its init exits). A git or argument error:
+# non-zero exit.
 import hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 G = ['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotePath=false']
 REFUSED = {'terraform', 'tofu', 'tfp', 'terragrunt', 'digger', 'atlantis'}
@@ -223,6 +228,23 @@ def counts(text, kind):
     if pend is not None or not blocks:
         return none
     return tot[0], tot[1], None
+def subreaper():
+    # B1 follow-up: orphans of the run (the namespace's processes once its init is gone) reparent to this program, not
+    # to an ancestor that never reaps them (a test runner's pid 1 when this program itself runs inside one), so a
+    # killed process of the group is reaped here and is not left as a zombie the group probe counts
+    try:
+        import ctypes
+        ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0)
+    except Exception:
+        pass
+def reap():
+    while True:
+        try:
+            pid, _ = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            return
+        if pid == 0:
+            return
 def lift():
     # the repo's own commands are not bound by this program's caps
     for k in (_r.RLIMIT_AS, _r.RLIMIT_CPU):
@@ -251,6 +273,9 @@ if subprocess.run(G + fleet_git_c(wt) + ['cat-file', '-t', tree], capture_output
     emit('not_run', 'tree ' + tree + ' is not a tree object of the worktree')
 scratch = os.path.join(os.path.realpath(os.path.dirname(os.path.realpath(wt))), 'scratch')
 path = clean_path((wt, scratch))
+# B1: unshare from the trusted PATH only (before any env PATH entry is added)
+NS = ['--user', '--map-current-user', '--pid', '--fork', '--mount', '--mount-proc']
+UNSHARE = shutil.which('unshare', path=path)
 if 'PATH' in env_in:
     ents = [e for e in env_in.pop('PATH').split(':') if e]
     if not all(os.path.isabs(e) for e in ents) or any(os.path.lexists(os.path.join(e, n)) for e in ents for n in REFUSED):
@@ -261,6 +286,15 @@ if any(shutil.which(n, path=path) != shutil.which(n, path=_RAW_PATH) for n in RE
 exe = shutil.which(argv[0], path=path)
 if exe and os.path.basename(os.path.realpath(exe)) in REFUSED:
     sys.exit('refusing ' + argv[0] + ': it resolves to ' + os.path.realpath(exe))
+if not UNSHARE or os.path.basename(os.path.realpath(UNSHARE)) != 'unshare':
+    emit('not_run', 'no unshare on the trusted PATH: the suite runs only in its own PID and mount namespace')
+try:
+    _sc = subprocess.run([UNSHARE] + NS + ['--', sys.executable, '-I', '-S', '-c', ''], cwd='/', env={'PATH': path}, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+    _why = None if _sc.returncode == 0 else 'exit %d: %s' % (_sc.returncode, _sc.stderr.decode('utf-8', 'replace').strip()[-200:])
+except (OSError, subprocess.TimeoutExpired) as e:
+    _why = str(e)[:200]
+if _why:
+    emit('not_run', 'unshare self-check failed (' + _why + '): the suite runs only in its own PID and mount namespace')
 _dl = os.environ.get('FLEET_SUITE_RUN_DEADLINE') or ''
 DEADLINE = min(540, int(_dl)) if re.match(r'^[1-9][0-9]{0,3}$', _dl) else 540
 os.makedirs(scratch, exist_ok=True)
@@ -279,7 +313,10 @@ try:
     late, code = False, None
     with tempfile.TemporaryFile() as out:
         try:
-            p = subprocess.Popen(argv, cwd=tmp, env=dict(os.environ, **env_in, PATH=guard + ':' + path), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, preexec_fn=lift, start_new_session=True)
+            # B1: the namespace prefix; argv (the REFUSED and PATH checks above ran on it) follows `--`. The group
+            # leader is unshare; the run's init is its forked child, in the same process group
+            subreaper()
+            p = subprocess.Popen([UNSHARE] + NS + ['--'] + argv, cwd=tmp, env=dict(os.environ, **env_in, PATH=guard + ':' + path), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, preexec_fn=lift, start_new_session=True)
         except OSError as e:
             emit('not_run', 'test_cmd did not start: ' + str(e)[:300])
         try:
@@ -295,6 +332,7 @@ try:
         # copy); killed again and probed for up to 5 s; still there, or no answer, is no record
         gone = None
         for _ in range(50):
+            reap()
             try:
                 os.killpg(p.pid, 0)
             except ProcessLookupError:

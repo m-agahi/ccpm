@@ -2253,7 +2253,9 @@ runs the suite as before. With a record, the workflow sets the judge's `suite_re
 judge reports itself is kept). The counts come only from the test command's own runner's summary format (node,
 pytest, cargo), seen exactly once with no other runner's format in the output; an unknown runner gives no record.
 The record carries no text the code under test writes (no output tail, no log file), so none reaches the gates relay
-agent or the judge as prompt text; the output is parsed after the test command's process group is gone. Known limit: the summary is text that the
+agent or the judge as prompt text; the output is parsed after the test command's process group is gone. The test
+command runs in its own user, PID and mount namespace with its own /proc (`unshare`), so no test process can write to
+the program's stdout through `/proc/<pid>/fd`; without a usable unshare the record is `not_run`. Known limit: the summary is text that the
 code under test can print, as it can when the judge runs the suite. The coder never runs the full suite; its `suite_result` is its last run of all
 frozen tests and is never a record. A suite record slot that is missing or broken is never retried or stopped on.
 
