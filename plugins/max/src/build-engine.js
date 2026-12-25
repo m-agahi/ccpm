@@ -6337,6 +6337,10 @@ const DELTA_LISTS = { criteria: "id", changed_symbols: "symbol", repo_obligation
 const DELTA_OWN = ["status", "reason", "role_file", "shared_file", "artefacts", "memory_notes"];
 // the whole fields a delta may replace (plan_path never: a draft stays at its path)
 const DELTA_SET = ["est_diff_lines", "new_behaviour", "change_kind", "component", "merge_after", "touches_gate", "allowed_additions", "test_cmd", HELD_OUT_KEY, "tldr", "plan_diff", "fleet_estimate"];
+// review of #215 (B1, nit 1): the set keys every delta must carry. The held-out examples (whole list, for the
+// criteria as they now stand: the planner never sees the base's), the tldr Max confirms and the plan_diff the audit
+// reads; a delta without one is refused (the full re-emission)
+const DELTA_REQUIRED = [HELD_OUT_KEY, "tldr", "plan_diff"];
 // entries per upsert or remove list
 const DELTA_MAX = 500;
 function jclone(v) {
@@ -6361,6 +6365,7 @@ const PLANNER_DELTA_RULES =
   "Edit the plan doc on disk as usual. Then return status, reason, role_file, shared_file and one delta object in place of the full keys (artefacts and memory_notes stay optional); never a full-output key beside delta. " +
   "The workflow applies the delta to delta_base and runs every check on the result, as on a full object. " +
   "delta.set: whole fields to replace, any of " + DELTA_SET.join(", ") + "; a field left out keeps its delta_base value; plan_path never changes. " +
+  "Every delta must set " + DELTA_REQUIRED.join(", ") + ": " + HELD_OUT_KEY + " as the whole list for the criteria as they now stand (delta_base does not show the earlier list), tldr and plan_diff as the plan doc now reads. " +
   'delta.criteria and delta.repo_obligations (by id), delta.changed_symbols (by symbol): {"upsert": [<whole entry>], "remove": ["<id>"]}. ' +
   "An upsert entry replaces the entry with its id, or is appended when the id is new; send whole entries, never part of one. Remove only ids delta_base holds; never name one id twice. " +
   'Example: {"set": {"plan_diff": ["..."]}, "criteria": {"upsert": [{"id": "AC2", "text": "...", "test_files": ["..."]}]}}. ' +
@@ -6409,6 +6414,7 @@ function applyPlannerDelta(base, r) {
   const out = jclone(base);
   const set = d.set == null ? {} : d.set;
   if (typeof set !== "object" || Array.isArray(set)) return why("set is not an object");
+  for (const k of DELTA_REQUIRED) if (!(k in set)) return why("set." + k + " is required in every delta");
   for (const k of Object.keys(set)) {
     if (DELTA_SET.indexOf(k) < 0) return why("unknown set key " + JSON.stringify(k));
     out[k] = jclone(set[k]);
@@ -6462,7 +6468,8 @@ async function plannerOut(ctx, plannerIn, sfx) {
   if (!("delta" in r)) {
     // a full reply: today's path, its one drift retry included (the tool validated its keys against the same
     // property schemas)
-    const r2 = await retryOnDrift(role, label, rolePrompt(role, plannerIn), { schema: PLANNER_DELTA_SCHEMA, phase: "Plan" }, r);
+    // review of #215 (nit 2): the retry asks for the full object under the full schema (never a delta)
+    const r2 = await retryOnDrift(role, label, rolePrompt(role, plannerIn), { schema: SCHEMAS[role], phase: "Plan" }, r);
     checkRole(role, r2);
     collect(role, r2);
     return requireOk(role, r2);

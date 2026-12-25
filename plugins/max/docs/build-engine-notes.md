@@ -5099,6 +5099,7 @@ delta), deferCheck and noRetry. A non-ok status goes through checkRole + require
 applyPlannerDelta(base, reply) then contractProblem on the merged object. A reply with no delta: today's retryOnDrift, checkRole and collect.
 A delta problem: one callRole under label + ":full" with the full schema, noRetry (checkRole halts on drift: that call
 is the round's one retry). outSnap is jclone(plan) taken before red() and keptSymbols mutate it; ctx.validatedOut
-is outSnap only when the round had no contract drift. schemaMiss covers type, enum, required, properties,
+is outSnap only when the round had no contract drift. Review of #215: applyPlannerDelta refuses a delta whose set lacks one of DELTA_REQUIRED (held_out_examples, tldr,
+plan_diff), and the full reply's drift retry runs under SCHEMAS[role]. schemaMiss covers type, enum, required, properties,
 additionalProperties and items, the keywords SCHEMAS use.
 ```

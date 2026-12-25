@@ -4430,6 +4430,7 @@ return(base||"")+(n===0?"":n===1?":audit-fix":":audit-fix-"+n);
 const DELTA_LISTS={criteria:"id",changed_symbols:"symbol",repo_obligations:"id"};
 const DELTA_OWN=["status","reason","role_file","shared_file","artefacts","memory_notes"];
 const DELTA_SET=["est_diff_lines","new_behaviour","change_kind","component","merge_after","touches_gate","allowed_additions","test_cmd",HELD_OUT_KEY,"tldr","plan_diff","fleet_estimate"];
+const DELTA_REQUIRED=[HELD_OUT_KEY,"tldr","plan_diff"];
 const DELTA_MAX=500;
 function jclone(v){
 return v===undefined?undefined:JSON.parse(JSON.stringify(v));
@@ -4450,6 +4451,7 @@ const PLANNER_DELTA_RULES=
 "Edit the plan doc on disk as usual. Then return status, reason, role_file, shared_file and one delta object in place of the full keys (artefacts and memory_notes stay optional); never a full-output key beside delta. "+
 "The workflow applies the delta to delta_base and runs every check on the result, as on a full object. "+
 "delta.set: whole fields to replace, any of "+DELTA_SET.join(", ")+"; a field left out keeps its delta_base value; plan_path never changes. "+
+"Every delta must set "+DELTA_REQUIRED.join(", ")+": "+HELD_OUT_KEY+" as the whole list for the criteria as they now stand (delta_base does not show the earlier list), tldr and plan_diff as the plan doc now reads. "+
 'delta.criteria and delta.repo_obligations (by id), delta.changed_symbols (by symbol): {"upsert": [<whole entry>], "remove": ["<id>"]}. '+
 "An upsert entry replaces the entry with its id, or is appended when the id is new; send whole entries, never part of one. Remove only ids delta_base holds; never name one id twice. "+
 'Example: {"set": {"plan_diff": ["..."]}, "criteria": {"upsert": [{"id": "AC2", "text": "...", "test_files": ["..."]}]}}. '+
@@ -4495,6 +4497,7 @@ for(const k of Object.keys(d))if(k!=="set"&&!(k in DELTA_LISTS))return why("unkn
 const out=jclone(base);
 const set=d.set==null?{}:d.set;
 if(typeof set!=="object"||Array.isArray(set))return why("set is not an object");
+for(const k of DELTA_REQUIRED)if(!(k in set))return why("set."+k+" is required in every delta");
 for(const k of Object.keys(set)){
 if(DELTA_SET.indexOf(k)<0)return why("unknown set key "+JSON.stringify(k));
 out[k]=jclone(set[k]);
@@ -4544,7 +4547,7 @@ if(!plannerIn.output_mode)return requireOk(role,await callRole(role,label,planne
 const r=await callRole(role,label,plannerIn,"Plan",null,true,true,null,PLANNER_DELTA_SCHEMA);
 if(r.status!=="ok")return requireOk(role,checkRole(role,r));
 if(!("delta"in r)){
-const r2=await retryOnDrift(role,label,rolePrompt(role,plannerIn),{schema:PLANNER_DELTA_SCHEMA,phase:"Plan"},r);
+const r2=await retryOnDrift(role,label,rolePrompt(role,plannerIn),{schema:SCHEMAS[role],phase:"Plan"},r);
 checkRole(role,r2);
 collect(role,r2);
 return requireOk(role,r2);

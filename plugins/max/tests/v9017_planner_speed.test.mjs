@@ -14,8 +14,20 @@ import { SOURCE, ARGS, ROLE_TEXT, happy, runOne, call, inputsOf, noUnscripted, c
 
 const REFUSE = (finding) => ({ status: "ok", reason: "defect", verdict: "plan_defect", routed_findings: [{ target: "plan", criterion: "AC1", finding }] });
 const APPROVE = { status: "ok", reason: "fine", verdict: "approve", routed_findings: [] };
-// a fix round's delta reply (__raw: the harness adds role_file and shared_file, never the full-output defaults)
-const delta = (d) => ({ __raw: true, status: "ok", reason: "fixed with a delta", delta: d });
+// a fix round's delta reply (__raw: the harness adds role_file and shared_file, never the full-output defaults).
+// review of #215 (B1, nit 1): every delta carries set.held_out_examples, set.tldr and set.plan_diff; delta() adds the
+// base's values (the harness default held-out list, the happy stub's tldr and plan_diff) unless d.set names them;
+// bare() sends d as given
+const REQ = { held_out_examples: [{ criterion_id: "AC1", given: "g", when: "held(1)", then: "h1" }], tldr: "add thing", plan_diff: ["new plan"] };
+const bare = (d) => ({ __raw: true, status: "ok", reason: "fixed with a delta", delta: d });
+const delta = (d) => bare(Object.assign({}, d, { set: Object.assign({}, REQ, d.set || {}) }));
+const heldOf = (out) => {
+  const w = out.calls.find((c) => /^infra:held-out:write/.test(c.label));
+  assert.ok(w, "a held-out write ran");
+  const b64 = /chunk 0 sha256 [0-9a-f]{64}:\n([A-Za-z0-9+/=]+)/.exec(w.prompt);
+  assert.ok(b64, "a held-out chunk");
+  return JSON.parse(Buffer.from(b64[1], "base64").toString("utf8")).examples;
+};
 const plannerIn = (out, label) => inputsOf(call(out, label).prompt);
 const FIX = "role:scope-and-plan:audit-fix";
 const FULL = FIX + ":full";
@@ -107,19 +119,50 @@ test("9.0.17 #258 (e): a delta that drops a symbol of an earlier round is refuse
   assert.ok(out.logs.some((l) => /changed_symbols dropped a symbol of an earlier round: re-plan round 2 of 2/.test(l)), out.logs.join("\n"));
 });
 
-test("9.0.17 #258 (e): the held-out examples of the base survive a delta (the sealed store keeps them)", async () => {
+for (const k of ["held_out_examples", "tldr", "plan_diff"])
+  test("9.0.17 review of #215 (B1, nit 1): a delta without set." + k + " is refused and falls back to the full output", async () => {
+    const s = happy();
+    s["role:plan-audit"] = REFUSE("r0");
+    const set = Object.assign({}, REQ, { tldr: "t2" });
+    delete set[k];
+    s[FIX] = bare({ set });
+    s[FULL] = Object.assign({}, s["role:scope-and-plan"], { tldr: "full fallback" });
+    s["role:plan-audit:audit-fix"] = APPROVE;
+    const out = await runOne(s, ARGS);
+    noUnscripted(out);
+    assert.equal(out.result.status, "awaiting_confirmation", out.result.reason);
+    assert.ok(out.labels.includes(FULL), k);
+    assert.ok(out.logs.some((l) => l.includes("delta refused (set." + k + " is required in every delta")), out.logs.join("\n"));
+    assert.equal(out.result.tldr, "full fallback");
+  });
+
+test("9.0.17 review of #215 (B1): a delta that adds AC3 with the whole held-out list seals examples for AC3", async () => {
   const s = happy();
-  s["role:scope-and-plan"].held_out_examples = [{ criterion_id: "AC1", given: "g", when: "call x", then: "41" }];
-  s["role:plan-audit"] = REFUSE("r0");
-  s[FIX] = delta({ set: { plan_diff: ["new plan", "fixed"] } });
+  s["role:plan-audit"] = REFUSE("AC3 is missing");
+  const ac3 = { id: "AC3", text: "behaviour 3", test_files: ["tests/test_c.py"] };
+  const held = [REQ.held_out_examples[0], { criterion_id: "AC3", given: "g3", when: "call three", then: "3" }];
+  s[FIX] = delta({ set: { held_out_examples: held, plan_diff: ["new plan", "AC3"] }, criteria: { upsert: [ac3] } });
   s["role:plan-audit:audit-fix"] = APPROVE;
   const out = await runOne(s, ARGS);
+  noUnscripted(out);
   assert.equal(out.result.status, "awaiting_confirmation", out.result.reason);
-  const w = out.calls.find((c) => /^infra:held-out:write/.test(c.label));
-  assert.ok(w, "a held-out write ran");
-  const b64 = /chunk 0 sha256 [0-9a-f]{64}:\n([A-Za-z0-9+/=]+)/.exec(w.prompt);
-  assert.ok(b64, "a held-out chunk");
-  assert.deepEqual(JSON.parse(Buffer.from(b64[1], "base64").toString("utf8")).examples, [{ criterion_id: "AC1", given: "g", when: "call x", then: "41" }]);
+  assert.ok(!out.labels.includes(FULL));
+  assert.deepEqual(heldOf(out), held);
+});
+
+test("9.0.17 review of #215 (nit 2): a full reply in a fix round that drifts is retried under the full schema", async () => {
+  const s = happy();
+  s["role:plan-audit"] = REFUSE("r0");
+  s[FIX] = Object.assign({}, s["role:scope-and-plan"], { __raw: true });
+  s[FIX + ":retry"] = Object.assign({}, s["role:scope-and-plan"], { plan_diff: ["new plan", "retried"] });
+  s["role:plan-audit:audit-fix"] = APPROVE;
+  const out = await runOne(s, ARGS);
+  noUnscripted(out);
+  assert.equal(out.result.status, "awaiting_confirmation", out.result.reason);
+  assert.ok("delta" in call(out, FIX).opts.schema.properties, "the fix round itself offers the delta");
+  const rs = call(out, FIX + ":retry").opts.schema;
+  assert.ok(!("delta" in rs.properties), "the drift retry asks for the full object");
+  assert.ok(!out.labels.includes(FULL));
 });
 
 // ---------------------------------------------------------------- (e) a bad delta falls back to a full output

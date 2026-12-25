@@ -23,8 +23,12 @@ as it was.
   re-emission in the same round (`role:scope-and-plan<round>:full`, with `delta_refused`), never a pass. That call
   is the round's one contract retry: its drift stops on the contract, as today's retry does. A full reply in a fix
   round is still accepted with no extra call, and keeps today's one drift retry. A round refused for contract drift is no delta base: the next round
-  returns the full object. The held-out examples of the base stay in the merged object (the sealed store keeps
-  them).
+  returns the full object.
+- Review of #215: every delta must set `held_out_examples` (the whole list for the criteria as they now stand; the
+  planner never sees the base's list), `tldr` and `plan_diff`. A delta without one of them gets the full re-emission,
+  so an added or rewritten criterion never seals without its held-out examples and Max never confirms a stale
+  tldr (B1, nit 1). The drift retry of a full reply in a fix round asks under the full schema, never the delta one
+  (nit 2).
 - The planner checks its own caller map before it hands off (`#258`, option b). In `#249` the first refusal came from
   the script caller check (unmapped hits), and it cost a whole round (about 540 s). Every planner round now gets
   `callers_cmd` (the shipped `callers.py`, the program the script check runs), `callers_cap`, `runtime_docs` and
