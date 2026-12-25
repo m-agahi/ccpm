@@ -117,18 +117,25 @@ def fleet_git_c(cwd):
 # name as the agent PATH does, with a guard dir first (as scratch_copy.py run).
 # Prints {status: ran|not_run, reason, tree, exit_code (null at the deadline), timed_out, passed, failed, errors
 # (counts read from the runner's own summary, see counts(); null when absent, repeated or mixed with another runner's),
-# log (the run's last 64 KiB, a file in the scratch dir outside the copy, written after the process group is gone;
-# null before the run), log_sha256, log_bytes, args}. A git or argument error: non-zero exit.
+# tail (the last 4 KiB of the output, control characters dropped; null before the run), args}. The process group is
+# killed and probed before the output is read; a process that left the group (setsid) is not seen, but it can change
+# nothing the record holds (no file is evidence) and the judge's worktree check stops on a worktree change. A git or argument error: non-zero exit.
 import hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 G = ['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotePath=false']
 REFUSED = {'terraform', 'tofu', 'tfp', 'terragrunt', 'digger', 'atlantis'}
 HEX = re.compile(r'^(?:[0-9a-f]{40}|[0-9a-f]{64})$')
 os.environ['GIT_TERMINAL_PROMPT'] = '0'
-LOG = [None, None, None]
+# fourth review: the judge's evidence is a bounded tail IN the digested output (no file: nothing left to rewrite)
+TAIL = [None]
+TAIL_MAX = 4096
+def tail_of(text):
+    # the last TAIL_MAX characters of the output (decoded with errors='replace'), control characters but newline and
+    # tab dropped
+    t = re.sub(r'[\x00-\x08\x0b-\x1f\x7f-\x9f]', '', text)
+    return t[-TAIL_MAX:]
 def emit(status, reason, exit_code=None, timed_out=False, counts=(None, None, None)):
     out = {'status': status, 'reason': reason, 'tree': sys.argv[2] if len(sys.argv) > 2 else None, 'exit_code': exit_code, 'timed_out': timed_out,
-           'passed': counts[0], 'failed': counts[1], 'errors': counts[2], 'log': LOG[0], 'log_sha256': LOG[1], 'log_bytes': LOG[2],
-           'args': sys.argv[1:], 'program': _PROG}
+           'passed': counts[0], 'failed': counts[1], 'errors': counts[2], 'tail': TAIL[0], 'args': sys.argv[1:], 'program': _PROG}
     out['digest'] = hashlib.sha256(json.dumps(out, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
     print(json.dumps(out, ensure_ascii=False))
     sys.exit(0)
@@ -227,33 +234,8 @@ def lift():
     # the repo's own commands are not bound by this program's caps
     for k in (_r.RLIMIT_AS, _r.RLIMIT_CPU):
         _r.setrlimit(k, (_r.getrlimit(k)[1],) * 2)
-# third review: check <worktree> <log> <sha256> <bytes>, run by the workflow right before the code judge: the log must
-# be a regular file suite-*.log directly in the scratch dir, of that length and sha256. Prints {ok, reason, args}.
-if len(sys.argv) == 6 and sys.argv[1] == 'check':
-    def done(ok, why):
-        out = {'ok': ok, 'reason': why, 'args': sys.argv[1:], 'program': _PROG}
-        out['digest'] = hashlib.sha256(json.dumps(out, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
-        print(json.dumps(out, ensure_ascii=False))
-        sys.exit(0)
-    cw, lg, want, nb = sys.argv[2:6]
-    if not os.path.isabs(cw) or not os.path.isdir(cw) or not os.path.isabs(lg) or not re.fullmatch(r'[0-9a-f]{64}', want) or not re.fullmatch(r'\d+', nb):
-        sys.exit('bad check arguments')
-    sd = os.path.join(os.path.realpath(os.path.dirname(os.path.realpath(cw))), 'scratch')
-    if os.path.dirname(lg) != sd or not re.fullmatch(r'suite-[A-Za-z0-9_]+\.log', os.path.basename(lg)):
-        done(False, 'the log is not a suite-*.log file of the scratch dir')
-    try:
-        st = os.lstat(lg)
-        if not __import__('stat').S_ISREG(st.st_mode):
-            done(False, 'the log is not a regular file')
-        with open(lg, 'rb') as fh:
-            data = fh.read(65537)
-    except OSError as e:
-        done(False, 'the log cannot be read: ' + str(e)[:200])
-    if len(data) != int(nb) or hashlib.sha256(data).hexdigest() != want:
-        done(False, 'the log changed after the run')
-    done(True, 'the log is as recorded')
 if len(sys.argv) != 5:
-    sys.exit('usage: suite_run.py <worktree> <tree> <test_cmd> <env json> | check <worktree> <log> <sha256> <bytes>')
+    sys.exit('usage: suite_run.py <worktree> <tree> <test_cmd> <env json>')
 wt, tree, cmd = sys.argv[1], sys.argv[2], sys.argv[3]
 try:
     env_in = json.loads(sys.argv[4])
@@ -316,7 +298,7 @@ try:
         except OSError:
             pass
         p.wait()
-        # third review: no process of the test command's group may outlive the run (it could rewrite the log or the
+        # third review: no process of the test command's group may outlive the run (it could rewrite the
         # copy); killed again and probed for up to 5 s; still there, or no answer, is no record
         gone = None
         for _ in range(50):
@@ -334,14 +316,9 @@ try:
             time.sleep(0.1)
         out.seek(0)
         text = out.read().decode('utf-8', 'replace')
+    TAIL[0] = tail_of(text)
     if gone is not True:
         emit('not_run', 'a process of the test command is still alive after the run, or its group cannot be checked', None, late)
-    # the run's output for the code judge: its last 64 KiB in a log outside the copy; its sha256 and length are digested
-    data = text.encode('utf-8', 'replace')[-65536:]
-    fd, path_ = tempfile.mkstemp(prefix='suite-', suffix='.log', dir=scratch)
-    with os.fdopen(fd, 'wb') as fh:
-        fh.write(data)
-    LOG[:] = [path_, hashlib.sha256(data).hexdigest(), len(data)]
     if late:
         emit('not_run', 'the suite hit the %d s deadline' % DEADLINE, None, True, counts(text, runner(argv)))
     emit('ran', 'exit %d' % code, code, False, counts(text, runner(argv)))

@@ -335,12 +335,6 @@ test("4.0.0 1993: a wrong program at every program-running step stops the run (t
       assert.ok(out.logs.includes("clippy r1: not_run (no digest-checked relay)"), label);
       continue;
     }
-    if (/^infra:build-reset:/.test(label) && path === "suite_log") {
-      // 9.0.16 third review: the suite log check is soft (and runs only in the code judge's reset with a record):
-      // no usable relay is no record (v9016), never a stop
-      assert.ok(okish, label + ": " + out.result.reason);
-      continue;
-    }
     if (/^infra:gates:/.test(label) && path === "suite") {
       // 9.0.16 (#256): the suite record is soft: no digest-checked relay is no record, and the code judge runs the suite
       assert.ok(okish, label + ": " + out.result.reason);

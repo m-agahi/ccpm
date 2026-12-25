@@ -177,11 +177,13 @@ const SCENARIOS = {
 // only the suite slot dropped from the runGate call (extra []), every pin is 9.0.15's. The second security review adds
 // the digested key log to suite_run (its printed and returned key lists and its schema): the three pins move again.
 // The third review adds log_sha256 and log_bytes (the same lists), and the build-reset schema gains the suite_log slot
-// type: the three pins move again; no default run carries a record, so no reset prompt gains the check command
+// type: the three pins move again; no default run carries a record, so no reset prompt gains the check command.
+// The fourth review replaces log, log_sha256 and log_bytes by the digested key tail and drops the reset's suite_log
+// slot: the three pins move again
 const PINS = {
-  "plan then build (confirm ask)": { calls: 93, sha256: "83c9c70158c84907fb08565111db9b5fa6ce36a8d21bbbdfc287e6974195a306" },
-  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "f75f89bcdecffefea6e8b269ce1278371d4c426529e282178ed6c928775707a0" },
-  "short path (one test writer)": { calls: 92, sha256: "bb0a467c5a8296633a3544fa1972706adf635e198052c2d86e700abea647af0d" },
+  "plan then build (confirm ask)": { calls: 93, sha256: "ce0f6af8b4c457fdd97435e6476da128a7915f6cf4b7a36e9cee5e3060dace8d" },
+  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "ef9a8436942faab4ba47ac0883f45d296ada6fca69c0ce2c4dacd7ae7e552646" },
+  "short path (one test writer)": { calls: 92, sha256: "348075ff080f84a3cf10dbe568960a20c4dc800cae5805c65b6989e0a739a85b" },
   "probe": { calls: 3, sha256: "16e212ec3bb7bcb73a7888aca0db296835a999a0a7cc99a199b53850ee88eb90" },
 };
 

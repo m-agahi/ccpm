@@ -752,8 +752,6 @@ async function runOneCore(script, args0, sink) {
       const i = inputsOf(prompt);
       const r = buildDirOut(i.args);
       if (/path_check\.py/.test(prompt)) r.path_check = pathSlotOut({}, [i.repo, i.token]);
-      // 9.0.16 third review: the code judge's reset re-checks the suite log (default: as recorded)
-      if (i.log_check) r.suite_log = suiteLogOut(i.log_check);
       return r;
     }
     // 5.0.7 (ledger 2020): an unscripted comparison reads the registered maps
@@ -1845,8 +1843,7 @@ export const PROGRAM_LABELS = [
   [/^infra:hash-diff:/, [[null, "hash_diff", K("hash_diff")]]],
   // 5.0.6 (ledger 2019): the per-role build dirs
   // 8.0.0 (#62 B1): a reset runs the PATH check in the same agent
-  // 9.0.16 third review: + the suite log check of the code judge's reset (read lazily)
-  [/^infra:build-reset:/, [[null, "build_dir", K("build_dir:reset")], ["path_check", "path_check", K("path_check")], ["suite_log", "suite_run", PROGRAM_KEYS["suite_run:check"] || null]]],
+  [/^infra:build-reset:/, [[null, "build_dir", K("build_dir:reset")], ["path_check", "path_check", K("path_check")]]],
   [/^infra:build-clean$/, [[null, "build_dir", K("build_dir:clean")]]],
   // 8.10.32 (yaadgaar #206): the uv cache warm's lock check (read lazily)
   [/^infra:uv-warm$/, [["lock_check", "uv_lock_check", PROGRAM_KEYS["uv_lock_check"] || null]]],
@@ -2009,10 +2006,7 @@ export function suiteArgsOf(prompt) {
 }
 export function suiteOut(prompt, over) {
   const args = suiteArgsOf(prompt);
-  return Object.assign({ status: "ran", reason: "exit 0", tree: args[1] || null, exit_code: 0, timed_out: false, passed: 12, failed: 0, errors: null, log: "/scratch/suite-x.log", log_sha256: "a".repeat(64), log_bytes: 40, args }, over);
-}
-export function suiteLogOut(args, over) {
-  return Object.assign({ ok: true, reason: "the log is as recorded", args: args.slice() }, over);
+  return Object.assign({ status: "ran", reason: "exit 0", tree: args[1] || null, exit_code: 0, timed_out: false, passed: 12, failed: 0, errors: null, tail: "ℹ tests 12\nℹ pass 12\nℹ fail 0", args }, over);
 }
 // 8.9.22 (#150): the clippy_check.py slot; default: no clippy hook in the config, not_run
 export function clippyArgsOf(prompt) {

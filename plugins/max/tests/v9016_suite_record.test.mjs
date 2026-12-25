@@ -9,14 +9,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, rmSync, readFileSync, readdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { HERE, HAVE_PY, SOURCE, ARGS, FP_K1, happy, run, inputsOf, call, spawnSync, mutOut, coverOut, suiteOut, suiteArgsOf, suiteLogOut, buildDirOut, pathSlotOut } from "./harness.mjs";
+import { HERE, HAVE_PY, SOURCE, ARGS, FP_K1, happy, run, inputsOf, call, spawnSync, mutOut, coverOut, suiteOut, suiteArgsOf } from "./harness.mjs";
 
 const PROG = join(HERE, "..", "scripts", "suite_run.py");
 const ROLES = join(HERE, "..", "roles");
 const LF = String.fromCharCode(10);
-const sha256hex = (b) => createHash("sha256").update(b).digest("hex");
 
 // ---------------------------------------------------------------- the program
 
@@ -173,16 +171,18 @@ test("9.0.16 #256 security review: two summaries, or two formats in one run, giv
   }
 });
 
-test("9.0.16 #256 security review: the run's output is kept in a bounded log outside the copy, named in the record", { skip: !HAVE_PY }, () => {
-  const f = fixture(say("x".repeat(100)) + say(NODE_SUM));
+test("9.0.16 #256 fourth review: the record carries the run's output as a bounded tail (4 KiB, no control characters), no file", { skip: !HAVE_PY }, () => {
+  const f = fixture(say("x".repeat(5000)) + say("bell\u0007esc\u001b[0m") + say(NODE_SUM));
   try {
     const o = prog([f.wt, f.tree, "node t.js --test", "{}"]).out;
-    assert.equal(typeof o.log, "string");
     assert.equal(o.passed, 4);
-    assert.ok(o.log.startsWith(join(f.d, "scratch") + "/suite-"), o.log);
-    const t = readFileSync(o.log, "utf8");
-    assert.match(t, /ℹ pass 4/);
-    assert.ok(t.length <= 65536);
+    assert.equal(typeof o.tail, "string");
+    assert.ok(o.tail.length <= 4096, String(o.tail.length));
+    assert.match(o.tail, /ℹ pass 4/);
+    assert.match(o.tail, /bellesc\[0m/);
+    assert.doesNotMatch(o.tail, /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/);
+    for (const k of ["log", "log_sha256", "log_bytes"]) assert.ok(!(k in o), k);
+    assert.deepEqual(readdirSync(join(f.d, "scratch")).filter((x) => x.startsWith("suite-")), [], "no log file");
   } finally {
     rmSync(f.d, { recursive: true, force: true });
   }
@@ -215,30 +215,30 @@ test("9.0.16 #256 third review: only a summary in a form the parser knows exactl
   }
 });
 
-test("9.0.16 #256 third review: the log is written after the process group is gone; its sha256 and length are in the digest", { skip: !HAVE_PY }, () => {
-  // a child the test command leaves behind would write LATE after the parent exits
-  const js = "const cp = require('child_process'); cp.spawn('sh', ['-c', 'sleep 1; echo LATE'], { stdio: 'inherit' }).unref(); console.log(" + JSON.stringify(NODE_SUM) + ")\n";
+test("9.0.16 #256 third and fourth review: a left-behind child is killed; a setsid child that outlives the run changes nothing in the record", { skip: !HAVE_PY }, () => {
+  // a group child would print LATE; a setsid child (detached: true, out of the group) rewrites every suite-*.log in the scratch dir
+  // (the old log path) and prints LATE2 after the program has read the output
+  const js = "const cp = require('child_process');\n" +
+    "cp.spawn('sh', ['-c', 'sleep 1; echo LATE'], { stdio: 'inherit' }).unref();\n" +
+    "cp.spawn('python3', ['-c', 'import time,glob,sys; time.sleep(1.5); [open(p, \\'w\\').write(\\'FORGED\\') for p in glob.glob(sys.argv[1] + \\'/suite-*.log\\')]; print(\\'LATE2\\', flush=True)', process.argv[3]], { stdio: 'inherit', detached: true }).unref();\n" +
+    say(NODE_SUM);
   const f = fixture(js);
   try {
-    const o = prog([f.wt, f.tree, "node t.js --test", "{}"]).out;
-    assert.equal(o.status, "ran");
-    const buf = readFileSync(o.log);
-    assert.equal(o.log_bytes, buf.length);
-    assert.equal(o.log_sha256, sha256hex(buf));
-    spawnSync("sleep", ["1.5"]);
-    assert.doesNotMatch(readFileSync(o.log, "utf8"), /LATE/, "the left-behind child was killed before the log was written");
-    assert.equal(sha256hex(readFileSync(o.log)), o.log_sha256, "nothing rewrote the log");
-    // check mode: the file as recorded, then changed, then a path outside the scratch dir
-    const chk = (p, sha, n) => prog(["check", f.wt, p, sha, String(n)]).out;
-    assert.equal(chk(o.log, o.log_sha256, o.log_bytes).ok, true);
-    writeFileSync(o.log, buf.toString("utf8") + "x");
-    assert.equal(chk(o.log, o.log_sha256, o.log_bytes).ok, false, "a rewritten log");
-    writeFileSync(join(f.d, "suite-x.log"), buf);
-    assert.equal(chk(join(f.d, "suite-x.log"), o.log_sha256, o.log_bytes).ok, false, "a log outside the scratch dir");
+    const scratch = join(f.d, "scratch");
+    spawnSync("mkdir", ["-p", scratch]);
+    writeFileSync(join(scratch, "suite-old.log"), "old");
+    const r = prog([f.wt, f.tree, "node t.js --test " + scratch, "{}"]);
+    const o = r.out;
+    assert.equal(o.status, "ran", r.err);
+    assert.equal(o.passed, 4);
+    const before = JSON.stringify(o);
+    spawnSync("sleep", ["2.5"]);
+    assert.equal(readFileSync(join(scratch, "suite-old.log"), "utf8"), "FORGED", "the setsid child ran after the program");
+    assert.doesNotMatch(o.tail, /LATE/, "neither child reached the record");
+    assert.equal(JSON.stringify(o), before);
   } finally {
     rmSync(f.d, { recursive: true, force: true });
   }
-  // a process of the group that is still alive, or a group the program cannot check, is not_run with a reason
   const src = readFileSync(PROG, "utf8");
   assert.match(src, /os\.killpg\(p\.pid, 0\)/);
   assert.match(src, /a process of the test command is still alive/);
@@ -287,31 +287,29 @@ test("9.0.16 #256: the gates step runs suite_run.py on the judged tree with the 
 test("9.0.16 #256: a green digest-checked record of the judged tree reaches the code judge, and script code sets its suite_result", async () => {
   const out = await build({ "infra:gates:r1": gates() });
   const j = judgeIn(out);
-  assert.deepEqual(j.suite_record, { tree: FP_K1.tree, exit_code: 0, passed: 12, failed: 0, errors: null, command: "pytest <paths>", log: "/scratch/suite-x.log", source: "suite_run" });
-  // third review: the code judge's reset re-checked the log, by its digested sha256 and length
-  const rp = call(out, "infra:build-reset:code-judge:r1").prompt;
-  assert.deepEqual(inputsOf(rp).log_check, ["check", judgeIn(out).worktree, "/scratch/suite-x.log", "a".repeat(64), "40"]);
-  assert.match(rp, /suite_run\.py' 'check'/);
+  assert.deepEqual(j.suite_record, { tree: FP_K1.tree, exit_code: 0, passed: 12, failed: 0, errors: null, command: "pytest <paths>", tail: "ℹ tests 12\nℹ pass 12\nℹ fail 0", source: "suite_run" });
+  // fourth review: no file check: the code judge's reset runs no suite_run.py
+  assert.doesNotMatch(call(out, "infra:build-reset:code-judge:r1").prompt, /suite_run\.py/);
   assert.ok(out.logs.some((l) => /suite record r1: ran \(exit 0\) -> the code judge reads it/.test(l)), out.logs.join(LF));
   // the harness judge reports no counts; the PR test block carries the record's
   assert.match(blockOf(out), /12 passed, 0 failed, errors not reported, 12 total\./);
 });
 
-test("9.0.16 #256 third review: no log fields, a changed log or no usable check relay is no record", async () => {
-  const reset = "infra:build-reset:code-judge:r1";
-  for (const [why, script] of [
-    ["no log_sha256", { "infra:gates:r1": gates({ log_sha256: null }) }],
-    ["no log_bytes", { "infra:gates:r1": gates({ log_bytes: null }) }],
-    ["no log", { "infra:gates:r1": gates({ log: null }) }],
-    ["the log changed", { "infra:gates:r1": gates(), __mutate: { label: reset, fn: (r) => Object.assign(r, { suite_log: null }) } }],
-    ["check says no", { "infra:gates:r1": gates(), [reset]: (prompt) => {
-      const i = inputsOf(prompt);
-      return Object.assign(buildDirOut(i.args), { path_check: pathSlotOut({}, [i.repo, i.token]), suite_log: suiteLogOut(i.log_check, { ok: false, reason: "the log changed after the run" }) });
-    } }],
-  ]) {
-    const out = await build(script);
+test("9.0.16 #256 fourth review: no tail, or a tail over 4 KiB, is no record; the judge's drift re-dispatch gets the same record", async () => {
+  for (const [why, over] of [["no tail", { tail: null }], ["a tail over 4 KiB", { tail: "x".repeat(4097) }]]) {
+    const out = await build({ "infra:gates:r1": gates(over) });
     assert.ok(!("suite_record" in judgeIn(out)), why);
   }
+  // a first judge result with contract drift: the re-dispatch carries the same suite_record
+  const F = happy({ script: { "infra:gates:r1": gates() } });
+  const ok = F["role:fleet-code-judge:r1"];
+  F["role:fleet-code-judge:r1"] = Object.assign({}, ok, { routed_findings: "[]" });
+  F["role:fleet-code-judge:r1:retry"] = ok;
+  const out = await run(F, ARGS);
+  const cs = out.calls.filter((c) => /^role:fleet-code-judge:r1(:retry)?$/.test(c.label));
+  assert.ok(cs.length >= 2, out.labels.join(", "));
+  assert.deepEqual(inputsOf(cs[1].prompt).suite_record, inputsOf(cs[0].prompt).suite_record);
+  assert.ok(inputsOf(cs[1].prompt).suite_record);
 });
 
 test("9.0.16 #256 review nit: the suite_result the PR opener sees carries no log or source, and the PR test block's command", async () => {

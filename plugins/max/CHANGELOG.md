@@ -12,19 +12,18 @@ max 9.0.16 (yaadgaar `#256`): one full test-suite run per code round.
   as a 4th call of the gates step, after the coder and before the code judge. It runs in a throwaway copy of the
   judged tree (a detached worktree with the tree read in; its write-tree must equal the tree), with the code
   judge's own env (`test_cmd.env`, then the judge's `test_env`). It prints status, reason, tree, exit_code,
-  timed_out, passed, failed, errors, log and args, with a digest. The counts come only from the summary format of
+  timed_out, passed, failed, errors, tail and args, with a digest. The counts come only from the summary format of
   the test command's own runner (node --test or npm: `ℹ pass`/`# pass` lines; pytest: its summary line; cargo: its
   `test result:` lines, summed), and are null when that summary is missing or repeated, or another runner's format
-  also appears (a second security review finding). `log` is a file outside the copy with the run's last 64 KiB of
-  output; the code judge reads its tail.
-- Third security review: the log is bound to the digest (`log_sha256`, `log_bytes`), written only after the test
-  command's process group is gone (killed, then probed for up to 5 s; a process still alive, or a group that cannot be
-  checked, is `not_run`), and re-checked by `suite_run.py check` in the code judge's build reset right before the
-  judge; a changed log, or no usable check relay, is no record. Cargo counts pair each `test result:` line with its
+  also appears (a second security review finding). `tail` is the last 4 KiB of the run's output (decoded with
+  replacement, control characters dropped) inside the digested output; the code judge reads it. No file is evidence
+  (fourth security review: a process that leaves the group with setsid could rewrite a file after any check).
+- Third security review: the output is read only after the test command's process group is gone (killed, then probed
+  for up to 5 s; a process still alive, or a group that cannot be checked, is `not_run`). Cargo counts pair each `test result:` line with its
   `running N tests` line (N is the sum of passed, failed, ignored and measured); node needs its whole summary block
   (the tests count is the sum of pass, fail, cancelled, skipped and todo; a cancelled test counts as failed); pytest
   needs a banner line of known parts (`-q` output has none). The `suite_result` that reaches the PR opener holds only
-  the counts and the PR test block's command (no log or source).
+  the counts and the PR test block's command (no tail or source).
 - The code judge gets `suite_record` and does not run the full suite only when the workflow accepts the record:
   the relay's digest and program are the shipped program's, its args are the ones the workflow passed, its tree is
   the judged tree, it ran in time and it is green with evidence of a completed run (exit 0, a parsed summary with passed > 0 and
