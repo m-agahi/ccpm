@@ -106,7 +106,8 @@ test("8.0.0 G4-1: all pass -> held_out ran; it leaves gates_not_run; the runner 
   noUnscripted(out);
   const i = out.labels.indexOf(R1);
   assert.ok(i > 0, out.labels.join(", "));
-  assert.deepEqual(out.labels.slice(i - 2, i + 3), ["infra:gates:r1", "infra:build-reset:held-out:r1", R1, "infra:build-reset:code-judge:r1", "role:fleet-code-judge:r1"]);
+  // 9.0.16 (#256): the suite record relay sits between the gate and the runner's reset
+  assert.deepEqual(out.labels.slice(i - 3, i + 3), ["infra:gates:r1", "infra:suite:r1", "infra:build-reset:held-out:r1", R1, "infra:build-reset:code-judge:r1", "role:fleet-code-judge:r1"]);
   // the reset runs the runner's PATH check and empties its build dir
   assert.match(call(out, "infra:build-reset:held-out:r1").prompt, /path_check\.py/);
   assert.match(call(out, "infra:build-reset:held-out:r1").prompt, /held-out-r1/);

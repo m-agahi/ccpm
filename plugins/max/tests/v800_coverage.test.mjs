@@ -325,7 +325,8 @@ test("8.0.0 G2: each code round runs infra:gates:r<m> (cover_diff, read-only, so
   assert.ok(i > 0, out.labels.join(", "));
   assert.equal(out.labels[i - 1], "infra:build-reset:gates:r1", "its own reset and PATH check");
   // 8.0.0 (G4): the held-out runner, behind its own reset, sits between the gate and the judge's reset
-  assert.deepEqual(out.labels.slice(i + 1, i + 5), ["infra:build-reset:held-out:r1", "role:fleet-held-out-runner:r1", "infra:build-reset:code-judge:r1", "role:fleet-code-judge:r1"]);
+  // 9.0.16 (#256): the suite record relay comes right after the gate
+  assert.deepEqual(out.labels.slice(i + 1, i + 6), ["infra:suite:r1", "infra:build-reset:held-out:r1", "role:fleet-held-out-runner:r1", "infra:build-reset:code-judge:r1", "role:fleet-code-judge:r1"]);
   const c = call(out, "infra:gates:r1");
   assert.equal(c.opts.model, "sonnet");
   assert.equal(c.opts.agentType, "max:judge");

@@ -137,6 +137,8 @@ const INFRA_TIER = [
   ["infra:surfaces:", "sonnet"],
   // 8.0.0 (G2): a code round's gate programs (cover_diff runs the suite under coverage)
   ["infra:gates:", "sonnet"],
+  // 9.0.16 (#256): a code round's suite record (suite_run.py), its own relay
+  ["infra:suite:", "sonnet"],
   // 8.10.7 (#190): a frozen resume's gate uv cache warm (the test_cmd once, as the test judge runs it)
   ["infra:uv-warm", "sonnet"],
   // 8.9.22 (#150): the narrow-edit check of a clippy round
@@ -168,7 +170,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "9.0.15";
+const FLEET_VERSION = "9.0.16";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "max";
 // ONLY_ENGINE_BEGIN
@@ -1988,6 +1990,7 @@ const PROGRAM_SHA256 = {
   "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
   "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
   "state_write": "16a7acb9755f646396e0d4d3646a3bb82e65a2d3d6b82da67d540f3298aad637",
+  "suite_run": "bcf07d814c86eddf274e0fe30221fd4cee34eb36a23b81235735aadc1af80bd0",
   "test_db_decl": "ef9f162cdef75a138e7e7b38d72162cac7eaae245d3e1a4c296c6fc9a96696d9",
   "tf_gate": "247b64e4a6232cad1547e5a3e59d3c93239ad95f639d53926ef66191c779c431",
   "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -2003,8 +2006,8 @@ function programTable() {
 // ROLE_SHA256_BEGIN
 const ROLE_SHA256 = {
   "fleet-ci-classifier": "362eec412ce0ee49a76a24c39053a5114f66ab94853cfa37d54a5510fbd24a1a",
-  "fleet-code-judge": "44e1e83cca6f900951d84684c6a910a6799d0ef9a8abb63f82293469b560315a",
-  "fleet-coder": "05062f0228cc93bbf2fa004dfd5fc87d4cdcdb2d574523fdd8a539f98c80b018",
+  "fleet-code-judge": "b4e203e75df2ae9101960ddbcaecc50afa4def3f1726e14dd82a038b28f42f58",
+  "fleet-coder": "67d9b6195daaddc19d12f50023c196fbcad8052b01c0a791340dd976b61bc05c",
   "fleet-held-out-runner": "ad20c17b87e8fc9842c4f4e0ae355c1e84cd4c475409288a18000a1317f0da69",
   "fleet-intent-judge": "8359606da781c47ef9e21866c4a5cc7e833857ea68d6f15d71220638dcea65ca",
   "fleet-pr-opener": "3d091d4e2093f5b58c511bd4ebcb3806e24a00569e53967a30806d811dcbe054",
@@ -2131,6 +2134,8 @@ const PROGRAM_SLOTS = [
   [/^infra:surfaces:/, [["hook_surface", "hook_surface"], ["ruleset_surface", "ruleset_surface"], ["pr_convention", "pr_convention"], ["changed_defs", "changed_defs"], ["plan_dsn", "plan_dsn"], ["runner_cfg", "runner_cfg"]]],
   // 8.0.0 (G2): one slot per gate, named after the gate
   [/^infra:gates:/, [["coverage", "cover_diff"], ["mutation", "mutants"], ["security_scan", "sec_scan"]]],
+  // 9.0.16 (#256): the suite record of the judged tree, its own relay (never the gates step's)
+  [/^infra:suite:/, [["suite", "suite_run"]]],
   // 8.0.0 (G3): a write step (no digest retry)
   [/^infra:held-out:write/, [[null, "held_out"]]],
   [/^infra:review-paths:/, [[null, "review_paths"]]],
@@ -2164,6 +2169,8 @@ const PROGRAM_KEYS = {
   "sec_scan": ["status", "reason", "findings", "args"],
   // 8.9.22 (#150)
   "clippy_check": ["status", "reason", "findings", "args"],
+  // 9.0.16 (#256)
+  "suite_run": ["status", "reason", "tree", "exit_code", "timed_out", "passed", "failed", "errors", "args"],
   // 8.0.0 (G3): show runs in G4's runner role
   "held_out:write": ["sha256", "count", "per_criterion", "dropped", "args"],
   "held_out:show": ["examples", "sha256", "store_digest", "args"],
@@ -2291,6 +2298,7 @@ const PROGRAM_OUT = {
   },
   held_out: { store_digest: STR, sha256: STR_OR_NULL, count: INT, per_criterion: { type: "object", additionalProperties: INT }, dropped: { type: "array", items: { type: "object", properties: { criterion: STR_OR_NULL, index: INT, why: STR } } }, examples: { type: "array", items: { type: "object", properties: { criterion_id: STR, given: STR, when: STR, then: STR } } }, args: STRS, digest: STR },
   cover_diff: { status: STR, reason: STR_OR_NULL, findings: { type: "array", items: { type: "object", properties: { path: STR, lines: { type: "array", items: INT } } } }, args: STRS, digest: STR },
+  suite_run: { status: STR, reason: STR, tree: STR_OR_NULL, exit_code: INT_OR_NULL, timed_out: BOOL, passed: INT_OR_NULL, failed: INT_OR_NULL, errors: INT_OR_NULL, args: STRS, digest: STR },
   clippy_check: { status: STR, reason: STR, findings: { type: "array", items: { type: "object", properties: { path: STR, line: INT, lint: STR } } }, args: STRS, digest: STR },
   sec_scan: { status: STR, reason: STR_OR_NULL, findings: { type: "array", items: { type: "object", properties: { path: STR, lines: { type: "array", items: INT }, rule: STR, kind: STR } } }, args: STRS, digest: STR },
   mutants: { status: STR, reason: STR_OR_NULL, killed: INT, survived: { type: "array", items: { type: "object", properties: { id: STR, path: STR, line: INT, op: STR, site: STR } } }, not_run: INT, budget_hit: BOOL, args: STRS, digest: STR },
@@ -4230,6 +4238,9 @@ const state = {
   pathChecks: 0,
   // 8.9.20 (#142): census step agents, outside the cap (the census was part of the preflight agent before)
   census: 0,
+  // 9.0.16 (#256): suite record relays, outside the cap as the census (an optional speed step that replaces the code
+  // judge's own suite run; it never changes when or how a run stops)
+  suites: 0,
   // build-dir resets, outside the cap like path checks
   buildResets: 0,
   buildScratch: null,
@@ -4330,7 +4341,7 @@ const STATES = [
   "TESTS",
   // freeze: the hash freeze (a re-freeze too)
   "FREEZE",
-  // a code round: coder, format-code, hasher, hash diff, gates, code judge
+  // a code round: coder, format-code, hasher, hash diff, gates, suite record, code judge
   "CODE",
   // the commit step and the committed run-state
   "COMMIT",
@@ -4615,7 +4626,7 @@ const J_CI_R = Object.assign({}, J_CI, { r: true });
 // ONLY_RUN_END
 function capped() {
   // 8.0.1 (#76): the run lock claim sits outside the cap too
-  return state.agents - state.pathChecks - state.census - state.buildResets - state.tail - (state.pages || 0) - !!state.lock;
+  return state.agents - state.pathChecks - state.census - (state.suites || 0) - state.buildResets - state.tail - (state.pages || 0) - !!state.lock;
 }
 // 2044, 2045, 2034: the PR tail sits outside the cap like path checks; CI-fix coder rounds still count
 const TAIL_RE = /^(infra:(pr-|orch-scan|ci-|fleet-cleanup|state:shipped)|role:fleet-ci-classifier)|^infra:[a-z:-]+:ci$/;
@@ -5228,6 +5239,15 @@ async function judged(role, label, roundTag, inputs, worktree, phaseName, pre, f
   checkRole(role, r);
   collect(role, r);
   if (!(opts && opts.allowNotOk)) requireOk(role, r);
+  // 9.0.16 (#256): with a suite record the judge does not run the full suite, and its suite_result is the record's (set
+  // here, by script code, before the guard below and the PR test block read it), unless the judge reports a failing run
+  // of its own: a red result is never overwritten
+  if (role === "fleet-code-judge" && opts && opts.suiteRecord && r.status === "ok") {
+    const own = r.suite_result && typeof r.suite_result === "object" ? r.suite_result : {};
+    const red = (Number.isInteger(own.exit_code) && own.exit_code !== 0) || (Number.isInteger(own.failed) && own.failed > 0) || (Number.isInteger(own.errors) && own.errors > 0);
+    if (!red) r.suite_result = Object.assign({}, opts.suiteRecord);
+    gate(label + ": suite_result " + (red ? "kept (the judge reports a failing run of its own)" : "from the suite record"));
+  }
   // 6.3.3 (2144): a review finding of category pr_body_claim is a PR-body fix, never a code fix.
   // Only the exact reviewFindingText shape with no criterion counts; with no other finding
   // left, fix_code becomes approve only on a measured passing suite (exit_code exactly 0).
@@ -5621,6 +5641,39 @@ async function runGate(label, slots, phase) {
     if (/^tree red/.test(x.reason) || (x.status === "not_run" && p) || (x.status === "partial" && p & 6))
       halt("s", "needs_human", label + ": gate " + g + " " + x.status + " (" + x.reason + ")" + (p ? " after an earlier round's result" : ""), "gates");
   }
+}
+// 9.0.16 (#256, the delta review's design change): the suite record's own relay, never the gates step's. suite_run runs
+// the code under test, so text it writes could reach the agent that runs it; in its own agent that text can reach no
+// coverage, mutation or security relay. The worst case left is a forged suite record, the exposure of the judge's own
+// suite run before 9.0.16 (test output reached the judge's session). Read only; one attempt (a rerun costs a full
+// suite); a null, failed or unusable relay is no record (the judge runs the suite), never a stop
+async function suiteRelay(label, args, phase) {
+  const ic = infraCall(
+    label,
+    INFRA_STEP + "run the fleet suite program once, as one Bash call with timeout 600000 ms, never in the background. Read only; change no file. Run nothing else.\n" +
+      inputsLine({ program: "suite_run" }) +
+      RUN_EXACT + progCmd("suite_run", args) + "\n" + PRINTS_ONE + printsKeys("suite_run") + ": " + relayAs("suite") + ". Non-zero exit -> suite null.\n" +
+      "Return {status: \"ok\", reason, suite}.",
+    { schema: INFRA_SCHEMA, agentType: JUDGE_AGENT, phase },
+  );
+  // outside the agent cap (state.suites, as the census): no reserve, and the code round's reserve does not count it;
+  // not dispatch(): no read retry (a rerun costs a full suite)
+  state.agents++;
+  state.suites++;
+  const r = await agentT(ic.prompt, agentOpts(ic.opts, label, relayModel(label)));
+  const x = r && r.status === "ok" ? r.suite : null;
+  return x && relayDigestOk(x, progKeys("suite_run"), "suite_run") && canonical(x.args) === canonical(args) && GATE_STATUS.indexOf(x.status) >= 0 ? x : null;
+}
+// 9.0.16 (#256): the suite record the code judge reads instead of its own full run: only a suite_run result (digest
+// and args checked by runGate) that ran green, in time, on exactly the judged tree; anything else is null (the judge
+// runs the suite, as before). Never the coder's suite_result: an agent's claim is no record. Security review of the
+// first 9.0.16 commit: exit 0 alone is no evidence (an unparsed runner, a filter that matches nothing): the parsed summary must
+// show a completed run, passed > 0 and failed exactly 0; errors 0, or null for a runner that prints no error count
+function suiteRecord(x, args, tree) {
+  if (!x || x.status !== "ran" || x.timed_out !== false || x.exit_code !== 0) return null;
+  if (!Number.isInteger(x.passed) || x.passed <= 0 || x.failed !== 0 || !(x.errors === null || x.errors === 0)) return null;
+  if (typeof tree !== "string" || x.tree !== tree || args[1] !== tree || canonical(x.args) !== canonical(args)) return null;
+  return { tree, exit_code: 0, passed: x.passed, failed: x.failed, errors: x.errors, command: args[2], source: "suite_run" };
 }
 // 8.0.0 (G1, ADR-1316): the findings no ruling covers; a ruling names the finding's id and gives a reason
 function unruled(findings, rulings) {
@@ -8631,6 +8684,14 @@ function prStatsPrompt(inputs) {
 const TESTS_START = "<!-- ccpm-fleet-tests -->";
 const TESTS_END = "<!-- /ccpm-fleet-tests -->";
 // the block text: the code judge's measured counts and the plan's full-suite command (never the judge's own command text)
+// the plan's full-suite command as the PR test block shows it (env sorted, <paths> and a trailing -- dropped);
+// 9.0.16: also the command of a suite record's suite_result
+function testCmdText(testCmd) {
+  const toks = String((testCmd && testCmd.command) || "").split(" ").filter((t) => t && t !== PATHS_TOKEN);
+  if (toks[toks.length - 1] === "--") toks.pop();
+  const env = testCmd && testCmd.env && typeof testCmd.env === "object" ? Object.keys(testCmd.env).sort().map((k) => k + "=" + testCmd.env[k]) : [];
+  return env.concat(toks).join(" ");
+}
 function testsBlock(suite, testCmd, warn) {
   const s = suite && typeof suite === "object" && !Array.isArray(suite) ? suite : null;
   const ok = (n) => Number.isInteger(n) && n >= 0;
@@ -8638,12 +8699,10 @@ function testsBlock(suite, testCmd, warn) {
   const none = s && (s.errors === undefined || s.errors === null);
   const errors = s ? (none ? 0 : s.errors) : null;
   const counts = s && ok(s.passed) && ok(s.failed) && ok(errors) ? s.passed + " passed, " + s.failed + " failed, " + (none ? "errors not reported" : errors + " errors") + ", " + (s.passed + s.failed + errors) + " total." : "not reported (the code judge's suite run gave no counts).";
-  const toks = String((testCmd && testCmd.command) || "").split(" ").filter((t) => t && t !== PATHS_TOKEN);
-  if (toks[toks.length - 1] === "--") toks.pop();
-  const env = testCmd && testCmd.env && typeof testCmd.env === "object" ? Object.keys(testCmd.env).sort().map((k) => k + "=" + testCmd.env[k]) : [];
+
   // 8.9.17 (#133): the code judge's advisory tamper signatures, one line each, as advisoriesIn rendered them
   const adv = (state.advisories || []).map((x) => "- `" + x.path + "` " + x.hunk + " — " + x.signature + "\n");
-  return TESTS_START + "\n**Tests (measured by max):** " + counts + "\nCommand: `" + env.concat(toks).join(" ") + "`\n" + (warn ? warn + "\n" : "") +
+  return TESTS_START + "\n**Tests (measured by max):** " + counts + "\nCommand: `" + testCmdText(testCmd) + "`\n" + (warn ? warn + "\n" : "") +
     (adv.length ? "\n**Advisory flags** (code judge tamper signatures without verdict evidence; not findings):\n" + adv.join("") : "") + TESTS_END;
 }
 // the headers the body must keep (the body convention's, and the unattended section's)
@@ -11253,6 +11312,14 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       // car F (A-M5): sec_scan first, before code under test runs (it can rewrite a later scan dir)
       // 8.9.7 (#110): cover_diff's 7th arg, the census python coverage tier (the uv tier runs a bare pytest through uv)
       await runGate("infra:gates:r" + rk, [["security_scan", "sec_scan", [mainWt, ga[1], ga[2], ga[5], String(planFacts.est_diff_lines), AUDIT_IMAGE]], ["coverage", "cover_diff", ga.concat([censusCoverTier()])], ["mutation", "mutants", ga]], "Code");
+      // 9.0.16 (#256): the suite record, after the gates step, in its own relay (suiteRelay: text the code under test
+      // writes never reaches the gates relay; its worst case is a forged record, the judge's own exposure before 9.0.16):
+      // the full test_cmd once on the judged tree, with the code judge's own env (test_cmd.env, then its test_env: the
+      // judge's build dir, reset before the judge)
+      const sa = [mainWt, h.fingerprint.tree, String(tc0.command), JSON.stringify(Object.assign({}, tc0.env, testEnvFor("cjudge", "cjudge-r" + rk)))];
+      const sx = await suiteRelay("infra:suite:r" + rk, sa, "Code");
+      const sRec = suiteRecord(sx, sa, h.fingerprint.tree);
+      gate("suite record r" + rk + ": " + (sx ? sx.status + " (" + sx.reason + ")" : "no digest-checked relay") + (sRec ? " -> the code judge reads it" : " -> the code judge runs the suite"));
       const cov = state.gates.coverage;
       const mut = state.gates.mutation;
       const sec = state.gates.security_scan;
@@ -11270,6 +11337,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           // the findings still pending for this judge ([] in round 1)
           prior_findings: stripHeldOut(judgePrior),
           held_out_results: hoR,
+          ...(sRec ? { suite_record: { tree: sRec.tree, exit_code: 0, passed: sRec.passed, failed: sRec.failed, errors: sRec.errors, command: sRec.command, source: sRec.source } } : {}),
           script_findings: Object.assign({ coverage: { status: cov.status, reason: cov.reason, findings: cov.findings }, mutation: { status: mut.status, reason: mut.reason, survived: mut.findings }, security: { status: sec.status, reason: sec.reason, findings: sec.findings } }, SCRIPT_FINDINGS_GATES),
           repo_obligations: judgeObligations,
           ...roleEnv("cjudge", "cjudge-r" + rk),
@@ -11278,7 +11346,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         "Code",
         h,
         hashedFiles,
-        { buildKeys: ["cjudge-r" + rk] },
+        // review nit: what reaches suite_result (and the PR opener): the counts and the PR test block's command only
+        { buildKeys: ["cjudge-r" + rk], suiteRecord: sRec ? { exit_code: 0, passed: sRec.passed, failed: sRec.failed, errors: sRec.errors, command: testCmdText(tc0) } : null },
       );
       const cj = jc.r;
       last = jc.state;
@@ -12426,7 +12495,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "c9749e810033e39fdc5dc472bfbcc06dd1cbc6546df28f62ce44ee5ed07f2b06";
+const RUN_SHA256 = "74f2381eb9c053021b8cd7a3231bc5a6a138044c6aa2bd1a3c8a808247b405a1";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

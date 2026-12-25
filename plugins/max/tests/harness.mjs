@@ -37,7 +37,7 @@ export const WANT_AGENT = [
   [/^infra:push-probe/, "max:judge"],
   [/^(preflight|intake|hasher:)/, "max:judge"],
   [
-    /^infra:(role-read|path-check|branch-scan|verify-plan|read-state|policy|pr-view|pr-body|ci-logs|orch-scan|ci-watch|callers|check-scripts|precommit-ids|review-paths|remote-head|load-parked|fleet-branch|load-ref|tf-gate|hook-surface|ruleset-surface|surfaces|gates|uv-warm|clippy-lines|gate-tools|fleet-scan|hash-diff|gh-identity|yaadgaar-read|comments-list|page)(:|$|-)/,
+    /^infra:(role-read|path-check|branch-scan|verify-plan|read-state|policy|pr-view|pr-body|ci-logs|orch-scan|ci-watch|callers|check-scripts|precommit-ids|review-paths|remote-head|load-parked|fleet-branch|load-ref|tf-gate|hook-surface|ruleset-surface|surfaces|gates|suite|uv-warm|clippy-lines|gate-tools|fleet-scan|hash-diff|gh-identity|yaadgaar-read|comments-list|page)(:|$|-)/,
     "max:judge",
   ],
   [/^workspace$/, "max:infra-writer"],
@@ -593,6 +593,8 @@ async function runOneCore(script, args0, sink) {
     // 8.0.0 (G2): an unscripted gate step finds no coverage tool (not_run)
     // 8.0.0 (G5): and runs no mutant (tool absent: not_run)
     if (!(label in script) && /^infra:gates:/.test(label)) return { status: "ok", reason: "ran", coverage: coverOut(prompt), mutation: mutOut(prompt), security_scan: secOut(prompt) };
+    // 9.0.16 (#256): an unscripted suite relay relays null (the program erred: no record, the judge runs the suite)
+    if (!(label in script) && /^infra:suite:/.test(label)) return { status: "ok", reason: "ran", suite: null };
     // 8.9.22 (#150): an unscripted narrow-edit check finds every change on a cited line
     if (!(label in script) && /^infra:clippy-lines:/.test(label)) return { status: "ok", reason: "checked", lines: clippyOut(prompt, { status: "ran", reason: "" }) };
     // 8.9.38 (#181): an unscripted dirty-tree check of a frozen resume finds no augmentation file
@@ -1568,7 +1570,7 @@ export function verifyStub(store) {
 // script's own check (its PROGRAM_SHA256 table entry, 4.0.1) meets the file's. A stub that
 // names a program, or a __raw stub, is left alone.
 export const SCRIPTS_SRC = join(HERE, "..", "scripts");
-export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/max/9.0.15/scripts";
+export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/max/9.0.16/scripts";
 const GEN = await import(join(SCRIPTS_SRC, "gen.mjs"));
 // [[program name, sha256 the workflow's PROGRAM_SHA256 table holds]] (4.0.1)
 export const PROGRAMS = Object.entries(GEN.programs(SOURCE));
@@ -1756,6 +1758,8 @@ export const PROGRAM_LABELS = [
   [/^infra:held-out:write/, [[null, "held_out", PROGRAM_KEYS["held_out:write"] || null]]],
   // 8.0.0 (G2): a code round's gate programs, one slot per gate (read lazily)
   [/^infra:gates:/, [["coverage", "cover_diff", PROGRAM_KEYS["cover_diff"] || null], ["mutation", "mutants", PROGRAM_KEYS["mutants"] || null], ["security_scan", "sec_scan", PROGRAM_KEYS["sec_scan"] || null]]],
+  // 9.0.16 (#256): the suite record's own relay (read lazily)
+  [/^infra:suite:/, [["suite", "suite_run", PROGRAM_KEYS["suite_run"] || null]]],
   [/^infra:path-check:/, [[null, "path_check", K("path_check")]]],
   // 8.9.11 (#125): preflight's census retry relays gate_tools in its own slot; 8.9.20 (#142): so does the census step
   [/^infra:gate-tools:/, [["gate_tools", "gate_tools", K("gate_tools")]]],
@@ -1994,6 +1998,16 @@ export function secOut(prompt, over) {
   const m = /sec_scan\.py'((?: '(?:[^']|'\\'')*')+)/.exec(prompt);
   const args = m ? [...m[1].matchAll(/'((?:[^']|'\\'')*)'/g)].map((x) => x[1].replace(/'\\''/g, "'")) : [];
   return Object.assign({ status: "partial", reason: "container scan not run: no container runtime (podman or docker); always-on checks only", findings: [], args }, over);
+}
+// 9.0.16 (#256): the args of the prompt's suite_run.py command, and a green record of their tree (no default slot:
+// a gates stub without it relays no record, and the code judge runs the suite)
+export function suiteArgsOf(prompt) {
+  const m = /suite_run\.py'((?: '(?:[^']|'\\'')*')+)/.exec(prompt);
+  return m ? [...m[1].matchAll(/'((?:[^']|'\\'')*)'/g)].map((x) => x[1].replace(/'\\''/g, "'")) : [];
+}
+export function suiteOut(prompt, over) {
+  const args = suiteArgsOf(prompt);
+  return Object.assign({ status: "ran", reason: "exit 0", tree: args[1] || null, exit_code: 0, timed_out: false, passed: 12, failed: 0, errors: null, args }, over);
 }
 // 8.9.22 (#150): the clippy_check.py slot; default: no clippy hook in the config, not_run
 export function clippyArgsOf(prompt) {

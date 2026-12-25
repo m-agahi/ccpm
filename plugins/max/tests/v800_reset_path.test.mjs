@@ -120,10 +120,12 @@ test("8.0.0 B1-1: the happy build drops 7 calls (68 -> 61): each paired reset ru
   // 8.9.3 (#117 d): + infra:state:ready (a post-PR run-state writer, outside the cap)
   // 8.9.8 (#124): + infra:pr-stats:open (the stats block after the first PR open, outside the cap)
   // 8.9.20 (#142): + infra:gate-tools:preflight
-  assert.equal(out.build.calls.length, 69, out.build.labels.join(", "));
+  // 9.0.16 (#256): + infra:suite:r1 (the suite record relay, capped)
+  assert.equal(out.build.calls.length, 70, out.build.labels.join(", "));
   // 8.9.3 (#117 d): + infra:state:ready
   // 8.9.8 (#124): + infra:pr-stats:open
-  assert.equal(out.result.agents, 67);
+  // 9.0.16 (#256): + infra:suite:r1 (the suite record relay, capped)
+  assert.equal(out.result.agents, 68);
   for (const [site] of MERGED) {
     assert.ok(!out.build.labels.includes("infra:path-check:" + site), site + ": no standalone check");
     const c = call(out.build, "infra:build-reset:" + site);

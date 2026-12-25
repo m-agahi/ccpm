@@ -171,10 +171,22 @@ const SCENARIOS = {
 // 9.0.10 (yaadgaar #126 car 9, #21): every hasher prompt passes the run's own ref prefixes as argv 5 (its Inputs line names own_refs) and names the digested keys own_refs and foreign_refs (printed and returned key lists, one sentence), and the hasher schema types them; hasher.py's sha moves (masked); same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy of this test: with only that sentence, the two keys in the key lists, the argv 5 word, the own_refs input and the two schema properties stripped from the serialized calls, every scenario gives the 9.0.9 pins
 // 9.0.11 (yaadgaar #118, car 10): the path-list schema type PATHS (an array or page 0) in the hasher, verify_since,
 // fleet_scan, tf_gate, review_paths and changed_defs schemas; with PATHS = STRS the 9.0.10 pins come back
+// 9.0.16 (yaadgaar #256): infra:gates:r<m> runs a 4th slot, suite (suite_run.py: its command, printed and returned key
+// lists, the gates input list) and its schema gains the suite slot; the coder and code-judge role shas and the program
+// table move (masked); same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with
+// only the suite slot dropped from the runGate call (extra []), every pin is 9.0.15's. The second security review adds
+// the digested key log to suite_run (its printed and returned key lists and its schema): the three pins move again.
+// The third review adds log_sha256 and log_bytes (the same lists), and the build-reset schema gains the suite_log slot
+// type: the three pins move again; no default run carries a record, so no reset prompt gains the check command.
+// The fourth review replaces log, log_sha256 and log_bytes by the digested key tail and drops the reset's suite_log
+// slot: the three pins move again. The fifth review removes tail: the key list is the first 9.0.16 commit's again,
+// and so are the three pins. The delta review's design change moves suite_run out of the gates step into its own relay
+// infra:suite:r<m> (one more call per code round: calls + 1 in each build scenario; the gates prompt and schema lose
+// the suite slot, suite_run.py's sha moves): the three pins move
 const PINS = {
-  "plan then build (confirm ask)": { calls: 93, sha256: "f769d251bc9c4d049ca111a3a14413fa27daf7b04d10ce370f31b38e5a9104bb" },
-  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "940a448acc4b763d880f3cecac3f346581b363fdee3d345b3bb71bfc29697fff" },
-  "short path (one test writer)": { calls: 92, sha256: "6c28451520170e5118aa3b2b92a52d781627d4984aa166b82ebc646302ef7708" },
+  "plan then build (confirm ask)": { calls: 94, sha256: "23567d71de4d61efe1bb3803d6b65f59c682e8ea9c83bda403241dc19bfb919e" },
+  "confirm auto (gates, then build in one run)": { calls: 93, sha256: "8d477204ea75b2047000ac6de48b02aa42db2f121bf34cf9dccd52aee3791540" },
+  "short path (one test writer)": { calls: 93, sha256: "7e43caa384b51e429cc06563d70fc27858b3451274836017cbbac8fce99b6442" },
   "probe": { calls: 3, sha256: "16e212ec3bb7bcb73a7888aca0db296835a999a0a7cc99a199b53850ee88eb90" },
 };
 

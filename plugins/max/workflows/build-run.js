@@ -87,6 +87,7 @@ const INFRA_TIER = [
 ["infra:ruleset-surface", "sonnet"],
 ["infra:surfaces:", "sonnet"],
 ["infra:gates:", "sonnet"],
+["infra:suite:", "sonnet"],
 ["infra:uv-warm", "sonnet"],
 ["infra:clippy-lines:", "sonnet"],
 ["infra:replan-", "sonnet"],
@@ -107,7 +108,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.15";
+const FLEET_VERSION="9.0.16";
 const PLUGIN_NAME="max";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -1535,6 +1536,7 @@ const PROGRAM_SHA256 = {
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
 "state_write": "16a7acb9755f646396e0d4d3646a3bb82e65a2d3d6b82da67d540f3298aad637",
+"suite_run": "bcf07d814c86eddf274e0fe30221fd4cee34eb36a23b81235735aadc1af80bd0",
 "test_db_decl": "ef9f162cdef75a138e7e7b38d72162cac7eaae245d3e1a4c296c6fc9a96696d9",
 "tf_gate": "247b64e4a6232cad1547e5a3e59d3c93239ad95f639d53926ef66191c779c431",
 "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -1548,8 +1550,8 @@ return PROGRAM_SHA256;
 // ROLE_SHA256_BEGIN
 const ROLE_SHA256 = {
 "fleet-ci-classifier": "362eec412ce0ee49a76a24c39053a5114f66ab94853cfa37d54a5510fbd24a1a",
-"fleet-code-judge": "44e1e83cca6f900951d84684c6a910a6799d0ef9a8abb63f82293469b560315a",
-"fleet-coder": "05062f0228cc93bbf2fa004dfd5fc87d4cdcdb2d574523fdd8a539f98c80b018",
+"fleet-code-judge": "b4e203e75df2ae9101960ddbcaecc50afa4def3f1726e14dd82a038b28f42f58",
+"fleet-coder": "67d9b6195daaddc19d12f50023c196fbcad8052b01c0a791340dd976b61bc05c",
 "fleet-held-out-runner": "ad20c17b87e8fc9842c4f4e0ae355c1e84cd4c475409288a18000a1317f0da69",
 "fleet-intent-judge": "8359606da781c47ef9e21866c4a5cc7e833857ea68d6f15d71220638dcea65ca",
 "fleet-pr-opener": "3d091d4e2093f5b58c511bd4ebcb3806e24a00569e53967a30806d811dcbe054",
@@ -1645,6 +1647,7 @@ const PROGRAM_SLOTS=[
 [/^infra:uv-warm$/,[["lock_check","uv_lock_check"]]],
 [/^infra:surfaces:/,[["hook_surface","hook_surface"],["ruleset_surface","ruleset_surface"],["pr_convention","pr_convention"],["changed_defs","changed_defs"],["plan_dsn","plan_dsn"],["runner_cfg","runner_cfg"]]],
 [/^infra:gates:/,[["coverage","cover_diff"],["mutation","mutants"],["security_scan","sec_scan"]]],
+[/^infra:suite:/,[["suite","suite_run"]]],
 [/^infra:held-out:write/,[[null,"held_out"]]],
 [/^infra:review-paths:/,[[null,"review_paths"]]],
 [/^infra:precommit-ids/,[[null,"precommit_ids"]]],
@@ -1666,6 +1669,7 @@ const PROGRAM_KEYS={
 "mutants":["status","reason","killed","survived","not_run","budget_hit","args"],
 "sec_scan":["status","reason","findings","args"],
 "clippy_check":["status","reason","findings","args"],
+"suite_run":["status","reason","tree","exit_code","timed_out","passed","failed","errors","args"],
 "held_out:write":["sha256","count","per_criterion","dropped","args"],
 "held_out:show":["examples","sha256","store_digest","args"],
 "gh_identity":["origin","repos","args"],
@@ -1770,6 +1774,7 @@ digest:STR,
 },
 held_out:{store_digest:STR,sha256:STR_OR_NULL,count:INT,per_criterion:{type:"object",additionalProperties:INT},dropped:{type:"array",items:{type:"object",properties:{criterion:STR_OR_NULL,index:INT,why:STR}}},examples:{type:"array",items:{type:"object",properties:{criterion_id:STR,given:STR,when:STR,then:STR}}},args:STRS,digest:STR},
 cover_diff:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT}}}},args:STRS,digest:STR},
+suite_run:{status:STR,reason:STR,tree:STR_OR_NULL,exit_code:INT_OR_NULL,timed_out:BOOL,passed:INT_OR_NULL,failed:INT_OR_NULL,errors:INT_OR_NULL,args:STRS,digest:STR},
 clippy_check:{status:STR,reason:STR,findings:{type:"array",items:{type:"object",properties:{path:STR,line:INT,lint:STR}}},args:STRS,digest:STR},
 sec_scan:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT},rule:STR,kind:STR}}},args:STRS,digest:STR},
 mutants:{status:STR,reason:STR_OR_NULL,killed:INT,survived:{type:"array",items:{type:"object",properties:{id:STR,path:STR,line:INT,op:STR,site:STR}}},not_run:INT,budget_hit:BOOL,args:STRS,digest:STR},
@@ -2989,6 +2994,7 @@ review:null,
 repo:null,
 pathChecks:0,
 census:0,
+suites:0,
 buildResets:0,
 buildScratch:null,
 testCmd:null,
@@ -3222,7 +3228,7 @@ const J_BUILD_R=(b)=>Object.assign(J_BUILD(b),{r:true});
 const J_FIX_R=Object.assign({},J_FIX,{r:true});
 const J_CI_R=Object.assign({},J_CI,{r:true});
 function capped(){
-return state.agents-state.pathChecks-state.census-state.buildResets-state.tail-(state.pages||0)-!!state.lock;
+return state.agents-state.pathChecks-state.census-(state.suites||0)-state.buildResets-state.tail-(state.pages||0)-!!state.lock;
 }
 const TAIL_RE=/^(infra:(pr-|orch-scan|ci-|fleet-cleanup|state:shipped)|role:fleet-ci-classifier)|^infra:[a-z:-]+:ci$/;
 function tailWriter(l){
@@ -3731,6 +3737,12 @@ halt("s","needs_human","judge mutated worktree: "+role+" ("+label+") changed "+l
 checkRole(role,r);
 collect(role,r);
 if(!(opts&&opts.allowNotOk))requireOk(role,r);
+if(role==="fleet-code-judge"&&opts&&opts.suiteRecord&&r.status==="ok"){
+const own=r.suite_result&&typeof r.suite_result==="object"?r.suite_result:{};
+const red=(Number.isInteger(own.exit_code)&&own.exit_code!==0)||(Number.isInteger(own.failed)&&own.failed>0)||(Number.isInteger(own.errors)&&own.errors>0);
+if(!red)r.suite_result=Object.assign({},opts.suiteRecord);
+gate(label+": suite_result "+(red?"kept (the judge reports a failing run of its own)":"from the suite record"));
+}
 if(role==="fleet-code-judge"&&r.verdict==="fix_code"){
 const isTag=(f)=>
 !!f&&f.target==="code"&&f.criterion==null&&typeof f.finding==="string"&&f.finding.startsWith("review ")&&
@@ -3854,6 +3866,27 @@ gate("gate "+g+": "+x.status+(x.reason?" ("+x.reason+")":""));
 if(/^tree red/.test(x.reason)||(x.status==="not_run"&&p)||(x.status==="partial"&&p&6))
 halt("s","needs_human",label+": gate "+g+" "+x.status+" ("+x.reason+")"+(p?" after an earlier round's result":""),"gates");
 }
+}
+async function suiteRelay(label,args,phase){
+const ic=infraCall(
+label,
+INFRA_STEP+"run the fleet suite program once, as one Bash call with timeout 600000 ms, never in the background. Read only; change no file. Run nothing else.\n"+
+inputsLine({program:"suite_run"})+
+RUN_EXACT+progCmd("suite_run",args)+"\n"+PRINTS_ONE+printsKeys("suite_run")+": "+relayAs("suite")+". Non-zero exit -> suite null.\n"+
+"Return {status: \"ok\", reason, suite}.",
+{schema:INFRA_SCHEMA,agentType:JUDGE_AGENT,phase},
+);
+state.agents++;
+state.suites++;
+const r=await agentT(ic.prompt,agentOpts(ic.opts,label,relayModel(label)));
+const x=r&&r.status==="ok"?r.suite:null;
+return x&&relayDigestOk(x,progKeys("suite_run"),"suite_run")&&canonical(x.args)===canonical(args)&&GATE_STATUS.indexOf(x.status)>=0?x:null;
+}
+function suiteRecord(x,args,tree){
+if(!x||x.status!=="ran"||x.timed_out!==false||x.exit_code!==0)return null;
+if(!Number.isInteger(x.passed)||x.passed<=0||x.failed!==0||!(x.errors===null||x.errors===0))return null;
+if(typeof tree!=="string"||x.tree!==tree||args[1]!==tree||canonical(x.args)!==canonical(args))return null;
+return{tree,exit_code:0,passed:x.passed,failed:x.failed,errors:x.errors,command:args[2],source:"suite_run"};
 }
 function unruled(findings,rulings){
 const ok=(Array.isArray(rulings)?rulings:[]).filter((x)=>x&&typeof x.id==="string"&&typeof x.reason==="string"&&x.reason.trim()).map((x)=>x.id);
@@ -5149,17 +5182,20 @@ return INFRA_STEP+"write the stats block into the fleet's own PR body; only the 
 }
 const TESTS_START="<!-- ccpm-fleet-tests -->";
 const TESTS_END="<!-- /ccpm-fleet-tests -->";
+function testCmdText(testCmd){
+const toks=String((testCmd&&testCmd.command)||"").split(" ").filter((t)=>t&&t!==PATHS_TOKEN);
+if(toks[toks.length-1]==="--")toks.pop();
+const env=testCmd&&testCmd.env&&typeof testCmd.env==="object"?Object.keys(testCmd.env).sort().map((k)=>k+"="+testCmd.env[k]):[];
+return env.concat(toks).join(" ");
+}
 function testsBlock(suite,testCmd,warn){
 const s=suite&&typeof suite==="object"&&!Array.isArray(suite)?suite:null;
 const ok=(n)=>Number.isInteger(n)&&n>=0;
 const none=s&&(s.errors===undefined||s.errors===null);
 const errors=s?(none?0:s.errors):null;
 const counts=s&&ok(s.passed)&&ok(s.failed)&&ok(errors)?s.passed+" passed, "+s.failed+" failed, "+(none?"errors not reported":errors+" errors")+", "+(s.passed+s.failed+errors)+" total.":"not reported (the code judge's suite run gave no counts).";
-const toks=String((testCmd&&testCmd.command)||"").split(" ").filter((t)=>t&&t!==PATHS_TOKEN);
-if(toks[toks.length-1]==="--")toks.pop();
-const env=testCmd&&testCmd.env&&typeof testCmd.env==="object"?Object.keys(testCmd.env).sort().map((k)=>k+"="+testCmd.env[k]):[];
 const adv=(state.advisories||[]).map((x)=>"- `"+x.path+"` "+x.hunk+" — "+x.signature+"\n");
-return TESTS_START+"\n**Tests (measured by max):** "+counts+"\nCommand: `"+env.concat(toks).join(" ")+"`\n"+(warn?warn+"\n":"")+
+return TESTS_START+"\n**Tests (measured by max):** "+counts+"\nCommand: `"+testCmdText(testCmd)+"`\n"+(warn?warn+"\n":"")+
 (adv.length?"\n**Advisory flags** (code judge tamper signatures without verdict evidence; not findings):\n"+adv.join(""):"")+TESTS_END;
 }
 function testsHeaders(bc,unattended){
@@ -7342,6 +7378,10 @@ await resetBuild("gates:r"+rk,["gates-r"+rk],"Code");
 const tc0=planFacts.test_cmd;
 const ga=[mainWt,updRound?upd.base:planBase,h.fingerprint.tree,tc0.command,JSON.stringify(Object.assign({},tc0.env,testEnvFor("gates","gates-r"+rk))),JSON.stringify(frozenFiles)];
 await runGate("infra:gates:r"+rk,[["security_scan","sec_scan",[mainWt,ga[1],ga[2],ga[5],String(planFacts.est_diff_lines),AUDIT_IMAGE]],["coverage","cover_diff",ga.concat([censusCoverTier()])],["mutation","mutants",ga]],"Code");
+const sa=[mainWt,h.fingerprint.tree,String(tc0.command),JSON.stringify(Object.assign({},tc0.env,testEnvFor("cjudge","cjudge-r"+rk)))];
+const sx=await suiteRelay("infra:suite:r"+rk,sa,"Code");
+const sRec=suiteRecord(sx,sa,h.fingerprint.tree);
+gate("suite record r"+rk+": "+(sx?sx.status+" ("+sx.reason+")":"no digest-checked relay")+(sRec?" -> the code judge reads it":" -> the code judge runs the suite"));
 const cov=state.gates.coverage;
 const mut=state.gates.mutation;
 const sec=state.gates.security_scan;
@@ -7357,6 +7397,7 @@ coder_output:stripHeldOut(coder),
 hash_recheck:hashRecheck(frozen,h.hashes,mainWt),
 prior_findings:stripHeldOut(judgePrior),
 held_out_results:hoR,
+...(sRec?{suite_record:{tree:sRec.tree,exit_code:0,passed:sRec.passed,failed:sRec.failed,errors:sRec.errors,command:sRec.command,source:sRec.source}}:{}),
 script_findings:Object.assign({coverage:{status:cov.status,reason:cov.reason,findings:cov.findings},mutation:{status:mut.status,reason:mut.reason,survived:mut.findings},security:{status:sec.status,reason:sec.reason,findings:sec.findings}},SCRIPT_FINDINGS_GATES),
 repo_obligations:judgeObligations,
 ...roleEnv("cjudge","cjudge-r"+rk),
@@ -7365,7 +7406,7 @@ mainWt,
 "Code",
 h,
 hashedFiles,
-{buildKeys:["cjudge-r"+rk]},
+{buildKeys:["cjudge-r"+rk],suiteRecord:sRec?{exit_code:0,passed:sRec.passed,failed:sRec.failed,errors:sRec.errors,command:testCmdText(tc0)}:null},
 );
 const cj=jc.r;
 last=jc.state;
@@ -8164,7 +8205,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "c9749e810033e39fdc5dc472bfbcc06dd1cbc6546df28f62ce44ee5ed07f2b06";
+const RUN_SHA256 = "74f2381eb9c053021b8cd7a3231bc5a6a138044c6aa2bd1a3c8a808247b405a1";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

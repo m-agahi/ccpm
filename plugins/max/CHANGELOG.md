@@ -1,5 +1,70 @@
 # Changelog
 
+## [9.0.16] - 2026-12-25
+
+max 9.0.16 (yaadgaar `#256`): one full test-suite run per code round.
+
+### Changed
+
+- The full test suite runs once per code round, not twice (`#256`). Run wf_831642b1-1ae ran `npm test` 6 times in 3
+  code rounds (about 210 s each): the coder ran it, then the code judge ran it again on the same tree. Now the new
+  shipped program `suite_run.py <worktree> <tree> <test_cmd> <env json>` (program 56) runs the full `test_cmd` once,
+  in its own read-only relay `infra:suite:r<n>` after the gates step, before the code judge (one more agent per
+  code round, outside the agent cap). It runs in a throwaway copy of the
+  judged tree (a detached worktree with the tree read in; its write-tree must equal the tree), with the code
+  judge's own env (`test_cmd.env`, then the judge's `test_env`). It prints status, reason, tree, exit_code,
+  timed_out, passed, failed, errors and args, with a digest. The counts come only from the summary format of
+  the test command's own runner (node --test or npm: `ℹ pass`/`# pass` lines; pytest: its summary line; cargo: its
+  `test result:` lines, summed), and are null when that summary is missing or repeated, or another runner's format
+  also appears (a second security review finding). No text the code under test writes leaves the program: no log
+  file (fourth security review: a process that leaves the group with setsid could rewrite a file after any check)
+  and no output tail (fifth security review: it would reach the gates relay agent and the code judge as prompt text).
+  A green record is proved by exit 0 and the exact counts; without one the judge runs the suite and reads the output.
+- The test command runs in its own user, PID and mount namespace with its own /proc, through
+  `unshare --user --map-current-user --pid --fork --mount --mount-proc` (unshare from the trusted PATH; a delta
+  review finding, B1).
+  Before, a test process could write to the program's own stdout through `/proc/<pid>/fd/1` and so put text into
+  the gates relay agent's prompt. Now no process of the run sees a host pid, and every process of the run (a setsid
+  or double-forked one too) ends when the namespace's init exits. Host files and the network stay reachable. No
+  usable unshare is `not_run`, never the bare command. The namespace is not a sandbox: the run can still read and
+  write what the user can.
+- Delta review design change: suite_run leaves the gates step for its own relay `infra:suite:r<n>`, which relays only
+  suite_run, so no text the code under test writes can reach the relay of the coverage, mutation and security
+  gates. The worst case left for the suite relay is a forged record, the exposure the judge had before 9.0.16 when
+  it ran the suite in its own session. As defence in depth the namespace now has `--kill-child=SIGKILL`, the run's
+  init is killed by its host pid before unshare, an empty tmpfs covers `/run/user/<uid>`, every capability is
+  dropped before the test command, and the child env has no `DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR`,
+  `SSH_AUTH_SOCK`, `DOCKER_HOST` or `TMUX`. Other host same-uid services (abstract sockets, the network) stay
+  reachable; the relay boundary, not the namespace, is the protection.
+- The suite relay is outside the agent cap (`state.suites`, left out of `capped()` as the gate tool census is). It
+  is an optional speed step that replaces the code judge's own suite run, so it never changes when or how a run
+  stops; the code round still reserves 11 agents.
+- The suite_run tests that need a real user, PID and mount namespace skip, with the probe's error as the reason, on
+  a host that refuses one to an unconfined `unshare` (the CI runner: AppArmor's unprivileged user namespace
+  restriction; bwrap has its own profile there). A new test runs on every host: a failed unshare self-check is
+  `not_run` with its reason, and the test command never runs.
+- Third security review: the output is read only after the test command's process group is gone (killed, then probed
+  for up to 5 s; a process still alive, or a group that cannot be checked, is `not_run`). Cargo counts pair each `test result:` line with its
+  `running N tests` line (N is the sum of passed, failed, ignored and measured); node needs its whole summary block
+  (the tests count is the sum of pass, fail, cancelled, skipped and todo; a cancelled test counts as failed); pytest
+  needs a banner line of known parts (`-q` output has none). The `suite_result` that reaches the PR opener holds only
+  the counts and the PR test block's command (no source).
+- The code judge gets `suite_record` and does not run the full suite only when the workflow accepts the record:
+  the relay's digest and program are the shipped program's, its args are the ones the workflow passed, its tree is
+  the judged tree, it ran in time and it is green with evidence of a completed run (exit 0, a parsed summary with passed > 0 and
+  failed exactly 0, errors 0 or not printed by the runner; exit 0 with no parsed summary is no record, a security
+  review finding). Any other record, or none,
+  is no record, and the judge runs the suite as before. The coder's `suite_result` is never a record. With a
+  record, script code sets the judge's `suite_result` from it before the `pr_body_claim` guard and the PR test
+  block read it; a failing run the judge reports itself is never overwritten.
+- The coder runs targeted tests only. At its end it runs all frozen tests once (its `suite_result`), plus the test
+  files its change can break outside them; it no longer runs the full suite. A full-suite failure outside the
+  frozen tests now costs a code round (the judge routes it) instead of an in-round fix.
+- `suite_run.py` is not sandboxed, as the code judge's own suite run is not: the repo's suite is red in the
+  `sandbox.py` sandbox (`v901_diff_harness.test.mjs`) and green on the host. The gate test runs stay sandboxed
+  (ADR-1319). suite_run is no gate: never in `gates_not_run`; a missing, failed or broken suite relay is not retried and never
+  stops the run.
+
 ## [9.0.15] - 2026-12-25
 
 max 9.0.15 (yaadgaar `#255` with `#253`): the last code round.

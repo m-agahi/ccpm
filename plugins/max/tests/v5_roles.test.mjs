@@ -22,7 +22,7 @@ import { SOURCE, ARGS, happy, run, runOne, spawnSync, inputsOf, ROLE_NAMES, ROLE
 async function realProbe(mutate) {
   const home = mkdtempSync(join(tmpdir(), "fleet-roles-probe-"));
   try {
-    const ver = join(home, ".claude", "plugins", "cache", "mkt", "max", "9.0.15");
+    const ver = join(home, ".claude", "plugins", "cache", "mkt", "max", "9.0.16");
     mkdirSync(join(ver, "scripts"), { recursive: true });
     for (const [n] of PROGRAMS) cpSync(join(SCRIPTS_SRC, n + ".py"), join(ver, "scripts", n + ".py"));
     cpSync(ROLES_SRC, join(ver, "roles"), { recursive: true });
@@ -132,7 +132,8 @@ test("5.0.0 R1: no relay program and no relay agent; a happy run dispatches what
   // 8.9.3 (#117 d): + infra:state:ready (a post-PR run-state writer, outside the cap)
   // 8.9.8 (#124): + infra:pr-stats:open (the stats block after the first PR open, outside the cap)
   // 8.9.20 (#142): + infra:gate-tools:preflight
-  assert.equal(out.build.calls.length, 69, out.build.labels.join(", "));
+  // 9.0.16 (#256): + infra:suite:r1 (the suite record relay, capped)
+  assert.equal(out.build.calls.length, 70, out.build.labels.join(", "));
   for (const c of out.calls) assert.ok(!String(c.prompt).includes("agent_prompt_get"), c.label);
 });
 
@@ -261,7 +262,7 @@ test("5.0.0 R1: plan mode seals history.preflight {fleet_version, role_sha256}, 
   assert.equal(out.result.status, "awaiting_confirmation", out.result.reason);
   const p = JSON.parse(s.__store[out.result.plan_ref.plan_commit]).history.preflight;
   assert.deepEqual(Object.keys(p).sort(), ["fleet_version", "role_sha256"]);
-  assert.equal(p.fleet_version, "9.0.15");
+  assert.equal(p.fleet_version, "9.0.16");
   assert.deepEqual(p.role_sha256, PIN);
 });
 

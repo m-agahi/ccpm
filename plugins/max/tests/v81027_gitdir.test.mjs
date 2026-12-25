@@ -31,7 +31,7 @@ const PROGRAMS = [
   "branch_scan", "callers", "changed_defs", "clippy_check", "cover_diff", "fleet_scan", "format_files", "hasher",
   "hook_surface", "mutants", "orch_scan", "parked", "plan_files", "plan_hash", "plan_ref", "plan_ref_write",
   "pr_convention", "pr_state", "precommit_ids", "push", "read_state", "review_paths", "ruleset_surface",
-  "runner_cfg", "runtime_docs", "scratch_copy", "script_check", "sec_scan", "state_write", "test_db_decl",
+  "runner_cfg", "runtime_docs", "scratch_copy", "script_check", "sec_scan", "state_write", "suite_run", "test_db_decl",
   "tf_gate", "verify_since",
 ];
 const src = (n) => readFileSync(join(SCRIPTS_SRC, n + ".py"), "utf8");
@@ -232,6 +232,7 @@ function argsOf(n, L, scratch) {
     script_check: [wt, "[]"],
     sec_scan: [wt, S, S, "[]", "null", "img"],
     state_write: [wt, "refs/fleet/y1/state", scratch, "1", "0".repeat(64), "[]"],
+    suite_run: [wt, T, "true", "{}"],
     test_db_decl: [wt, "master"],
     tf_gate: [wt, "master", S, "git@github.com:o/r.git"],
     verify_since: [wt, S, "p.md"],

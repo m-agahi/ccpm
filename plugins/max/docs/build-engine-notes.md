@@ -5054,3 +5054,36 @@ code-counter edge whose round already has an entry in a code-counter seen list s
 Side effect: the early stops leave state.at at CODE or TESTS (it was FREEZE), so repair.judgment, when it runs,
 adds the last judge's findings to the re-plan.
 ```
+
+### 9.0.16 (yaadgaar #256)
+
+```text
+After the gates step, suiteRelay("infra:suite:r<m>") runs suite_run.py in its own judge-type agent (first versions
+of 9.0.16 ran it as a 4th gates slot; the delta review moved it out, so no text the code under test writes reaches
+the gates relay). One attempt, no retry; a null, failed or unusable relay is no record, never a stop; the result is
+digest, program, args and status checked. The relay is outside the agent cap (state.suites, left out of capped() as the census is); the code round still reserves 11. suiteRecord() accepts only
+status ran, timed_out false, exit_code 0, passed an integer > 0, failed exactly 0, errors 0 or null (security review
+of the first 9.0.16 commit: exit 0 with no parsed summary is no evidence), and x.tree === args[1] === the judged tree;
+else null and no suite_record input. judged() (opts.suiteRecord) sets r.suite_result from the record unless the
+judge's own suite_result is failing. The program's env is testEnvFor("cjudge", "cjudge-r<m>"): the judge's build
+dir, emptied by the judge's own reset after the gates step. Measured 2026-12-25 on ccpm 550a181: node --test is
+red in the sandbox.py sandbox (v901_diff_harness, also red alone) and green on the host (4383 tests) and in an
+unsandboxed scratch copy, so suite_run.py runs unsandboxed, as the judge's run does. Second security review: the
+counts are free text the code under test can also print (as it can fool the judge's own run). counts() reads only the
+runner() format of the test command (node, pytest, cargo; any other runner: null), exactly once (cargo: its lines
+summed), with no other runner's format in the output; else null, and suiteRecord() rejects null counts. A structured
+report (junitxml, a reporter file) was not added: no one form covers node --test via npm, pytest and cargo, and code
+under test can write that file too. Third review: the program kills and probes the process group (os.killpg(pid, 0), up to 5
+s) before it reads the output. Fourth review: the log file (and its digested sha256, length and pre-judge check) is
+gone: a setsid or double-forked descendant leaves the group and could rewrite any file after a check. Fifth review: the
+tail field the fourth review added is gone too: test output would reach the gates relay agent (gatePrompt relays
+every slot) and the judge as prompt text. The record holds only program-made values (tree, exit code, counts,
+command, source); a green record is proved by exit 0 and the exact counts. The counts parsers are
+exact (node's whole summary block, a pytest banner of known parts, cargo results paired with
+their running lines). judged() gets a clean suite_result (counts and testCmdText(test_cmd), the PR test block's
+command). B1 (delta review): Popen runs [unshare, --user, --map-current-user, --pid, --fork, --mount, --mount-proc,
+--, argv...]; unshare comes from clean_path((wt, scratch)) and passes a self-check (python -I -S -c '') first, else
+not_run. Inside, /proc shows only the run's pids, and the procfs mount cannot be unmounted there (EPERM, checked on
+this host), so /proc/<host pid>/fd is out of reach. The drift re-dispatch (retryOnDrift) reuses the first prompt, so it carries the
+same suite_record.
+```
