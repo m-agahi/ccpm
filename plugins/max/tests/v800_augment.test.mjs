@@ -289,7 +289,7 @@ test("8.0.0 G6-3: a tests ruling in the code round after update-branch stops at 
   assert.ok(!L.slice(L.indexOf("role:fleet-code-judge:r2")).some((l) => /^(role:fleet-test-writer|role:fleet-test-judge|hasher:freeze|infra:freeze-ref|infra:commit:r2)/.test(l)), L.join(", "));
 });
 
-test("8.0.0 G6-4: the round counts against MAX_CODE_ROUNDS: an augmentation in round 3 ends at the cap", async () => {
+test("8.0.0 G6-4: the round counts against MAX_CODE_ROUNDS: an augmentation in round 3 ends at the cap (9.0.15: before its writer)", async () => {
   // 9.0.6 (yaadgaar #126 car 6): new findings each round (the same findings again are a no-progress stop)
   const fix = (n) => ({ status: "ok", reason: "x", verdict: "fix_code", routed_findings: [{ target: "code", criterion: null, finding: "tidy " + n }], hash_check: { match: true, mismatched: [] }, suite_result: { command: "pytest", exit_code: 0 } });
   const s = aug({
@@ -311,8 +311,58 @@ test("8.0.0 G6-4: the round counts against MAX_CODE_ROUNDS: an augmentation in r
   assert.equal(out.result.status, "needs_human", out.result.reason);
   assert.equal(out.result.stop_gate, "rounds");
   assert.equal(out.result.reason, "code rounds exhausted (3) without code-judge approval; last round rejected by the mutation gate");
-  assert.ok(out.build.labels.includes("hasher:freeze:f2"), "the round ran in code round 3");
+  // 9.0.15 (yaadgaar #255): no round is left after it: the augmentation round's writer, judge and freeze never run
+  const L3 = out.build.labels.slice(out.build.labels.indexOf("role:fleet-code-judge:r3"));
+  assert.ok(!L3.some((l) => /^(role:fleet-test-writer|role:fleet-test-judge|hasher:freeze|infra:freeze-ref)/.test(l)), L3.join(", "));
   assert.ok(!out.build.labels.includes("role:fleet-coder:r4"));
+});
+
+test("9.0.15 #255: in round 3 the augmentation's own checks still stop first (a survivor with no site is the contract stop, not the rounds stop)", async () => {
+  const fix = (n) => ({ status: "ok", reason: "x", verdict: "fix_code", routed_findings: [{ target: "code", criterion: null, finding: "tidy " + n }], hash_check: { match: true, mismatched: [] }, suite_result: { command: "pytest", exit_code: 0 } });
+  const bare = Object.assign({}, SURV.survived[1]);
+  delete bare.site;
+  const s = aug({
+    "role:fleet-code-judge:r1": fix(1),
+    "role:fleet-coder:r2": { status: "ok", reason: "x", changed_paths: ["src/x.py"] },
+    "hasher:post-coder:r2": { status: "ok", fingerprint: FP_K2, hashes: HASHES },
+    "role:fleet-code-judge:r2": fix(2),
+    "role:fleet-coder:r3": { status: "ok", reason: "x", changed_paths: ["src/x.py"] },
+    "hasher:post-coder:r3": { status: "ok", fingerprint: FP_M3, hashes: HASHES },
+    "infra:gates:r3": gates(Object.assign({}, SURV, { survived: [SURV.survived[0], bare] })),
+    "role:fleet-code-judge:r3": approve([EQ1, T3]),
+    "hasher:fp-post:code-judge:r3": { status: "ok", fingerprint: FP_M3 },
+  });
+  delete s["infra:gates:r1"];
+  const out = await run(s, ARGS);
+  assert.equal(out.result.status, "needs_human", out.result.reason);
+  assert.equal(out.result.stop_gate, "contract", out.result.reason);
+  assert.match(out.result.reason, /^code round 3: the mutation gate relayed surviving mutant\(s\) m3 with no site/);
+});
+
+test("9.0.15 #255 review: a round-3 augmentation over the run budget is the budget stop (the edge's checks before the rounds stop)", async () => {
+  const fix = (n) => ({ status: "ok", reason: "x", verdict: "fix_code", routed_findings: [{ target: "code", criterion: null, finding: "tidy " + n }], hash_check: { match: true, mismatched: [] }, suite_result: { command: "pytest", exit_code: 0 } });
+  const s = aug({
+    "role:fleet-code-judge:r1": fix(1),
+    "role:fleet-coder:r2": { status: "ok", reason: "x", changed_paths: ["src/x.py"] },
+    "hasher:post-coder:r2": { status: "ok", fingerprint: FP_K2, hashes: HASHES },
+    "role:fleet-code-judge:r2": fix(2),
+    "role:fleet-coder:r3": { status: "ok", reason: "x", changed_paths: ["src/x.py"] },
+    "hasher:post-coder:r3": { status: "ok", fingerprint: FP_M3, hashes: HASHES },
+    "infra:gates:r3": gates(SURV),
+    "hasher:fp-post:code-judge:r3": { status: "ok", fingerprint: FP_M3 },
+  });
+  delete s["infra:gates:r1"];
+  // 1.6M output tokens spent by the round-3 code judge (the run cap is 1.5M)
+  let total = 0;
+  s.__budget = { total: null, spent: () => total, remaining: () => Infinity };
+  s["role:fleet-code-judge:r3"] = () => ((total += 1600000), approve([EQ1, T3]));
+  const out = await run(s, ARGS);
+  assert.equal(out.result.status, "needs_human", out.result.reason);
+  assert.equal(out.result.stop_gate, "budget", out.result.reason);
+  assert.equal(out.result.stop_class, "safety");
+  assert.match(out.result.reason, /^run budget: 1600000 output tokens of 1500000 spent before the loop-back code\.aug round 1/);
+  const L3 = out.build.labels.slice(out.build.labels.indexOf("role:fleet-code-judge:r3"));
+  assert.ok(!L3.some((l) => /^(role:fleet-test-writer|role:fleet-test-judge|hasher:freeze)/.test(l)), L3.join(", "));
 });
 
 test("8.0.0 G6 cap: the round costs 13 more agents (10 capped) than the same round 2 by fix_code; the existing reserves cover it", async () => {

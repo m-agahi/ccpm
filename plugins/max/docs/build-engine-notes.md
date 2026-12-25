@@ -5038,3 +5038,19 @@ cover_diff.py takes its Rust branch: one locked `cargo fetch` of the plan base i
 `cargo llvm-cov` in the sandbox (offline) over the copy, and a lcov report mapped onto the added lines of the
 changed production .rs files. The pytest and uv paths, the UV_PREFILL block and sandbox.py do not change.
 ```
+
+### 9.0.15 (yaadgaar #255, #253)
+
+```text
+The code loop's last round (m = MAX_CODE_ROUNDS). #255: the fix_tests, clippy and augmentation loop-backs stop
+there with codeOut("") before testLoop/freeze: the fix_tests and clippy ones after their edge (a no-progress or
+budget stop still wins), the augmentation one after its own site, owner and file-name checks and after a second
+edge("code.aug", 1) site (pinned in v902), before frozenFiles, state.augFiles and state.augMut change. #253: a fix_tests with no code finding, no test conflict and no earlier pass sets extraPass; the next
+iteration skips the top-of-loop cap and the counter increment and runs round m again with the label token
+rk = m + "t" (every label of the loop, the held-out runner's included). After the coder: an ok status,
+frozen_tests_red_at_start === false and the post-coder tree equal to the freeze tree, else codeOut(""). The
+counter never passes 3, so the EDGES caps, loopProblem's hi.code and the seen bounds are unchanged. edge(): a
+code-counter edge whose round already has an entry in a code-counter seen list stops through fp.stop(String(n)).
+Side effect: the early stops leave state.at at CODE or TESTS (it was FREEZE), so repair.judgment, when it runs,
+adds the last judge's findings to the re-plan.
+```

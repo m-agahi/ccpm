@@ -108,7 +108,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.14";
+const FLEET_VERSION="9.0.15";
 const PLUGIN_NAME="max";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -3181,6 +3181,8 @@ const s=fp.seen||(state.seen[id]=state.seen[id]||[]);
 const x=[fp.at===undefined?n:fp.at,fp.hard?sha256Hex(canonical([id,fp.hard])).slice(0,16):null,typeof fp.findings==="string"?fp.findings:fp.findings&&fp.findings.length?findingsFp(id,fp.findings):null];
 const k=s.find((y)=>(x[1]&&y[1]===x[1])||(x[2]&&y[2]===x[2]));
 if(k)fp.stop("no progress: round "+x[0]+" repeats round "+k[0]+" ("+(x[1]&&k[1]===x[1]?"the same script facts":"the same findings")+")");
+const cc=(c)=>FP_COUNTER[c]==="code";
+if(cc(id)&&Object.keys(FP_COUNTER).some((c)=>cc(c)&&(state.seen[c]||[]).some((y)=>y[0]===x[0])))fp.stop(String(x[0]));
 join=()=>s.push(x);
 }
 if(budgetHandle())budgetStop("the loop-back "+id+" round "+n);
@@ -6678,7 +6680,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "e70b78861706a3f55b896d14382ff50a1189c9ebc26a2df498128a15070cca64";
+const RUN_SHA256 = "c9749e810033e39fdc5dc472bfbcc06dd1cbc6546df28f62ce44ee5ed07f2b06";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

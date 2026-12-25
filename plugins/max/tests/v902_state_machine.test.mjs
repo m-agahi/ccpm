@@ -84,6 +84,8 @@ test("9.0.2 #126 car 3: the edge sites are pinned, in source order (R3)", () => 
       "buildFromRef code.fix m",
       "buildFromRef code.fix m",
       "buildFromRef code.fix m",
+      // 9.0.15 (#255): the round-3 augmentation stop takes the edge first (its safety and budget checks)
+      "buildFromRef code.aug 1",
       "buildFromRef code.aug 1",
       "buildFromRef code.fix m",
       "buildFromRef code.fix m",

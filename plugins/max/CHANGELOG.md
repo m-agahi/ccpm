@@ -1,5 +1,29 @@
 # Changelog
 
+## [9.0.15] - 2026-12-25
+
+max 9.0.15 (yaadgaar `#255` with `#253`): the last code round.
+
+### Fixed
+
+- A test loop-back in the last code round no longer runs work the run cannot use (`#255`). A `fix_tests` verdict
+  with a code finding, a clippy round and an augmentation round in code round 3 stop at once with the stop the run
+  gave after the loop-back (the same reason, class, gate and options), before any test writer, test judge or
+  freeze. Run wf_831642b1-1ae spent 580 s on such a loop-back. Every stop that fires before that point today
+  still fires first: the fix_tests and clippy stops come after their loop-back edge (no-progress and budget stops
+  win), the augmentation stop after its own site, owner and file-name checks (their contract and gates stops win)
+  and after its `code.aug` edge (a pending safety stop and the run budget win), before any augmentation state is
+  set. A coder test conflict in the test-only pass stops on the rounds, with no code judge and no commit.
+- A last code round whose `fix_tests` verdict routes tests only no longer ends the run on the round limit
+  (`#253`). Its tests and re-freeze run, then one test-only pass of round 3 (labels `r3t`, once per run; the
+  round count stays 3, so every loop record bound holds): the coder is told to change no file, then the gates,
+  the held-out runner and the code judge run as in any round, and an approve commits. The pass stops on the
+  rounds when the tree is not the freeze tree, the coder is not ok or the frozen tests are not green at its
+  start, and on any loop-back (fix_code, a gate's fix_code, fix_tests, a commit or push hook). A coder test
+  conflict gets no pass. `repair.judgment` is unchanged: it re-plans with findings the pass already fixed.
+- `edge()` holds one code-counter entry per code round (the rule `loopProblem` checks on a resume): a second code
+  loop-back in one round is the site's own rounds stop.
+
 ## [9.0.14] - 2026-12-23
 
 max 9.0.14 (yaadgaar `#249`, child B of `#146`): the coverage gate has a Rust branch.

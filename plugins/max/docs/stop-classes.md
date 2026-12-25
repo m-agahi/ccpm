@@ -1,4 +1,4 @@
-# Stop classes of build-engine.js (max 9.0.14)
+# Stop classes of build-engine.js (max 9.0.15)
 
 yaadgaar #108 step 5, ADR-1397. Every stop site of `src/build-engine.js` names its stop class in
 script code, as the first argument of `halt`, `stop` or `planFindingsStop`. No LLM sets or
@@ -388,11 +388,11 @@ three stops that return without `halt` are listed after the table.
 | 348 | `buildFromRef` | gates | safety | "code round " + m + ": surviving mutant(s) ruled tests, but no criterion has a test file" | a gate result is missing or refused |
 | 349 | `buildFromRef` | contract | safety | "code round " + m + ": the mutation gate relayed surviving mutant(s) " + ns.map((f) => f.mutant.id).join(", ") | a role, program or agent identity or contract mismatch |
 | 350 | `buildFromRef` | gates | safety | "code round " + m + ": the augmentation file " + logPath(files[0]) + " of " + c0.id + " is already a frozen te | the augmentation file's generated name is a frozen test file of the plan: the writer would overwrite it |
-| 351 | `buildFromRef` | commit | safety | "commit step r" + m + ": staged tree " + cs.staged_tree + " != code tree " + codeTree + "; nothing committed" | the commit or its tree is not the checked one |
-| 352 | `buildFromRef` | commit | safety | "commit step r" + m + ": hook modified files (worktree tree " + cs.worktree_tree + " != code tree " + codeTree | the commit or its tree is not the checked one |
-| 353 | `buildFromRef` | - | safety | "commit step r" + m + " returned commit_result " + JSON.stringify(cs.commit_result \|\| null) + " and head " + | not clearly mechanical, judgment or transient (conservative default) |
-| 354 | `buildFromRef` | commit | safety | "commit step r" + m + ": hook modified files (committed tree " + cs.head_tree + " != code tree " + codeTree +  | the commit or its tree is not the checked one |
-| 355 | `buildFromRef` | commit | safety | "commit step r" + m + ": the commit's parent " + cs.parent + " is not the open PR's head " + prParent + "; the | the commit or its tree is not the checked one |
+| 351 | `buildFromRef` | commit | safety | "commit step r" + rk + ": staged tree " + cs.staged_tree + " != code tree " + codeTree + "; nothing committed" | the commit or its tree is not the checked one |
+| 352 | `buildFromRef` | commit | safety | "commit step r" + rk + ": hook modified files (worktree tree " + cs.worktree_tree + " != code tree " + codeTre | the commit or its tree is not the checked one |
+| 353 | `buildFromRef` | - | safety | "commit step r" + rk + " returned commit_result " + JSON.stringify(cs.commit_result \|\| null) + " and head "  | not clearly mechanical, judgment or transient (conservative default) |
+| 354 | `buildFromRef` | commit | safety | "commit step r" + rk + ": hook modified files (committed tree " + cs.head_tree + " != code tree " + codeTree + | the commit or its tree is not the checked one |
+| 355 | `buildFromRef` | commit | safety | "commit step r" + rk + ": the commit's parent " + cs.parent + " is not the open PR's head " + prParent + "; th | the commit or its tree is not the checked one |
 | 356 | `reviewStep` | review | safety | "review v" + k + ": no GitHub command can read " + ctx.remoteSlug + " (" + ghTried(ctx.remoteSlug) + ")" | the review state does not match the pushed head, or a review role broke its contract |
 | 357 | `reviewStep` | - | safety | rpLabel + " returned no changed_paths" | relay contract: a required field is missing or malformed |
 | 358 | `reviewStep` | - | safety | rpLabel + ": the relayed paths do not match the program's digest (a path was dropped or changed in the copy)" | relay digest or args mismatch: the copy may be altered |
