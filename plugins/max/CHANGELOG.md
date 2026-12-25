@@ -39,6 +39,10 @@ max 9.0.16 (yaadgaar `#256`): one full test-suite run per code round.
 - The suite relay is outside the agent cap (`state.suites`, left out of `capped()` as the gate tool census is). It
   is an optional speed step that replaces the code judge's own suite run, so it never changes when or how a run
   stops; the code round still reserves 11 agents.
+- The suite_run tests that need a real user, PID and mount namespace skip, with the probe's error as the reason, on
+  a host that refuses one to an unconfined `unshare` (the CI runner: AppArmor's unprivileged user namespace
+  restriction; bwrap has its own profile there). A new test runs on every host: a failed unshare self-check is
+  `not_run` with its reason, and the test command never runs.
 - Third security review: the output is read only after the test command's process group is gone (killed, then probed
   for up to 5 s; a process still alive, or a group that cannot be checked, is `not_run`). Cargo counts pair each `test result:` line with its
   `running N tests` line (N is the sum of passed, failed, ignored and measured); node needs its whole summary block
