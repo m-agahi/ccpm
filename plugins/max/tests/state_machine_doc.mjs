@@ -159,6 +159,8 @@ export const CAP_CONST = {
   "code.tests": "MAX_CODE_ROUNDS",
   "commit.hook": "MAX_CODE_ROUNDS",
   "push.hook": "MAX_CODE_ROUNDS",
+  // 9.0.19 (#259 item 2): once per code round
+  "code.suite": "MAX_CODE_ROUNDS",
   "review.code": "MAX_REVIEWS",
   "review.update": "MAX_UPDATE_REVIEWS",
   "review.body": "MAX_BODY_FIXES",

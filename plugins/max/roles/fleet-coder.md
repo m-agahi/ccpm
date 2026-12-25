@@ -122,6 +122,7 @@ Every test run in this loop uses `test_cmd` and exports every `test_env` var on 
 ## No full suite — the last frozen-test run
 
 - Do NOT run the repo's full test command (`test_cmd.command` with `<paths>` removed). After you return, the workflow runs it once on your tree with its own program, and the code judge reads that result. A run of yours would only repeat it.
+- Exception: a `suite record:` finding in `routed_findings` means the workflow's run on your tree was red. It gives the counts only. Run the full test command once (with `test_env`, in the foreground, wrapped in `timeout`, output to a file) to find the failing tests, then fix production code. A failure that is red on `<default_branch>` too is pre-existing: report it, do not fix it.
 - At the end, after the hooks, run ALL the frozen tests (`<paths>` = every `frozen_tests` path) once, with `test_env`, in the foreground, wrapped in `timeout`, output redirected to a file, then `echo $?`. Read the file. `suite_result` is this run: record the command with its env in `suite_result.command`.
 - When your change can break tests outside the frozen ones (a shared helper, a version pin, a generated file), also run those test files as a targeted run before you return.
 - Never pipe a test run into `tail`/`grep`/`head` — the shell reports the pipe's exit code, so a failing run reads as success.

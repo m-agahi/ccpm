@@ -482,14 +482,15 @@ test("9.0.16 #256 design change: a failed, empty or missing suite relay is no re
   }
 });
 
-test("9.0.16 #256: no suite slot, a red, timed-out or failing-count record is no record: the judge runs the suite", async () => {
+// 9.0.19 (#259 item 1): a red record with integer counts is a record now (red: the coder's retry pass, then the
+// judge; tests/v9019_suite_followups.test.mjs); a red run with null counts is still no record
+test("9.0.16 #256: no suite slot, a timed-out, null-count or not_run record is no record: the judge runs the suite", async () => {
   for (const [why, script] of [
     ["no slot", {}],
-    ["exit 1", { [SUITE_L]: gates({ exit_code: 1, reason: "exit 1" }) }],
+    ["exit 1, null counts", { [SUITE_L]: gates({ exit_code: 1, reason: "exit 1", passed: null, failed: null }) }],
     ["exit null", { [SUITE_L]: gates({ exit_code: null }) }],
     ["timed out", { [SUITE_L]: gates({ status: "not_run", exit_code: null, timed_out: true }) }],
-    ["failed count", { [SUITE_L]: gates({ failed: 2 }) }],
-    ["errors count", { [SUITE_L]: gates({ errors: 1 }) }],
+    ["failed count, passed null", { [SUITE_L]: gates({ failed: 2, passed: null }) }],
     ["not_run", { [SUITE_L]: gates({ status: "not_run", reason: "tree x is not a tree object of the worktree" }) }],
   ]) {
     const out = await build(script);
@@ -505,7 +506,6 @@ test("9.0.16 #256 security review: exit 0 with no evidence of a completed run is
     ["passed 0", { passed: 0, failed: 0 }],
     ["passed null", { passed: null, failed: 0 }],
     ["failed null", { passed: 5, failed: null }],
-    ["errors 1", { passed: 5, failed: 0, errors: 1 }],
   ]) {
     const out = await build({ [SUITE_L]: gates(over) });
     assert.ok(!("suite_record" in judgeIn(out)), why);

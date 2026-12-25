@@ -1,5 +1,43 @@
 # Changelog
 
+## [9.0.19] - 2026-12-25
+
+max 9.0.19 (yaadgaar `#259` items 1, 2, 3 and the cheap half of 5): suite record follow-ups after 9.0.16. No gate,
+freeze, hash, digest or stop gets weaker; a missing or mismatched record still means the judge runs the suite.
+
+### Added
+
+- Item 1, the red record: `suiteRecord` also returns a red record (ran in time, an integer exit code, integer passed
+  and failed counts, errors an integer or null, and exit != 0, failed > 0 or errors > 0) under the same binding as a
+  green one (digest, program sha, args: tree, command and env). Null or ambiguous counts are still no record. The code
+  judge gets it as `suite_record` with its real `exit_code`; `judged()` sets `suite_result` from it unless the judge
+  reports a red run of its own (red either way), so a judge's green claim never turns a measured red tree green. An
+  approve on a red record is `fix_code` (the suite gate, `lastRoundGate` `suite`, edge `code.fix`), unless the
+  judge's own red run lists A/B-proven `preexisting_failures` (the rule the judge role already had for its own run).
+  The judge may still run the suite itself for detail.
+- Item 2, the in-round retry: a red record sends the coder back once in the same code round, before the held-out
+  runner and the judge: labels `r<m>s`, the plain edge `code.suite` (cap `MAX_CODE_ROUNDS`, no fingerprint, not in
+  `FP_EDGES` or `FP_COUNTER`), no new round counted. The coder gets the counts only (ADR-1826) and its earlier
+  findings; the format, hash, gate and suite steps then run again on its new tree. Only for an ok coder, not the
+  test-only pass, no test conflict, once per round, no pre-existing failures named by an earlier judge, and with the
+  headroom for the retry pass's reserve (the retry never adds a cap stop). A red retry record goes to the judge.
+- Item 3, did not start: `suite_run.py` returns `not_run` with the fixed reason `NOT_STARTED` when the run exits 126
+  or 127, or a red run prints a fixed missing-module line (`ModuleNotFoundError: No module named`,
+  `Error: Cannot find module '`, `[ERR_MODULE_NOT_FOUND]`), before the counts decide anything. A copy that lacks
+  ignored dependencies (node_modules, .venv) then gives no red record. Only a bool leaves the check. The launcher
+  turns a failed exec into exit 127 (no traceback).
+- Item 5 (cheap half): the parser block of `suite_run.py` (`LOOSE` to `did_not_start`) sits between `# COUNTS_BEGIN`
+  and `# COUNTS_END`; `v9019_suite_followups` runs that text with a driver, so the node, pytest and cargo summary
+  rules and the did-not-start check are covered on hosts with no user namespace. The program has no parse mode.
+
+### Changed
+
+- Roles: the code judge's check 2 treats a red `suite_record` as a failing suite (never approve, except on its own
+  red run with A/B-proven pre-existing failures); the coder runs the full test command once on a `suite record:`
+  finding.
+- Tests: `v9019_suite_followups` (new); `v9016_suite_record` takes the red record (a red run with integer counts is
+  a record now) and `roundNeed`; `state_machine_doc` caps `code.suite` by `MAX_CODE_ROUNDS`. Version pins 9.0.19.
+
 ## [9.0.18] - 2026-12-25
 
 max 9.0.18 (yaadgaar `#257`, re-scoped): slim relay agents for the pure program relays. Every gate, freeze, hash,

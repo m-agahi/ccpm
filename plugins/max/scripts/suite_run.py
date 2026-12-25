@@ -107,7 +107,8 @@ def fleet_git_c(cwd):
 # The workflow runs it in its own relay (infra:suite:r<m>), after the gates step and before the code judge, on the judged tree; the code
 # judge reads its digest-checked record instead of running the full suite itself. Only a green record of the exact
 # judged tree is used; any other record, or none, and the judge runs the suite as before (the workflow checks the
-# record, never an agent). A throwaway detached worktree <dirname(worktree)>/scratch/copy-* at the worktree's HEAD
+# record, never an agent). 9.0.19 (#259): a red record with integer counts is used too (a fail: the coder's in-round
+# retry, then the judge), and a run that did not start in the copy is not_run (did_not_start). A throwaway detached worktree <dirname(worktree)>/scratch/copy-* at the worktree's HEAD
 # with <tree> read in (read-tree -u --reset; the main worktree is never touched); its write-tree must be <tree>.
 # <test_cmd> runs ONCE there (shlex argv, no shell, <paths> dropped), with the env added, the caps lifted, in its own
 # process group, which dies at the deadline (540 s, under the suite relay's 600 s Bash call; FLEET_SUITE_RUN_DEADLINE
@@ -132,6 +133,8 @@ def fleet_git_c(cwd):
 # non-zero exit.
 import hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 G = ['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotePath=false']
+# 9.0.19 (#259 item 3): fixed text, never a module name or any output
+NOT_STARTED = 'the test command did not start in the copy (exit 126 or 127, or a missing module): the copy holds tracked files only, so ignored dependencies such as node_modules or .venv are not there'
 REFUSED = {'terraform', 'tofu', 'tfp', 'terragrunt', 'digger', 'atlantis'}
 HEX = re.compile(r'^(?:[0-9a-f]{40}|[0-9a-f]{64})$')
 os.environ['GIT_TERMINAL_PROMPT'] = '0'
@@ -146,6 +149,9 @@ def git(cwd, *a):
     if r.returncode != 0:
         sys.exit('git ' + ' '.join(a[:2]) + ' failed: ' + r.stderr.decode('utf-8', 'replace')[-1000:])
     return r.stdout.decode('utf-8', 'replace').strip()
+# COUNTS_BEGIN
+# max 9.0.19 (yaadgaar #259 item 5): LOOSE through did_not_start() is the parser block; the tests run it without a
+# namespace (tests/v9019_suite_followups.test.mjs). It uses only json, os and re.
 # second security review of 9.0.16: the counts come from free text the code under test can also write (as the
 # judge's own run can be fooled the same way). Hardened: the parser is the test command's own runner's (runner());
 # the counts are null unless that runner's summary appears exactly once (cargo: its per-binary lines, summed) and no
@@ -232,6 +238,18 @@ def counts(text, kind):
     if pend is not None or not blocks:
         return none
     return tot[0], tot[1], None
+# max 9.0.19 (yaadgaar #259 item 3): did the test command start in the copy? The copy holds the tracked files only, so a
+# repo that needs ignored files (node_modules, .venv) can fail there and pass on the host. Exit 126 or 127 (the
+# launcher's exec failed, or a shell found no command), or a red run with a fixed missing-module line, did not start:
+# not_run with the fixed reason NOT_STARTED, before the counts decide anything (a missing module can still print a red
+# summary). Only a bool leaves this check, never the matched text. Text the code under test writes can match too; that
+# only makes the run not_run (no record, the judge runs the suite), never a record.
+NOT_STARTED_RE = re.compile(r"^(?:E\s+)?ModuleNotFoundError: No module named |^\s*Error: Cannot find module '|\[ERR_MODULE_NOT_FOUND\]: Cannot find (?:module|package) '", re.M)
+def did_not_start(text, code):
+    if not isinstance(code, int) or isinstance(code, bool) or code == 0:
+        return False
+    return code in (126, 127) or bool(NOT_STARTED_RE.search(text))
+# COUNTS_END
 def subreaper():
     # B1 follow-up: orphans of the run (the namespace's processes once its init is gone) reparent to this program, not
     # to an ancestor that never reaps them (a test runner's pid 1 when this program itself runs inside one), so a
@@ -315,7 +333,10 @@ LAUNCH = (
     "    _fields_ = [('e', ctypes.c_uint32), ('p', ctypes.c_uint32), ('i', ctypes.c_uint32)]\n"
     "if libc.capset(ctypes.byref(H(0x20080522, 0)), (D * 2)()) != 0:\n"
     "    die('capset')\n"
-    "os.execvp(sys.argv[1], sys.argv[1:])\n"
+    "try:\n"
+    "    os.execvp(sys.argv[1], sys.argv[1:])\n"
+    "except OSError:\n"
+    "    os._exit(127)\n"
 )
 WRAP = lambda av: [UNSHARE] + NS + ['--', sys.executable, '-I', '-S', '-c', LAUNCH] + av
 # design change B: no host session socket in the child env
@@ -403,6 +424,9 @@ try:
         emit('not_run', 'a process of the test command is still alive after the run, or its group cannot be checked', None, late)
     if late:
         emit('not_run', 'the suite hit the %d s deadline' % DEADLINE, None, True, counts(text, runner(argv)))
+    # 9.0.19 (#259 item 3): a run that did not start in the copy is no record, whatever its summary says
+    if did_not_start(text, code):
+        emit('not_run', NOT_STARTED, code)
     emit('ran', 'exit %d' % code, code, False, counts(text, runner(argv)))
 finally:
     shutil.rmtree(guard, ignore_errors=True)

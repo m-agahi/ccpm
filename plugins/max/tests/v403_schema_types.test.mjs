@@ -261,13 +261,22 @@ const READS = {
     "own.exit_code number-literal": CJ + "suite_result.exit_code",
     "own.failed integer": CJ + "suite_result.failed",
     "own.errors integer": CJ + "suite_result.errors",
+    // 9.0.19 (#259 item 1): set by script code (suiteRecord), never an agent value
+    "opts.suiteRecord.red boolean": PARSED_LOCAL,
+  },
+  // 9.0.19 (#259 item 1): the judge's own suite_result (an optional, Array.isArray-guarded key; each entry string-checked)
+  suitePreFail: {
+    "x object": CJ + "suite_result",
+    "x.preexisting_failures array": "parsed: an optional key of the judge's suite_result, read only through Array.isArray and a per-entry string check",
+    "t string": "parsed: an entry of preexisting_failures, string-checked here",
   },
   // 9.0.16 (#256): the suite record of the gates step's suite slot (digest- and args-checked by runGate)
   suiteRecord: {
     "x.passed integer": "prog:suite_run:passed",
-    "x.failed number-literal": "prog:suite_run:failed",
-    "x.errors number-literal": "prog:suite_run:errors",
+    "x.failed integer": "prog:suite_run:failed",
+    "x.errors integer": "prog:suite_run:errors",
     "x.timed_out boolean": "prog:suite_run:timed_out",
+    "x.exit_code integer": "prog:suite_run:exit_code",
     "x.exit_code number-literal": "prog:suite_run:exit_code",
     "tree string": PARSED_LOCAL,
   },
@@ -1661,7 +1670,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.18\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.18\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.19\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.19\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);

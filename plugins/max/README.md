@@ -2013,8 +2013,8 @@ real auto-mode probe (`/max:build-task probe`) on 9.0.15 shows the hook line in 
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.18/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.18/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.19/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.19/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/max/*/scripts`). A `*` there can
@@ -2261,6 +2261,14 @@ command runs in its own user, PID and mount namespace with its own /proc (`unsha
 the program's stdout through `/proc/<pid>/fd`; without a usable unshare the record is `not_run`. Known limit: the summary is text that the
 code under test can print, as it can when the judge runs the suite. The coder never runs the full suite; its `suite_result` is its last run of all
 frozen tests and is never a record. A suite relay that is missing, failed or broken is not retried and never stops the run.
+
+**Red records (9.0.19, yaadgaar #259).** A red run with integer counts (exit != 0, failed > 0 or errors > 0), under
+the same binding, is a record too. It first sends the coder back once in the same code round (labels `r<n>s`, edge
+`code.suite`, no new round counted) with the counts only; the format, hash, gate and suite steps then run again. A red
+record that is left goes to the judge, whose `suite_result` it then is; an approve on it is converted to `fix_code`
+unless the judge's own red run names A/B-proven pre-existing failures. A run that did not start in the copy (exit 126
+or 127, or a missing-module line in a red run: the copy has no ignored `node_modules` or `.venv`) is `not_run` with a
+fixed reason, so it never becomes a red record.
 
 - **Coverage** (gate 5): the added lines of the changed production `.py` files that no test ran,
   under the sealed pytest `test_cmd` and the coverage module, with the fleet's own rcfile (no

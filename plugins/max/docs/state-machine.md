@@ -86,6 +86,7 @@ The round cap is the bound of the site that takes the edge; `edge()` checks it a
 | `tests.fix` | TESTS | TESTS | 3 (`MAX_TEST_ROUNDS`) | yes | test judge revise, or a pre-freeze hook failure: the next test round of this testLoop (short path: 2 rounds) |
 | `code.fix` | CODE | CODE | 3 (`MAX_CODE_ROUNDS`) | yes | code judge fix_code, or a gate finding (contract, hash, held_out, coverage, security, mutation, obligations): the next code round (the shared code counter state.rounds.code) |
 | `code.tests` | CODE | TESTS | 3 (`MAX_CODE_ROUNDS`) | yes | code judge fix_tests: a testLoop, then a re-freeze, then the next code round |
+| `code.suite` | CODE | CODE | 3 (`MAX_CODE_ROUNDS`) | no | 9.0.19 (#259 item 2): a red suite record: the coder once more in the same code round (r<m>s), once per round, its round number the round's; no fingerprint (the round's fingerprint entry is the one its later loop-back writes) |
 | `code.aug` | CODE | TESTS | 1 | no | surviving mutants ruled tests: the augmentation round, once per run (augAt) |
 | `code.clippy` | CODE | TESTS | 1 | no | a clippy lint on a frozen test line (ADR-1490): one clippy round per run (clippyAt) |
 | `commit.hook` | COMMIT | CODE | 3 (`MAX_CODE_ROUNDS`) | yes | the commit was rejected by a repo commit hook: the next code round (shared code counter) |
@@ -127,18 +128,20 @@ Every `edge()` call, in source order, with the round the site passes.
 | 16 | `buildFromRef` | `code.fix` | `m` | yes |
 | 17 | `buildFromRef` | `code.fix` | `m` | yes |
 | 18 | `buildFromRef` | `code.clippy` | `1` | no |
-| 19 | `buildFromRef` | `replan.judge` | `1` | no |
-| 20 | `buildFromRef` | `code.fix` | `m` | yes |
-| 21 | `buildFromRef` | `code.tests` | `m` | yes |
-| 22 | `buildFromRef` | `code.fix` | `m` | yes |
+| 19 | `buildFromRef` | `code.suite` | `m` | no |
+| 20 | `buildFromRef` | `replan.judge` | `1` | no |
+| 21 | `buildFromRef` | `code.fix` | `m` | yes |
+| 22 | `buildFromRef` | `code.tests` | `m` | yes |
 | 23 | `buildFromRef` | `code.fix` | `m` | yes |
 | 24 | `buildFromRef` | `code.fix` | `m` | yes |
-| 25 | `buildFromRef` | `code.aug` | `1` | no |
-| 26 | `buildFromRef` | `code.aug` | `1` | no |
-| 27 | `buildFromRef` | `code.fix` | `m` | yes |
-| 28 | `buildFromRef` | `code.fix` | `m` | yes |
-| 29 | `buildFromRef` | `commit.hook` | `m` | yes |
-| 30 | `buildFromRef` | `replan.build` | `++state.loop.replans` | no |
+| 25 | `buildFromRef` | `code.fix` | `m` | yes |
+| 26 | `buildFromRef` | `code.fix` | `m` | yes |
+| 27 | `buildFromRef` | `code.aug` | `1` | no |
+| 28 | `buildFromRef` | `code.aug` | `1` | no |
+| 29 | `buildFromRef` | `code.fix` | `m` | yes |
+| 30 | `buildFromRef` | `code.fix` | `m` | yes |
+| 31 | `buildFromRef` | `commit.hook` | `m` | yes |
+| 32 | `buildFromRef` | `replan.build` | `++state.loop.replans` | no |
 
 ## Round loops and what is not an edge
 
