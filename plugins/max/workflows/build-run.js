@@ -7468,6 +7468,7 @@ const files=[augName(c0,m)];
 if(frozenFiles.includes(files[0]))halt("s","needs_human","code round "+m+": the augmentation file "+logPath(files[0])+" of "+c0.id+" is already a frozen test file; rename that test file in the plan","gates");
 if(m>=MAX_CODE_ROUNDS){
 lastRoundGate="mutation";
+edge("code.aug",1);
 codeOut("");
 }
 aug={c:Object.assign({},c0,{test_files:files}),orig:frozenFiles.slice(),files,mut:mutT.map((f)=>f.mutant),t:[]};
@@ -8163,7 +8164,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "411ce932c1950e8857aa14c734f40cf57a3f84fef068ac9b4f43e6dfb5afa62f";
+const RUN_SHA256 = "c9749e810033e39fdc5dc472bfbcc06dd1cbc6546df28f62ce44ee5ed07f2b06";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

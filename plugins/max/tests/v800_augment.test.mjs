@@ -339,6 +339,32 @@ test("9.0.15 #255: in round 3 the augmentation's own checks still stop first (a 
   assert.match(out.result.reason, /^code round 3: the mutation gate relayed surviving mutant\(s\) m3 with no site/);
 });
 
+test("9.0.15 #255 review: a round-3 augmentation over the run budget is the budget stop (the edge's checks before the rounds stop)", async () => {
+  const fix = (n) => ({ status: "ok", reason: "x", verdict: "fix_code", routed_findings: [{ target: "code", criterion: null, finding: "tidy " + n }], hash_check: { match: true, mismatched: [] }, suite_result: { command: "pytest", exit_code: 0 } });
+  const s = aug({
+    "role:fleet-code-judge:r1": fix(1),
+    "role:fleet-coder:r2": { status: "ok", reason: "x", changed_paths: ["src/x.py"] },
+    "hasher:post-coder:r2": { status: "ok", fingerprint: FP_K2, hashes: HASHES },
+    "role:fleet-code-judge:r2": fix(2),
+    "role:fleet-coder:r3": { status: "ok", reason: "x", changed_paths: ["src/x.py"] },
+    "hasher:post-coder:r3": { status: "ok", fingerprint: FP_M3, hashes: HASHES },
+    "infra:gates:r3": gates(SURV),
+    "hasher:fp-post:code-judge:r3": { status: "ok", fingerprint: FP_M3 },
+  });
+  delete s["infra:gates:r1"];
+  // 1.6M output tokens spent by the round-3 code judge (the run cap is 1.5M)
+  let total = 0;
+  s.__budget = { total: null, spent: () => total, remaining: () => Infinity };
+  s["role:fleet-code-judge:r3"] = () => ((total += 1600000), approve([EQ1, T3]));
+  const out = await run(s, ARGS);
+  assert.equal(out.result.status, "needs_human", out.result.reason);
+  assert.equal(out.result.stop_gate, "budget", out.result.reason);
+  assert.equal(out.result.stop_class, "safety");
+  assert.match(out.result.reason, /^run budget: 1600000 output tokens of 1500000 spent before the loop-back code\.aug round 1/);
+  const L3 = out.build.labels.slice(out.build.labels.indexOf("role:fleet-code-judge:r3"));
+  assert.ok(!L3.some((l) => /^(role:fleet-test-writer|role:fleet-test-judge|hasher:freeze)/.test(l)), L3.join(", "));
+});
+
 test("8.0.0 G6 cap: the round costs 13 more agents (10 capped) than the same round 2 by fix_code; the existing reserves cover it", async () => {
   const a = await run(aug(), ARGS);
   const b = await run(aug({ "role:fleet-code-judge:r1": approve([EQ1, { id: "m3", target: "code", reason: "x" }]), "hasher:post-coder:r2": { status: "ok", fingerprint: FP_K2, hashes: HASHES } }), ARGS);

@@ -5044,8 +5044,8 @@ changed production .rs files. The pytest and uv paths, the UV_PREFILL block and 
 ```text
 The code loop's last round (m = MAX_CODE_ROUNDS). #255: the fix_tests, clippy and augmentation loop-backs stop
 there with codeOut("") before testLoop/freeze: the fix_tests and clippy ones after their edge (a no-progress or
-budget stop still wins), the augmentation one after its own site, owner and file-name checks (their safety stops
-still win). #253: a fix_tests with no code finding, no test conflict and no earlier pass sets extraPass; the next
+budget stop still wins), the augmentation one after its own site, owner and file-name checks and after a second
+edge("code.aug", 1) site (pinned in v902), before frozenFiles, state.augFiles and state.augMut change. #253: a fix_tests with no code finding, no test conflict and no earlier pass sets extraPass; the next
 iteration skips the top-of-loop cap and the counter increment and runs round m again with the label token
 rk = m + "t" (every label of the loop, the held-out runner's included). After the coder: an ok status,
 frozen_tests_red_at_start === false and the post-coder tree equal to the freeze tree, else codeOut(""). The

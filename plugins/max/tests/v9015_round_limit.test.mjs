@@ -99,7 +99,7 @@ test("9.0.15 #255: the source guards the clippy and augmentation loop-backs of t
   assert.match(clip, /if \(m >= MAX_CODE_ROUNDS\) codeOut\(""\);/);
   // after the augmentation's own checks (site, owner, file name), before its writer
   const aug = loop.slice(loop.indexOf("if (frozenFiles.includes(files[0]))"), loop.indexOf("aug = { c: "));
-  assert.match(aug, /if \(m >= MAX_CODE_ROUNDS\) \{\s*lastRoundGate = "mutation";\s*codeOut\(""\);/);
+  assert.match(aug, /if \(m >= MAX_CODE_ROUNDS\) \{\s*lastRoundGate = "mutation";\s*edge\("code\.aug", 1\);\s*codeOut\(""\);/);
 });
 
 // ---------------------------------------------------------------- #253
@@ -129,6 +129,16 @@ test("9.0.15 #253: the test-only pass stops on the rounds when the coder changes
   const red = await run(lastRound(fixTests(TF), Object.assign({}, LOOP, PASS, { "role:fleet-coder:r3t": Object.assign({}, PASS["role:fleet-coder:r3t"], { frozen_tests_red_at_start: true }) })), ARGS);
   roundsStop(red);
   assert.ok(!red.labels.includes("role:fleet-code-judge:r3t"));
+});
+
+test("9.0.15 #253: a coder test conflict in the test-only pass stops on the rounds: no code judge, no commit", async () => {
+  const CONFLICT = { test: "tests/test_a.py", findings: ["S1"], why: "the new test expects 3 but AC1's example says 4" };
+  const out = await run(lastRound(fixTests(TF), Object.assign({}, LOOP, PASS, {
+    "role:fleet-coder:r3t": { status: "needs_human", reason: "frozen test contradicts AC1", changed_paths: null, suite_result: null, added_symbols: null, frozen_tests_red_at_start: false, obligations_done: null, test_conflict: CONFLICT },
+  })), ARGS);
+  roundsStop(out);
+  assert.ok(!out.labels.includes("role:fleet-code-judge:r3t"), out.labels.join(", "));
+  assert.ok(!out.labels.includes("infra:commit:r3t"));
 });
 
 test("9.0.15 #253: any loop-back of the test-only pass is the rounds' stop (fix_code, a second fix_tests)", async () => {

@@ -11,7 +11,9 @@ max 9.0.15 (yaadgaar `#255` with `#253`): the last code round.
   gave after the loop-back (the same reason, class, gate and options), before any test writer, test judge or
   freeze. Run wf_831642b1-1ae spent 580 s on such a loop-back. Every stop that fires before that point today
   still fires first: the fix_tests and clippy stops come after their loop-back edge (no-progress and budget stops
-  win), the augmentation stop after its own site, owner and file-name checks (their contract and gates stops win).
+  win), the augmentation stop after its own site, owner and file-name checks (their contract and gates stops win)
+  and after its `code.aug` edge (a pending safety stop and the run budget win), before any augmentation state is
+  set. A coder test conflict in the test-only pass stops on the rounds, with no code judge and no commit.
 - A last code round whose `fix_tests` verdict routes tests only no longer ends the run on the round limit
   (`#253`). Its tests and re-freeze run, then one test-only pass of round 3 (labels `r3t`, once per run; the
   round count stays 3, so every loop record bound holds): the coder is told to change no file, then the gates,
