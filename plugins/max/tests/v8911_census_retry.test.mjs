@@ -78,7 +78,8 @@ test("8.9.11 #125: a digest-mismatch first relay gets one retry on opus; a good 
     const rc = out.calls.filter((c) => c.label === RETRY);
     assert.equal(rc.length, 1, out.labels.join(", "));
     assert.equal(rc[0].opts.model, "opus");
-    assert.equal(rc[0].opts.agentType, "max:judge");
+    // 9.0.18 (#257): the retry is a pure program relay too: the slim max:relay (its fallback type max:judge)
+    assert.equal(rc[0].opts.agentType, "max:relay");
     // only the census command, on preflight's args
     assert.ok(rc[0].prompt.includes("/gate_tools.py' '/r' '" + AUDIT_IMAGE + "'"), rc[0].prompt);
     assert.ok(!/path_check\.py|session_project\.py|ToolSearch/.test(rc[0].prompt), "only the census runs");
@@ -120,7 +121,8 @@ test("8.9.11 #125: a retry whose digest mismatches, or with no result, is not us
       s[RETRY] = r;
       const out = await runOne(s, mode);
       assert.equal(out.result.status, mode.mode === "plan" ? "awaiting_confirmation" : "ok", out.result.reason);
-      assert.equal(retries(out), 1, out.labels.join(", "));
+      // 9.0.18 (#257): a null retry is a slim miss: its one fallback on max:judge, same label; never a third census
+      assert.deepEqual(out.calls.filter((c) => c.label === RETRY).map((c) => c.opts.agentType), r === null ? ["max:relay", "max:judge"] : ["max:relay"], out.labels.join(", "));
       assert.equal(out.labels.filter((l) => /^preflight/.test(l)).length, 1);
       const u = unusable(out);
       assert.equal(u.length, 1, out.logs.join("\n"));

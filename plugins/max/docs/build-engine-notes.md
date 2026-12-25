@@ -5103,3 +5103,21 @@ is outSnap only when the round had no contract drift. Review of #215: applyPlann
 plan_diff), and the full reply's drift retry runs under SCHEMAS[role]. schemaMiss covers type, enum, required, properties,
 additionalProperties and items, the keywords SCHEMAS use.
 ```
+
+### 9.0.18 (yaadgaar #257)
+
+```text
+relayT(prompt, opts) wraps agentT for the program relay paths (dispatch and its read retry, softDispatch, resetBuild,
+pathRecheckOne, censusAgent). slimType(opts) gives RELAY_AGENT for a JUDGE_AGENT or INFRA_AGENT call whose label is a
+SLIM_LABELS name, whole or before ":" (review of #216: read-only names only), while SLIM_RELAYS is true and state.slimOff is null; the call sites keep their own type, so
+dispatch's readRetry branch, the halt class and PR_STATE_READS still read the base type. slimMiss(schema, r) is "no
+result", "no object" or "a schema miss" (schemaMiss on the post-programSchema schema), fixed words only. A slim throw
+counts as a miss, except an engine Stop (gitdirStop, any halt inside agentT) and a throw once budget.remaining() is 0:
+both are rethrown, no fallback, no latch. On a miss,
+state.slimOff = "fallback" (the latch), then slimAgain(opts) refuses a base INFRA_AGENT call (a write step may have
+written) and a pending safety stop, else counts the fallback as the step's own retry (pathChecks, pages, tail; else
+one capped agent, the census too, refused at MAX_AGENTS); a refusal is a gate line and no stop and
+agentT runs once on opts as given. The answer goes back to the caller, whose digestRetry and args checks run on it.
+main(): args.slim_relays must be a boolean when present; false sets state.slimOff = "arg" before the first agent.
+state crosses the engine split seam, so the child keeps the switch and the latch.
+```

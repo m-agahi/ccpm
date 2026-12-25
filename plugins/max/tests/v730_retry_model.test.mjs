@@ -41,7 +41,8 @@ test("7.3.0 #67 A2: a sonnet pr-tests relay on other args is retried on opus", a
 test("7.3.0 #67 A2: the PATH re-check relay retry still runs on RELAY_RETRY_MODEL (sonnet)", async () => {
   const s = happy();
   let n = 0;
-  s.__mutate = { label: /^infra:path-check:/, fn: (r, prompt, real) => (/relay-retry$/.test(real) || n++ ? r : null) };
+  // 9.0.18 (#257): the first check is a slim relay: its null and its fallback's null (two calls) reach the relay retry
+  s.__mutate = { label: /^infra:path-check:/, fn: (r, prompt, real) => (/relay-retry$/.test(real) || n++ > 1 ? r : null) };
   const out = await runOne(s, ARGS);
   const l = out.labels.find((x) => /^infra:path-check:.*:relay-retry$/.test(x));
   assert.ok(l, out.labels.join(", "));

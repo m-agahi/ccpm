@@ -170,7 +170,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "9.0.17";
+const FLEET_VERSION = "9.0.18";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "max";
 // ONLY_ENGINE_BEGIN
@@ -314,7 +314,21 @@ const BUILDER_AGENT = "max:builder";
 const INFRA_AGENT = "max:infra-writer";
 // the yaadgaar write-back: edit_task, no Bash, no file writes
 const YAADGAAR_AGENT = "max:yaadgaar-writer";
-const AGENT_TYPES = [JUDGE_AGENT, BUILDER_AGENT, INFRA_AGENT, YAADGAAR_AGENT];
+// 9.0.18 (yaadgaar #257): the slim type of a pure program relay (agents/relay.md): a `tools:` allow list (Bash, Read,
+// StructuredOutput) and the judge's deny list, so it holds no privilege the judge or the infra writer lacks. No call
+// site names it: relayT picks it for a SLIM_LABELS label of a judge or infra-writer step (slimType)
+const RELAY_AGENT = "max:relay";
+const AGENT_TYPES = [JUDGE_AGENT, BUILDER_AGENT, INFRA_AGENT, YAADGAAR_AGENT, RELAY_AGENT];
+// 9.0.18 (#257): the shipped default of slim relays (false: every relay on its own type); args.slim_relays false
+// turns them off for one run (state.slimOff "arg"), and the first slim fallback for the rest of its run ("fallback")
+const SLIM_RELAYS = true;
+// the labels of the pure read-only program relays: each runs one shipped program and copies its JSON. Each entry ends
+// in ":"; a label is slim when it starts with the entry or is the entry without its ":" (slimType), so a later label
+// that only starts with the name is not slim. Review of
+// #216: no write relay (build-reset, purge, freeze-ref, format) is slim until a live run shows StructuredOutput under
+// the allow list: its first attempt may have written, so it has no fallback. The gates, the suite (ADR-1826), the
+// surfaces and every role keep their own type
+const SLIM_LABELS = ["hasher:", "infra:path-check:", "infra:hash-diff:", "infra:read-state:", "infra:policy:", "infra:gate-tools:"];
 const ROLE_AGENT = {
   "scope-and-plan": BUILDER_AGENT,
   "fleet-test-writer": BUILDER_AGENT,
@@ -3765,7 +3779,7 @@ async function resetBuild(tag, keys, phaseName, site) {
   const token = "reset-" + state.buildResets + ":" + state.nonce + ":" + chk;
   state.agents++;
   const ic = infraCall(label, buildDirPrompt({ args, repo: state.repo, token }), { schema: INFRA_SCHEMA, agentType: INFRA_AGENT, phase: phaseName });
-  const r = await agentT(ic.prompt, Object.assign({}, ic.opts, { label, model: infraModel(label) }));
+  const r = await relayT(ic.prompt, Object.assign({}, ic.opts, { label, model: infraModel(label) }));
   if (!r || r.status !== "ok") halt("s", "failed", label + " returned " + (r ? r.status + ": " + (r.reason || "no reason") : "no result") + "; the build dirs were not emptied");
   requireProgram(r, "build_dir", label);
   if (!relayDigestOk(r, progKeys("build_dir:reset"), "build_dir") || canonical(r.args) !== canonical(args) || canonical(r.dirs) !== canonical(keys.map(buildDirOf)))
@@ -4022,7 +4036,7 @@ async function pathRecheckOne(site, label, model, phaseName, repo) {
   const token = "recheck-" + state.pathChecks + ":" + state.nonce + ":" + site;
   state.agents++;
   const ic = infraCall(label, pathRecheckPrompt({ repo: repo || state.repo, token }), { schema: PATH_RECHECK_SCHEMA, agentType: JUDGE_AGENT, phase: phaseName });
-  const r = await agentT(ic.prompt, Object.assign({}, ic.opts, { label, model }));
+  const r = await relayT(ic.prompt, Object.assign({}, ic.opts, { label, model }));
   return { r, label, token, repo: repo || state.repo };
 }
 function pathRecheckEnd(x) {
@@ -4171,6 +4185,8 @@ const state = {
   mode: null,
   nonce: null,
   agents: 0,
+  // 9.0.18 (yaadgaar #257): null (slim relays on), "arg" (args.slim_relays false) or "fallback" (after a slim fallback)
+  slimOff: null,
   gateLog: [],
   findings: [],
   // the coder's follow_ups (followUpsOf)
@@ -4720,6 +4736,63 @@ async function agentT(prompt, opts) {
   gitdirStop(opts.label, r);
   return r;
 }
+// 9.0.18 (yaadgaar #257): the agent type of this call: RELAY_AGENT for a SLIM_LABELS label of a judge or infra-writer
+// step while slim relays are on; else null (the call's own type)
+function slimType(opts) {
+  if (!SLIM_RELAYS || state.slimOff || !opts || (opts.agentType !== JUDGE_AGENT && opts.agentType !== INFRA_AGENT)) return null;
+  const l = String(opts.label);
+  return SLIM_LABELS.some((p) => l.indexOf(p) === 0 || l === p.slice(0, -1)) ? RELAY_AGENT : null;
+}
+// why a slim relay's answer is unusable (fixed words only: no relayed text reaches a gate line), or null. A result
+// the call's schema accepts, status failed too, is usable: the caller's checks decide, as for any relay
+function slimMiss(schema, r) {
+  if (r == null) return "no result";
+  if (typeof r !== "object" || Array.isArray(r)) return "no object";
+  return schemaMiss(schema, r, "") ? "a schema miss" : null;
+}
+// why the fallback of opts may not run (fixed words), or null: it runs and is counted. Never for a write step (base type
+// INFRA_AGENT: its first attempt may have written; dispatch's null rule) nor with a pending safety stop (readRetry's
+// guard). It counts as that step's own retry does: a PATH re-check in pathChecks (outside the cap), a page or tail
+// agent outside it; any other, the census included, is one capped agent, skipped at the cap (the census retry's rule).
+// A refusal is no stop: the slim answer goes back to the caller, whose own handling is today's
+function slimAgain(opts) {
+  const label = String(opts.label);
+  if (opts.agentType === INFRA_AGENT) return "a write step (its first attempt may have written)";
+  if (state.stopLog.indexOf("safety") >= 0) return "a safety stop is pending";
+  const ex = label.indexOf("infra:path-check:") === 0 ? "pathChecks" : PAGE_RE.test(label) ? "pages" : TAIL_RE.test(label) || tailWriter(label) ? "tail" : null;
+  if (!ex && capped() + 1 > MAX_AGENTS) return "agent cap " + MAX_AGENTS + " reached";
+  if (ex) state[ex] = (state[ex] || 0) + 1;
+  state.agents++;
+  return null;
+}
+// 9.0.18 (#257, Max ruled): a program relay's agent call. A slim relay that returns null, no object or a schema miss,
+// or throws, runs ONCE more on the call's own type with the same prompt, label and model (no digest or args retry is
+// spent: the caller's checks run on that answer as on any relay); slim relays stay off for the rest of the run. The
+// docs leave open whether a `tools:` allow list keeps StructuredOutput; this keeps a run whole if it does not
+async function relayT(prompt, opts) {
+  const slim = slimType(opts);
+  if (!slim) return agentT(prompt, opts);
+  let r = null;
+  let why = null;
+  try {
+    r = await agentT(prompt, Object.assign({}, opts, { agentType: slim }));
+  } catch (e) {
+    // review of #257: an engine stop raised inside agentT (gitdirStop's integrity stop, any halt) is never a fallback,
+    // nor a throw once the turn's token budget is spent (the runtime throws then): both end the run as for any relay
+    if (e instanceof Stop || (typeof budget === "object" && !!budget && !!budget.total && typeof budget.remaining === "function" && budget.remaining() <= 0)) throw e;
+    why = "an error";
+  }
+  why = why || slimMiss(opts.schema, r);
+  if (!why) return r;
+  state.slimOff = "fallback";
+  const no = slimAgain(opts);
+  if (no) {
+    gate("slim-fallback: " + opts.label + " (" + why + ") not run: " + no + "; slim relays off for the rest of the run");
+    return r;
+  }
+  gate("slim-fallback: " + opts.label + " (" + why + "); once more on " + opts.agentType + "; slim relays off for the rest of the run");
+  return agentT(prompt, opts);
+}
 // 8.10.27 (yaadgaar #201): every program that runs git in a worktree first checks that the worktree's .git names
 // the worktree's own git dir (scripts/*.py fleet_gitdir); a mismatch exits 3 with GITDIR_MARK on stderr. A failed
 // relay of a program step whose reason carries the mark is a safety stop at the integrity gate. The mark only
@@ -4738,7 +4811,7 @@ async function dispatch(label, prompt, opts) {
   if (TAIL_RE.test(label) || tailWriter(label)) state.tail++;
   reserve(1, label);
   state.agents++;
-  let r = await agentT(ic.prompt, agentOpts(ic.opts, label, model));
+  let r = await relayT(ic.prompt, agentOpts(ic.opts, label, model));
   // 8.7.0 (#108 step 4): a null (a terminal API error or a skip) of a read-only step (judge type) runs once more on
   // the same type and label; a write step keeps the stop (its first attempt may have written). 9.0.8 (car 8): as
   // the edge retry.read, one tier up (readRetry)
@@ -4747,7 +4820,7 @@ async function dispatch(label, prompt, opts) {
     if (PAGE_RE.test(label)) state.pages++;
     if (TAIL_RE.test(label)) state.tail++;
     state.agents++;
-    r = await agentT(ic.prompt + READ_AGAIN, agentOpts(ic.opts, label, RETRY_UP[model]));
+    r = await relayT(ic.prompt + READ_AGAIN, agentOpts(ic.opts, label, RETRY_UP[model]));
   }
   if (r == null) halt(ic.opts.agentType === JUDGE_AGENT ? "t" : "s", "failed", "agent " + label + " returned no result");
   return digestRetry(label, prompt, opts, r, dispatch);
@@ -4829,7 +4902,7 @@ async function softDispatch(label, prompt, opts) {
     return null;
   }
   state.agents++;
-  const r = await agentT(ic.prompt, agentOpts(ic.opts, label, model));
+  const r = await relayT(ic.prompt, agentOpts(ic.opts, label, model));
   if (r == null) gate(label + " returned no result");
   return digestRetry(label, prompt, opts, r, softDispatch);
 }
@@ -4986,6 +5059,29 @@ function typeMatches(prop, v) {
   if (v === null) return types.indexOf("null") >= 0;
   const t = jsType(v);
   return types.some((x) => x === t || (x === "integer" && t === "number" && Number.isInteger(v)));
+}
+// the first place a value misses a schema (the keywords SCHEMAS use), or null; 9.0.18 (#257): in both dists (slimMiss)
+function schemaMiss(sc, v, at) {
+  if (!sc || typeof sc !== "object") return null;
+  if (sc.type !== undefined && !typeMatches(sc, v)) return at + ": type " + jsType(v);
+  if (sc.enum && v !== null && sc.enum.indexOf(v) < 0) return at + ": value " + JSON.stringify(v);
+  if (Array.isArray(v)) {
+    if (typeof sc.maxItems === "number" && v.length > sc.maxItems) return at + ": over " + sc.maxItems + " entries";
+    if (sc.items) for (let i = 0; i < v.length; i++) {
+      const m = schemaMiss(sc.items, v[i], at + "[" + i + "]");
+      if (m) return m;
+    }
+  } else if (v && typeof v === "object") {
+    for (const k of sc.required || []) if (!(k in v)) return at + ": missing " + k;
+    const props = sc.properties || {};
+    for (const k of Object.keys(v)) {
+      const sub = Object.prototype.hasOwnProperty.call(props, k) ? props[k] : sc.additionalProperties;
+      if (sub === false) return at + ": unknown key " + k;
+      const m = schemaMiss(sub, v[k], at ? at + "." + k : k);
+      if (m) return m;
+    }
+  }
+  return null;
 }
 
 function requireOk(who, r) {
@@ -5545,7 +5641,7 @@ const CENSUS_RULE = "; run it exactly as written: no shell variable, no cd, no p
 function censusAgent(label, model, repo, again) {
   state.agents++;
   const ic = infraCall(label, INFRA_STEP + "the gate tool census" + again + ". Read only; no edits" + ONE_CMD + CENSUS_RULE + ".\n" + inputsLine({ repo }) + RUN_600S + progCmd("gate_tools", [repo, AUDIT_IMAGE]) + "\n" + PRINTS_ONE + printsKeys("gate_tools") + ": " + relayAs("gate_tools") + ". Non-zero exit or not run -> status failed, gate_tools null, the error or refusal in reason.\nReturn {status, reason, gate_tools}.", { schema: GATE_TOOLS_SCHEMA, agentType: JUDGE_AGENT, phase: "Preflight" });
-  return agentT(ic.prompt, agentOpts(ic.opts, label, model));
+  return relayT(ic.prompt, agentOpts(ic.opts, label, model));
 }
 async function censusStep(repo) {
   const first = "infra:gate-tools:preflight";
@@ -6381,29 +6477,6 @@ const PLANNER_DELTA_SCHEMA = (() => {
   for (const k of Object.keys(DELTA_LISTS)) delta.properties[k] = list(k);
   return Object.assign({}, full, { properties: Object.assign({}, P, { delta }) });
 })();
-// the first place a value misses a schema (the keywords SCHEMAS use), or null
-function schemaMiss(sc, v, at) {
-  if (!sc || typeof sc !== "object") return null;
-  if (sc.type !== undefined && !typeMatches(sc, v)) return at + ": type " + jsType(v);
-  if (sc.enum && v !== null && sc.enum.indexOf(v) < 0) return at + ": value " + JSON.stringify(v);
-  if (Array.isArray(v)) {
-    if (typeof sc.maxItems === "number" && v.length > sc.maxItems) return at + ": over " + sc.maxItems + " entries";
-    if (sc.items) for (let i = 0; i < v.length; i++) {
-      const m = schemaMiss(sc.items, v[i], at + "[" + i + "]");
-      if (m) return m;
-    }
-  } else if (v && typeof v === "object") {
-    for (const k of sc.required || []) if (!(k in v)) return at + ": missing " + k;
-    const props = sc.properties || {};
-    for (const k of Object.keys(v)) {
-      const sub = Object.prototype.hasOwnProperty.call(props, k) ? props[k] : sc.additionalProperties;
-      if (sub === false) return at + ": unknown key " + k;
-      const m = schemaMiss(sub, v[k], at ? at + "." + k : k);
-      if (m) return m;
-    }
-  }
-  return null;
-}
 // {plan} the merged object, or {why} the reason the delta does not apply cleanly
 function applyPlannerDelta(base, r) {
   const d = r.delta;
@@ -12673,7 +12746,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "563381928e638c2e7026f3a80d3f4850fde5f978da2ce92f6709684ea2a04b00";
+const RUN_SHA256 = "9869d2eb1090119f87a5e8a60880ca1504b559bd5cb0552a1a7f4a8e94479ed2";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));
@@ -12953,6 +13026,12 @@ async function main(input) {
   // 6.3.0 (ADR-1239)
   if (input.unattended !== undefined && input.unattended !== true) stop("s", "needs_human", "args.unattended must be true or absent, got " + JSON.stringify(input.unattended));
   if (input.unattended === true) state.unattended = "arg";
+  // 9.0.18 (yaadgaar #257): the run-level off switch of slim relays, before the first agent
+  if (input.slim_relays !== undefined && typeof input.slim_relays !== "boolean") stop("s", "needs_human", "args.slim_relays must be true or false, got " + JSON.stringify(input.slim_relays));
+  if (input.slim_relays === false) {
+    state.slimOff = "arg";
+    gate("slim relays off (args.slim_relays false): every program relay runs on its own agent type");
+  }
   if (input.user_confirm !== undefined && CONFIRMS.indexOf(input.user_confirm) < 0) stop("s", "needs_human", "args.user_confirm must be the mode the user named, got " + JSON.stringify(input.user_confirm));
   if (input.brief_marker !== undefined && typeof input.brief_marker !== "boolean") stop("s", "needs_human", "args.brief_marker must be true or false, got " + JSON.stringify(input.brief_marker));
   // 4.0.0 (1990, S3)

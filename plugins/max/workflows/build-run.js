@@ -108,7 +108,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.17";
+const FLEET_VERSION="9.0.18";
 const PLUGIN_NAME="max";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -190,7 +190,10 @@ const JUDGE_AGENT="max:judge";
 const BUILDER_AGENT="max:builder";
 const INFRA_AGENT="max:infra-writer";
 const YAADGAAR_AGENT="max:yaadgaar-writer";
-const AGENT_TYPES=[JUDGE_AGENT,BUILDER_AGENT,INFRA_AGENT,YAADGAAR_AGENT];
+const RELAY_AGENT="max:relay";
+const AGENT_TYPES=[JUDGE_AGENT,BUILDER_AGENT,INFRA_AGENT,YAADGAAR_AGENT,RELAY_AGENT];
+const SLIM_RELAYS=true;
+const SLIM_LABELS=["hasher:","infra:path-check:","infra:hash-diff:","infra:read-state:","infra:policy:","infra:gate-tools:"];
 const ROLE_AGENT={
 "scope-and-plan":BUILDER_AGENT,
 "fleet-test-writer":BUILDER_AGENT,
@@ -2648,7 +2651,7 @@ state.buildResets++;
 const token="reset-"+state.buildResets+":"+state.nonce+":"+chk;
 state.agents++;
 const ic=infraCall(label,buildDirPrompt({args,repo:state.repo,token}),{schema:INFRA_SCHEMA,agentType:INFRA_AGENT,phase:phaseName});
-const r=await agentT(ic.prompt,Object.assign({},ic.opts,{label,model:infraModel(label)}));
+const r=await relayT(ic.prompt,Object.assign({},ic.opts,{label,model:infraModel(label)}));
 if(!r||r.status!=="ok")halt("s","failed",label+" returned "+(r?r.status+": "+(r.reason||"no reason"):"no result")+"; the build dirs were not emptied");
 requireProgram(r,"build_dir",label);
 if(!relayDigestOk(r,progKeys("build_dir:reset"),"build_dir")||canonical(r.args)!==canonical(args)||canonical(r.dirs)!==canonical(keys.map(buildDirOf)))
@@ -2832,7 +2835,7 @@ state.pathChecks++;
 const token="recheck-"+state.pathChecks+":"+state.nonce+":"+site;
 state.agents++;
 const ic=infraCall(label,pathRecheckPrompt({repo:repo||state.repo,token}),{schema:PATH_RECHECK_SCHEMA,agentType:JUDGE_AGENT,phase:phaseName});
-const r=await agentT(ic.prompt,Object.assign({},ic.opts,{label,model}));
+const r=await relayT(ic.prompt,Object.assign({},ic.opts,{label,model}));
 return{r,label,token,repo:repo||state.repo};
 }
 function pathRecheckEnd(x){
@@ -2954,6 +2957,7 @@ const state={
 mode:null,
 nonce:null,
 agents:0,
+slimOff:null,
 gateLog:[],
 findings:[],
 followUps:[],
@@ -3293,6 +3297,48 @@ spend(t);
 gitdirStop(opts.label,r);
 return r;
 }
+function slimType(opts){
+if(!SLIM_RELAYS||state.slimOff||!opts||(opts.agentType!==JUDGE_AGENT&&opts.agentType!==INFRA_AGENT))return null;
+const l=String(opts.label);
+return SLIM_LABELS.some((p)=>l.indexOf(p)===0||l===p.slice(0,-1))?RELAY_AGENT:null;
+}
+function slimMiss(schema,r){
+if(r==null)return"no result";
+if(typeof r!=="object"||Array.isArray(r))return"no object";
+return schemaMiss(schema,r,"")?"a schema miss":null;
+}
+function slimAgain(opts){
+const label=String(opts.label);
+if(opts.agentType===INFRA_AGENT)return"a write step (its first attempt may have written)";
+if(state.stopLog.indexOf("safety")>=0)return"a safety stop is pending";
+const ex=label.indexOf("infra:path-check:")===0?"pathChecks":PAGE_RE.test(label)?"pages":TAIL_RE.test(label)||tailWriter(label)?"tail":null;
+if(!ex&&capped()+1>MAX_AGENTS)return"agent cap "+MAX_AGENTS+" reached";
+if(ex)state[ex]=(state[ex]||0)+1;
+state.agents++;
+return null;
+}
+async function relayT(prompt,opts){
+const slim=slimType(opts);
+if(!slim)return agentT(prompt,opts);
+let r=null;
+let why=null;
+try{
+r=await agentT(prompt,Object.assign({},opts,{agentType:slim}));
+}catch(e){
+if(e instanceof Stop||(typeof budget==="object"&&!!budget&&!!budget.total&&typeof budget.remaining==="function"&&budget.remaining()<=0))throw e;
+why="an error";
+}
+why=why||slimMiss(opts.schema,r);
+if(!why)return r;
+state.slimOff="fallback";
+const no=slimAgain(opts);
+if(no){
+gate("slim-fallback: "+opts.label+" ("+why+") not run: "+no+"; slim relays off for the rest of the run");
+return r;
+}
+gate("slim-fallback: "+opts.label+" ("+why+"); once more on "+opts.agentType+"; slim relays off for the rest of the run");
+return agentT(prompt,opts);
+}
 const GITDIR_MARK="fleet gitdir check:";
 function gitdirStop(label,r){
 if(!r||typeof r!=="object"||r.status==="ok"||typeof r.reason!=="string"||r.reason.indexOf(GITDIR_MARK)<0)return;
@@ -3306,13 +3352,13 @@ if(PAGE_RE.test(label))state.pages++;
 if(TAIL_RE.test(label)||tailWriter(label))state.tail++;
 reserve(1,label);
 state.agents++;
-let r=await agentT(ic.prompt,agentOpts(ic.opts,label,model));
+let r=await relayT(ic.prompt,agentOpts(ic.opts,label,model));
 if(r==null&&ic.opts.agentType===JUDGE_AGENT&&readRetry(label)){
 autoDecide("transient","retry",label+" returned no result; once more on "+RETRY_UP[model]);
 if(PAGE_RE.test(label))state.pages++;
 if(TAIL_RE.test(label))state.tail++;
 state.agents++;
-r=await agentT(ic.prompt+READ_AGAIN,agentOpts(ic.opts,label,RETRY_UP[model]));
+r=await relayT(ic.prompt+READ_AGAIN,agentOpts(ic.opts,label,RETRY_UP[model]));
 }
 if(r==null)halt(ic.opts.agentType===JUDGE_AGENT?"t":"s","failed","agent "+label+" returned no result");
 return digestRetry(label,prompt,opts,r,dispatch);
@@ -3383,7 +3429,7 @@ gate("agent cap "+MAX_AGENTS+" reached: "+label+" not run");
 return null;
 }
 state.agents++;
-const r=await agentT(ic.prompt,agentOpts(ic.opts,label,model));
+const r=await relayT(ic.prompt,agentOpts(ic.opts,label,model));
 if(r==null)gate(label+" returned no result");
 return digestRetry(label,prompt,opts,r,softDispatch);
 }
@@ -3521,6 +3567,28 @@ const types=[].concat(prop.type);
 if(v===null)return types.indexOf("null")>=0;
 const t=jsType(v);
 return types.some((x)=>x===t||(x==="integer"&&t==="number"&&Number.isInteger(v)));
+}
+function schemaMiss(sc,v,at){
+if(!sc||typeof sc!=="object")return null;
+if(sc.type!==undefined&&!typeMatches(sc,v))return at+": type "+jsType(v);
+if(sc.enum&&v!==null&&sc.enum.indexOf(v)<0)return at+": value "+JSON.stringify(v);
+if(Array.isArray(v)){
+if(typeof sc.maxItems==="number"&&v.length>sc.maxItems)return at+": over "+sc.maxItems+" entries";
+if(sc.items)for(let i=0;i<v.length;i++){
+const m=schemaMiss(sc.items,v[i],at+"["+i+"]");
+if(m)return m;
+}
+}else if(v&&typeof v==="object"){
+for(const k of sc.required||[])if(!(k in v))return at+": missing "+k;
+const props=sc.properties||{};
+for(const k of Object.keys(v)){
+const sub=Object.prototype.hasOwnProperty.call(props,k)?props[k]:sc.additionalProperties;
+if(sub===false)return at+": unknown key "+k;
+const m=schemaMiss(sub,v[k],at?at+"."+k:k);
+if(m)return m;
+}
+}
+return null;
 }
 function requireOk(who,r){
 if(r.status==="ok")return r;
@@ -8205,7 +8273,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "563381928e638c2e7026f3a80d3f4850fde5f978da2ce92f6709684ea2a04b00";
+const RUN_SHA256 = "9869d2eb1090119f87a5e8a60880ca1504b559bd5cb0552a1a7f4a8e94479ed2";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

@@ -8,18 +8,22 @@
 //   max:infra-writer    write steps (git, gh, shipped programs, chunk files with Write) and fleet-pr-opener
 //                           (gh, and its body file with Write): no Edit
 //   max:yaadgaar-writer the yaadgaar write-back: mcp__yaadgaar__edit_task, no Bash, no file writes
+//   max:relay           9.0.18 (yaadgaar #257): the pure program relays (slim): a `tools:` allow list (Bash, Read,
+//                           StructuredOutput) over the judge's deny list; v9018_slim_relays pins it
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { ARGS, HERE, SOURCE, DIST, ROLE_NAMES, ROLE_TEXT, WANT_AGENT, wantAgent, happy, run, noUnscripted } from "./harness.mjs";
+import { ARGS, HERE, SOURCE, DIST, ROLE_NAMES, ROLE_TEXT, WANT_AGENT, wantAgent, happy, run, noUnscripted, RELAY_TYPE, slimLabel } from "./harness.mjs";
 
 const AGENTS_DIR = join(HERE, "..", "agents");
 const FILES = readdirSync(AGENTS_DIR).filter((f) => f.endsWith(".md")).sort();
 const TEXT = Object.fromEntries(FILES.map((f) => [f, readFileSync(join(AGENTS_DIR, f), "utf8")]));
 const TYPES = ["max:builder", "max:infra-writer", "max:judge", "max:yaadgaar-writer"];
+// 9.0.18 (#257): every agent file: the four deny-list types and the slim relay type
+const ALL_TYPES = TYPES.concat([RELAY_TYPE]).sort();
 const fileOf = (type) => type.split(":")[1] + ".md";
 
 function front(t) {
@@ -29,7 +33,9 @@ function front(t) {
 }
 function denied(type) {
   const fm = front(TEXT[fileOf(type)]);
-  assert.doesNotMatch(fm, /^tools:/m, type + ": a deny list only (an allow list drops StructuredOutput)");
+  // 9.0.18 (#257): only the slim relay type has an allow list (the docs leave open whether StructuredOutput survives
+  // one: its relays fall back to their own type, v9018_slim_relays); the four role and step types stay deny-list only
+  if (type !== RELAY_TYPE) assert.doesNotMatch(fm, /^tools:/m, type + ": a deny list only");
   const m = /^disallowedTools: (.*)$/m.exec(fm);
   assert.ok(m, type + ": disallowedTools");
   return m[1].split(",").map((x) => x.trim());
@@ -37,9 +43,9 @@ function denied(type) {
 
 // ------------------------------------------------------------------ agent files
 
-test("8.4.0 #25: the agent files are exactly the four max types", () => {
-  assert.deepEqual(FILES, TYPES.map(fileOf).sort());
-  for (const t of TYPES) assert.match(front(TEXT[fileOf(t)]), new RegExp("^name: " + t.split(":")[1] + "$", "m"));
+test("8.4.0 #25: the agent files are exactly the four max types (9.0.18: and max:relay)", () => {
+  assert.deepEqual(FILES, ALL_TYPES.map(fileOf).sort());
+  for (const t of ALL_TYPES) assert.match(front(TEXT[fileOf(t)]), new RegExp("^name: " + t.split(":")[1] + "$", "m"));
 });
 
 test("8.4.0 #25: every agents/*.md sets omitClaudeMd: true and model: inherit", () => {
@@ -114,7 +120,7 @@ const MUTATING_MCP = (() => {
 
 test("8.4.0 #25: every type keeps the judge's mutating yadgar/yaadgaar MCP denies; only the yaadgaar writer gets edit_task", () => {
   assert.ok(MUTATING_MCP.length > 50 && MUTATING_MCP.includes("mcp__yaadgaar__edit_task") && MUTATING_MCP.includes("mcp__yadgar__memorize"));
-  for (const t of TYPES) {
+  for (const t of ALL_TYPES) {
     const d = denied(t);
     const want = t === "max:yaadgaar-writer" ? MUTATING_MCP.filter((x) => x !== "mcp__yaadgaar__edit_task") : MUTATING_MCP;
     assert.deepEqual(d.filter((x) => x.startsWith("mcp__")), want, t);
@@ -127,6 +133,7 @@ test("8.4.0 #25: each type's built-in denies are exactly the tools its roles nev
   assert.deepEqual(builtIn("max:builder"), ["NotebookEdit"]);
   assert.deepEqual(builtIn("max:infra-writer"), ["Edit", "NotebookEdit"]);
   assert.deepEqual(builtIn("max:yaadgaar-writer"), ["Bash", "Write", "Edit", "NotebookEdit"]);
+  assert.deepEqual(builtIn(RELAY_TYPE), ["Write", "Edit", "NotebookEdit"]);
   for (const t of TYPES) for (const x of ["Read", "ToolSearch", "StructuredOutput", "mcp__yaadgaar__read_task"]) assert.ok(!denied(t).includes(x), t + " keeps " + x);
 });
 
@@ -137,7 +144,7 @@ function constOf(name) {
   assert.ok(m, name);
   return m[1];
 }
-const AGENT_CONSTS = 'const JUDGE_AGENT = "max:judge";\nconst BUILDER_AGENT = "max:builder";\nconst INFRA_AGENT = "max:infra-writer";\nconst YAADGAAR_AGENT = "max:yaadgaar-writer";\n';
+const AGENT_CONSTS = 'const JUDGE_AGENT = "max:judge";\nconst BUILDER_AGENT = "max:builder";\nconst INFRA_AGENT = "max:infra-writer";\nconst YAADGAAR_AGENT = "max:yaadgaar-writer";\nconst RELAY_AGENT = "max:relay";\n';
 const ROLE_WANT = {
   "scope-and-plan": "max:builder",
   "fleet-test-writer": "max:builder",
@@ -153,10 +160,10 @@ const ROLE_WANT = {
   "fleet-held-out-runner": "max:judge",
 };
 
-test("8.4.0 #25: the engine names the four types once, and ROLE_AGENT maps every role to its type", () => {
+test("8.4.0 #25: the engine names the four types once (9.0.18: and max:relay), and ROLE_AGENT maps every role to its type", () => {
   for (const line of AGENT_CONSTS.trim().split("\n")) assert.ok(SOURCE.includes("\n" + line), line);
   const types = Function(AGENT_CONSTS + "return " + constOf("AGENT_TYPES") + ";")();
-  assert.deepEqual([...types].sort(), TYPES);
+  assert.deepEqual([...types].sort(), ALL_TYPES);
   const roles = Function(AGENT_CONSTS + "return " + constOf("ROLE_AGENT") + ";")();
   assert.deepEqual(roles, ROLE_WANT);
   assert.deepEqual(Object.keys(roles).sort(), [...ROLE_NAMES].sort());
@@ -192,7 +199,8 @@ test("8.4.0 #25: WANT_AGENT has no catch-all, and the happy plan+build run dispa
   assert.equal(out.result.status, "ok", out.result.reason);
   const seen = new Set();
   for (const c of out.calls) {
-    const w = wantAgent(c.label);
+    // 9.0.18 (#257): a pure program relay runs as max:relay (v9018_slim_relays); its WANT_AGENT type is the fallback
+    const w = slimLabel(c.label) ? RELAY_TYPE : wantAgent(c.label);
     assert.ok(w, "no expected type for " + c.label);
     assert.equal(c.opts.agentType, w, c.label);
     seen.add(w);
@@ -202,7 +210,7 @@ test("8.4.0 #25: WANT_AGENT has no catch-all, and the happy plan+build run dispa
     if (/Run (this|each) /.test(c.prompt)) assert.ok(!d.includes("Bash"), c.label + " runs a command");
     if (/mcp__yaadgaar__edit_task/.test(c.prompt) && !/never edit/i.test(c.prompt)) assert.ok(!d.includes("mcp__yaadgaar__edit_task"), c.label + " edits a yaadgaar task");
   }
-  assert.deepEqual([...seen].sort(), TYPES, "the happy run uses every type");
+  assert.deepEqual([...seen].sort(), ALL_TYPES, "the happy run uses every type");
 });
 
 test("8.4.0 #25: agentT, the one agent() call, refuses a missing or unknown agent type", async () => {
@@ -226,8 +234,8 @@ test("8.4.0 #25: agentT, the one agent() call, refuses a missing or unknown agen
     got.push(o);
     return { status: "ok" };
   });
-  for (const t of TYPES) assert.deepEqual(await agentT("p", { label: "l", agentType: t }), { status: "ok" });
+  for (const t of ALL_TYPES) assert.deepEqual(await agentT("p", { label: "l", agentType: t }), { status: "ok" });
   for (const bad of [undefined, null, "", "general-purpose", "max:writer", "max:ledger-writer", "judge"])
     await assert.rejects(agentT("p", { label: "infra:x", agentType: bad }), (e) => e.status === "failed" && e.gate === "contract" && /no max agent type/.test(e.message), String(bad));
-  assert.equal(got.length, TYPES.length, "a refused call never reaches agent()");
+  assert.equal(got.length, ALL_TYPES.length, "a refused call never reaches agent()");
 });

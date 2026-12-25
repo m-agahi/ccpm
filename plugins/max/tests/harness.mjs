@@ -47,6 +47,13 @@ export const WANT_AGENT = [
   ],
 ];
 export const wantAgent = (label) => (WANT_AGENT.find(([re]) => re.test(label)) || [null, null])[1];
+// 9.0.18 (yaadgaar #257): the slim relay type and the labels it runs (SLIM_LABELS in the engine). A slim label runs
+// as max:relay while slim relays are on, and on its WANT_AGENT type after a fallback or with args.slim_relays false.
+// script.__slim = {label (string or RegExp), value}: a max:relay call of a matching label returns value (null, a
+// string, an object; "throw" throws) instead of its stub; the fallback on the base type then gets the stub
+export const RELAY_TYPE = "max:relay";
+export const SLIM_LABELS = ["hasher:", "infra:path-check:", "infra:hash-diff:", "infra:read-state:", "infra:policy:", "infra:gate-tools:"];
+export const slimLabel = (label) => SLIM_LABELS.some((p) => String(label).indexOf(p) === 0 || String(label) === p.slice(0, -1));
 // 8.0.0 G8: the temp dirs sec_scan.py refuses as a mount source (the agent podman shim refuses them)
 export const TEMP_ROOTS = ["/tmp", "/var/tmp", "/dev/shm"];
 export const underTemp = (p) => TEMP_ROOTS.some((t) => [t, existsSync(t) ? realpathSync(t) : t].some((r) => p === r || p.startsWith(r + "/")));
@@ -502,8 +509,18 @@ async function runOneCore(script, args0, sink) {
   const agent = async (prompt, opts = {}) => {
     const label = opts.label;
     // 8.4.0 (#25): every agent runs under a max agent type (agents/*.md, each with omitClaudeMd)
-    if (!AGENT_TYPES.includes(opts.agentType)) throw new Error("8.4.0 #25: agent " + label + " has no max agent type: " + JSON.stringify(opts.agentType));
-    if (opts.agentType !== wantAgent(label)) throw new Error("8.4.0 #25: agent " + label + " runs as " + opts.agentType + ", not its WANT_AGENT type " + wantAgent(label));
+    if (opts.agentType === RELAY_TYPE) {
+      if (!slimLabel(label) || wantAgent(label) !== "max:judge") throw new Error("#257: agent " + label + " runs as " + RELAY_TYPE + " but is no slim relay");
+      const sl = script.__slim;
+      if (sl && (sl.label instanceof RegExp ? sl.label.test(label) : sl.label === label)) {
+        calls.push({ label, prompt, opts, child: inChild.name });
+        if (sl.value === "throw") throw new Error("slim relay " + label + ": no StructuredOutput");
+        return sl.value && typeof sl.value === "object" ? JSON.parse(JSON.stringify(sl.value)) : sl.value;
+      }
+    } else {
+      if (!AGENT_TYPES.includes(opts.agentType)) throw new Error("8.4.0 #25: agent " + label + " has no max agent type: " + JSON.stringify(opts.agentType));
+      if (opts.agentType !== wantAgent(label)) throw new Error("8.4.0 #25: agent " + label + " runs as " + opts.agentType + ", not its WANT_AGENT type " + wantAgent(label));
+    }
     if (typeof prompt === "string" && (prompt.includes("python3 -I -c") || prompt.includes("<<'FLEET_") || prompt.includes("python3 -I - ")))
       throw new Error("AC-1993-1: prompt " + label + " pastes a program");
     // 5.0.7 (ledger 2020): an unscripted digest retry replays its step's script
@@ -1570,7 +1587,7 @@ export function verifyStub(store) {
 // script's own check (its PROGRAM_SHA256 table entry, 4.0.1) meets the file's. A stub that
 // names a program, or a __raw stub, is left alone.
 export const SCRIPTS_SRC = join(HERE, "..", "scripts");
-export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/max/9.0.17/scripts";
+export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/max/9.0.18/scripts";
 const GEN = await import(join(SCRIPTS_SRC, "gen.mjs"));
 // [[program name, sha256 the workflow's PROGRAM_SHA256 table holds]] (4.0.1)
 export const PROGRAMS = Object.entries(GEN.programs(SOURCE));

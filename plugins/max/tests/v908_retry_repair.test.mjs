@@ -102,11 +102,12 @@ test("9.0.8 car 8 retry.read: a denied census (no relay: the program did not run
   assert.equal(out.result.status, "awaiting_confirmation", out.result.reason);
   assert.equal(out.labels.filter((l) => l.indexOf("infra:gate-tools:preflight") === 0).length, 1);
   assert.deepEqual(RL(out), []);
-  // and a census agent's own null: the census step, never dispatch
+  // and a census agent's own null: the census step, never dispatch (9.0.18 #257: the slim null gets its one fallback
+  // on max:judge, same label, and that is no read retry)
   const n = happy();
   n["infra:gate-tools:preflight"] = null;
   const o2 = await runOne(n, ARGS);
-  assert.equal(o2.labels.filter((l) => l.indexOf("infra:gate-tools:preflight") === 0).length, 1);
+  assert.deepEqual(o2.calls.filter((c) => c.label.indexOf("infra:gate-tools:preflight") === 0).map((c) => c.label + "@" + c.opts.agentType), ["infra:gate-tools:preflight@max:relay", "infra:gate-tools:preflight@max:judge"]);
   assert.deepEqual(RL(o2), []);
 });
 
