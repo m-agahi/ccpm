@@ -331,7 +331,8 @@ test("9.0.11 #118 ruling 1: page agents sit outside the agent cap (a run at its 
   assert.ok(pageCalls(out).length >= 7);
   // and the source: counted apart before reserve, subtracted in capped(), a retry too; their own bound
   assert.match(SOURCE, /if \(PAGE_RE\.test\(label\)\) state\.pages\+\+;\n\s*if \(TAIL_RE\.test\(label\) \|\| tailWriter\(label\)\) state\.tail\+\+;\n\s*reserve\(1, label\);/);
-  assert.match(SOURCE, /return state\.agents - state\.pathChecks - state\.census - state\.buildResets - state\.tail - \(state\.pages \|\| 0\) - !!state\.lock;/);
+  // 9.0.16 (#256): + the suite record relays (state.suites), outside the cap as the census
+  assert.match(SOURCE, /return state\.agents - state\.pathChecks - state\.census - \(state\.suites \|\| 0\) - state\.buildResets - state\.tail - \(state\.pages \|\| 0\) - !!state\.lock;/);
   assert.match(SOURCE, /const MAX_PAGE_READS = 200;/);
 });
 

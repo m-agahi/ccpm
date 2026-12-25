@@ -442,8 +442,7 @@ test("8.0.0 G5: mutants runs as the 2nd slot of infra:gates:r<m> (no new agent, 
   assert.deepEqual(out.result.gates_not_run.find((x) => x.gate === "mutation"), { gate: "mutation", reason: "tool absent: no mutation run" });
   assert.ok(out.logs.includes("gate mutation: not_run (tool absent: no mutation run)"), out.logs.join("\n"));
   // the cap: unchanged (no new capped agent)
-  // 9.0.16 (#256): 12 since the suite record relay (one more agent per code round)
-  assert.match(SOURCE, /reserve\(12 \+ \(planFacts\.changed_symbols/);
+  assert.match(SOURCE, /reserve\(11 \+ \(planFacts\.changed_symbols/);
 });
 
 test("8.0.0 G5-2: an approve with an unruled survivor becomes fix_code; a bad target or a blank reason rules nothing", async () => {

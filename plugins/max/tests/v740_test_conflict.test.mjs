@@ -18,7 +18,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ARGS, PB, PC, PSHA, FP_K1, FP_TESTS, H, HASHES, happy, run, runOne, call, inputsOf, commitStub, stateJsonOf, spawnSync, pushArgsOf, onDists } from "./harness.mjs";
+import { ARGS, PB, PC, PSHA, FP_K1, FP_TESTS, H, HASHES, happy, run, runOne, call, inputsOf, commitStub, stateJsonOf, spawnSync, pushArgsOf } from "./harness.mjs";
 
 const U = { ...ARGS, unattended: true };
 const PC2 = "0123456789ab";
@@ -173,8 +173,7 @@ test("7.4.0 #61 Q4 (b): unattended with the PR open in one run: the rebuilt comm
   // 8.0.0 (G3): 90: the plan part runs the held-out store write (one capped agent)
   // 8.0.0 (G4): 91: the first build's code round 1 runs the held-out runner (one capped agent); the
   // re-planned build seals none ("not stored on a re-plan") and dispatches no runner
-  // 9.0.16 (#256): 93: each build's code round 1 runs the suite record relay (one capped agent)
-  assert.match(out.result.reason, /: 93 dispatched, 14 more needed/);
+  assert.match(out.result.reason, /: 91 dispatched, 14 more needed/);
   // 7.4.0 review A-M2: the head is the script's expected head (the approved sha), never the agent's superseded_head
   const eh = inputsOf(call(out, "infra:replan-reset").prompt).expected_head;
   assert.ok(decisions(out).includes("plan_wrong: build (pr-review re-plan 1: the auto gates, then the build in this run; the PR is open: the new commits go on its head " + eh + ", never force-pushed)"), decisions(out).join("\n"));
@@ -282,12 +281,7 @@ test("7.4.0 #61 Q4: an interactive run with the PR open still asks; a second re-
   assert.ok(!ask.labels.includes("role:fleet-intent-judge:replan"));
   assert.equal(commits(ask).length, 1);
   // the rebuilt run's code judge finds the plan wrong again: once per run, so it asks
-  // 9.0.16 (#256): the suite record relay of each build's code round (one capped agent each) puts this run at the
-  // 100-agent cap one step before the second re-plan's ask (100 dispatched, 1 more needed for
-  // infra:verify-plan-commit:replan); the cap is raised so this test still checks the ask itself
-  const s2 = q4({ "role:fleet-code-judge:r1": [happy()["role:fleet-code-judge:r1"], PLAN_WRONG] });
-  onDists(s2, (t) => t.split("const MAX_AGENTS=100;").join("const MAX_AGENTS=110;"));
-  const two = await runOne(s2, U);
+  const two = await runOne(q4({ "role:fleet-code-judge:r1": [happy()["role:fleet-code-judge:r1"], PLAN_WRONG] }), U);
   assert.equal(two.result.status, "awaiting_confirmation", two.result.reason);
   assert.ok(decisions(two).some((d) => /^plan_wrong: ask \(code-judge re-plan 2: the run already built one re-plan\)$/.test(d)), decisions(two).join("\n"));
   assert.equal(commits(two).length, 1);

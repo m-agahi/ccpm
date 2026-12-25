@@ -423,8 +423,7 @@ test("8.0.0 G2: a gate relay that errs twice stops at gate gates (one retry, ADR
 
 // 8.0.0 (G4): 10, the held-out runner is capped too
 test("8.0.0 G2: a code round reserves 9 agents (the gate is capped; G4: 10, with the held-out runner)", () => {
-  // 9.0.16 (#256): 12 since the suite record relay (one more agent per code round)
-  assert.match(SOURCE, /reserve\(12 \+ \(planFacts\.changed_symbols \? 1 : 0\)/);
+  assert.match(SOURCE, /reserve\(11 \+ \(planFacts\.changed_symbols \? 1 : 0\)/);
   assert.match(SOURCE, /\["infra:gates:", "sonnet"\]/);
 });
 

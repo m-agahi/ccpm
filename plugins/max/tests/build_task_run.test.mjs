@@ -4963,9 +4963,8 @@ test("2.1.0 agent cap 100: an auto run with a revise round and a review fix roun
   // 7.3.0 car 3: the post-PR state steps (after the first pr-opener) and the soft :ci tail too; with
   // them off the cap the CI write-back (infra:yaadgaar-*:ci) now runs instead of being cap-skipped
   const pr1 = out.calls.findIndex((c) => c.label === "role:fleet-pr-opener");
-  // 9.0.16 (#256): + one capped suite record relay per code round (2 here), so the run sits at the cap: the run lock
-  // claim (off the cap since 8.0.1 #76) is left out too, as capped() leaves it out
-  const work = out.calls.filter((c, i) => !/^infra:(path-check:|build-|pr-|orch-scan|ci-|fleet-cleanup|state:shipped|run-lock$)|^role:fleet-ci-classifier|^infra:[a-z:-]+:ci$/.test(c.label) && !(i > pr1 && /^infra:state:/.test(c.label)));
+  // 9.0.16 (#256): the suite record relays are outside the cap too (state.suites)
+  const work = out.calls.filter((c, i) => !/^infra:(path-check:|build-|pr-|orch-scan|ci-|fleet-cleanup|state:shipped|suite:)|^role:fleet-ci-classifier|^infra:[a-z:-]+:ci$/.test(c.label) && !(i > pr1 && /^infra:state:/.test(c.label)));
   assert.ok(out.calls.length > work.length, "the re-checks ran");
   assert.ok(work.length > 60, "dispatched " + work.length);
   assert.ok(work.length <= 100, "dispatched " + work.length + ": " + work.map((c) => c.label).join(", "));

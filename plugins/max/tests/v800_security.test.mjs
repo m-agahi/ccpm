@@ -532,8 +532,7 @@ test("8.0.0 G7: sec_scan runs as the 3rd slot of infra:gates:r<m> (no new agent)
   const cj = inputsOf(call(out, "role:fleet-code-judge:r1").prompt);
   assert.deepEqual(cj.script_findings.security, { status: "partial", reason: "container scan not run: no container runtime (podman or docker); always-on checks only", findings: [] });
   assert.deepEqual(out.result.gates_not_run.find((x) => x.gate === "security_scan"), { gate: "security_scan", reason: "container scan not run: no container runtime (podman or docker); always-on checks only" });
-  // 9.0.16 (#256): 12 since the suite record relay (one more agent per code round)
-  assert.match(SOURCE, /reserve\(12 \+ \(planFacts\.changed_symbols/);
+  assert.match(SOURCE, /reserve\(11 \+ \(planFacts\.changed_symbols/);
 });
 
 test("8.0.0 G7-1: an added shell=True line with no exemption turns an approve into fix_code; a reasoned exemption passes and security_scan leaves gates_not_run", async () => {

@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, rmSync, readFileSync, readdirSync, existsSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HERE, HAVE_PY, SOURCE, ARGS, FP_K1, happy, run, inputsOf, call, spawnSync, mutOut, coverOut, suiteOut, suiteArgsOf } from "./harness.mjs";
+import { HERE, HAVE_PY, SOURCE, ARGS, FP_K1, happy, run, inputsOf, call, spawnSync, mutOut, coverOut, suiteOut, suiteArgsOf, onDists } from "./harness.mjs";
 
 const PROG = join(HERE, "..", "scripts", "suite_run.py");
 const ROLES = join(HERE, "..", "roles");
@@ -415,6 +415,22 @@ test("9.0.16 #256 review nit: the suite_result the PR opener sees carries no log
   assert.ok(op, out.labels.join(", "));
   const sr = inputsOf(op.prompt).suite_result;
   assert.deepEqual(sr, { exit_code: 0, passed: 12, failed: 0, errors: null, command: "pytest" });
+});
+
+test("9.0.16 #256: the suite relay is outside the agent cap (state.suites, as the census): it never changes when a run stops", async () => {
+  // capped() leaves it out and suiteRelay reserves nothing; the code round reserves 11 (the count before 9.0.16)
+  assert.match(SOURCE, /return state\.agents - state\.pathChecks - state\.census - \(state\.suites \|\| 0\) - /);
+  const fn = SOURCE.slice(SOURCE.indexOf("async function suiteRelay("), SOURCE.indexOf("async function suiteRelay(") + 2000);
+  assert.ok(!/reserve\(/.test(fn.slice(0, fn.indexOf("\n}\n"))), "suiteRelay reserves nothing");
+  assert.match(SOURCE, /reserve\(11 \+ \(planFacts\.changed_symbols/);
+  // a run: at a cap of 28, infra:fleet-scan:push is the 28th capped agent of the happy build (9.0.8's count); with a
+  // green suite relay before it, the build still reaches it, so the relay took no capped agent
+  const s = happy({ script: { [SUITE_L]: gates() } });
+  onDists(s, (t) => t.split("const MAX_AGENTS=100;").join("const MAX_AGENTS=28;"));
+  const out = await run(s, ARGS);
+  assert.ok(out.labels.includes(SUITE_L), out.labels.join(", "));
+  assert.ok(out.labels.includes("infra:fleet-scan:push"), out.result.reason);
+  assert.ok(!/more needed for infra:fleet-scan:push|more needed for code round/.test(String(out.result.reason)), out.result.reason);
 });
 
 test("9.0.16 #256 design change: a failed, empty or missing suite relay is no record and never a stop", async () => {

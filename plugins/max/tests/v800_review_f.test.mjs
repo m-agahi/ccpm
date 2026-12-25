@@ -281,8 +281,7 @@ test("8.0.0 car F review M1: a held-out when/then in criteria examples, dont_car
 test("8.0.0 car F B-L2/B-L3: heldOutRun reserves its agent before it counts it; the code-round reserve counts infra:state:committed (11)", () => {
   const ho = SOURCE.slice(SOURCE.indexOf("async function heldOutRun("));
   assert.match(ho.slice(0, ho.indexOf("state.agents++") + 15), /reserve\(1, label\);\n\s+state\.agents\+\+/);
-  // 9.0.16 (#256): 12 since the suite record relay (one more agent per code round)
-  assert.match(SOURCE, /reserve\(12 \+ \(planFacts\.changed_symbols \? 1 : 0\)/);
+  assert.match(SOURCE, /reserve\(11 \+ \(planFacts\.changed_symbols \? 1 : 0\)/);
 });
 
 // B-L5: the db sweep fits a 180 s Bash call; the push probe's one 120 s dry run fits RUN_180S

@@ -4238,6 +4238,9 @@ const state = {
   pathChecks: 0,
   // 8.9.20 (#142): census step agents, outside the cap (the census was part of the preflight agent before)
   census: 0,
+  // 9.0.16 (#256): suite record relays, outside the cap as the census (an optional speed step that replaces the code
+  // judge's own suite run; it never changes when or how a run stops)
+  suites: 0,
   // build-dir resets, outside the cap like path checks
   buildResets: 0,
   buildScratch: null,
@@ -4623,7 +4626,7 @@ const J_CI_R = Object.assign({}, J_CI, { r: true });
 // ONLY_RUN_END
 function capped() {
   // 8.0.1 (#76): the run lock claim sits outside the cap too
-  return state.agents - state.pathChecks - state.census - state.buildResets - state.tail - (state.pages || 0) - !!state.lock;
+  return state.agents - state.pathChecks - state.census - (state.suites || 0) - state.buildResets - state.tail - (state.pages || 0) - !!state.lock;
 }
 // 2044, 2045, 2034: the PR tail sits outside the cap like path checks; CI-fix coder rounds still count
 const TAIL_RE = /^(infra:(pr-|orch-scan|ci-|fleet-cleanup|state:shipped)|role:fleet-ci-classifier)|^infra:[a-z:-]+:ci$/;
@@ -5653,10 +5656,10 @@ async function suiteRelay(label, args, phase) {
       "Return {status: \"ok\", reason, suite}.",
     { schema: INFRA_SCHEMA, agentType: JUDGE_AGENT, phase },
   );
-  // its own reserve, as the held-out runner's (the round's reserve also counts it); not dispatch(): no read retry
-  // (a rerun costs a full suite)
-  reserve(1, label);
+  // outside the agent cap (state.suites, as the census): no reserve, and the code round's reserve does not count it;
+  // not dispatch(): no read retry (a rerun costs a full suite)
   state.agents++;
+  state.suites++;
   const r = await agentT(ic.prompt, agentOpts(ic.opts, label, relayModel(label)));
   const x = r && r.status === "ok" ? r.suite : null;
   return x && relayDigestOk(x, progKeys("suite_run"), "suite_run") && canonical(x.args) === canonical(args) && GATE_STATUS.indexOf(x.status) >= 0 ? x : null;
@@ -11142,7 +11145,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       const rk = ex ? m + "t" : String(m);
       enter("CODE");
       lastRoundGate = null;
-      reserve(12 + (planFacts.changed_symbols ? 1 : 0) + (scriptPathsOf(planFacts.repo_obligations).length ? 1 : 0), "code round " + m);
+      reserve(11 + (planFacts.changed_symbols ? 1 : 0) + (scriptPathsOf(planFacts.repo_obligations).length ? 1 : 0), "code round " + m);
       const codeInputs = Object.assign({}, common, planCtx, planFacts, {
         criteria,
         frozen_tests: frozenFiles.slice(),
@@ -12492,7 +12495,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "d41f1c564c635f908bce2579b0acfcd278c71d61f68a7ad68dc56c0137213a13";
+const RUN_SHA256 = "74f2381eb9c053021b8cd7a3231bc5a6a138044c6aa2bd1a3c8a808247b405a1";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

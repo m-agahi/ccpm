@@ -2994,6 +2994,7 @@ review:null,
 repo:null,
 pathChecks:0,
 census:0,
+suites:0,
 buildResets:0,
 buildScratch:null,
 testCmd:null,
@@ -3227,7 +3228,7 @@ const J_BUILD_R=(b)=>Object.assign(J_BUILD(b),{r:true});
 const J_FIX_R=Object.assign({},J_FIX,{r:true});
 const J_CI_R=Object.assign({},J_CI,{r:true});
 function capped(){
-return state.agents-state.pathChecks-state.census-state.buildResets-state.tail-(state.pages||0)-!!state.lock;
+return state.agents-state.pathChecks-state.census-(state.suites||0)-state.buildResets-state.tail-(state.pages||0)-!!state.lock;
 }
 const TAIL_RE=/^(infra:(pr-|orch-scan|ci-|fleet-cleanup|state:shipped)|role:fleet-ci-classifier)|^infra:[a-z:-]+:ci$/;
 function tailWriter(l){
@@ -3875,8 +3876,8 @@ RUN_EXACT+progCmd("suite_run",args)+"\n"+PRINTS_ONE+printsKeys("suite_run")+": "
 "Return {status: \"ok\", reason, suite}.",
 {schema:INFRA_SCHEMA,agentType:JUDGE_AGENT,phase},
 );
-reserve(1,label);
 state.agents++;
+state.suites++;
 const r=await agentT(ic.prompt,agentOpts(ic.opts,label,relayModel(label)));
 const x=r&&r.status==="ok"?r.suite:null;
 return x&&relayDigestOk(x,progKeys("suite_run"),"suite_run")&&canonical(x.args)===canonical(args)&&GATE_STATUS.indexOf(x.status)>=0?x:null;
@@ -7231,7 +7232,7 @@ const m=state.rounds.code;
 const rk=ex?m+"t":String(m);
 enter("CODE");
 lastRoundGate=null;
-reserve(12+(planFacts.changed_symbols?1:0)+(scriptPathsOf(planFacts.repo_obligations).length?1:0),"code round "+m);
+reserve(11+(planFacts.changed_symbols?1:0)+(scriptPathsOf(planFacts.repo_obligations).length?1:0),"code round "+m);
 const codeInputs=Object.assign({},common,planCtx,planFacts,{
 criteria,
 frozen_tests:frozenFiles.slice(),
@@ -8204,7 +8205,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "d41f1c564c635f908bce2579b0acfcd278c71d61f68a7ad68dc56c0137213a13";
+const RUN_SHA256 = "74f2381eb9c053021b8cd7a3231bc5a6a138044c6aa2bd1a3c8a808247b405a1";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

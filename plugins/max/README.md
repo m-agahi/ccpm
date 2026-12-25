@@ -2244,7 +2244,7 @@ program has a deadline inside one Bash call (540 s; `sec_scan.py` 520 s). Not im
 dependency audit and the ruff unused-code check of the gates plan.
 
 **The suite record (9.0.16, yaadgaar #256).** After the gates step, its own read-only relay `infra:suite:r<n>`
-(sonnet, `max:judge`, capped) runs `suite_run.py`, which is no gate: the full `test_cmd` once on the judged tree, in
+(sonnet, `max:judge`, outside the agent cap) runs `suite_run.py`, which is no gate: the full `test_cmd` once on the judged tree, in
 a throwaway copy (a detached worktree with the tree read in), with the code judge's own env, not in the gate
 sandbox (the code judge's own run is not either; the repo's suite is red in the sandbox). The relay runs nothing
 else, so text the code under test writes can reach no coverage, mutation or security relay; its worst case is a

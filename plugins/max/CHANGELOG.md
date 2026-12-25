@@ -9,8 +9,8 @@ max 9.0.16 (yaadgaar `#256`): one full test-suite run per code round.
 - The full test suite runs once per code round, not twice (`#256`). Run wf_831642b1-1ae ran `npm test` 6 times in 3
   code rounds (about 210 s each): the coder ran it, then the code judge ran it again on the same tree. Now the new
   shipped program `suite_run.py <worktree> <tree> <test_cmd> <env json>` (program 56) runs the full `test_cmd` once,
-  in its own read-only relay `infra:suite:r<n>` after the gates step, before the code judge (one more capped agent
-  per code round). It runs in a throwaway copy of the
+  in its own read-only relay `infra:suite:r<n>` after the gates step, before the code judge (one more agent per
+  code round, outside the agent cap). It runs in a throwaway copy of the
   judged tree (a detached worktree with the tree read in; its write-tree must equal the tree), with the code
   judge's own env (`test_cmd.env`, then the judge's `test_env`). It prints status, reason, tree, exit_code,
   timed_out, passed, failed, errors and args, with a digest. The counts come only from the summary format of
@@ -36,6 +36,9 @@ max 9.0.16 (yaadgaar `#256`): one full test-suite run per code round.
   dropped before the test command, and the child env has no `DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR`,
   `SSH_AUTH_SOCK`, `DOCKER_HOST` or `TMUX`. Other host same-uid services (abstract sockets, the network) stay
   reachable; the relay boundary, not the namespace, is the protection.
+- The suite relay is outside the agent cap (`state.suites`, left out of `capped()` as the gate tool census is). It
+  is an optional speed step that replaces the code judge's own suite run, so it never changes when or how a run
+  stops; the code round still reserves 11 agents.
 - Third security review: the output is read only after the test command's process group is gone (killed, then probed
   for up to 5 s; a process still alive, or a group that cannot be checked, is `not_run`). Cargo counts pair each `test result:` line with its
   `running N tests` line (N is the sum of passed, failed, ignored and measured); node needs its whole summary block

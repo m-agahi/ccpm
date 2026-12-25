@@ -3043,6 +3043,7 @@ review:null,
 repo:null,
 pathChecks:0,
 census:0,
+suites:0,
 buildResets:0,
 buildScratch:null,
 testCmd:null,
@@ -3263,7 +3264,7 @@ const J_TASK=J(O_REPLAN,O_DIRECT,O_DROP);
 const J_SYMS=(s)=>J("edit the task so the plan does not change "+([].concat(s).filter((x)=>SYMBOL_RE.test(x)).slice(0,5).join(", ")||"these symbols")+" (narrower names or a smaller scope), then run plan again",O_DIRECT,O_DROP);
 const J_GATE=(g)=>J("run again with unattended: the "+g+" gate is then listed in gates_not_run","edit the task text so it does not require the "+g+" gate, then run plan again",O_DROP);
 function capped(){
-return state.agents-state.pathChecks-state.census-state.buildResets-state.tail-(state.pages||0)-!!state.lock;
+return state.agents-state.pathChecks-state.census-(state.suites||0)-state.buildResets-state.tail-(state.pages||0)-!!state.lock;
 }
 const TAIL_RE=/^(infra:(pr-|orch-scan|ci-|fleet-cleanup|state:shipped)|role:fleet-ci-classifier)|^infra:[a-z:-]+:ci$/;
 function tailWriter(l){
@@ -6691,7 +6692,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "d41f1c564c635f908bce2579b0acfcd278c71d61f68a7ad68dc56c0137213a13";
+const RUN_SHA256 = "74f2381eb9c053021b8cd7a3231bc5a6a138044c6aa2bd1a3c8a808247b405a1";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
