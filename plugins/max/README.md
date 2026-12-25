@@ -2364,13 +2364,13 @@ the 8.3.5 canary (`max:judge`) showed none of them with the field set. `agentT`,
 `agent()` call, refuses a call with no max agent type (`stop_gate: "contract"`), and
 `roleAgent` takes each role's type from `ROLE_AGENT`. The types and their tools:
 
-| agent type            | runs                                                                                                                                                                                                                                                   | denies                          |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------- |
-| `max:judge`           | the judges, `plan-audit`, `fleet-ci-classifier`, `fleet-held-out-runner`, and every read-only infra step (preflight, intake, hasher, reads, scans, gates, `pr_state` view and logs)                                                                    | Write, Edit, NotebookEdit       |
-| `max:builder`         | `scope-and-plan` (the plan doc), `fleet-test-writer`, `fleet-coder`                                                                                                                                                                                    | NotebookEdit                    |
-| `max:infra-writer`    | `fleet-pr-opener` (gh, its body file) and every infra write step (workspace, run lock, build dirs, format, plan commit, chunk writers, state and freeze refs, held-out store, commit, push, PR state changes, re-plan, test DB, comment post)          | Edit, NotebookEdit              |
-| `max:yaadgaar-writer` | `infra:yaadgaar-writeback`                                                                                                                                                                                                                             | Bash, Write, Edit, NotebookEdit |
-| `max:relay`           | 9.0.18: the pure program relays of judge and infra-writer steps (`SLIM_LABELS`: hasher, PATH check, hash diff, run-state read, policy, gate tool census, build dir reset, bytecode purge, freeze ref, format); allow list Bash, Read, StructuredOutput | Write, Edit, NotebookEdit       |
+| agent type            | runs                                                                                                                                                                                                                                          | denies                          |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| `max:judge`           | the judges, `plan-audit`, `fleet-ci-classifier`, `fleet-held-out-runner`, and every read-only infra step (preflight, intake, hasher, reads, scans, gates, `pr_state` view and logs)                                                           | Write, Edit, NotebookEdit       |
+| `max:builder`         | `scope-and-plan` (the plan doc), `fleet-test-writer`, `fleet-coder`                                                                                                                                                                           | NotebookEdit                    |
+| `max:infra-writer`    | `fleet-pr-opener` (gh, its body file) and every infra write step (workspace, run lock, build dirs, format, plan commit, chunk writers, state and freeze refs, held-out store, commit, push, PR state changes, re-plan, test DB, comment post) | Edit, NotebookEdit              |
+| `max:yaadgaar-writer` | `infra:yaadgaar-writeback`                                                                                                                                                                                                                    | Bash, Write, Edit, NotebookEdit |
+| `max:relay`           | 9.0.18: the pure read-only program relays (`SLIM_LABELS`: hasher, PATH check, hash diff, run-state read, policy, gate tool census); allow list Bash, Read, StructuredOutput                                                                   | Write, Edit, NotebookEdit       |
 
 Each type also denies the mutating yadgar and yaadgaar MCP tools (the yaadgaar writer keeps
 `mcp__yaadgaar__edit_task`). Dropping CLAUDE.md also drops the user's safety rules, so each agent
@@ -2381,8 +2381,8 @@ No Hook Bypass and No Co-Author Attribution. `tests/v840_agent_types.test.mjs` p
 sha256 and, where `~/.claude/agent-instructions.md` exists, its bytes against those sections.
 
 **Slim relays (9.0.18, yaadgaar #257).** On Claude Code 2.1.346 a `max:judge` relay got 175 tool schemas inline (about
-140k tokens a call) and a `max:infra-writer` relay about 80k. A pure program relay runs the command its prompt gives
-and copies the JSON, so `relayT` runs it as `max:relay`: a `tools:` allow list (Bash, Read, StructuredOutput) over the
+140k tokens a call) and a `max:infra-writer` relay about 80k. A pure read-only program relay runs the command its prompt
+gives and copies the JSON, so `relayT` runs it as `max:relay`: a `tools:` allow list (Bash, Read, StructuredOutput) over the
 judge's deny list, so it holds no privilege the judge or the infra writer lacks. No call site names the type; every
 gate, digest, args check and stop of the step is unchanged. The Claude Code docs leave open whether a `tools:` allow
 list keeps StructuredOutput and cuts the schema tokens, and whether `omitClaudeMd` then takes effect. So a slim relay
@@ -2390,8 +2390,10 @@ that returns null, no object or a schema miss, or throws, runs once more on its 
 and model (gate line `slim-fallback: <label> ...`). An engine stop raised inside the slim call (the gitdir integrity
 stop, any halt) and a throw once the token budget is spent end the run as before: never a fallback. The caller's digest and args checks run on that answer as on any
 relay; no digest retry is spent. A valid answer, status failed too, is never a fallback. The fallback counts as the
-step's own retry does (a PATH re-check and a build dir reset outside the agent cap, any other one capped agent,
-skipped at the cap with no stop). The first fallback turns slim relays off for the rest of the run. Off switches:
+step's own retry does (a PATH re-check outside the agent cap, any other, the census too, one capped agent, skipped at
+the cap with no stop). There is no fallback while a safety stop is pending, and never for a write step: the write
+relays (build dir reset, purge, freeze ref, format) stay on `max:infra-writer`, since their first attempt may have
+written. The first fallback turns slim relays off for the rest of the run. Off switches:
 `args.slim_relays: false` (one run, from the first agent; gate line `slim relays off`) and `SLIM_RELAYS` in the
 source (the shipped default).
 

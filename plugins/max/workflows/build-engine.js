@@ -193,7 +193,7 @@ const YAADGAAR_AGENT="max:yaadgaar-writer";
 const RELAY_AGENT="max:relay";
 const AGENT_TYPES=[JUDGE_AGENT,BUILDER_AGENT,INFRA_AGENT,YAADGAAR_AGENT,RELAY_AGENT];
 const SLIM_RELAYS=true;
-const SLIM_LABELS=["hasher:","infra:path-check:","infra:hash-diff:","infra:read-state","infra:policy","infra:gate-tools:","infra:build-reset:","infra:purge-bytecode","infra:freeze-ref","infra:format-"];
+const SLIM_LABELS=["hasher:","infra:path-check:","infra:hash-diff:","infra:read-state:","infra:policy:","infra:gate-tools:"];
 const ROLE_AGENT={
 "scope-and-plan":BUILDER_AGENT,
 "fleet-test-writer":BUILDER_AGENT,
@@ -3341,19 +3341,22 @@ return r;
 function slimType(opts){
 if(!SLIM_RELAYS||state.slimOff||!opts||(opts.agentType!==JUDGE_AGENT&&opts.agentType!==INFRA_AGENT))return null;
 const l=String(opts.label);
-return SLIM_LABELS.some((p)=>l.indexOf(p)===0)?RELAY_AGENT:null;
+return SLIM_LABELS.some((p)=>l.indexOf(p)===0||l===p.slice(0,-1))?RELAY_AGENT:null;
 }
 function slimMiss(schema,r){
 if(r==null)return"no result";
 if(typeof r!=="object"||Array.isArray(r))return"no object";
 return schemaMiss(schema,r,"")?"a schema miss":null;
 }
-function slimAgain(label){
-const ex=label.indexOf("infra:path-check:")===0?"pathChecks":label.indexOf("infra:build-reset:")===0?"buildResets":PAGE_RE.test(label)?"pages":TAIL_RE.test(label)||tailWriter(label)?"tail":null;
-if(!ex&&capped()+1>MAX_AGENTS)return false;
+function slimAgain(opts){
+const label=String(opts.label);
+if(opts.agentType===INFRA_AGENT)return"a write step (its first attempt may have written)";
+if(state.stopLog.indexOf("safety")>=0)return"a safety stop is pending";
+const ex=label.indexOf("infra:path-check:")===0?"pathChecks":PAGE_RE.test(label)?"pages":TAIL_RE.test(label)||tailWriter(label)?"tail":null;
+if(!ex&&capped()+1>MAX_AGENTS)return"agent cap "+MAX_AGENTS+" reached";
 if(ex)state[ex]=(state[ex]||0)+1;
 state.agents++;
-return true;
+return null;
 }
 async function relayT(prompt,opts){
 const slim=slimType(opts);
@@ -3369,8 +3372,9 @@ why="an error";
 why=why||slimMiss(opts.schema,r);
 if(!why)return r;
 state.slimOff="fallback";
-if(!slimAgain(opts.label)){
-gate("slim-fallback: "+opts.label+" ("+why+") not run: agent cap "+MAX_AGENTS+" reached; slim relays off for the rest of the run");
+const no=slimAgain(opts);
+if(no){
+gate("slim-fallback: "+opts.label+" ("+why+") not run: "+no+"; slim relays off for the rest of the run");
 return r;
 }
 gate("slim-fallback: "+opts.label+" ("+why+"); once more on "+opts.agentType+"; slim relays off for the rest of the run");
@@ -6879,7 +6883,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "c141b9b49590fc94eb655e1a47a3bf33ae870bbc26da59932bebb90f10815dbd";
+const RUN_SHA256 = "9869d2eb1090119f87a5e8a60880ca1504b559bd5cb0552a1a7f4a8e94479ed2";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

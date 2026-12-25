@@ -7768,8 +7768,7 @@ test("3.0.0 fixers: writers' test files are formatted before the ownership hash 
   assert.equal(out.result.status, "ok", out.result.reason);
   const l = out.labels;
   const ft = call(out, "infra:format-tests:r1");
-  // 9.0.18 (#257): the fixer program writes; its relay is the slim max:relay (fallback max:infra-writer), never max:judge
-  assert.equal(ft.opts.agentType, "max:relay", "the fixers' relay is the slim max:relay (9.0.18 #257), not max:judge");
+  assert.equal(ft.opts.agentType, "max:infra-writer", "the fixers write: max:infra-writer (8.4.0 #25), not max:judge");
   // 8.9.21 (#147): format-tests asks for the default formatter checks
   assert.deepEqual(inputsOf(ft.prompt).select, { paths: ["tests/test_a.py", "tests/test_b.py"], default_checks: true });
   assert.deepEqual(inputsOf(ft.prompt).frozen, []);

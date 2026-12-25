@@ -11,20 +11,26 @@ digest and stop stays as it was.
   `disallowedTools`, `omitClaudeMd: true`, `model: inherit`, the safety block. It holds no privilege the judge or the
   infra writer lacks; if the runtime ignored the allow list it would still be the judge.
 - `relayT`, the agent call of every program relay path (`dispatch`, `softDispatch`, `resetBuild`, `pathRecheckOne`,
-  `censusAgent`). A judge or infra-writer step whose label starts with one of `SLIM_LABELS` (`hasher:`,
-  `infra:path-check:`, `infra:hash-diff:`, `infra:read-state`, `infra:policy`, `infra:gate-tools:`,
-  `infra:build-reset:`, `infra:purge-bytecode`, `infra:freeze-ref`, `infra:format-`) runs as `max:relay`. The gates,
-  the suite (ADR-1826), the surfaces and every role keep their own type.
+  `censusAgent`). A read-only relay whose label is one of `SLIM_LABELS` (`hasher`, `infra:path-check`,
+  `infra:hash-diff`, `infra:read-state`, `infra:policy`, `infra:gate-tools`, each stored with a trailing `:`), whole or followed by `:`, runs as
+  `max:relay`. The write relays, the gates, the suite (ADR-1826), the surfaces and every role keep their own type.
 - Mandatory fallback (Max): a slim relay that returns null, no object or a schema miss (`schemaMiss` on the call's
   schema), or throws, runs once more on its own type with the same prompt, label and model, and logs
   `slim-fallback: <label> (<fixed reason>)`. The caller's digest and args checks run on that answer; no digest or
   args retry is spent, and the fallback is never a stop. A valid answer with status failed is no fallback. It counts
-  as the step's own retry: a PATH re-check in `pathChecks` and a reset in `buildResets` (outside the cap), any other
-  one capped agent, skipped at the cap (the census retry rule). The first fallback turns slim relays off for the rest
+  as the step's own retry: a PATH re-check in `pathChecks` (outside the cap), any other (the census too) one capped
+  agent, skipped at the cap (the census retry rule). The first fallback turns slim relays off for the rest
   of the run (`state.slimOff = "fallback"`), so a runtime that drops StructuredOutput costs one agent a run.
 - Review (fail-open, blocking): an engine stop raised inside the slim call (`gitdirStop`'s integrity stop, any halt),
   and a throw once the turn's token budget is spent, are rethrown: never a fallback, no latch. A slim hasher whose
   program refused the worktree stops at `integrity` as before.
+- Review of #216 (blocking: a fallback would re-run a write step that may have written, e.g. a format run whose
+  fixer rewrote a frozen file, and hide that hash stop): the write relays (`infra:build-reset:`,
+  `infra:purge-bytecode`, `infra:freeze-ref`, `infra:format-`) leave `SLIM_LABELS` and run as `max:infra-writer`
+  again, until a live run shows StructuredOutput under the allow list. `relayT` also refuses a fallback for any call
+  whose base type is `max:infra-writer`, and while a safety stop is pending (`readRetry`'s guard). A label matches a
+  `SLIM_LABELS` name whole or before `:`, so a later label that only starts with a name is not slim. `relay.md`
+  states the read-only rule of `judge.md`.
 - Off switches: `args.slim_relays` (`false` turns slim relays off for the run from the first agent, gate line
   `slim relays off (args.slim_relays false)`; any other non-boolean stops at `needs_human`) and the source constant
   `SLIM_RELAYS` (the shipped default, `true`).

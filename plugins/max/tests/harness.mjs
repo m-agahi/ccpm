@@ -52,8 +52,8 @@ export const wantAgent = (label) => (WANT_AGENT.find(([re]) => re.test(label)) |
 // script.__slim = {label (string or RegExp), value}: a max:relay call of a matching label returns value (null, a
 // string, an object; "throw" throws) instead of its stub; the fallback on the base type then gets the stub
 export const RELAY_TYPE = "max:relay";
-export const SLIM_LABELS = ["hasher:", "infra:path-check:", "infra:hash-diff:", "infra:read-state", "infra:policy", "infra:gate-tools:", "infra:build-reset:", "infra:purge-bytecode", "infra:freeze-ref", "infra:format-"];
-export const slimLabel = (label) => SLIM_LABELS.some((p) => String(label).indexOf(p) === 0);
+export const SLIM_LABELS = ["hasher:", "infra:path-check:", "infra:hash-diff:", "infra:read-state:", "infra:policy:", "infra:gate-tools:"];
+export const slimLabel = (label) => SLIM_LABELS.some((p) => String(label).indexOf(p) === 0 || String(label) === p.slice(0, -1));
 // 8.0.0 G8: the temp dirs sec_scan.py refuses as a mount source (the agent podman shim refuses them)
 export const TEMP_ROOTS = ["/tmp", "/var/tmp", "/dev/shm"];
 export const underTemp = (p) => TEMP_ROOTS.some((t) => [t, existsSync(t) ? realpathSync(t) : t].some((r) => p === r || p.startsWith(r + "/")));
@@ -510,7 +510,7 @@ async function runOneCore(script, args0, sink) {
     const label = opts.label;
     // 8.4.0 (#25): every agent runs under a max agent type (agents/*.md, each with omitClaudeMd)
     if (opts.agentType === RELAY_TYPE) {
-      if (!slimLabel(label) || ["max:judge", "max:infra-writer"].indexOf(wantAgent(label)) < 0) throw new Error("#257: agent " + label + " runs as " + RELAY_TYPE + " but is no slim relay");
+      if (!slimLabel(label) || wantAgent(label) !== "max:judge") throw new Error("#257: agent " + label + " runs as " + RELAY_TYPE + " but is no slim relay");
       const sl = script.__slim;
       if (sl && (sl.label instanceof RegExp ? sl.label.test(label) : sl.label === label)) {
         calls.push({ label, prompt, opts, child: inChild.name });

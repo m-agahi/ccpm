@@ -28,7 +28,9 @@ const field = (fm, k) => {
   return m ? m[1] : null;
 };
 const list = (v) => (v || "").split(",").map((x) => x.trim()).filter(Boolean);
-const WANT_LABELS = ["hasher:", "infra:path-check:", "infra:hash-diff:", "infra:read-state", "infra:policy", "infra:gate-tools:", "infra:build-reset:", "infra:purge-bytecode", "infra:freeze-ref", "infra:format-"];
+const WANT_LABELS = ["hasher:", "infra:path-check:", "infra:hash-diff:", "infra:read-state:", "infra:policy:", "infra:gate-tools:"];
+// review of #216: the write relays stay on max:infra-writer (no slim type, no fallback)
+const WRITE_LABELS = ["infra:build-reset:coder:r1", "infra:purge-bytecode:freeze-f1", "infra:freeze-ref:f1", "infra:format-code:r1", "infra:format-tests:r1", "infra:format-plan"];
 
 // ------------------------------------------------------------------ the agent file
 
@@ -83,7 +85,7 @@ function fnOf(name) {
 }
 const SCHEMA = { type: "object", required: ["status", "reason"], properties: { status: { type: "string", enum: ["ok", "failed", "needs_human"] }, reason: { type: ["string", "null"] } } };
 function harnessT(results, over = {}) {
-  const state = Object.assign({ agents: 0, pathChecks: 0, buildResets: 0, pages: 0, tail: 0, slimOff: null, gateLog: [] }, over.state || {});
+  const state = Object.assign({ agents: 0, pathChecks: 0, buildResets: 0, pages: 0, tail: 0, slimOff: null, gateLog: [], stopLog: [] }, over.state || {});
   const calls = [];
   const env = {
     state,
@@ -102,7 +104,7 @@ function harnessT(results, over = {}) {
   const budget = over.budget === undefined ? undefined : over.budget;
   const src =
     'const JUDGE_AGENT = "max:judge";\nconst INFRA_AGENT = "max:infra-writer";\nconst RELAY_AGENT = "max:relay";\nconst MAX_AGENTS = 100;\n' +
-    "const SLIM_RELAYS = " + (over.on === false ? "false" : "true") + ";\nconst SLIM_LABELS = " + constOf("SLIM_LABELS") + ";\n" +
+    "const SLIM_RELAYS = " + (over.on === false ? "false" : "true") + ";\nconst SLIM_LABELS = " + (over.labels || constOf("SLIM_LABELS")) + ";\n" +
     "const PAGE_RE = /^infra:page:/;\nconst TAIL_RE = /^never$/;\nconst tailWriter = () => false;\n" +
     [fnOf("jsType"), fnOf("typeMatches"), fnOf("schemaMiss"), fnOf("slimType"), fnOf("slimMiss"), fnOf("slimAgain"), fnOf("relayT")].join("\n") +
     "\nreturn relayT;";
@@ -121,8 +123,16 @@ test("9.0.18 #257: a slim label of a judge or infra-writer step runs as max:rela
   for (const [label, at, want] of [
     ["infra:policy", "max:judge", "max:relay"],
     ["hasher:freeze:f1", "max:judge", "max:relay"],
-    ["infra:build-reset:coder:r1", "max:infra-writer", "max:relay"],
-    ["infra:freeze-ref:f1", "max:infra-writer", "max:relay"],
+    ["infra:build-reset:coder:r1", "max:infra-writer", "max:infra-writer"],
+    ["infra:freeze-ref:f1", "max:infra-writer", "max:infra-writer"],
+    ["infra:format-code:r1", "max:infra-writer", "max:infra-writer"],
+    ["infra:purge-bytecode:x", "max:infra-writer", "max:infra-writer"],
+    // a name only matches whole or before ":"
+    ["infra:policy:plan", "max:judge", "max:relay"],
+    ["infra:read-state", "max:judge", "max:relay"],
+    ["infra:policy-extra", "max:judge", "max:judge"],
+    ["infra:read-statex", "max:judge", "max:judge"],
+    ["hasherx:y", "max:judge", "max:judge"],
     ["infra:commit:r1", "max:infra-writer", "max:infra-writer"],
     ["infra:surfaces:plan", "max:judge", "max:judge"],
     ["role:fleet-coder:r1", "max:builder", "max:builder"],
@@ -168,7 +178,7 @@ test("9.0.18 #257: fallback on null, a string, a schema miss or a throw: once on
 test("9.0.18 #257: the fallback's own result is returned as is (null, a failed status): the caller's checks decide, as today", async () => {
   for (const v of [null, { status: "failed", reason: "exit 2" }]) {
     const e = harnessT({ slim: null, base: v });
-    assert.deepEqual(await e.relayT("p", OPTS("infra:freeze-ref:f1", "max:infra-writer")), v);
+    assert.deepEqual(await e.relayT("p", OPTS("infra:read-state")), v);
     assert.equal(e.calls.length, 2, "one fallback only");
   }
   const e = harnessT({ slim: null, base: "throw" });
@@ -179,8 +189,8 @@ test("9.0.18 #257: after one fallback every later relay of the run runs on its o
   const e = harnessT({ slim: null, base: { status: "ok", reason: "b" } });
   await e.relayT("p", OPTS("infra:policy"));
   await e.relayT("p", OPTS("hasher:x"));
-  await e.relayT("p", OPTS("infra:purge-bytecode:x", "max:infra-writer"));
-  assert.deepEqual(e.calls.map((o) => o.agentType), ["max:relay", "max:judge", "max:judge", "max:infra-writer"]);
+  await e.relayT("p", OPTS("infra:gate-tools:x"));
+  assert.deepEqual(e.calls.map((o) => o.agentType), ["max:relay", "max:judge", "max:judge", "max:judge"]);
   assert.equal(e.state.agents, 1);
 });
 
@@ -188,13 +198,13 @@ test("9.0.18 #257: the off switch (state.slimOff, SLIM_RELAYS false) runs every 
   for (const over of [{ state: { slimOff: "arg" } }, { on: false }]) {
     const e = harnessT({ slim: null, base: { status: "ok", reason: "b" } }, over);
     await e.relayT("p", OPTS("infra:policy"));
-    await e.relayT("p", OPTS("infra:build-reset:x", "max:infra-writer"));
-    assert.deepEqual(e.calls.map((o) => o.agentType), ["max:judge", "max:infra-writer"], JSON.stringify(over));
+    await e.relayT("p", OPTS("hasher:x"));
+    assert.deepEqual(e.calls.map((o) => o.agentType), ["max:judge", "max:judge"], JSON.stringify(over));
     assert.deepEqual(e.state.gateLog, []);
   }
 });
 
-test("9.0.18 #257: cap accounting: a capped fallback is skipped at the cap (no stop); path-check and build-reset fallbacks sit outside the cap as their own retries do", async () => {
+test("9.0.18 #257: cap accounting: a capped fallback (the census too) is skipped at the cap (no stop); a path-check fallback sits outside the cap as its own retry does", async () => {
   // at the cap: the slim result goes back to the caller, whose own handling of it is today's
   const e = harnessT({ slim: null, base: { status: "ok", reason: "b" } }, { capped: 100 });
   assert.equal(await e.relayT("p", OPTS("infra:policy")), null);
@@ -205,8 +215,8 @@ test("9.0.18 #257: cap accounting: a capped fallback is skipped at the cap (no s
   const g = harnessT({ slim: null, base: { status: "ok", reason: "b" } }, { capped: 100 });
   assert.equal(await g.relayT("p", OPTS("infra:gate-tools:preflight")), null);
   assert.equal(g.calls.length, 1);
-  // a path re-check counts in pathChecks (outside the cap); a reset in buildResets
-  for (const [label, at, k] of [["infra:path-check:format-plan", "max:judge", "pathChecks"], ["infra:build-reset:coder:r1", "max:infra-writer", "buildResets"]]) {
+  // a path re-check counts in pathChecks (outside the cap)
+  for (const [label, at, k] of [["infra:path-check:format-plan", "max:judge", "pathChecks"]]) {
     const x = harnessT({ slim: null, base: { status: "ok", reason: "b" } }, { capped: 100 });
     assert.deepEqual(await x.relayT("p", OPTS(label, at)), { status: "ok", reason: "b" }, label);
     assert.equal(x.state.agents, 1, label);
@@ -233,13 +243,15 @@ test("9.0.18 #257: the happy plan+build run sends every slim label as max:relay 
   noUnscripted(out);
   assert.equal(out.result.status, "ok", out.result.reason);
   const slim = out.calls.filter((c) => c.opts.agentType === RELAY_TYPE);
-  assert.ok(slim.length >= 30, "slim relays: " + slim.length);
+  assert.ok(slim.length >= 15, "slim relays: " + slim.length);
   for (const c of out.calls) {
     if (slimLabel(c.label)) assert.equal(c.opts.agentType, RELAY_TYPE, c.label);
     else assert.equal(c.opts.agentType, wantAgent(c.label), c.label);
   }
-  const seen = new Set(slim.map((c) => WANT_LABELS.find((p) => c.label.indexOf(p) === 0)));
-  for (const p of ["hasher:", "infra:path-check:", "infra:read-state", "infra:policy", "infra:gate-tools:", "infra:build-reset:", "infra:purge-bytecode", "infra:freeze-ref", "infra:format-"]) assert.ok(seen.has(p), p);
+  const seen = new Set(slim.map((c) => WANT_LABELS.find((p) => c.label.indexOf(p) === 0 || c.label === p.slice(0, -1))));
+  for (const p of ["hasher:", "infra:path-check:", "infra:read-state:", "infra:policy:", "infra:gate-tools:"]) assert.ok(seen.has(p), p);
+  // review of #216: no write relay is slim
+  for (const c of out.calls) if (/^infra:(build-reset|purge-bytecode|freeze-ref|format-)/.test(c.label)) assert.equal(c.opts.agentType, "max:infra-writer", c.label);
   assert.ok(!out.result.gate_log.some((l) => /slim/.test(l)), "no slim gate line");
 });
 
@@ -286,15 +298,16 @@ test("9.0.18 #257: a schema miss (a string, a dropped key) of a slim hasher fall
 
 test("9.0.18 #257: a valid failed slim result is no fallback: the run stops as today", async () => {
   const want = happy();
-  want["infra:freeze-ref:f1"] = { status: "failed", reason: "update-ref refused" };
+  // a schema-valid failed relay (the program slot keys program and file_sha256 are required, nullable)
+  want["infra:read-state"] = { status: "failed", reason: "the read was refused", program: null, file_sha256: null };
   const today = await run(want, ARGS);
   const s = happy();
-  s.__slim = { label: "infra:freeze-ref:f1", value: { status: "failed", reason: "update-ref refused" } };
+  s.__slim = { label: "infra:read-state", value: { status: "failed", reason: "the read was refused", program: null, file_sha256: null } };
   const out = await run(s, ARGS);
   assert.equal(out.result.status, today.result.status);
   assert.equal(out.result.reason, today.result.reason);
   assert.equal(out.result.stop_gate, today.result.stop_gate);
-  assert.deepEqual(out.calls.filter((c) => c.label === "infra:freeze-ref:f1").map((c) => c.opts.agentType), ["max:relay"]);
+  assert.deepEqual(out.calls.filter((c) => c.label === "infra:read-state").map((c) => c.opts.agentType), ["max:relay"]);
   assert.ok(!out.result.gate_log.some((l) => /slim-fallback/.test(l)));
 });
 
@@ -344,4 +357,34 @@ test("9.0.18 #257 review: a slim hasher whose program refused the worktree (gitd
   assert.equal(out.result.stop_gate, "integrity", out.result.reason);
   assert.deepEqual(out.calls.filter((c) => c.label === "hasher:freeze:f1").map((c) => c.opts.agentType), ["max:relay"]);
   assert.ok(!out.result.gate_log.some((l) => /slim-fallback/.test(l)));
+});
+
+// ------------------------------------------------------------------ review of #216: write relays and pending safety stops
+
+test("9.0.18 #216 review: no write relay is slim, and relayT never falls back for a base infra-writer call", async () => {
+  for (const l of WRITE_LABELS) assert.equal(slimLabel(l), false, l);
+  // were a write label ever slim, its fallback is refused (its first attempt may have written): the slim answer stands
+  const e = harnessT({ slim: null, base: { status: "ok", reason: "b" } }, { labels: '["infra:format-code:"]' });
+  assert.equal(await e.relayT("p", OPTS("infra:format-code:r1", "max:infra-writer")), null);
+  assert.deepEqual(e.calls.map((o) => o.agentType), ["max:relay"]);
+  assert.equal(e.state.agents, 0);
+  assert.match(e.state.gateLog.join("\n"), /^slim-fallback: infra:format-code:r1 \(no result\) not run: a write step/);
+});
+
+test("9.0.18 #216 review: a null of infra:format-code:r1 is never slim and ends with today's stop", async () => {
+  const s = happy();
+  s["infra:format-code:r1"] = null;
+  const out = await run(s, ARGS);
+  assert.notEqual(out.result.status, "ok");
+  assert.match(out.result.reason, /infra:format-code:r1 returned no result/);
+  assert.deepEqual(out.calls.filter((c) => c.label === "infra:format-code:r1").map((c) => c.opts.agentType), ["max:infra-writer"]);
+  assert.ok(!out.result.gate_log.some((l) => /slim-fallback/.test(l)));
+});
+
+test("9.0.18 #216 review: no fallback while a safety stop is pending (readRetry's guard)", async () => {
+  const e = harnessT({ slim: null, base: { status: "ok", reason: "b" } }, { state: { stopLog: ["safety"] } });
+  assert.equal(await e.relayT("p", OPTS("infra:policy")), null);
+  assert.equal(e.calls.length, 1);
+  assert.equal(e.state.agents, 0);
+  assert.match(e.state.gateLog.join("\n"), /not run: a safety stop is pending/);
 });

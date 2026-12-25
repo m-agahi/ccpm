@@ -322,9 +322,13 @@ const AGENT_TYPES = [JUDGE_AGENT, BUILDER_AGENT, INFRA_AGENT, YAADGAAR_AGENT, RE
 // 9.0.18 (#257): the shipped default of slim relays (false: every relay on its own type); args.slim_relays false
 // turns them off for one run (state.slimOff "arg"), and the first slim fallback for the rest of its run ("fallback")
 const SLIM_RELAYS = true;
-// the label prefixes of the pure program relays: each runs one shipped program (or the given git commands) and copies
-// its JSON; the gates, the suite (ADR-1826), the surfaces and every role keep their own type
-const SLIM_LABELS = ["hasher:", "infra:path-check:", "infra:hash-diff:", "infra:read-state", "infra:policy", "infra:gate-tools:", "infra:build-reset:", "infra:purge-bytecode", "infra:freeze-ref", "infra:format-"];
+// the labels of the pure read-only program relays: each runs one shipped program and copies its JSON. Each entry ends
+// in ":"; a label is slim when it starts with the entry or is the entry without its ":" (slimType), so a later label
+// that only starts with the name is not slim. Review of
+// #216: no write relay (build-reset, purge, freeze-ref, format) is slim until a live run shows StructuredOutput under
+// the allow list: its first attempt may have written, so it has no fallback. The gates, the suite (ADR-1826), the
+// surfaces and every role keep their own type
+const SLIM_LABELS = ["hasher:", "infra:path-check:", "infra:hash-diff:", "infra:read-state:", "infra:policy:", "infra:gate-tools:"];
 const ROLE_AGENT = {
   "scope-and-plan": BUILDER_AGENT,
   "fleet-test-writer": BUILDER_AGENT,
@@ -4737,7 +4741,7 @@ async function agentT(prompt, opts) {
 function slimType(opts) {
   if (!SLIM_RELAYS || state.slimOff || !opts || (opts.agentType !== JUDGE_AGENT && opts.agentType !== INFRA_AGENT)) return null;
   const l = String(opts.label);
-  return SLIM_LABELS.some((p) => l.indexOf(p) === 0) ? RELAY_AGENT : null;
+  return SLIM_LABELS.some((p) => l.indexOf(p) === 0 || l === p.slice(0, -1)) ? RELAY_AGENT : null;
 }
 // why a slim relay's answer is unusable (fixed words only: no relayed text reaches a gate line), or null. A result
 // the call's schema accepts, status failed too, is usable: the caller's checks decide, as for any relay
@@ -4746,15 +4750,20 @@ function slimMiss(schema, r) {
   if (typeof r !== "object" || Array.isArray(r)) return "no object";
   return schemaMiss(schema, r, "") ? "a schema miss" : null;
 }
-// may the fallback of label run? It counts as that step's own retry does: a PATH re-check in pathChecks and a reset
-// in buildResets (outside the cap), a page or tail agent outside it; any other is one capped agent, skipped at the
-// cap (the census retry's rule): no stop, the slim answer goes back to the caller
-function slimAgain(label) {
-  const ex = label.indexOf("infra:path-check:") === 0 ? "pathChecks" : label.indexOf("infra:build-reset:") === 0 ? "buildResets" : PAGE_RE.test(label) ? "pages" : TAIL_RE.test(label) || tailWriter(label) ? "tail" : null;
-  if (!ex && capped() + 1 > MAX_AGENTS) return false;
+// why the fallback of opts may not run (fixed words), or null: it runs and is counted. Never for a write step (base type
+// INFRA_AGENT: its first attempt may have written; dispatch's null rule) nor with a pending safety stop (readRetry's
+// guard). It counts as that step's own retry does: a PATH re-check in pathChecks (outside the cap), a page or tail
+// agent outside it; any other, the census included, is one capped agent, skipped at the cap (the census retry's rule).
+// A refusal is no stop: the slim answer goes back to the caller, whose own handling is today's
+function slimAgain(opts) {
+  const label = String(opts.label);
+  if (opts.agentType === INFRA_AGENT) return "a write step (its first attempt may have written)";
+  if (state.stopLog.indexOf("safety") >= 0) return "a safety stop is pending";
+  const ex = label.indexOf("infra:path-check:") === 0 ? "pathChecks" : PAGE_RE.test(label) ? "pages" : TAIL_RE.test(label) || tailWriter(label) ? "tail" : null;
+  if (!ex && capped() + 1 > MAX_AGENTS) return "agent cap " + MAX_AGENTS + " reached";
   if (ex) state[ex] = (state[ex] || 0) + 1;
   state.agents++;
-  return true;
+  return null;
 }
 // 9.0.18 (#257, Max ruled): a program relay's agent call. A slim relay that returns null, no object or a schema miss,
 // or throws, runs ONCE more on the call's own type with the same prompt, label and model (no digest or args retry is
@@ -4776,8 +4785,9 @@ async function relayT(prompt, opts) {
   why = why || slimMiss(opts.schema, r);
   if (!why) return r;
   state.slimOff = "fallback";
-  if (!slimAgain(opts.label)) {
-    gate("slim-fallback: " + opts.label + " (" + why + ") not run: agent cap " + MAX_AGENTS + " reached; slim relays off for the rest of the run");
+  const no = slimAgain(opts);
+  if (no) {
+    gate("slim-fallback: " + opts.label + " (" + why + ") not run: " + no + "; slim relays off for the rest of the run");
     return r;
   }
   gate("slim-fallback: " + opts.label + " (" + why + "); once more on " + opts.agentType + "; slim relays off for the rest of the run");
@@ -12736,7 +12746,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "c141b9b49590fc94eb655e1a47a3bf33ae870bbc26da59932bebb90f10815dbd";
+const RUN_SHA256 = "9869d2eb1090119f87a5e8a60880ca1504b559bd5cb0552a1a7f4a8e94479ed2";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));
