@@ -2250,7 +2250,10 @@ in the sandbox). The code judge gets it as `suite_record` and skips its own full
 digest, program, args and tree check out and the run was green in time with a parsed summary (passed > 0, failed
 0; exit 0 alone is not enough); any other record, or none, and the judge
 runs the suite as before. With a record, the workflow sets the judge's `suite_result` from it (a failing run the
-judge reports itself is kept). The coder never runs the full suite; its `suite_result` is its last run of all
+judge reports itself is kept). The counts come only from the test command's own runner's summary format (node,
+pytest, cargo), seen exactly once with no other runner's format in the output; an unknown runner gives no record.
+The record names a log with the run's last 64 KiB of output for the judge. Known limit: the summary is text that the
+code under test can print, as it can when the judge runs the suite. The coder never runs the full suite; its `suite_result` is its last run of all
 frozen tests and is never a record. A suite record slot that is missing or broken is never retried or stopped on.
 
 - **Coverage** (gate 5): the added lines of the changed production `.py` files that no test ran,

@@ -12,7 +12,11 @@ max 9.0.16 (yaadgaar `#256`): one full test-suite run per code round.
   as a 4th call of the gates step, after the coder and before the code judge. It runs in a throwaway copy of the
   judged tree (a detached worktree with the tree read in; its write-tree must equal the tree), with the code
   judge's own env (`test_cmd.env`, then the judge's `test_env`). It prints status, reason, tree, exit_code,
-  timed_out, passed, failed, errors and args, with a digest.
+  timed_out, passed, failed, errors, log and args, with a digest. The counts come only from the summary format of
+  the test command's own runner (node --test or npm: `ℹ pass`/`# pass` lines; pytest: its summary line; cargo: its
+  `test result:` lines, summed), and are null when that summary is missing or repeated, or another runner's format
+  also appears (a second security review finding). `log` is a file outside the copy with the run's last 64 KiB of
+  output; the code judge reads its tail.
 - The code judge gets `suite_record` and does not run the full suite only when the workflow accepts the record:
   the relay's digest and program are the shipped program's, its args are the ones the workflow passed, its tree is
   the judged tree, it ran in time and it is green with evidence of a completed run (exit 0, a parsed summary with passed > 0 and

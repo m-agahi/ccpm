@@ -5067,5 +5067,10 @@ else null and no suite_record input. judged() (opts.suiteRecord) sets r.suite_re
 judge's own suite_result is failing. The program's env is testEnvFor("cjudge", "cjudge-r<m>"): the judge's build
 dir, emptied by the judge's own reset after the gates step. Measured 2026-12-25 on ccpm 550a181: node --test is
 red in the sandbox.py sandbox (v901_diff_harness, also red alone) and green on the host (4383 tests) and in an
-unsandboxed scratch copy, so suite_run.py runs unsandboxed, as the judge's run does.
+unsandboxed scratch copy, so suite_run.py runs unsandboxed, as the judge's run does. Second security review: the
+counts are free text the code under test can also print (as it can fool the judge's own run). counts() reads only the
+runner() format of the test command (node, pytest, cargo; any other runner: null), exactly once (cargo: its lines
+summed), with no other runner's format in the output; else null, and suiteRecord() rejects null counts. A structured
+report (junitxml, a reporter file) was not added: no one form covers node --test via npm, pytest and cargo, and code
+under test can write that file too.
 ```

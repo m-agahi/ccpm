@@ -116,15 +116,17 @@ def fleet_git_c(cwd):
 # stay sandboxed (ADR-1319). No refused name (REFUSED) runs: refused in argv, and the child PATH resolves each such
 # name as the agent PATH does, with a guard dir first (as scratch_copy.py run).
 # Prints {status: ran|not_run, reason, tree, exit_code (null at the deadline), timed_out, passed, failed, errors
-# (counts read from the runner's summary, null when it prints none), args}. A git or argument error: non-zero exit.
+# (counts read from the runner's own summary, see counts(); null when absent, repeated or mixed with another runner's),
+# log (the run's last 64 KiB, a file in the scratch dir outside the copy; null before the run), args}. A git or argument error: non-zero exit.
 import hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile
 G = ['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotePath=false']
 REFUSED = {'terraform', 'tofu', 'tfp', 'terragrunt', 'digger', 'atlantis'}
 HEX = re.compile(r'^(?:[0-9a-f]{40}|[0-9a-f]{64})$')
 os.environ['GIT_TERMINAL_PROMPT'] = '0'
+LOG = [None]
 def emit(status, reason, exit_code=None, timed_out=False, counts=(None, None, None)):
     out = {'status': status, 'reason': reason, 'tree': sys.argv[2] if len(sys.argv) > 2 else None, 'exit_code': exit_code, 'timed_out': timed_out,
-           'passed': counts[0], 'failed': counts[1], 'errors': counts[2], 'args': sys.argv[1:], 'program': _PROG}
+           'passed': counts[0], 'failed': counts[1], 'errors': counts[2], 'log': LOG[0], 'args': sys.argv[1:], 'program': _PROG}
     out['digest'] = hashlib.sha256(json.dumps(out, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
     print(json.dumps(out, ensure_ascii=False))
     sys.exit(0)
@@ -133,23 +135,51 @@ def git(cwd, *a):
     if r.returncode != 0:
         sys.exit('git ' + ' '.join(a[:2]) + ' failed: ' + r.stderr.decode('utf-8', 'replace')[-1000:])
     return r.stdout.decode('utf-8', 'replace').strip()
-def counts(text):
-    # (passed, failed, errors) from the summary the runner prints last; None for a count it does not print
-    last = lambda pat: ([int(m.group(1)) for m in re.finditer(pat, text, re.M)] or [None])[-1]
-    # node --test: the spec reporter's "ℹ pass N", the tap reporter's "# pass N"
-    p, f = last(r'^(?:ℹ|#) pass (\d+)\s*$'), last(r'^(?:ℹ|#) fail (\d+)\s*$')
-    if p is not None or f is not None:
-        return p, f, None
-    # pytest: the last "=... N passed, M failed, K errors in Xs ...=" line
-    ln = [x for x in text.splitlines() if re.match(r'^=+ .* in [0-9.]+s', x)]
-    if ln:
-        g = lambda w: sum(int(x) for x in re.findall(r'(\d+) ' + w + r'\b', ln[-1]))
+# second security review of 9.0.16: the counts come from free text the code under test can also write (as the
+# judge's own run can be fooled the same way). Hardened: the parser is the test command's own runner's (runner());
+# the counts are null unless that runner's summary appears exactly once (cargo: its per-binary lines, summed) and no
+# other runner's summary format appears in the output. Null counts are no record (suiteRecord in the workflow).
+NODE_RE = re.compile(r'^(ℹ|#) (pass|fail) (\d+)\s*$', re.M)
+PY_RE = re.compile(r'^=+ (.* )?in [0-9.]+s( \([0-9:.]+\))? =+\s*$', re.M)
+CARGO_RE = re.compile(r'^test result: \w+\. (\d+) passed; (\d+) failed;', re.M)
+def runner(argv):
+    # node, pytest, cargo or None, from the test command's argv (a leading env and NAME=VALUE words skipped)
+    a = list(argv)
+    if a and os.path.basename(a[0]) == 'env':
+        a = a[1:]
+    while a and re.match(r'^[A-Za-z_][A-Za-z0-9_]*=', a[0]):
+        a = a[1:]
+    b = [os.path.basename(x) for x in a]
+    if b[:2] == ['cargo', 'test']:
+        return 'cargo'
+    if 'pytest' in b:
+        return 'pytest'
+    if (b[:1] in (['node'], ['nodejs']) and '--test' in b) or (b[:1] in (['npm'], ['pnpm'], ['yarn']) and 'test' in b[1:2]):
+        return 'node'
+    return None
+def counts(text, kind):
+    # (passed, failed, errors); (None, None, None) unless the runner's own summary is the only one
+    none = (None, None, None)
+    found = {'node': NODE_RE.findall(text), 'pytest': PY_RE.findall(text), 'cargo': CARGO_RE.findall(text)}
+    if kind is None or any(v for k, v in found.items() if k != kind):
+        return none
+    if kind == 'node':
+        rows = found['node']
+        p = [r for r in rows if r[1] == 'pass']
+        f = [r for r in rows if r[1] == 'fail']
+        if len(p) != 1 or len(f) != 1 or len(rows) != 2 or p[0][0] != f[0][0]:
+            return none
+        return int(p[0][2]), int(f[0][2]), None
+    if kind == 'pytest':
+        ln = [m.group(0) for m in PY_RE.finditer(text)]
+        if len(ln) != 1:
+            return none
+        g = lambda w: sum(int(x) for x in re.findall(r'(\d+) ' + w + r'\b', ln[0]))
         return g('passed'), g('failed'), g('errors?')
-    # cargo test: every "test result: ... N passed; M failed;" line, summed
-    cr = re.findall(r'^test result: \w+\. (\d+) passed; (\d+) failed;', text, re.M)
-    if cr:
-        return sum(int(a) for a, _ in cr), sum(int(b) for _, b in cr), None
-    return None, None, None
+    rows = found['cargo']
+    if not rows:
+        return none
+    return sum(int(a) for a, _ in rows), sum(int(b) for _, b in rows), None
 def lift():
     # the repo's own commands are not bound by this program's caps
     for k in (_r.RLIMIT_AS, _r.RLIMIT_CPU):
@@ -220,9 +250,13 @@ try:
         p.wait()
         out.seek(0)
         text = out.read().decode('utf-8', 'replace')
+    # the run's output for the code judge: its last 64 KiB in a log outside the copy (the record names it)
+    fd, LOG[0] = tempfile.mkstemp(prefix='suite-', suffix='.log', dir=scratch)
+    with os.fdopen(fd, 'wb') as fh:
+        fh.write(text.encode('utf-8', 'replace')[-65536:])
     if late:
-        emit('not_run', 'the suite hit the %d s deadline' % DEADLINE, None, True, counts(text))
-    emit('ran', 'exit %d' % code, code, False, counts(text))
+        emit('not_run', 'the suite hit the %d s deadline' % DEADLINE, None, True, counts(text, runner(argv)))
+    emit('ran', 'exit %d' % code, code, False, counts(text, runner(argv)))
 finally:
     shutil.rmtree(guard, ignore_errors=True)
     if added:

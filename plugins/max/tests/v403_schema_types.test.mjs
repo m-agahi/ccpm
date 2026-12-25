@@ -254,6 +254,7 @@ const READS = {
     "x.passed integer": "prog:suite_run:passed",
     "x.failed number-literal": "prog:suite_run:failed",
     "x.errors number-literal": "prog:suite_run:errors",
+    "x.log string": "prog:suite_run:log",
     "x.timed_out boolean": "prog:suite_run:timed_out",
     "x.exit_code number-literal": "prog:suite_run:exit_code",
     "tree string": PARSED_LOCAL,

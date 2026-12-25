@@ -51,7 +51,7 @@ test("9.0.16 #256 suite_run.py: a green run of the judged tree (tracked and untr
   const f = fixture("require('./n.js'); console.log('ℹ pass 4'); console.log('ℹ fail 0')\n");
   try {
     const before = status(f.wt);
-    const r = prog([f.wt, f.tree, "node <paths> t.js", "{}"]);
+    const r = prog([f.wt, f.tree, "node <paths> t.js --test", "{}"]);
     assert.equal(r.code, 0, r.err);
     const o = r.out;
     assert.equal(o.status, "ran");
@@ -61,7 +61,7 @@ test("9.0.16 #256 suite_run.py: a green run of the judged tree (tracked and untr
     assert.equal(o.passed, 4);
     assert.equal(o.failed, 0);
     assert.equal(o.errors, null);
-    assert.deepEqual(o.args, [f.wt, f.tree, "node <paths> t.js", "{}"]);
+    assert.deepEqual(o.args, [f.wt, f.tree, "node <paths> t.js --test", "{}"]);
     assert.equal(o.program.name, "suite_run");
     assert.match(o.digest, /^[0-9a-f]{64}$/);
     // the main worktree is never touched, and the copy is gone
@@ -96,6 +96,83 @@ test("9.0.16 #256 suite_run.py: a tree the worktree does not hold is not_run; th
     assert.equal(late.out.timed_out, true);
     assert.equal(late.out.exit_code, null);
     assert.deepEqual(readdirSync(join(f.d, "scratch")).filter((x) => x.startsWith("copy-")), []);
+  } finally {
+    rmSync(f.d, { recursive: true, force: true });
+  }
+});
+
+// second security review: the counts come only from the summary format of the test command's own runner, exactly once
+function stubBin(d, name, text) {
+  const bin = join(d, "bin");
+  spawnSync("mkdir", ["-p", bin]);
+  writeFileSync(join(bin, name), "#!/bin/sh\ncat <<'EOF'\n" + text + "\nEOF\n");
+  spawnSync("chmod", ["+x", join(bin, name)]);
+  return bin;
+}
+const NODE_SUM = "ℹ pass 4\nℹ fail 0";
+const PY_SUM = "======== 3 passed in 0.12s ========";
+const CARGO_SUM = "test result: ok. 2 passed; 0 failed; 0 ignored";
+const say = (t) => "console.log(" + JSON.stringify(t) + ")\n";
+
+test("9.0.16 #256 security review: the parser is the runner's own; another runner's summary gives null counts", { skip: !HAVE_PY }, () => {
+  const f = fixture(say(PY_SUM));
+  try {
+    // node --test / npm: only the node summary counts
+    // (node runs t.js; the trailing --test, an arg of t.js, marks the runner as node --test)
+    let o = prog([f.wt, f.tree, "node t.js --test", "{}"]).out;
+    assert.deepEqual([o.passed, o.failed, o.errors], [null, null, null], "a pytest summary from a node run");
+    // pytest: only pytest's summary line counts
+    const pyb = stubBin(f.d, "pytest", NODE_SUM);
+    o = prog([f.wt, f.tree, "pytest <paths>", JSON.stringify({ PATH: pyb })]).out;
+    assert.deepEqual([o.passed, o.failed], [null, null], "a node summary from a pytest run");
+    const pyg = stubBin(f.d, "pytest", PY_SUM);
+    o = prog([f.wt, f.tree, "pytest <paths>", JSON.stringify({ PATH: pyg })]).out;
+    assert.deepEqual([o.passed, o.failed, o.errors], [3, 0, 0], "pytest's own summary");
+    // cargo: only `test result:` lines count
+    const cb = stubBin(f.d, "cargo", PY_SUM);
+    o = prog([f.wt, f.tree, "cargo test", JSON.stringify({ PATH: cb })]).out;
+    assert.deepEqual([o.passed, o.failed], [null, null], "a pytest summary from a cargo run");
+    const cg = stubBin(f.d, "cargo", CARGO_SUM + "\n" + CARGO_SUM);
+    o = prog([f.wt, f.tree, "cargo test", JSON.stringify({ PATH: cg })]).out;
+    assert.deepEqual([o.passed, o.failed, o.errors], [4, 0, null], "cargo's per-binary lines, summed");
+    // a runner the program does not know: no counts
+    const xb = stubBin(f.d, "make", NODE_SUM);
+    o = prog([f.wt, f.tree, "make test", JSON.stringify({ PATH: xb })]).out;
+    assert.deepEqual([o.passed, o.failed], [null, null], "an unknown runner");
+  } finally {
+    rmSync(f.d, { recursive: true, force: true });
+  }
+});
+
+test("9.0.16 #256 security review: two summaries, or two formats in one run, give null counts", { skip: !HAVE_PY }, () => {
+  for (const [why, text] of [
+    ["two node summaries, different counts", NODE_SUM + "\nℹ pass 9\nℹ fail 0"],
+    ["two node summaries, same counts", NODE_SUM + "\n" + NODE_SUM],
+    ["node and pytest formats", NODE_SUM + "\n" + PY_SUM],
+    ["node and cargo formats", NODE_SUM + "\n" + CARGO_SUM],
+    ["node and tap formats mixed", "ℹ pass 4\n# fail 0"],
+  ]) {
+    const f = fixture(say(text));
+    try {
+      const o = prog([f.wt, f.tree, "node t.js --test", "{}"]).out;
+      assert.equal(o.status, "ran", why);
+      assert.deepEqual([o.passed, o.failed, o.errors], [null, null, null], why);
+    } finally {
+      rmSync(f.d, { recursive: true, force: true });
+    }
+  }
+});
+
+test("9.0.16 #256 security review: the run's output is kept in a bounded log outside the copy, named in the record", { skip: !HAVE_PY }, () => {
+  const f = fixture(say("x".repeat(100)) + say(NODE_SUM));
+  try {
+    const o = prog([f.wt, f.tree, "node t.js --test", "{}"]).out;
+    assert.equal(typeof o.log, "string");
+    assert.equal(o.passed, 4);
+    assert.ok(o.log.startsWith(join(f.d, "scratch") + "/suite-"), o.log);
+    const t = readFileSync(o.log, "utf8");
+    assert.match(t, /ℹ pass 4/);
+    assert.ok(t.length <= 65536);
   } finally {
     rmSync(f.d, { recursive: true, force: true });
   }
@@ -144,7 +221,7 @@ test("9.0.16 #256: the gates step runs suite_run.py on the judged tree with the 
 test("9.0.16 #256: a green digest-checked record of the judged tree reaches the code judge, and script code sets its suite_result", async () => {
   const out = await build({ "infra:gates:r1": gates() });
   const j = judgeIn(out);
-  assert.deepEqual(j.suite_record, { tree: FP_K1.tree, exit_code: 0, passed: 12, failed: 0, errors: null, command: "pytest <paths>", source: "suite_run" });
+  assert.deepEqual(j.suite_record, { tree: FP_K1.tree, exit_code: 0, passed: 12, failed: 0, errors: null, command: "pytest <paths>", log: "/scratch/suite-x.log", source: "suite_run" });
   assert.ok(out.logs.some((l) => /suite record r1: ran \(exit 0\) -> the code judge reads it/.test(l)), out.logs.join(LF));
   // the harness judge reports no counts; the PR test block carries the record's
   assert.match(blockOf(out), /12 passed, 0 failed, errors not reported, 12 total\./);

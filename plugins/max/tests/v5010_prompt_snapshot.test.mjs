@@ -174,11 +174,12 @@ const SCENARIOS = {
 // 9.0.16 (yaadgaar #256): infra:gates:r<m> runs a 4th slot, suite (suite_run.py: its command, printed and returned key
 // lists, the gates input list) and its schema gains the suite slot; the coder and code-judge role shas and the program
 // table move (masked); same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with
-// only the suite slot dropped from the runGate call (extra []), every pin is 9.0.15's
+// only the suite slot dropped from the runGate call (extra []), every pin is 9.0.15's. The second security review adds
+// the digested key log to suite_run (its printed and returned key lists and its schema): the three pins move again
 const PINS = {
-  "plan then build (confirm ask)": { calls: 93, sha256: "54bfe254ff292f0b27ed903ce868a83caa6792156fb16d95b47fc37bd7d61387" },
-  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "b2ac723226306f80493fd723838575b872a93d92e8aabd9b55b0291625388e17" },
-  "short path (one test writer)": { calls: 92, sha256: "7def6fa57ee85d08aa1bdae962093e01bbff589a9b788fe372922e9ab0351bee" },
+  "plan then build (confirm ask)": { calls: 93, sha256: "5e85722082dd5c0232e81aeb8c5492c62a6a15aa1d2ec72fcfbb86aa9cc4ed7d" },
+  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "2719e344afba6e4ecfe99cdf8e2ca71675372fa77b38ad61d4ab521d13d981be" },
+  "short path (one test writer)": { calls: 92, sha256: "40718a261d2d465d204dada956c03af1bbb140bde4b346c242ebf2f63372fecb" },
   "probe": { calls: 3, sha256: "16e212ec3bb7bcb73a7888aca0db296835a999a0a7cc99a199b53850ee88eb90" },
 };
 
