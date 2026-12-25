@@ -2012,8 +2012,8 @@ real auto-mode probe (`/max:build-task probe`) on 9.0.15 shows the hook line in 
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.15/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.15/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.16/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.16/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/max/*/scripts`). A `*` there can
@@ -2242,6 +2242,15 @@ work in a copy of the plan base with the judged tree read in (coverage: a detach
 scratch dir; mutation: a private temp dir with no `.git`). The main worktree is never touched. Each
 program has a deadline inside one Bash call (540 s; `sec_scan.py` 520 s). Not implemented (8.0.0): the
 dependency audit and the ruff unused-code check of the gates plan.
+
+**The suite record (9.0.16, yaadgaar #256).** The same agent runs a 4th program, `suite_run.py`, which is no
+gate: the full `test_cmd` once on the judged tree, in a throwaway copy (a detached worktree with the tree read
+in), with the code judge's own env, NOT sandboxed (the code judge's own run is not either; the repo's suite is red
+in the sandbox). The code judge gets it as `suite_record` and skips its own full run only when the record's
+digest, program, args and tree check out and the run was green in time; any other record, or none, and the judge
+runs the suite as before. With a record, the workflow sets the judge's `suite_result` from it (a failing run the
+judge reports itself is kept). The coder never runs the full suite; its `suite_result` is its last run of all
+frozen tests and is never a record. A suite record slot that is missing or broken is never retried or stopped on.
 
 - **Coverage** (gate 5): the added lines of the changed production `.py` files that no test ran,
   under the sealed pytest `test_cmd` and the coverage module, with the fleet's own rcfile (no

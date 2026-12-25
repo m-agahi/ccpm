@@ -242,6 +242,19 @@ const READS = {
     "sr.exit_code number-literal": CJ + "suite_result.exit_code",
     "sr.failed number-literal": CJ + "suite_result.failed",
     "sr.errors number-literal": CJ + "suite_result.errors",
+    // 9.0.16 (#256): the judge's own suite_result, read before a suite record replaces it (a failing one is kept)
+    "r.suite_result object": CJ + "suite_result",
+    "own.exit_code integer": CJ + "suite_result.exit_code",
+    "own.exit_code number-literal": CJ + "suite_result.exit_code",
+    "own.failed integer": CJ + "suite_result.failed",
+    "own.errors integer": CJ + "suite_result.errors",
+  },
+  // 9.0.16 (#256): the suite record of the gates step's suite slot (digest- and args-checked by runGate)
+  suiteRecord: {
+    "n number-literal": "prog:suite_run:failed",
+    "x.timed_out boolean": "prog:suite_run:timed_out",
+    "x.exit_code number-literal": "prog:suite_run:exit_code",
+    "tree string": PARSED_LOCAL,
   },
   // 7.3.0 (#50): a required role key, checked here against its STRICT schema one level down
   driftOf: { "r[k] object": "parsed: a role result key, type-checked here against STRICT", "r[k] array": "parsed: a role result key, type-checked here against STRICT" },
@@ -1630,7 +1643,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.15\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.15\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.16\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.16\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);

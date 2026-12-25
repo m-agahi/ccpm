@@ -524,7 +524,8 @@ test("8.0.0 G7: sec_scan runs as the 3rd slot of infra:gates:r<m> (no new agent)
   const p = call(out, "infra:gates:r1").prompt;
   // 8.0.0 car F (A-M5): security first, before any code under test runs (coverage, mutation)
   assert.ok(p.indexOf("sec_scan.py") < p.indexOf("cover_diff.py") && p.indexOf("cover_diff.py") < p.indexOf("mutants.py"), "security, coverage, mutation");
-  assert.deepEqual(inputsOf(p).gates, ["security_scan", "coverage", "mutation"]);
+  // 9.0.16 (#256): + the suite record slot, last (no gate)
+  assert.deepEqual(inputsOf(p).gates, ["security_scan", "coverage", "mutation", "suite"]);
   const a = argsOf(p, "sec_scan");
   const c = argsOf(p, "cover_diff");
   assert.deepEqual(a, [c[0], c[1], c[2], c[5], "80", AUDIT_IMAGE]);
@@ -577,9 +578,10 @@ test("8.0.0 G7: a security tool that errors gets one retry, then needs_human at 
   assert.ok(out.labels.includes("infra:gates:r1:digest-retry"));
 });
 
-test("8.0.0 G7: the program checklist: PROGRAM_COUNT 49 (50 since 8.1.0, 51 since 8.9.14, 52 since 8.9.22, 53 since 8.10.2, 54 since 8.10.5, 55 since 8.10.32), the slot, the keys, the output types, the judge's role", () => {
-  assert.equal(PROGRAM_COUNT, 55);
-  assert.match(SOURCE, /\[\/\^infra:gates:\/, \[\["coverage", "cover_diff"\], \["mutation", "mutants"\], \["security_scan", "sec_scan"\]\]\]/);
+test("8.0.0 G7: the program checklist: PROGRAM_COUNT 49 (50 since 8.1.0, 51 since 8.9.14, 52 since 8.9.22, 53 since 8.10.2, 54 since 8.10.5, 55 since 8.10.32, 56 since 9.0.16), the slot, the keys, the output types, the judge's role", () => {
+  assert.equal(PROGRAM_COUNT, 56);
+  // 9.0.16 (#256): + the suite record slot, no gate
+  assert.match(SOURCE, /\[\/\^infra:gates:\/, \[\["coverage", "cover_diff"\], \["mutation", "mutants"\], \["security_scan", "sec_scan"\], \["suite", "suite_run"\]\]\]/);
   assert.deepEqual(K("sec_scan"), PROG_KEYS);
   assert.match(SOURCE, /\n  sec_scan: \{ status: STR, reason: STR_OR_NULL, findings: /);
   const role = readFileSync(join(HERE, "..", "roles", "fleet-code-judge.md"), "utf8");

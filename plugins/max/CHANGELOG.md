@@ -1,5 +1,31 @@
 # Changelog
 
+## [9.0.16] - 2026-12-25
+
+max 9.0.16 (yaadgaar `#256`): one full test-suite run per code round.
+
+### Changed
+
+- The full test suite runs once per code round, not twice (`#256`). Run wf_831642b1-1ae ran `npm test` 6 times in 3
+  code rounds (about 210 s each): the coder ran it, then the code judge ran it again on the same tree. Now the new
+  shipped program `suite_run.py <worktree> <tree> <test_cmd> <env json>` (program 56) runs the full `test_cmd` once,
+  as a 4th call of the gates step, after the coder and before the code judge. It runs in a throwaway copy of the
+  judged tree (a detached worktree with the tree read in; its write-tree must equal the tree), with the code
+  judge's own env (`test_cmd.env`, then the judge's `test_env`). It prints status, reason, tree, exit_code,
+  timed_out, passed, failed, errors and args, with a digest.
+- The code judge gets `suite_record` and does not run the full suite only when the workflow accepts the record:
+  the relay's digest and program are the shipped program's, its args are the ones the workflow passed, its tree is
+  the judged tree, it ran in time and it is green (exit 0, no failed or error count). Any other record, or none,
+  is no record, and the judge runs the suite as before. The coder's `suite_result` is never a record. With a
+  record, script code sets the judge's `suite_result` from it before the `pr_body_claim` guard and the PR test
+  block read it; a failing run the judge reports itself is never overwritten.
+- The coder runs targeted tests only. At its end it runs all frozen tests once (its `suite_result`), plus the test
+  files its change can break outside them; it no longer runs the full suite. A full-suite failure outside the
+  frozen tests now costs a code round (the judge routes it) instead of an in-round fix.
+- `suite_run.py` is not sandboxed, as the code judge's own suite run is not: the repo's suite is red in the
+  `sandbox.py` sandbox (`v901_diff_harness.test.mjs`) and green on the host. The gate test runs stay sandboxed
+  (ADR-1319). suite_run is no gate: never in `gates_not_run`, and its slot is never retried or stopped on.
+
 ## [9.0.15] - 2026-12-25
 
 max 9.0.15 (yaadgaar `#255` with `#253`): the last code round.

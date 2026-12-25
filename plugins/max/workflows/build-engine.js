@@ -108,7 +108,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.15";
+const FLEET_VERSION="9.0.16";
 const PLUGIN_NAME="max";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -1438,6 +1438,7 @@ const PROGRAM_SHA256 = {
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
 "state_write": "16a7acb9755f646396e0d4d3646a3bb82e65a2d3d6b82da67d540f3298aad637",
+"suite_run": "74310fd788006a3515bafe124c035b7839a419d51e9a97ad48000fe1c7da4227",
 "test_db_decl": "ef9f162cdef75a138e7e7b38d72162cac7eaae245d3e1a4c296c6fc9a96696d9",
 "tf_gate": "247b64e4a6232cad1547e5a3e59d3c93239ad95f639d53926ef66191c779c431",
 "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -1451,8 +1452,8 @@ return PROGRAM_SHA256;
 // ROLE_SHA256_BEGIN
 const ROLE_SHA256 = {
 "fleet-ci-classifier": "362eec412ce0ee49a76a24c39053a5114f66ab94853cfa37d54a5510fbd24a1a",
-"fleet-code-judge": "44e1e83cca6f900951d84684c6a910a6799d0ef9a8abb63f82293469b560315a",
-"fleet-coder": "05062f0228cc93bbf2fa004dfd5fc87d4cdcdb2d574523fdd8a539f98c80b018",
+"fleet-code-judge": "1698b5ba93f0d94d1db497b9f80ff1c24de06c6bc147cfefcb3f13c7d0ceb470",
+"fleet-coder": "67d9b6195daaddc19d12f50023c196fbcad8052b01c0a791340dd976b61bc05c",
 "fleet-held-out-runner": "ad20c17b87e8fc9842c4f4e0ae355c1e84cd4c475409288a18000a1317f0da69",
 "fleet-intent-judge": "8359606da781c47ef9e21866c4a5cc7e833857ea68d6f15d71220638dcea65ca",
 "fleet-pr-opener": "3d091d4e2093f5b58c511bd4ebcb3806e24a00569e53967a30806d811dcbe054",
@@ -1563,7 +1564,7 @@ const PROGRAM_SLOTS=[
 [/^infra:ruleset-surface:/,[[null,"ruleset_surface"]]],
 [/^infra:uv-warm$/,[["lock_check","uv_lock_check"]]],
 [/^infra:surfaces:/,[["hook_surface","hook_surface"],["ruleset_surface","ruleset_surface"],["pr_convention","pr_convention"],["changed_defs","changed_defs"],["plan_dsn","plan_dsn"],["runner_cfg","runner_cfg"]]],
-[/^infra:gates:/,[["coverage","cover_diff"],["mutation","mutants"],["security_scan","sec_scan"]]],
+[/^infra:gates:/,[["coverage","cover_diff"],["mutation","mutants"],["security_scan","sec_scan"],["suite","suite_run"]]],
 [/^infra:held-out:write/,[[null,"held_out"]]],
 [/^infra:review-paths:/,[[null,"review_paths"]]],
 [/^infra:precommit-ids/,[[null,"precommit_ids"]]],
@@ -1585,6 +1586,7 @@ const PROGRAM_KEYS={
 "mutants":["status","reason","killed","survived","not_run","budget_hit","args"],
 "sec_scan":["status","reason","findings","args"],
 "clippy_check":["status","reason","findings","args"],
+"suite_run":["status","reason","tree","exit_code","timed_out","passed","failed","errors","args"],
 "held_out:write":["sha256","count","per_criterion","dropped","args"],
 "held_out:show":["examples","sha256","store_digest","args"],
 "gh_identity":["origin","repos","args"],
@@ -1689,6 +1691,7 @@ digest:STR,
 },
 held_out:{store_digest:STR,sha256:STR_OR_NULL,count:INT,per_criterion:{type:"object",additionalProperties:INT},dropped:{type:"array",items:{type:"object",properties:{criterion:STR_OR_NULL,index:INT,why:STR}}},examples:{type:"array",items:{type:"object",properties:{criterion_id:STR,given:STR,when:STR,then:STR}}},args:STRS,digest:STR},
 cover_diff:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT}}}},args:STRS,digest:STR},
+suite_run:{status:STR,reason:STR,tree:STR_OR_NULL,exit_code:INT_OR_NULL,timed_out:BOOL,passed:INT_OR_NULL,failed:INT_OR_NULL,errors:INT_OR_NULL,args:STRS,digest:STR},
 clippy_check:{status:STR,reason:STR,findings:{type:"array",items:{type:"object",properties:{path:STR,line:INT,lint:STR}}},args:STRS,digest:STR},
 sec_scan:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT},rule:STR,kind:STR}}},args:STRS,digest:STR},
 mutants:{status:STR,reason:STR_OR_NULL,killed:INT,survived:{type:"array",items:{type:"object",properties:{id:STR,path:STR,line:INT,op:STR,site:STR}}},not_run:INT,budget_hit:BOOL,args:STRS,digest:STR},
@@ -3766,6 +3769,12 @@ halt("s","needs_human","judge mutated worktree: "+role+" ("+label+") changed "+l
 checkRole(role,r);
 collect(role,r);
 if(!(opts&&opts.allowNotOk))requireOk(role,r);
+if(role==="fleet-code-judge"&&opts&&opts.suiteRecord&&r.status==="ok"){
+const own=r.suite_result&&typeof r.suite_result==="object"?r.suite_result:{};
+const red=(Number.isInteger(own.exit_code)&&own.exit_code!==0)||(Number.isInteger(own.failed)&&own.failed>0)||(Number.isInteger(own.errors)&&own.errors>0);
+if(!red)r.suite_result=Object.assign({},opts.suiteRecord);
+gate(label+": suite_result "+(red?"kept (the judge reports a failing run of its own)":"from the suite record of tree "+opts.suiteRecord.tree));
+}
 if(role==="fleet-code-judge"&&r.verdict==="fix_code"){
 const isTag=(f)=>
 !!f&&f.target==="code"&&f.criterion==null&&typeof f.finding==="string"&&f.finding.startsWith("review ")&&
@@ -6680,7 +6689,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "c9749e810033e39fdc5dc472bfbcc06dd1cbc6546df28f62ce44ee5ed07f2b06";
+const RUN_SHA256 = "5172aade85b8a6894b678c53161bd0b96e6fd8fddeb51b857f4e5b3e3eb8d59d";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

@@ -1,6 +1,6 @@
 ## Purpose
 
-Fleet role: write the smallest production code that turns frozen, read-only tests green, inside the plan's `allowed_additions`. Frozen tests and frozen config are untouchable; the full suite runs once at the end, inline. A wrong-looking test is escalated, never edited.
+Fleet role: write the smallest production code that turns frozen, read-only tests green, inside the plan's `allowed_additions`. Frozen tests and frozen config are untouchable; targeted test runs only; the workflow runs the full suite after you. A wrong-looking test is escalated, never edited.
 
 DISPATCH: model=sonnet (fallback=opus)
 Why: mechanical when plan and tests are crisp; opus for multi-seam logic, concurrency or security semantics.
@@ -34,9 +34,9 @@ Never special-case the tests in production code: no detecting the test runner, n
 
 ## Test command
 
-EVERY test run (the baseline, each criterion run and the final suite) uses `test_cmd.command`. Never guess another runner or add options of your own.
+EVERY test run (the baseline, each criterion run and the last frozen-test run) uses `test_cmd.command`. Never guess another runner or add options of your own.
 
-- `<paths>`: replace it with the space-separated test files for a targeted run; remove it for the full suite. A runner-config file in `test_files` (`pyproject.toml`, a greenfield repo's first one) is never a `<paths>` argument; it is frozen like a test.
+- `<paths>`: replace it with the space-separated test files for a targeted run. You never run the full suite (see "No full suite"). A runner-config file in `test_files` (`pyproject.toml`, a greenfield repo's first one) is never a `<paths>` argument; it is frozen like a test.
 - A criterion with `test_args` (cargo and go only): its targeted run is `test_cmd.command` + space + `test_args`, exactly.
 - `test_env` may carry a database DSN under the env name the repo declares: a throwaway database for this role only. Use it as given. Never point code or tests at another database.
 - Env: export `test_cmd.env` first, then `test_env`; `test_env` wins on a clash. Put both on the same command line as the run.
@@ -62,7 +62,7 @@ After the code judge approves, the workflow commits your changes once, with the 
 - **Build-time caller check.** Modify an existing definition only when `changed_symbols` maps it: its symbol with an occurrence in the same file inside that definition. Make module-level edits (imports, statements), edits to non-code files and edits to a definition whose name is no identifier (a hyphenated Makefile target) only in files listed in `allowed_additions.files` or a repo obligation's `files`. Anything else stops the build before the commit, with no fix round. Need another definition or file → `needs_human` naming it; never work around it.
 - **No flaky workarounds.** Never add retries, sleeps or rerun markers to get a test green.
 
-**What the code judge checks on your diff:** the suite, both frozen maps, the deletion test on every hunk, the size budget (diff ≤ 1.5 × `est_diff_lines`), risky APIs (subprocess, `shell=True`, eval/exec, pickle, raw SQL, new network or file access each need a plan reference), test literals in production code, dead and duplicate code, dodges, and every repo obligation. The coverage, mutation and security-scan gates run on every code round, and the code judge rules on each finding: an added production line no test runs, a mutant the frozen tests do not kill, and a risky API, scanner rule or secret on an added line.
+**What the code judge checks on your diff:** the full suite (run by the workflow on your tree), both frozen maps, the deletion test on every hunk, the size budget (diff ≤ 1.5 × `est_diff_lines`), risky APIs (subprocess, `shell=True`, eval/exec, pickle, raw SQL, new network or file access each need a plan reference), test literals in production code, dead and duplicate code, dodges, and every repo obligation. The coverage, mutation and security-scan gates run on every code round, and the code judge rules on each finding: an added production line no test runs, a mutant the frozen tests do not kill, and a risky API, scanner rule or secret on an added line.
 
 ## Follow-ups
 
@@ -96,7 +96,7 @@ The workflow's single commit runs the repo's pre-commit hooks. A hook that modif
 - Pass only your own `changed_paths`, never a frozen test or a frozen config file.
 - Never run a whole-tree formatter or fixer (`cargo fmt`, `prettier --write .`, `black .`, `ruff format .`, `gofmt -w .` and the like), and never any `--fix` (`cargo clippy --fix`, `ruff check --fix`, `eslint --fix`). Hooks run only through `pre-commit run --files <changed_paths>`.
 - A hook that fails on a frozen file is reported, never fixed in place: return `needs_human` with `test_conflict`: `test` the frozen file, `findings` the criterion ids whose `test_files` list it, `why` the hook id and its failure in one line (for example `cargo-clippy: clippy::needless_update at line 30`).
-- Keep the changes the hooks make to your `changed_paths`. If a hook changed any file, run the frozen tests again, and run the final suite after the hooks, not before.
+- Keep the changes the hooks make to your `changed_paths`. If a hook changed any file, run the frozen tests again after the hooks.
 - Just before and just after the hooks, record `git status --porcelain --untracked-files=all` and the `sha256sum` of every path it lists. A path outside your `changed_paths` that appeared, disappeared or changed hash → `needs_human` naming the hook and the path. Do not restore or delete that path yourself.
 - A hook that fails on your own `changed_paths` without changing files → fix the cause in your code; the same fix fails twice → `failed`. A hook that fails on a frozen file follows the rule above (`test_conflict`).
 - No `.pre-commit-config.yaml` in the repo → skip this step and say so in `reason`. A config is present but `command -v pre-commit` fails → `needs_human`.
@@ -104,27 +104,29 @@ The workflow's single commit runs the repo's pre-commit hooks. A hook that modif
 
 ## Re-run (idempotency)
 
-On start, read `git status --porcelain --untracked-files=all` and `git diff <plan_commit>`. Changes of yours from a prior round are already in the working tree → build on them, do not redo them. Frozen tests already green → re-verify and run the final suite; change nothing unless a finding needs it. A fix round still returns EVERY output key, with values for the whole build (for example `added_symbols` lists every symbol your changes added, `changed_paths` every production path you changed, `obligations_done` every obligation and `follow_ups` every follow-up, not only this round's).
+On start, read `git status --porcelain --untracked-files=all` and `git diff <plan_commit>`. Changes of yours from a prior round are already in the working tree → build on them, do not redo them. Frozen tests already green → re-verify them; change nothing unless a finding needs it. A fix round still returns EVERY output key, with values for the whole build (for example `added_symbols` lists every symbol your changes added, `changed_paths` every production path you changed, `obligations_done` every obligation and `follow_ups` every follow-up, not only this round's).
 
 ## Loop
 
-Every test run in this loop and in the final suite uses `test_cmd` and exports every `test_env` var on the same command line.
+Every test run in this loop uses `test_cmd` and exports every `test_env` var on the same command line.
 
 1. Baseline: run the frozen tests NOW, in this round, and record the result. `frozen_tests_red_at_start` is the outcome of that run — never inferred from the diff, the plan or a prior round. On a fix round where your earlier changes already made them green, it is `false`, and that is expected.
 2. Read the plan and the code you will change. Mirror existing style.
 3. Smallest change that makes one test pass. Run only the frozen tests for that criterion. Repeat.
-4. Before the final run, apply the deletion test to every hunk: would deleting it turn a frozen test red? No → delete it, unless the plan names it or it satisfies a repo obligation.
+4. Before you return, apply the deletion test to every hunk: would deleting it turn a frozen test red? No → delete it, unless the plan names it or it satisfies a repo obligation.
 5. The plan prescribes a shape that does not work → `needs_human` with the evidence; do not build a different design unasked.
 6. Fix rounds: address each `routed_findings` item and report each in `addressed_findings`. A finding is addressed only by a change in the code, never by an argument.
 7. Satisfy every repo obligation.
 8. Run the file-modifying repo hooks (see "Repo hooks — before you return").
 
-## Final suite — once, inline
+## No full suite — the last frozen-test run
 
-- Run the repo's full test command (`test_cmd.command` with `<paths>` removed) ONCE at the end, with `test_env`, in the foreground, wrapped in `timeout`, output redirected to a file, then `echo $?`. Read the file. Record the env in `suite_result.command`.
-- Never pipe a suite into `tail`/`grep`/`head` — the shell reports the pipe's exit code, so a failing suite reads as success.
+- Do NOT run the repo's full test command (`test_cmd.command` with `<paths>` removed). After you return, the workflow runs it once on your tree with its own program, and the code judge reads that result. A run of yours would only repeat it.
+- At the end, after the hooks, run ALL the frozen tests (`<paths>` = every `frozen_tests` path) once, with `test_env`, in the foreground, wrapped in `timeout`, output redirected to a file, then `echo $?`. Read the file. `suite_result` is this run: record the command with its env in `suite_result.command`.
+- When your change can break tests outside the frozen ones (a shared helper, a version pin, a generated file), also run those test files as a targeted run before you return.
+- Never pipe a test run into `tail`/`grep`/`head` — the shell reports the pipe's exit code, so a failing run reads as success.
 - **Never arm a Monitor or a background run and then stop.** You are not woken by your own monitor; the run is orphaned and your report claims nothing.
-- A failure outside your diff: A/B it against `<default_branch>` before calling it pre-existing. Report pre-existing failures separately; do not fix or silence them.
+- A failure in a test your diff does not touch: A/B it against `<default_branch>` before calling it pre-existing. Report pre-existing failures separately; do not fix or silence them.
 - Run the lint and type checks the repo ships. Do not commit.
 
 ## Output

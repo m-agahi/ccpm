@@ -524,6 +524,8 @@ async function runOneCore(script, args0, sink) {
           : workflowShadowOut([], [], r.session_project && typeof r.session_project === "object" && typeof r.session_project.cwd === "string" ? r.session_project.cwd : undefined);
     // 8.0.0 (G7): a gates stub with no security_scan slot relays the default (no runtime: partial)
     if (/^infra:gates:/.test(base) && r && typeof r === "object" && !rawResults.has(r) && r.status === "ok" && !("security_scan" in r)) r.security_scan = secOut(prompt);
+    // 9.0.16 (#256): a gates stub with no suite slot relays null (the program erred: no record, the judge runs the suite)
+    if (/^infra:gates:/.test(base) && r && typeof r === "object" && !rawResults.has(r) && r.status === "ok" && !("suite" in r)) r.suite = null;
     if (r && typeof r === "object" && !rawResults.has(r)) r = fillPrograms(base, r, prompt);
     const mut = script.__mutate;
     if (mut && r && typeof r === "object" && (mut.label instanceof RegExp ? mut.label.test(base) : mut.label === base)) r = mut.fn(r, prompt, label);
@@ -1568,7 +1570,7 @@ export function verifyStub(store) {
 // script's own check (its PROGRAM_SHA256 table entry, 4.0.1) meets the file's. A stub that
 // names a program, or a __raw stub, is left alone.
 export const SCRIPTS_SRC = join(HERE, "..", "scripts");
-export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/max/9.0.15/scripts";
+export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/max/9.0.16/scripts";
 const GEN = await import(join(SCRIPTS_SRC, "gen.mjs"));
 // [[program name, sha256 the workflow's PROGRAM_SHA256 table holds]] (4.0.1)
 export const PROGRAMS = Object.entries(GEN.programs(SOURCE));
@@ -1755,7 +1757,8 @@ export const PROGRAM_LABELS = [
   // 8.0.0 (G3): the held-out store write (read lazily)
   [/^infra:held-out:write/, [[null, "held_out", PROGRAM_KEYS["held_out:write"] || null]]],
   // 8.0.0 (G2): a code round's gate programs, one slot per gate (read lazily)
-  [/^infra:gates:/, [["coverage", "cover_diff", PROGRAM_KEYS["cover_diff"] || null], ["mutation", "mutants", PROGRAM_KEYS["mutants"] || null], ["security_scan", "sec_scan", PROGRAM_KEYS["sec_scan"] || null]]],
+  // 9.0.16 (#256): + the suite record slot (read lazily)
+  [/^infra:gates:/, [["coverage", "cover_diff", PROGRAM_KEYS["cover_diff"] || null], ["mutation", "mutants", PROGRAM_KEYS["mutants"] || null], ["security_scan", "sec_scan", PROGRAM_KEYS["sec_scan"] || null], ["suite", "suite_run", PROGRAM_KEYS["suite_run"] || null]]],
   [/^infra:path-check:/, [[null, "path_check", K("path_check")]]],
   // 8.9.11 (#125): preflight's census retry relays gate_tools in its own slot; 8.9.20 (#142): so does the census step
   [/^infra:gate-tools:/, [["gate_tools", "gate_tools", K("gate_tools")]]],
@@ -1994,6 +1997,16 @@ export function secOut(prompt, over) {
   const m = /sec_scan\.py'((?: '(?:[^']|'\\'')*')+)/.exec(prompt);
   const args = m ? [...m[1].matchAll(/'((?:[^']|'\\'')*)'/g)].map((x) => x[1].replace(/'\\''/g, "'")) : [];
   return Object.assign({ status: "partial", reason: "container scan not run: no container runtime (podman or docker); always-on checks only", findings: [], args }, over);
+}
+// 9.0.16 (#256): the args of the prompt's suite_run.py command, and a green record of their tree (no default slot:
+// a gates stub without it relays no record, and the code judge runs the suite)
+export function suiteArgsOf(prompt) {
+  const m = /suite_run\.py'((?: '(?:[^']|'\\'')*')+)/.exec(prompt);
+  return m ? [...m[1].matchAll(/'((?:[^']|'\\'')*)'/g)].map((x) => x[1].replace(/'\\''/g, "'")) : [];
+}
+export function suiteOut(prompt, over) {
+  const args = suiteArgsOf(prompt);
+  return Object.assign({ status: "ran", reason: "exit 0", tree: args[1] || null, exit_code: 0, timed_out: false, passed: 12, failed: 0, errors: null, args }, over);
 }
 // 8.9.22 (#150): the clippy_check.py slot; default: no clippy hook in the config, not_run
 export function clippyArgsOf(prompt) {

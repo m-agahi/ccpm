@@ -435,7 +435,8 @@ test("8.0.0 G5: mutants runs as the 2nd slot of infra:gates:r<m> (no new agent, 
   assert.deepEqual(argsOf(p, "mutants"), argsOf(p, "cover_diff").slice(0, 6));
   assert.equal(argsOf(p, "cover_diff")[6], "unsupported");
   // 8.0.0 (G7): the security gate is a slot too (v800_security); car F (A-M5): it runs first
-  assert.deepEqual(inputsOf(p).gates, ["security_scan", "coverage", "mutation"]);
+  // 9.0.16 (#256): + the suite record slot, last (no gate)
+  assert.deepEqual(inputsOf(p).gates, ["security_scan", "coverage", "mutation", "suite"]);
   // the default stub: no mutation run (not_run); the judge sees it; mutation stays listed with its reason
   const cj = inputsOf(call(out, "role:fleet-code-judge:r1").prompt);
   assert.deepEqual(cj.script_findings.mutation, { status: "not_run", reason: "tool absent: no mutation run", survived: [] });
@@ -504,8 +505,8 @@ test("8.0.0 G5: the code-judge schema has mutant_rulings [{id, target: tests|cod
   assert.ok(!/kill rate/i.test(SOURCE.replace(/\/\/.*$/gm, "")), "no kill-rate stop in the script");
 });
 
-test("8.0.0 G5: the program checklist: PROGRAM_COUNT 48 (49 since G7, 50 since 8.1.0, 51 since 8.9.14, 52 since 8.9.22, 53 since 8.10.2, 54 since 8.10.5, 55 since 8.10.32), the slot, the keys, the output types", () => {
-  assert.equal(PROGRAM_COUNT, 55);
+test("8.0.0 G5: the program checklist: PROGRAM_COUNT 48 (49 since G7, 50 since 8.1.0, 51 since 8.9.14, 52 since 8.9.22, 53 since 8.10.2, 54 since 8.10.5, 55 since 8.10.32, 56 since 9.0.16), the slot, the keys, the output types", () => {
+  assert.equal(PROGRAM_COUNT, 56);
   assert.match(SOURCE, /\[\/\^infra:gates:\/, \[\["coverage", "cover_diff"\], \["mutation", "mutants"\], /);
   assert.match(SOURCE, /"mutants": \["status", "reason", "killed", "survived", "not_run", "budget_hit", "args"\]/);
   assert.match(SOURCE, /\n  mutants: \{ status: STR, reason: STR_OR_NULL, killed: INT, survived: /);

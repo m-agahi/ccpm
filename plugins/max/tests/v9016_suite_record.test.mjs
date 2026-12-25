@@ -1,0 +1,226 @@
+// max 9.0.16 (yaadgaar #256): one full test-suite run per code round. The shipped program suite_run.py runs the
+// full test_cmd once on the judged tree (a 4th call of the gates step, after the coder, before the code judge). The
+// code judge reads its record instead of running the suite itself, only when the record is digest-checked, its args
+// are the ones the workflow passed, its tree is the judged tree, and it ran green in time. A missing, red, timed-out,
+// mismatched or forged record is no record: the judge runs the suite, as before. The coder's suite_result (an agent's
+// claim) is never a record. The coder no longer runs the full suite.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, rmSync, readFileSync, readdirSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { HERE, HAVE_PY, SOURCE, ARGS, FP_K1, happy, run, inputsOf, call, spawnSync, mutOut, coverOut, suiteOut, suiteArgsOf } from "./harness.mjs";
+
+const PROG = join(HERE, "..", "scripts", "suite_run.py");
+const ROLES = join(HERE, "..", "roles");
+const LF = String.fromCharCode(10);
+
+// ---------------------------------------------------------------- the program
+
+function g(cwd, ...a) {
+  const r = spawnSync("git", a, { cwd, encoding: "utf8", env: { PATH: process.env.PATH, HOME: cwd, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", GIT_CONFIG_NOSYSTEM: "1" } });
+  if (r.status !== 0) throw new Error(a.join(" ") + ": " + r.stderr);
+  return r.stdout.trim();
+}
+// a repo <d>/wt: a base commit and an uncommitted judged tree (t.js changed, n.js untracked); the tree object is
+// written through a throwaway index
+function fixture(js) {
+  const d = mkdtempSync(join(tmpdir(), "max-9016-"));
+  const wt = join(d, "wt");
+  spawnSync("mkdir", ["-p", wt]);
+  writeFileSync(join(wt, "t.js"), "process.exit(3)\n");
+  g(wt, "init", "-q", "-b", "master");
+  g(wt, "add", "-A");
+  g(wt, "commit", "-qm", "base");
+  writeFileSync(join(wt, "t.js"), js);
+  writeFileSync(join(wt, "n.js"), "module.exports = 1\n");
+  const env = { PATH: process.env.PATH, GIT_INDEX_FILE: join(d, "idx") };
+  spawnSync("git", ["read-tree", "HEAD"], { cwd: wt, env });
+  spawnSync("git", ["add", "-A"], { cwd: wt, env });
+  const tree = spawnSync("git", ["write-tree"], { cwd: wt, env, encoding: "utf8" }).stdout.trim();
+  return { d, wt, tree };
+}
+function prog(args, env) {
+  const r = spawnSync("python3", ["-I", PROG].concat(args), { encoding: "utf8", env: Object.assign({ PATH: process.env.PATH, HOME: tmpdir() }, env || {}) });
+  return { code: r.status, out: r.stdout ? JSON.parse(r.stdout) : null, err: r.stderr };
+}
+const status = (wt) => g(wt, "status", "--porcelain", "--untracked-files=all");
+
+test("9.0.16 #256 suite_run.py: a green run of the judged tree (tracked and untracked files) prints ran, exit 0, the tree and the args", { skip: !HAVE_PY }, () => {
+  const f = fixture("require('./n.js'); console.log('ℹ pass 4'); console.log('ℹ fail 0')\n");
+  try {
+    const before = status(f.wt);
+    const r = prog([f.wt, f.tree, "node <paths> t.js", "{}"]);
+    assert.equal(r.code, 0, r.err);
+    const o = r.out;
+    assert.equal(o.status, "ran");
+    assert.equal(o.exit_code, 0);
+    assert.equal(o.timed_out, false);
+    assert.equal(o.tree, f.tree);
+    assert.equal(o.passed, 4);
+    assert.equal(o.failed, 0);
+    assert.equal(o.errors, null);
+    assert.deepEqual(o.args, [f.wt, f.tree, "node <paths> t.js", "{}"]);
+    assert.equal(o.program.name, "suite_run");
+    assert.match(o.digest, /^[0-9a-f]{64}$/);
+    // the main worktree is never touched, and the copy is gone
+    assert.equal(status(f.wt), before);
+    assert.deepEqual(readdirSync(join(f.d, "scratch")).filter((x) => x.startsWith("copy-")), []);
+    assert.equal(g(f.wt, "worktree", "list").split(LF).length, 1);
+  } finally {
+    rmSync(f.d, { recursive: true, force: true });
+  }
+});
+
+test("9.0.16 #256 suite_run.py: a red run prints ran with its exit code; the env reaches the run", { skip: !HAVE_PY }, () => {
+  const f = fixture("process.exit(process.env.WANT === 'x' ? 5 : 0)\n");
+  try {
+    const r = prog([f.wt, f.tree, "node t.js", JSON.stringify({ WANT: "x" })]);
+    assert.equal(r.out.status, "ran");
+    assert.equal(r.out.exit_code, 5);
+    assert.equal(r.out.passed, null);
+  } finally {
+    rmSync(f.d, { recursive: true, force: true });
+  }
+});
+
+test("9.0.16 #256 suite_run.py: a tree the worktree does not hold is not_run; the deadline is timed_out with exit null", { skip: !HAVE_PY }, () => {
+  const f = fixture("setTimeout(() => {}, 20000)\n");
+  try {
+    const none = prog([f.wt, "0".repeat(40), "node t.js", "{}"]);
+    assert.equal(none.out.status, "not_run");
+    assert.equal(none.out.exit_code, null);
+    const late = prog([f.wt, f.tree, "node t.js", "{}"], { FLEET_SUITE_RUN_DEADLINE: "2" });
+    assert.equal(late.out.status, "not_run");
+    assert.equal(late.out.timed_out, true);
+    assert.equal(late.out.exit_code, null);
+    assert.deepEqual(readdirSync(join(f.d, "scratch")).filter((x) => x.startsWith("copy-")), []);
+  } finally {
+    rmSync(f.d, { recursive: true, force: true });
+  }
+});
+
+test("9.0.16 #256 suite_run.py: bad arguments and a refused program name exit non-zero", { skip: !HAVE_PY }, () => {
+  const f = fixture("\n");
+  try {
+    assert.notEqual(prog([f.wt, "nothex", "node t.js", "{}"]).code, 0);
+    assert.notEqual(prog([f.wt, f.tree, "node t.js", "[]"]).code, 0);
+    assert.notEqual(prog([f.wt, f.tree, "terraform plan", "{}"]).code, 0);
+    assert.notEqual(prog([f.wt, f.tree, "node t.js"]).code, 0);
+  } finally {
+    rmSync(f.d, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------- the workflow
+
+// a gates stub with a suite slot: over merges into the green record (the harness fills program and digest)
+const gates = (over) => (prompt) => ({ status: "ok", reason: "ran", coverage: coverOut(prompt), mutation: mutOut(prompt), suite: suiteOut(prompt, over) });
+const judgeIn = (out) => inputsOf(call(out, "role:fleet-code-judge:r1").prompt);
+async function build(script) {
+  const out = await run(happy({ script }), ARGS);
+  assert.equal(out.result.status, "ok", out.result.reason);
+  return out;
+}
+function blockOf(out) {
+  const c = out.calls.find((x) => x.label === "infra:pr-tests");
+  assert.ok(c, out.labels.join(", "));
+  return Buffer.from(inputsOf(c.prompt).args[3], "base64").toString("utf8");
+}
+
+test("9.0.16 #256: the gates step runs suite_run.py on the judged tree with the sealed test_cmd and the code judge's own env", async () => {
+  const out = await build({});
+  const a = suiteArgsOf(call(out, "infra:gates:r1").prompt);
+  assert.equal(a.length, 4, call(out, "infra:gates:r1").prompt);
+  assert.equal(a[0], judgeIn(out).worktree);
+  assert.equal(a[1], FP_K1.tree, "the judged tree");
+  assert.equal(a[2], "pytest <paths>", "the sealed test_cmd (the program drops <paths>)");
+  const env = JSON.parse(a[3]);
+  assert.equal(env.PYTHONDONTWRITEBYTECODE, "1");
+  assert.match(env.PYTHONPYCACHEPREFIX, /\/cjudge-r1\//, "the code judge's build dir");
+});
+
+test("9.0.16 #256: a green digest-checked record of the judged tree reaches the code judge, and script code sets its suite_result", async () => {
+  const out = await build({ "infra:gates:r1": gates() });
+  const j = judgeIn(out);
+  assert.deepEqual(j.suite_record, { tree: FP_K1.tree, exit_code: 0, passed: 12, failed: 0, errors: null, command: "pytest <paths>", source: "suite_run" });
+  assert.ok(out.logs.some((l) => /suite record r1: ran \(exit 0\) -> the code judge reads it/.test(l)), out.logs.join(LF));
+  // the harness judge reports no counts; the PR test block carries the record's
+  assert.match(blockOf(out), /12 passed, 0 failed, errors not reported, 12 total\./);
+});
+
+test("9.0.16 #256: no suite slot, a red, timed-out or failing-count record is no record: the judge runs the suite", async () => {
+  for (const [why, script] of [
+    ["no slot", {}],
+    ["exit 1", { "infra:gates:r1": gates({ exit_code: 1, reason: "exit 1" }) }],
+    ["exit null", { "infra:gates:r1": gates({ exit_code: null }) }],
+    ["timed out", { "infra:gates:r1": gates({ status: "not_run", exit_code: null, timed_out: true }) }],
+    ["failed count", { "infra:gates:r1": gates({ failed: 2 }) }],
+    ["errors count", { "infra:gates:r1": gates({ errors: 1 }) }],
+    ["not_run", { "infra:gates:r1": gates({ status: "not_run", reason: "tree x is not a tree object of the worktree" }) }],
+  ]) {
+    const out = await build(script);
+    assert.ok(!("suite_record" in judgeIn(out)), why);
+    assert.ok(out.logs.some((l) => /suite record r1: .* -> the code judge runs the suite$/.test(l)), why + LF + out.logs.join(LF));
+  }
+});
+
+test("9.0.16 #256: a record of another tree, other args or a broken digest is no record", async () => {
+  const other = (prompt) => {
+    const s = suiteOut(prompt);
+    return { status: "ok", reason: "ran", coverage: coverOut(prompt), mutation: mutOut(prompt), suite: Object.assign(s, { tree: "K9", args: [s.args[0], "K9", s.args[2], s.args[3]] }) };
+  };
+  const cmd = (prompt) => {
+    const s = suiteOut(prompt);
+    return { status: "ok", reason: "ran", coverage: coverOut(prompt), mutation: mutOut(prompt), suite: Object.assign(s, { args: [s.args[0], s.args[1], "pytest -k nothing", s.args[3]] }) };
+  };
+  const envd = (prompt) => {
+    const s = suiteOut(prompt);
+    return { status: "ok", reason: "ran", coverage: coverOut(prompt), mutation: mutOut(prompt), suite: Object.assign(s, { args: [s.args[0], s.args[1], s.args[2], "{}"] }) };
+  };
+  const treeOnly = (prompt) => ({ status: "ok", reason: "ran", coverage: coverOut(prompt), mutation: mutOut(prompt), suite: suiteOut(prompt, { tree: "K9" }) });
+  for (const [why, script] of [
+    ["another tree", { "infra:gates:r1": other }],
+    ["the printed tree differs", { "infra:gates:r1": treeOnly }],
+    ["another command", { "infra:gates:r1": cmd }],
+    ["another env", { "infra:gates:r1": envd }],
+    // after the harness fills the digest, a changed value no longer matches it
+    ["broken digest", { "infra:gates:r1": gates({ exit_code: 1 }), __mutate: { label: "infra:gates:r1", fn: (r) => Object.assign(r, { suite: Object.assign({}, r.suite, { exit_code: 0, reason: "exit 0" }) }) } }],
+    ["another program", { "infra:gates:r1": gates(), __mutate: { label: "infra:gates:r1", fn: (r) => Object.assign(r, { suite: Object.assign({}, r.suite, { program: { name: "cover_diff", sha256: r.suite.program.sha256 } }) }) } }],
+  ]) {
+    const out = await build(script);
+    assert.ok(!("suite_record" in judgeIn(out)), why);
+  }
+});
+
+test("9.0.16 #256: the coder's green suite_result is never a record", async () => {
+  const out = await build({ "role:fleet-coder:r1": { status: "ok", changed_paths: ["src/x.py"], suite_result: { command: "pytest", exit_code: 0, passed: 99, failed: 0, errors: 0 }, added_symbols: [], frozen_tests_red_at_start: true, obligations_done: [] } });
+  assert.ok(!("suite_record" in judgeIn(out)));
+  assert.doesNotMatch(blockOf(out), /99 passed/);
+});
+
+test("9.0.16 #256: a failing run the judge reports itself is kept over a green record", async () => {
+  const F = happy({ script: { "infra:gates:r1": gates() } });
+  // fix_code with only a [pr_body_claim] finding: the guard turns it into approve only on a passing suite
+  F["role:fleet-code-judge:r1"] = Object.assign({}, F["role:fleet-code-judge:r1"], { suite_result: { command: "pytest", exit_code: 1, passed: 3, failed: 1, errors: 0 } });
+  const out = await run(F, ARGS);
+  assert.ok(out.logs.some((l) => /suite_result kept \(the judge reports a failing run of its own\)/.test(l)), out.logs.join(LF));
+  assert.match(blockOf(out), /3 passed, 1 failed/);
+});
+
+test("9.0.16 #256: the roles: the coder runs no full suite; the code judge skips its run only with suite_record", () => {
+  const coder = readFileSync(join(ROLES, "fleet-coder.md"), "utf8");
+  assert.match(coder, /Do NOT run the repo's full test command/);
+  assert.doesNotMatch(coder, /## Final suite/);
+  const judge = readFileSync(join(ROLES, "fleet-code-judge.md"), "utf8");
+  assert.match(judge, /`suite_record` \(optional\)/);
+  assert.match(judge, /`suite_record` present → do not run the full suite/);
+  assert.match(judge, /`suite_record` absent → \*\*run it yourself/);
+});
+
+test("9.0.16 #256: suite_run is no gate: never in GATE_DEFAULTS, and its slot is never retried or stopped on", () => {
+  assert.doesNotMatch(SOURCE.match(/const GATE_DEFAULTS = [^\n]*/)[0], /suite/);
+  assert.match(SOURCE, /const bad = \(\) => slots\.filter/);
+  assert.ok(existsSync(PROG));
+});

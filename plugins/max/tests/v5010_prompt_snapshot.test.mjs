@@ -171,10 +171,14 @@ const SCENARIOS = {
 // 9.0.10 (yaadgaar #126 car 9, #21): every hasher prompt passes the run's own ref prefixes as argv 5 (its Inputs line names own_refs) and names the digested keys own_refs and foreign_refs (printed and returned key lists, one sentence), and the hasher schema types them; hasher.py's sha moves (masked); same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy of this test: with only that sentence, the two keys in the key lists, the argv 5 word, the own_refs input and the two schema properties stripped from the serialized calls, every scenario gives the 9.0.9 pins
 // 9.0.11 (yaadgaar #118, car 10): the path-list schema type PATHS (an array or page 0) in the hasher, verify_since,
 // fleet_scan, tf_gate, review_paths and changed_defs schemas; with PATHS = STRS the 9.0.10 pins come back
+// 9.0.16 (yaadgaar #256): infra:gates:r<m> runs a 4th slot, suite (suite_run.py: its command, printed and returned key
+// lists, the gates input list) and its schema gains the suite slot; the coder and code-judge role shas and the program
+// table move (masked); same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with
+// only the suite slot dropped from the runGate call (extra []), every pin is 9.0.15's
 const PINS = {
-  "plan then build (confirm ask)": { calls: 93, sha256: "f769d251bc9c4d049ca111a3a14413fa27daf7b04d10ce370f31b38e5a9104bb" },
-  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "940a448acc4b763d880f3cecac3f346581b363fdee3d345b3bb71bfc29697fff" },
-  "short path (one test writer)": { calls: 92, sha256: "6c28451520170e5118aa3b2b92a52d781627d4984aa166b82ebc646302ef7708" },
+  "plan then build (confirm ask)": { calls: 93, sha256: "54bfe254ff292f0b27ed903ce868a83caa6792156fb16d95b47fc37bd7d61387" },
+  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "b2ac723226306f80493fd723838575b872a93d92e8aabd9b55b0291625388e17" },
+  "short path (one test writer)": { calls: 92, sha256: "7def6fa57ee85d08aa1bdae962093e01bbff589a9b788fe372922e9ab0351bee" },
   "probe": { calls: 3, sha256: "16e212ec3bb7bcb73a7888aca0db296835a999a0a7cc99a199b53850ee88eb90" },
 };
 

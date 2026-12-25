@@ -168,7 +168,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "9.0.15";
+const FLEET_VERSION = "9.0.16";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "max";
 // ONLY_ENGINE_BEGIN
@@ -1988,6 +1988,7 @@ const PROGRAM_SHA256 = {
   "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
   "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
   "state_write": "16a7acb9755f646396e0d4d3646a3bb82e65a2d3d6b82da67d540f3298aad637",
+  "suite_run": "74310fd788006a3515bafe124c035b7839a419d51e9a97ad48000fe1c7da4227",
   "test_db_decl": "ef9f162cdef75a138e7e7b38d72162cac7eaae245d3e1a4c296c6fc9a96696d9",
   "tf_gate": "247b64e4a6232cad1547e5a3e59d3c93239ad95f639d53926ef66191c779c431",
   "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -2003,8 +2004,8 @@ function programTable() {
 // ROLE_SHA256_BEGIN
 const ROLE_SHA256 = {
   "fleet-ci-classifier": "362eec412ce0ee49a76a24c39053a5114f66ab94853cfa37d54a5510fbd24a1a",
-  "fleet-code-judge": "44e1e83cca6f900951d84684c6a910a6799d0ef9a8abb63f82293469b560315a",
-  "fleet-coder": "05062f0228cc93bbf2fa004dfd5fc87d4cdcdb2d574523fdd8a539f98c80b018",
+  "fleet-code-judge": "1698b5ba93f0d94d1db497b9f80ff1c24de06c6bc147cfefcb3f13c7d0ceb470",
+  "fleet-coder": "67d9b6195daaddc19d12f50023c196fbcad8052b01c0a791340dd976b61bc05c",
   "fleet-held-out-runner": "ad20c17b87e8fc9842c4f4e0ae355c1e84cd4c475409288a18000a1317f0da69",
   "fleet-intent-judge": "8359606da781c47ef9e21866c4a5cc7e833857ea68d6f15d71220638dcea65ca",
   "fleet-pr-opener": "3d091d4e2093f5b58c511bd4ebcb3806e24a00569e53967a30806d811dcbe054",
@@ -2130,7 +2131,8 @@ const PROGRAM_SLOTS = [
   [/^infra:uv-warm$/, [["lock_check", "uv_lock_check"]]],
   [/^infra:surfaces:/, [["hook_surface", "hook_surface"], ["ruleset_surface", "ruleset_surface"], ["pr_convention", "pr_convention"], ["changed_defs", "changed_defs"], ["plan_dsn", "plan_dsn"], ["runner_cfg", "runner_cfg"]]],
   // 8.0.0 (G2): one slot per gate, named after the gate
-  [/^infra:gates:/, [["coverage", "cover_diff"], ["mutation", "mutants"], ["security_scan", "sec_scan"]]],
+  // 9.0.16 (#256): + the suite record of the judged tree (suite_run, no gate: the code judge reads it)
+  [/^infra:gates:/, [["coverage", "cover_diff"], ["mutation", "mutants"], ["security_scan", "sec_scan"], ["suite", "suite_run"]]],
   // 8.0.0 (G3): a write step (no digest retry)
   [/^infra:held-out:write/, [[null, "held_out"]]],
   [/^infra:review-paths:/, [[null, "review_paths"]]],
@@ -2164,6 +2166,8 @@ const PROGRAM_KEYS = {
   "sec_scan": ["status", "reason", "findings", "args"],
   // 8.9.22 (#150)
   "clippy_check": ["status", "reason", "findings", "args"],
+  // 9.0.16 (#256)
+  "suite_run": ["status", "reason", "tree", "exit_code", "timed_out", "passed", "failed", "errors", "args"],
   // 8.0.0 (G3): show runs in G4's runner role
   "held_out:write": ["sha256", "count", "per_criterion", "dropped", "args"],
   "held_out:show": ["examples", "sha256", "store_digest", "args"],
@@ -2291,6 +2295,7 @@ const PROGRAM_OUT = {
   },
   held_out: { store_digest: STR, sha256: STR_OR_NULL, count: INT, per_criterion: { type: "object", additionalProperties: INT }, dropped: { type: "array", items: { type: "object", properties: { criterion: STR_OR_NULL, index: INT, why: STR } } }, examples: { type: "array", items: { type: "object", properties: { criterion_id: STR, given: STR, when: STR, then: STR } } }, args: STRS, digest: STR },
   cover_diff: { status: STR, reason: STR_OR_NULL, findings: { type: "array", items: { type: "object", properties: { path: STR, lines: { type: "array", items: INT } } } }, args: STRS, digest: STR },
+  suite_run: { status: STR, reason: STR, tree: STR_OR_NULL, exit_code: INT_OR_NULL, timed_out: BOOL, passed: INT_OR_NULL, failed: INT_OR_NULL, errors: INT_OR_NULL, args: STRS, digest: STR },
   clippy_check: { status: STR, reason: STR, findings: { type: "array", items: { type: "object", properties: { path: STR, line: INT, lint: STR } } }, args: STRS, digest: STR },
   sec_scan: { status: STR, reason: STR_OR_NULL, findings: { type: "array", items: { type: "object", properties: { path: STR, lines: { type: "array", items: INT }, rule: STR, kind: STR } } }, args: STRS, digest: STR },
   mutants: { status: STR, reason: STR_OR_NULL, killed: INT, survived: { type: "array", items: { type: "object", properties: { id: STR, path: STR, line: INT, op: STR, site: STR } } }, not_run: INT, budget_hit: BOOL, args: STRS, digest: STR },
@@ -5228,6 +5233,15 @@ async function judged(role, label, roundTag, inputs, worktree, phaseName, pre, f
   checkRole(role, r);
   collect(role, r);
   if (!(opts && opts.allowNotOk)) requireOk(role, r);
+  // 9.0.16 (#256): with a suite record the judge does not run the full suite, and its suite_result is the record's (set
+  // here, by script code, before the guard below and the PR test block read it), unless the judge reports a failing run
+  // of its own: a red result is never overwritten
+  if (role === "fleet-code-judge" && opts && opts.suiteRecord && r.status === "ok") {
+    const own = r.suite_result && typeof r.suite_result === "object" ? r.suite_result : {};
+    const red = (Number.isInteger(own.exit_code) && own.exit_code !== 0) || (Number.isInteger(own.failed) && own.failed > 0) || (Number.isInteger(own.errors) && own.errors > 0);
+    if (!red) r.suite_result = Object.assign({}, opts.suiteRecord);
+    gate(label + ": suite_result " + (red ? "kept (the judge reports a failing run of its own)" : "from the suite record of tree " + opts.suiteRecord.tree));
+  }
   // 6.3.3 (2144): a review finding of category pr_body_claim is a PR-body fix, never a code fix.
   // Only the exact reviewFindingText shape with no criterion counts; with no other finding
   // left, fix_code becomes approve only on a measured passing suite (exit_code exactly 0).
@@ -5601,13 +5615,16 @@ function gateResult(r, [g, id, args]) {
   const x = r && r[g];
   return x && relayDigestOk(x, progKeys(id), id.split(":")[0]) && canonical(x.args) === canonical(args) && GATE_STATUS.indexOf(x.status) >= 0 ? x : null;
 }
-async function runGate(label, slots, phase) {
+// 9.0.16 (#256): extra, slots of the same agent that are no gate (the suite record): never retried or stopped on, never in
+// state.gates; returns {slot: its digest- and args-checked result, or null}
+async function runGate(label, slots, phase, extra) {
   const opts = { schema: INFRA_SCHEMA, agentType: JUDGE_AGENT, phase };
-  let r = await dispatch(label, gatePrompt(slots), opts);
+  const all = slots.concat(extra || []);
+  let r = await dispatch(label, gatePrompt(all), opts);
   const bad = () => slots.filter((s) => !gateResult(r, s)).map((s) => s[0]);
   if (bad().length) {
     gate(label + ": no usable result for " + bad().join(", ") + "; dispatched once more (" + label + DIGEST_RETRY + ")");
-    r = await dispatch(label + DIGEST_RETRY, gatePrompt(slots) + "\nA first run gave no usable result: run each command again and copy every value exactly.", opts);
+    r = await dispatch(label + DIGEST_RETRY, gatePrompt(all) + "\nA first run gave no usable result: run each command again and copy every value exactly.", opts);
     if (bad().length) halt("s", "needs_human", label + ": gate " + bad().join(", ") + " erred or relayed no digest-checked result twice", "gates");
   }
   for (const s of slots) {
@@ -5621,6 +5638,16 @@ async function runGate(label, slots, phase) {
     if (/^tree red/.test(x.reason) || (x.status === "not_run" && p) || (x.status === "partial" && p & 6))
       halt("s", "needs_human", label + ": gate " + g + " " + x.status + " (" + x.reason + ")" + (p ? " after an earlier round's result" : ""), "gates");
   }
+  return Object.fromEntries((extra || []).map((s) => [s[0], gateResult(r, s)]));
+}
+// 9.0.16 (#256): the suite record the code judge reads instead of its own full run: only a suite_run result (digest
+// and args checked by runGate) that ran green, in time, on exactly the judged tree; anything else is null (the judge
+// runs the suite, as before). Never the coder's suite_result: an agent's claim is no record
+function suiteRecord(x, args, tree) {
+  const z = (n) => n === null || n === 0;
+  if (!x || x.status !== "ran" || x.timed_out !== false || x.exit_code !== 0 || !z(x.failed) || !z(x.errors)) return null;
+  if (typeof tree !== "string" || x.tree !== tree || args[1] !== tree || canonical(x.args) !== canonical(args)) return null;
+  return { tree, exit_code: 0, passed: x.passed, failed: x.failed, errors: x.errors, command: args[2], source: "suite_run" };
 }
 // 8.0.0 (G1, ADR-1316): the findings no ruling covers; a ruling names the finding's id and gives a reason
 function unruled(findings, rulings) {
@@ -11252,7 +11279,12 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       // 8.0.0 (G7, ADR-1315): the security gate, a 3rd Bash call
       // car F (A-M5): sec_scan first, before code under test runs (it can rewrite a later scan dir)
       // 8.9.7 (#110): cover_diff's 7th arg, the census python coverage tier (the uv tier runs a bare pytest through uv)
-      await runGate("infra:gates:r" + rk, [["security_scan", "sec_scan", [mainWt, ga[1], ga[2], ga[5], String(planFacts.est_diff_lines), AUDIT_IMAGE]], ["coverage", "cover_diff", ga.concat([censusCoverTier()])], ["mutation", "mutants", ga]], "Code");
+      // 9.0.16 (#256): the suite record, a 4th Bash call: the full test_cmd once on the judged tree, with the code judge's
+      // own env (test_cmd.env, then its test_env: the judge's build dir, reset before the judge)
+      const sa = [mainWt, h.fingerprint.tree, String(tc0.command), JSON.stringify(Object.assign({}, tc0.env, testEnvFor("cjudge", "cjudge-r" + rk)))];
+      const extra = await runGate("infra:gates:r" + rk, [["security_scan", "sec_scan", [mainWt, ga[1], ga[2], ga[5], String(planFacts.est_diff_lines), AUDIT_IMAGE]], ["coverage", "cover_diff", ga.concat([censusCoverTier()])], ["mutation", "mutants", ga]], "Code", [["suite", "suite_run", sa]]);
+      const sRec = suiteRecord(extra.suite, sa, h.fingerprint.tree);
+      gate("suite record r" + rk + ": " + (extra.suite ? extra.suite.status + " (" + extra.suite.reason + ")" : "no digest-checked relay") + (sRec ? " -> the code judge reads it" : " -> the code judge runs the suite"));
       const cov = state.gates.coverage;
       const mut = state.gates.mutation;
       const sec = state.gates.security_scan;
@@ -11270,6 +11302,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           // the findings still pending for this judge ([] in round 1)
           prior_findings: stripHeldOut(judgePrior),
           held_out_results: hoR,
+          ...(sRec ? { suite_record: sRec } : {}),
           script_findings: Object.assign({ coverage: { status: cov.status, reason: cov.reason, findings: cov.findings }, mutation: { status: mut.status, reason: mut.reason, survived: mut.findings }, security: { status: sec.status, reason: sec.reason, findings: sec.findings } }, SCRIPT_FINDINGS_GATES),
           repo_obligations: judgeObligations,
           ...roleEnv("cjudge", "cjudge-r" + rk),
@@ -11278,7 +11311,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         "Code",
         h,
         hashedFiles,
-        { buildKeys: ["cjudge-r" + rk] },
+        { buildKeys: ["cjudge-r" + rk], suiteRecord: sRec },
       );
       const cj = jc.r;
       last = jc.state;
@@ -12426,7 +12459,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "c9749e810033e39fdc5dc472bfbcc06dd1cbc6546df28f62ce44ee5ed07f2b06";
+const RUN_SHA256 = "5172aade85b8a6894b678c53161bd0b96e6fd8fddeb51b857f4e5b3e3eb8d59d";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));
