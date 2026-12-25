@@ -2007,13 +2007,13 @@ other `python3` call, so the hook adds no new capability.
 Before 8.9.28 two user allow rules did this job: permission allow rules resolve before the
 auto-mode classifier (https://code.claude.com/docs/en/permission-modes, "Actions matching your
 allow, ask, or deny rules resolve immediately"), and a plugin cannot ship them. Keep them until a
-real auto-mode probe (`/max:build-task probe`) on 9.0.14 shows the hook line in the debug log
+real auto-mode probe (`/max:build-task probe`) on 9.0.15 shows the hook line in the debug log
 ("Hook approved tool use for Bash"). Then remove them; they name the version and go stale at every
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.14/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.14/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.15/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.15/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/max/*/scripts`). A `*` there can
@@ -3514,6 +3514,15 @@ change that a judge makes and reverts within its own run.
   run; a `fix_tests` detour, a commit-hook rejection, a push-hook rejection and a review fix each
   count as one code round. A PR-body update for a `pr_body_claim` or `pr_body_format` finding is
   no code round.
+  In the last code round (9.0.15, yaadgaar #255 and #253) a test loop-back runs only when a round
+  is left to use it: a `fix_tests` verdict with a code finding, a clippy round and an augmentation
+  round stop at once with the code rounds' stop, before any test writer, test judge or freeze. A
+  `fix_tests` verdict that routes tests only (no coder test conflict) runs its tests and re-freeze,
+  then one test-only pass of that round (labels `r<m>t`, once per run, the round count stays 3):
+  the coder is told to change no file, then the gates and the code judge run as in any round. A
+  changed tree, frozen tests that are not green at the pass's start, or any loop-back of the pass
+  is the code rounds' stop. Each code round holds at most one code loop-back (`edge()`): a second
+  one is that site's rounds stop, so a resumed run's loop record always loads.
 - Nothing is committed before the code judge approves, so a build interrupted before its commit
   step leaves uncommitted tests and code in the fleet worktree. The workspace and verify steps
   require a clean worktree, so a re-run stops with `needs_human` until a human commits, stashes or

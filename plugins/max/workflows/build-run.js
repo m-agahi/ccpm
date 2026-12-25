@@ -107,7 +107,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.14";
+const FLEET_VERSION="9.0.15";
 const PLUGIN_NAME="max";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -3138,6 +3138,8 @@ const s=fp.seen||(state.seen[id]=state.seen[id]||[]);
 const x=[fp.at===undefined?n:fp.at,fp.hard?sha256Hex(canonical([id,fp.hard])).slice(0,16):null,typeof fp.findings==="string"?fp.findings:fp.findings&&fp.findings.length?findingsFp(id,fp.findings):null];
 const k=s.find((y)=>(x[1]&&y[1]===x[1])||(x[2]&&y[2]===x[2]));
 if(k)fp.stop("no progress: round "+x[0]+" repeats round "+k[0]+" ("+(x[1]&&k[1]===x[1]?"the same script facts":"the same findings")+")");
+const cc=(c)=>FP_COUNTER[c]==="code";
+if(cc(id)&&Object.keys(FP_COUNTER).some((c)=>cc(c)&&(state.seen[c]||[]).some((y)=>y[0]===x[0])))fp.stop(String(x[0]));
 join=()=>s.push(x);
 }
 if(budgetHandle())budgetStop("the loop-back "+id+" round "+n);
@@ -3916,7 +3918,7 @@ halt("s","needs_human","uv.lock is stale or missing for the worktree's pyproject
 return post;
 }
 const RUNNER="fleet-held-out-runner";
-async function heldOutRun(ref,m,inputs){
+async function heldOutRun(ref,m,inputs,rk=m){
 const ho=ref.held_out;
 const prev=state.gates.held_out||{};
 const set=(status,reason,findings)=>{
@@ -3926,9 +3928,9 @@ gate("gate held_out: "+status+" ("+reason+")");
 const nr=(reason)=>(prev.status==="failed"?set("failed",prev.reason,prev.findings):set("not_run",reason,[]),{status:"not_run",reason});
 if(!("held_out"in ref))return nr("a pre-8.0.0 plan ref");
 if(!ho)return nr(ref.history.replans?"not stored on a re-plan":"no held-out example sealed");
-const k="held-out-r"+m;
-await resetBuild("held-out:r"+m,[k],"Code");
-const label="role:"+RUNNER+":r"+m;
+const k="held-out-r"+rk;
+await resetBuild("held-out:r"+rk,[k],"Code");
+const label="role:"+RUNNER+":r"+rk;
 reserve(1,label);
 state.agents++;
 const r=await roleAgent(RUNNER,label,rolePrompt(RUNNER,Object.assign(inputs,{task_id:ref.task_id,plan_sha256:ref.plan_sha256,held_out:ho,held_out_cmd:scratchCopyCmd("held_out")},roleEnv("hrun",k,Object.fromEntries("HOME TMPDIR XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME".split(" ").map((v)=>[v,buildDirOf(k)+"/"+v]))))),{schema:SCHEMAS[RUNNER],phase:"Code",agentType:JUDGE_AGENT});
@@ -7170,6 +7172,8 @@ let commitsMade=v.head!==planBase;
 let updRound=false;
 let augAt=state.augFiles?-1:0;
 let clippyAt=0;
+let extraPass=false;
+let extraUsed=false;
 const m0=state.rounds.code;
 const codeOut=(why)=>
 halt(updRound?J_BASE:J_BUILD_R(state.branch),
@@ -7183,10 +7187,13 @@ updRound?"review":"rounds",
 const fpCode=(h,f,n)=>({hard:n===null?null:[h.fingerprint.tree,n||lastRoundGate||"fix_code"],findings:f,stop:codeOut});
 try{
 for(;;){
-if(state.rounds.code>=MAX_CODE_ROUNDS)codeOut("");
-if(state.rounds.code>m0&&!commitsMade&&budgetHandle())budgetStop("code round "+(state.rounds.code+1));
-state.rounds.code++;
+const ex=extraPass;
+extraPass=false;
+if(state.rounds.code>=MAX_CODE_ROUNDS&&!ex)codeOut("");
+if(state.rounds.code>m0&&!commitsMade&&budgetHandle())budgetStop(ex?"the test-only pass of code round "+state.rounds.code:"code round "+(state.rounds.code+1));
+if(!ex)state.rounds.code++;
 const m=state.rounds.code;
+const rk=ex?m+"t":String(m);
 enter("CODE");
 lastRoundGate=null;
 reserve(11+(planFacts.changed_symbols?1:0)+(scriptPathsOf(planFacts.repo_obligations).length?1:0),"code round "+m);
@@ -7200,16 +7207,16 @@ freeze_tree:freezeTree,
 code_tree:codeTree,
 plan_commit:updRound?upd.base:planBase,
 code_base_ref:codeBaseRef,
-...roleEnv("coder","coder-r"+m),
+...roleEnv("coder","coder-r"+rk),
 });
-await resetBuild("coder:r"+m,["coder-r"+m],"Code");
+await resetBuild("coder:r"+rk,["coder-r"+rk],"Code");
 const coderIn=Object.assign({},codeInputs,{routed_findings:coderFindings});
-let coder=await callRole("fleet-coder","role:fleet-coder:r"+m,coderIn,"Code",null,true,true);
+let coder=await callRole("fleet-coder","role:fleet-coder:r"+rk,coderIn,"Code",null,true,true);
 const coderFileOnly=coder.status==="ok"&&roleFileProblem("fleet-coder",coder)&&!driftOf("fleet-coder",coder)?roleFileProblem("fleet-coder",coder):null;
 if(coderFileOnly){
-const rl="role:fleet-coder:r"+m+":retry";
+const rl="role:fleet-coder:r"+rk+":retry";
 reserve(1,rl);
-await resetBuild("fleet-coder:r"+m+":drift",["coder-r"+m],"Code");
+await resetBuild("fleet-coder:r"+rk+":drift",["coder-r"+rk],"Code");
 state.agents++;
 const r2=await roleAgent(
 "fleet-coder",
@@ -7221,15 +7228,15 @@ if(r2==null)halt("s","failed","agent "+rl+" returned no result");
 gate("fleet-coder: "+coderFileOnly+"; asked once more");
 coder=r2;
 }
-await pathRecheck("format-code:r"+m,"Code");
+await pathRecheck("format-code:r"+rk,"Code");
 const ca=!updRound&&/^(ok|needs_human)$/.test(coder.status)?[mainWt,freezeTree,JSON.stringify(frozenFiles),buildDirOf("clippy")]:null;
-const fc=await formatFiles("infra:format-code:r"+m,mainWt,{dirty:true},{sha:fileHex(configView(frozen).files)},null,"Code",lay.scratch,ca);
-await purgeBytecode("infra:purge-bytecode:code-r"+m,mainWt,"Code");
-const h=await hasher("hasher:post-coder:r"+m,mainWt,hashedFiles,"Code",updRound?upd.tree:planBase);
+const fc=await formatFiles("infra:format-code:r"+rk,mainWt,{dirty:true},{sha:fileHex(configView(frozen).files)},null,"Code",lay.scratch,ca);
+await purgeBytecode("infra:purge-bytecode:code-r"+rk,mainWt,"Code");
+const h=await hasher("hasher:post-coder:r"+rk,mainWt,hashedFiles,"Code",updRound?upd.tree:planBase);
 if(h.fingerprint.head!==expectedHead)
 halt("s","needs_human","coder committed: HEAD moved from "+expectedHead+" to "+h.fingerprint.head+" in code round "+m+"; the coder works uncommitted","ownership");
 fenceChanged("code round "+m,h.changed);
-const viol=await diffHashes(frozen,h.hashes,mainWt,"code:r"+m,"Code");
+const viol=await diffHashes(frozen,h.hashes,mainWt,"code:r"+rk,"Code");
 const coderDrift=contractProblem("fleet-coder",coder);
 if(viol.length&&(coderDrift||coder.status!=="ok"))
 halt("s",
@@ -7287,6 +7294,10 @@ judgePrior=judgePrior.concat(coderFindings);
 edge("code.fix",m,fpCode(h,coderFindings));
 continue;
 }
+if(ex&&(coder.status!=="ok"||coder.frozen_tests_red_at_start!==false||h.fingerprint.tree!==freezeTree)){
+gate("code round "+m+": test-only pass: "+(h.fingerprint.tree!==freezeTree?"the coder changed the tree ("+h.fingerprint.tree+", freeze tree "+freezeTree+")":"the frozen tests are not green at its start")+" -> the code rounds are spent");
+codeOut("");
+}
 if(ca&&(coder.status==="ok"||tc)){
 let x=fc.clippy;
 if(!x||programProblem(x,"clippy_check")||!relayDigestOk(x,progKeys("clippy_check"),"clippy_check")||canonical(x.args)!==canonical(ca))x={status:"not_run",reason:"no digest-checked relay",findings:[]};
@@ -7302,10 +7313,11 @@ seen.push(t);
 (cited[f.path]=cited[f.path]||[]).push(f.line);
 }
 const ids=Object.keys(by);
-gate("clippy r"+m+": "+x.status+" ("+x.reason+")"+(ids.length?(clippyAt?"; not routed: one clippy round per run":"; fix_tests round to "+ids.join(", ")):""));
+gate("clippy r"+rk+": "+x.status+" ("+x.reason+")"+(ids.length?(clippyAt?"; not routed: one clippy round per run":"; fix_tests round to "+ids.join(", ")):""));
 if(ids.length&&!clippyAt){
 clippyAt=m;
 lastRoundGate="clippy";
+if(m>=MAX_CODE_ROUNDS)codeOut("");
 coderFindings=[];
 judgePrior=[];
 edge("code.clippy",1);
@@ -7316,7 +7328,7 @@ clipRound=null;
 if(tl)return testJudgeReplan(tl);
 phase("Freeze");
 const la=["lines",mainWt,freezeTree,JSON.stringify(cited)];
-const ll="infra:clippy-lines:r"+m;
+const ll="infra:clippy-lines:r"+rk;
 const lr=(await infra(ll,clippyLinesPrompt(la),"Freeze",JUDGE_AGENT)).lines;
 if(!lr||programProblem(lr,"clippy_check")||!relayDigestOk(lr,progKeys("clippy_check"),"clippy_check")||canonical(lr.args)!==canonical(la))halt("s","failed",ll+": no digest-checked lines relay","contract");
 if(lr.status!=="ran")halt("s","needs_human",ll+": the clippy round changed frozen test lines no finding cited: "+logPath(lr.reason),"hash");
@@ -7325,20 +7337,20 @@ phase("Code");
 continue;
 }
 }
-const judgeObligations=await checkScripts("infra:check-scripts:r"+m,planFacts.repo_obligations,mainWt,"Code");
-await resetBuild("gates:r"+m,["gates-r"+m],"Code");
+const judgeObligations=await checkScripts("infra:check-scripts:r"+rk,planFacts.repo_obligations,mainWt,"Code");
+await resetBuild("gates:r"+rk,["gates-r"+rk],"Code");
 const tc0=planFacts.test_cmd;
-const ga=[mainWt,updRound?upd.base:planBase,h.fingerprint.tree,tc0.command,JSON.stringify(Object.assign({},tc0.env,testEnvFor("gates","gates-r"+m))),JSON.stringify(frozenFiles)];
-await runGate("infra:gates:r"+m,[["security_scan","sec_scan",[mainWt,ga[1],ga[2],ga[5],String(planFacts.est_diff_lines),AUDIT_IMAGE]],["coverage","cover_diff",ga.concat([censusCoverTier()])],["mutation","mutants",ga]],"Code");
+const ga=[mainWt,updRound?upd.base:planBase,h.fingerprint.tree,tc0.command,JSON.stringify(Object.assign({},tc0.env,testEnvFor("gates","gates-r"+rk))),JSON.stringify(frozenFiles)];
+await runGate("infra:gates:r"+rk,[["security_scan","sec_scan",[mainWt,ga[1],ga[2],ga[5],String(planFacts.est_diff_lines),AUDIT_IMAGE]],["coverage","cover_diff",ga.concat([censusCoverTier()])],["mutation","mutants",ga]],"Code");
 const cov=state.gates.coverage;
 const mut=state.gates.mutation;
 const sec=state.gates.security_scan;
-const hoR=await heldOutRun(ref,m,Object.assign({},common,{criteria,test_cmd:tc0,plan_commit:updRound?upd.base:planBase,code_tree:h.fingerprint.tree}));
-await resetBuild("code-judge:r"+m,["cjudge-r"+m],"Code");
+const hoR=await heldOutRun(ref,m,Object.assign({},common,{criteria,test_cmd:tc0,plan_commit:updRound?upd.base:planBase,code_tree:h.fingerprint.tree}),rk);
+await resetBuild("code-judge:r"+rk,["cjudge-r"+rk],"Code");
 const jc=await judged(
 "fleet-code-judge",
-"role:fleet-code-judge:r"+m,
-"code-judge:r"+m,
+"role:fleet-code-judge:r"+rk,
+"code-judge:r"+rk,
 Object.assign({},codeInputs,{
 code_tree:h.fingerprint.tree,
 coder_output:stripHeldOut(coder),
@@ -7347,13 +7359,13 @@ prior_findings:stripHeldOut(judgePrior),
 held_out_results:hoR,
 script_findings:Object.assign({coverage:{status:cov.status,reason:cov.reason,findings:cov.findings},mutation:{status:mut.status,reason:mut.reason,survived:mut.findings},security:{status:sec.status,reason:sec.reason,findings:sec.findings}},SCRIPT_FINDINGS_GATES),
 repo_obligations:judgeObligations,
-...roleEnv("cjudge","cjudge-r"+m),
+...roleEnv("cjudge","cjudge-r"+rk),
 },tc?{test_conflict:tc}:{}),
 mainWt,
 "Code",
 h,
 hashedFiles,
-{buildKeys:["cjudge-r"+m]},
+{buildKeys:["cjudge-r"+rk]},
 );
 const cj=jc.r;
 last=jc.state;
@@ -7377,15 +7389,18 @@ if(cj.verdict==="fix_code"){
 coderFindings=routed.filter((f)=>f.target==="code");
 judgePrior=coderFindings.slice();
 lastFindings=coderFindings;
-gate("code-judge r"+m+": fix_code -> coder ("+coderFindings.length+" findings)");
+gate("code-judge r"+rk+": fix_code -> coder ("+coderFindings.length+" findings)");
 edge("code.fix",m,fpCode(h,coderFindings));
 continue;
 }
 if(cj.verdict==="fix_tests"){
 const tf=routed.filter((f)=>f.target==="tests");
 lastFindings=tf;
-gate("code-judge r"+m+": fix_tests -> test-judge ("+tf.length+" findings)");
+gate("code-judge r"+rk+": fix_tests -> test-judge ("+tf.length+" findings)");
 edge("code.tests",m,fpCode(h,tf,"fix_tests"));
+const tcode=routed.filter((f)=>f.target==="code");
+const pass=!ex&&!extraUsed&&!tc&&!tcode.length;
+if(m>=MAX_CODE_ROUNDS&&!pass)codeOut("");
 phase("Tests");
 const tl=await testLoop([],tf);
 if(tl)return testJudgeReplan(tl);
@@ -7395,12 +7410,17 @@ round:m,
 criteria:tf.map((f)=>f.criterion).filter((x,i,a)=>x&&a.indexOf(x)===i),
 });
 phase("Code");
-coderFindings=routed.filter((f)=>f.target==="code");
+coderFindings=tcode;
 judgePrior=coderFindings.slice();
+if(m>=MAX_CODE_ROUNDS){
+extraPass=extraUsed=true;
+coderFindings=[{target:"code",criterion:null,finding:"test-only pass: the code judge routed tests only, and the new tests are frozen. Change no file: do steps 1 and 2 (run the frozen tests) and return the result. A changed file or a red frozen test stops the run."}];
+gate("code round "+m+": fix_tests with no code finding in the last code round -> one test-only pass (r"+m+"t: the coder changes no file, then the gates and the code judge)");
+}
 continue;
 }
 if(cj.verdict!=="approve")halt("s","failed","code-judge returned no verdict");
-repairSame(codeTree,"code-judge r"+m);
+repairSame(codeTree,"code-judge r"+rk);
 const hoF=state.gates.held_out;
 if(hoF.status==="failed"){
 coderFindings=hoF.findings.map((c)=>({target:"code",criterion:c,finding:"criterion "+c+" fails a hidden example"}));
@@ -7438,6 +7458,10 @@ halt(updRound?J_BASE:J_BUILD(state.branch),
 "code round "+m+": the code judge ruled surviving mutant(s) "+mutT.map((f)=>f.mutant.id).join(", ")+" target tests "+(updRound?"after update-branch":"after the augmentation round of this run")+"; one round per run",
 updRound?"review":"gates",
 );
+if(m>=MAX_CODE_ROUNDS){
+lastRoundGate="mutation";
+codeOut("");
+}
 augAt=m;
 const cn=cj.mutant_rulings.filter((r)=>r&&mutT.some((f)=>f.mutant.id===r.id)).map((r)=>r.criterion);
 const nOf=(c)=>cn.filter((x)=>x===c.id).length;
@@ -7470,7 +7494,7 @@ gate("code round "+m+": mutation gate: code-judge approve converted to fix_code 
 edge("code.fix",m,fpCode(h,coderFindings));
 continue;
 }
-const surfL="infra:surfaces:r"+m;
+const surfL="infra:surfaces:r"+rk;
 const hsRev=updRound?upd.head:planBase;
 const hsT=makeTargets(judgeObligations);
 const rsSealed=buildRs||sealedRs(pf.ruleset_surface);
@@ -7501,13 +7525,13 @@ obFail.map((f)=>f.finding).join("; ")+")",
 edge("code.fix",m,fpCode(h,null));
 continue;
 }
-gate("code-judge r"+m+": approve of tree "+codeTree);
+gate("code-judge r"+rk+": approve of tree "+codeTree);
 if(!buildRs)buildRs=rsSealed||(await rulesetSurface(surfL+" ruleset_surface",mainWt,remoteSlug,defaultBranch,"Code",got));
 hookGate("the approved tree "+codeTree,h.changed||[],hs.surface,buildRs);
 if(planFacts.changed_symbols){
 const bc=await buildCallerCheck(surfL+" changed_defs",planFacts.changed_symbols,codeTree,planScopeFiles(planFacts),got,mainWt);
 gate(
-"build caller check r"+m+": no existing definition outside changed_symbols ("+bc.defs.length+" modified: "+
+"build caller check r"+rk+": no existing definition outside changed_symbols ("+bc.defs.length+" modified: "+
 (bc.defs.map((d)=>d.name).join(", ")||"none")+"; "+bc.excluded.length+" excluded, "+bc.unclassified.length+" unclassified, "+
 bc.unattributed.length+" module-level change(s), each in a file the plan names)",
 );
@@ -7517,9 +7541,9 @@ const subject=commitsMade?subj.fix(m):subj.main;
 const prParent=!commitsMade&&opt.prHead?opt.prHead:null;
 if(prParent)reserve(OPEN_PR_SHIP_AGENTS,"the rebuilt commit on the open PR (commit, push, PR update, review)");
 enter("COMMIT");
-await resetBuild("commit:r"+m,["commit-r"+m],"Code");
+await resetBuild("commit:r"+rk,["commit-r"+rk],"Code");
 const cs=await infra(
-"infra:commit:r"+m,
+"infra:commit:r"+rk,
 commitStepPrompt(Object.assign({
 main_worktree:mainWt,
 branch,
@@ -7527,15 +7551,15 @@ expected_head:expectedHead,
 code_tree:codeTree,
 subject,
 hooks_path:frozen.git["core.hooksPath"]&&frozen.git["core.hooksPath"]!=="UNSET"?frozen.git["core.hooksPath"]:null,
-hook_env:hookEnv("commit-r"+m),
+hook_env:hookEnv("commit-r"+rk),
 },prParent?{parent:prParent}:{})),
 "Code",
 INFRA_AGENT,
 );
 if(cs.staged_tree!==codeTree)
-halt("s","needs_human","commit step r"+m+": staged tree "+cs.staged_tree+" != code tree "+codeTree+"; nothing committed","commit");
+halt("s","needs_human","commit step r"+rk+": staged tree "+cs.staged_tree+" != code tree "+codeTree+"; nothing committed","commit");
 if(cs.worktree_tree!==codeTree)
-halt("s","needs_human","commit step r"+m+": hook modified files (worktree tree "+cs.worktree_tree+" != code tree "+codeTree+"); never auto-accepted","commit");
+halt("s","needs_human","commit step r"+rk+": hook modified files (worktree tree "+cs.worktree_tree+" != code tree "+codeTree+"); never auto-accepted","commit");
 if(cs.commit_result==="hook_rejected"){
 const tail=String(cs.hook_tail||"").trim();
 coderFindings=[
@@ -7554,11 +7578,11 @@ edge("commit.hook",m,fpCode(h,null));
 continue;
 }
 if(cs.commit_result!=="committed"||typeof cs.head!=="string"||!SHA_RE.test(cs.head))
-halt("s","failed","commit step r"+m+" returned commit_result "+JSON.stringify(cs.commit_result||null)+" and head "+JSON.stringify(cs.head||null));
+halt("s","failed","commit step r"+rk+" returned commit_result "+JSON.stringify(cs.commit_result||null)+" and head "+JSON.stringify(cs.head||null));
 if(cs.head_tree!==codeTree)
-halt("s","needs_human","commit step r"+m+": hook modified files (committed tree "+cs.head_tree+" != code tree "+codeTree+"); never auto-accepted","commit");
+halt("s","needs_human","commit step r"+rk+": hook modified files (committed tree "+cs.head_tree+" != code tree "+codeTree+"); never auto-accepted","commit");
 if(prParent&&cs.parent!==prParent)
-halt("s","needs_human","commit step r"+m+": the commit's parent "+cs.parent+" is not the open PR's head "+prParent+"; the push would need a force","commit");
+halt("s","needs_human","commit step r"+rk+": the commit's parent "+cs.parent+" is not the open PR's head "+prParent+"; the push would need a force","commit");
 shipParent=prParent?[prParent,codeTree]:null;
 expectedHead=cs.head;
 commitsMade=true;
@@ -7571,7 +7595,7 @@ state.advisories=advisoriesIn(cj.advisories,obChanged,m);
 if(state.gatesNotRun.length&&String(cj.reason||"").indexOf(GATES_PREFIX)!==0)
 gate("warning: code-judge approve reason does not start with '"+GATES_PREFIX+"' although gates did not run");
 gate("committed tree "+codeTree+" as "+approvedSha+" ("+JSON.stringify(subject)+")"+(prParent?" on the open PR's head "+prParent:""));
-await saveState("committed","infra:state:committed:r"+m);
+await saveState("committed","infra:state:committed:r"+rk);
 const fix=await ship("push");
 if(!fix)break;
 if(fix.plan)return planWrong("pr-review",fix.plan,approvedSha,shipTree);
@@ -8139,7 +8163,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "e70b78861706a3f55b896d14382ff50a1189c9ebc26a2df498128a15070cca64";
+const RUN_SHA256 = "13df4841fa9f3b975185977b18ccd5567d2f675d3484a536e088abc35ace255b";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

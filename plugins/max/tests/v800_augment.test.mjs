@@ -289,7 +289,7 @@ test("8.0.0 G6-3: a tests ruling in the code round after update-branch stops at 
   assert.ok(!L.slice(L.indexOf("role:fleet-code-judge:r2")).some((l) => /^(role:fleet-test-writer|role:fleet-test-judge|hasher:freeze|infra:freeze-ref|infra:commit:r2)/.test(l)), L.join(", "));
 });
 
-test("8.0.0 G6-4: the round counts against MAX_CODE_ROUNDS: an augmentation in round 3 ends at the cap", async () => {
+test("8.0.0 G6-4: the round counts against MAX_CODE_ROUNDS: an augmentation in round 3 ends at the cap (9.0.15: before its writer)", async () => {
   // 9.0.6 (yaadgaar #126 car 6): new findings each round (the same findings again are a no-progress stop)
   const fix = (n) => ({ status: "ok", reason: "x", verdict: "fix_code", routed_findings: [{ target: "code", criterion: null, finding: "tidy " + n }], hash_check: { match: true, mismatched: [] }, suite_result: { command: "pytest", exit_code: 0 } });
   const s = aug({
@@ -311,7 +311,9 @@ test("8.0.0 G6-4: the round counts against MAX_CODE_ROUNDS: an augmentation in r
   assert.equal(out.result.status, "needs_human", out.result.reason);
   assert.equal(out.result.stop_gate, "rounds");
   assert.equal(out.result.reason, "code rounds exhausted (3) without code-judge approval; last round rejected by the mutation gate");
-  assert.ok(out.build.labels.includes("hasher:freeze:f2"), "the round ran in code round 3");
+  // 9.0.15 (yaadgaar #255): no round is left after it: the augmentation round's writer, judge and freeze never run
+  const L3 = out.build.labels.slice(out.build.labels.indexOf("role:fleet-code-judge:r3"));
+  assert.ok(!L3.some((l) => /^(role:fleet-test-writer|role:fleet-test-judge|hasher:freeze|infra:freeze-ref)/.test(l)), L3.join(", "));
   assert.ok(!out.build.labels.includes("role:fleet-coder:r4"));
 });
 

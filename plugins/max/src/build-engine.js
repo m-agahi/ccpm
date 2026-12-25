@@ -168,7 +168,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "9.0.14";
+const FLEET_VERSION = "9.0.15";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "max";
 // ONLY_ENGINE_BEGIN
@@ -4495,6 +4495,10 @@ function edge(id, n, fp) {
     const x = [fp.at === undefined ? n : fp.at, fp.hard ? sha256Hex(canonical([id, fp.hard])).slice(0, 16) : null, typeof fp.findings === "string" ? fp.findings : fp.findings && fp.findings.length ? findingsFp(id, fp.findings) : null];
     const k = s.find((y) => (x[1] && y[1] === x[1]) || (x[2] && y[2] === x[2]));
     if (k) fp.stop("no progress: round " + x[0] + " repeats round " + k[0] + " (" + (x[1] && k[1] === x[1] ? "the same script facts" : "the same findings") + ")");
+    // 9.0.15 (yaadgaar #253): one entry per code round in the code edges (loopProblem's rule): a second code
+    // loop-back in a round (the test-only pass of the last round) is the site's own stop, the rounds spent
+    const cc = (c) => FP_COUNTER[c] === "code";
+    if (cc(id) && Object.keys(FP_COUNTER).some((c) => cc(c) && (state.seen[c] || []).some((y) => y[0] === x[0]))) fp.stop(String(x[0]));
     // 9.0.7: the round joins seen only when the edge is taken (after the budgets)
     join = () => s.push(x);
   }
@@ -5714,7 +5718,8 @@ async function uvWarm(mainWt, frozenFiles, pre, files) {
 // Its reason, memory_notes and other text are never logged or forwarded (it may hold example text):
 // the stops use fixed text, and results are rebuilt from the checked fields.
 const RUNNER = "fleet-held-out-runner";
-async function heldOutRun(ref, m, inputs) {
+// 9.0.15 (#253): rk, the round's label token (r<m>t in the test-only pass)
+async function heldOutRun(ref, m, inputs, rk = m) {
   const ho = ref.held_out;
   // 8.0.0 (G5 step 0): seen: an earlier round of this build read the store ok (kept over a resume)
   const prev = state.gates.held_out || {};
@@ -5726,9 +5731,9 @@ async function heldOutRun(ref, m, inputs) {
   const nr = (reason) => (prev.status === "failed" ? set("failed", prev.reason, prev.findings) : set("not_run", reason, []), { status: "not_run", reason });
   if (!("held_out" in ref)) return nr("a pre-8.0.0 plan ref");
   if (!ho) return nr(ref.history.replans ? "not stored on a re-plan" : "no held-out example sealed");
-  const k = "held-out-r" + m;
-  await resetBuild("held-out:r" + m, [k], "Code");
-  const label = "role:" + RUNNER + ":r" + m;
+  const k = "held-out-r" + rk;
+  await resetBuild("held-out:r" + rk, [k], "Code");
+  const label = "role:" + RUNNER + ":r" + rk;
   // car F (B-L2): its own reserve (the round's reserve also counts it)
   reserve(1, label);
   state.agents++;
@@ -11047,6 +11052,9 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   let augAt = state.augFiles ? -1 : 0;
   // 8.9.22 (#150): the code round that ran the clippy round (one per run)
   let clippyAt = 0;
+  // 9.0.15 (yaadgaar #253): the test-only pass of the last code round: due next (extraPass), taken (extraUsed; one per run)
+  let extraPass = false;
+  let extraUsed = false;
   // 6.1.0: a stop in a code round after update-branch writes the CI outcome back once (ciWbDone), then stops
   // 8.7.0 (#108 step 4): the budget is checked before each later round of this loop until the first commit (a frozen
   // resume keeps the coder's edits; after a commit the run-state resume refuses them, and the review check bounds each cycle)
@@ -11066,11 +11074,16 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   const fpCode = (h, f, n) => ({ hard: n === null ? null : [h.fingerprint.tree, n || lastRoundGate || "fix_code"], findings: f, stop: codeOut });
   try {
     for (;;) {
-      if (state.rounds.code >= MAX_CODE_ROUNDS) codeOut("");
+      // 9.0.15 (#253): the test-only pass runs in the last round (its number, labels r<m>t); the counter stays at its cap
+      const ex = extraPass;
+      extraPass = false;
+      if (state.rounds.code >= MAX_CODE_ROUNDS && !ex) codeOut("");
       // 9.0.9 (yaadgaar #237): only where its stop has a handle (not after a re-freeze)
-      if (state.rounds.code > m0 && !commitsMade && budgetHandle()) budgetStop("code round " + (state.rounds.code + 1));
-      state.rounds.code++;
+      if (state.rounds.code > m0 && !commitsMade && budgetHandle()) budgetStop(ex ? "the test-only pass of code round " + state.rounds.code : "code round " + (state.rounds.code + 1));
+      if (!ex) state.rounds.code++;
       const m = state.rounds.code;
+      // the round's label token
+      const rk = ex ? m + "t" : String(m);
       enter("CODE");
       lastRoundGate = null;
       reserve(11 + (planFacts.changed_symbols ? 1 : 0) + (scriptPathsOf(planFacts.repo_obligations).length ? 1 : 0), "code round " + m);
@@ -11085,17 +11098,17 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         // 6.1.0 review B1: after update-branch the change is diffed from the base tip, so base hunks are not the PR's
         plan_commit: updRound ? upd.base : planBase,
         code_base_ref: codeBaseRef,
-        ...roleEnv("coder", "coder-r" + m),
+        ...roleEnv("coder", "coder-r" + rk),
       });
-      await resetBuild("coder:r" + m, ["coder-r" + m], "Code");
+      await resetBuild("coder:r" + rk, ["coder-r" + rk], "Code");
       const coderIn = Object.assign({}, codeInputs, { routed_findings: coderFindings });
-      let coder = await callRole("fleet-coder", "role:fleet-coder:r" + m, coderIn, "Code", null, true, true);
+      let coder = await callRole("fleet-coder", "role:fleet-coder:r" + rk, coderIn, "Code", null, true, true);
       const coderFileOnly = coder.status === "ok" && roleFileProblem("fleet-coder", coder) && !driftOf("fleet-coder", coder) ? roleFileProblem("fleet-coder", coder) : null;
       if (coderFileOnly) {
-        const rl = "role:fleet-coder:r" + m + ":retry";
+        const rl = "role:fleet-coder:r" + rk + ":retry";
         reserve(1, rl);
         // 7.4.0 (#18): steps 1 and 2 run the frozen tests again: in an empty build dir
-        await resetBuild("fleet-coder:r" + m + ":drift", ["coder-r" + m], "Code");
+        await resetBuild("fleet-coder:r" + rk + ":drift", ["coder-r" + rk], "Code");
         state.agents++;
         const r2 = await roleAgent(
           "fleet-coder",
@@ -11107,18 +11120,18 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         gate("fleet-coder: " + coderFileOnly + "; asked once more");
         coder = r2;
       }
-      await pathRecheck("format-code:r" + m, "Code");
+      await pathRecheck("format-code:r" + rk, "Code");
       // 8.9.22 (#150, ADR-1490): the step also runs the repo's clippy on a copy of the worktree (never after update-branch, ADR-1220 R6)
       const ca = !updRound && /^(ok|needs_human)$/.test(coder.status) ? [mainWt, freezeTree, JSON.stringify(frozenFiles), buildDirOf("clippy")] : null;
-      const fc = await formatFiles("infra:format-code:r" + m, mainWt, { dirty: true }, { sha: fileHex(configView(frozen).files) }, null, "Code", lay.scratch, ca);
+      const fc = await formatFiles("infra:format-code:r" + rk, mainWt, { dirty: true }, { sha: fileHex(configView(frozen).files) }, null, "Code", lay.scratch, ca);
       // purge before the check and the judge
-      await purgeBytecode("infra:purge-bytecode:code-r" + m, mainWt, "Code");
+      await purgeBytecode("infra:purge-bytecode:code-r" + rk, mainWt, "Code");
       // 6.1.0: in a round after update-branch the coder's own delta is diffed against tree(d)
-      const h = await hasher("hasher:post-coder:r" + m, mainWt, hashedFiles, "Code", updRound ? upd.tree : planBase);
+      const h = await hasher("hasher:post-coder:r" + rk, mainWt, hashedFiles, "Code", updRound ? upd.tree : planBase);
       if (h.fingerprint.head !== expectedHead)
         halt("s", "needs_human", "coder committed: HEAD moved from " + expectedHead + " to " + h.fingerprint.head + " in code round " + m + "; the coder works uncommitted", "ownership");
       fenceChanged("code round " + m, h.changed);
-      const viol = await diffHashes(frozen, h.hashes, mainWt, "code:r" + m, "Code");
+      const viol = await diffHashes(frozen, h.hashes, mainWt, "code:r" + rk, "Code");
       const coderDrift = contractProblem("fleet-coder", coder);
       if (viol.length && (coderDrift || coder.status !== "ok"))
         halt("s",
@@ -11179,6 +11192,12 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         edge("code.fix", m, fpCode(h, coderFindings));
         continue;
       }
+      // 9.0.15 (#253): the test-only pass changes no file (the tree is the freeze tree) and the frozen tests are
+      // green at its start (an ok coder, no test conflict); else the rounds are spent
+      if (ex && (coder.status !== "ok" || coder.frozen_tests_red_at_start !== false || h.fingerprint.tree !== freezeTree)) {
+        gate("code round " + m + ": test-only pass: " + (h.fingerprint.tree !== freezeTree ? "the coder changed the tree (" + h.fingerprint.tree + ", freeze tree " + freezeTree + ")" : "the frozen tests are not green at its start") + " -> the code rounds are spent");
+        codeOut("");
+      }
       // 8.9.22 (#150, ADR-1490): a clippy lint in a frozen test file is a scripted fix_tests round: its writers
       // first, then the test judge and a re-freeze; lints in coder files stay with the commit hooks
       if (ca && (coder.status === "ok" || tc)) {
@@ -11197,10 +11216,12 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           (cited[f.path] = cited[f.path] || []).push(f.line);
         }
         const ids = Object.keys(by);
-        gate("clippy r" + m + ": " + x.status + " (" + x.reason + ")" + (ids.length ? (clippyAt ? "; not routed: one clippy round per run" : "; fix_tests round to " + ids.join(", ")) : ""));
+        gate("clippy r" + rk + ": " + x.status + " (" + x.reason + ")" + (ids.length ? (clippyAt ? "; not routed: one clippy round per run" : "; fix_tests round to " + ids.join(", ")) : ""));
         if (ids.length && !clippyAt) {
           clippyAt = m;
           lastRoundGate = "clippy";
+          // 9.0.15 (#255): no round is left for the coder after the clippy round: no writer, test judge or freeze
+          if (m >= MAX_CODE_ROUNDS) codeOut("");
           coderFindings = [];
           judgePrior = [];
           edge("code.clippy", 1);
@@ -11212,7 +11233,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           phase("Freeze");
           // Max ruling (2nd security review): the writers changed only the cited lines (+-2) of the cited files
           const la = ["lines", mainWt, freezeTree, JSON.stringify(cited)];
-          const ll = "infra:clippy-lines:r" + m;
+          const ll = "infra:clippy-lines:r" + rk;
           const lr = (await infra(ll, clippyLinesPrompt(la), "Freeze", JUDGE_AGENT)).lines;
           if (!lr || programProblem(lr, "clippy_check") || !relayDigestOk(lr, progKeys("clippy_check"), "clippy_check") || canonical(lr.args) !== canonical(la)) halt("s", "failed", ll + ": no digest-checked lines relay", "contract");
           if (lr.status !== "ran") halt("s", "needs_human", ll + ": the clippy round changed frozen test lines no finding cited: " + logPath(lr.reason), "hash");
@@ -11222,26 +11243,26 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         }
       }
       // re-check check_cmd scripts in the tree the judge sees
-      const judgeObligations = await checkScripts("infra:check-scripts:r" + m, planFacts.repo_obligations, mainWt, "Code");
+      const judgeObligations = await checkScripts("infra:check-scripts:r" + rk, planFacts.repo_obligations, mainWt, "Code");
       // 8.0.0 (G2, ADR-1316): the coverage gate on the judged tree, in a copy at the base, after its own reset and PATH check
-      await resetBuild("gates:r" + m, ["gates-r" + m], "Code");
+      await resetBuild("gates:r" + rk, ["gates-r" + rk], "Code");
       const tc0 = planFacts.test_cmd;
       // 8.0.0 (G5): the mutation gate, the same args, a 2nd Bash call of the same agent (no new agent or reset)
-      const ga = [mainWt, updRound ? upd.base : planBase, h.fingerprint.tree, tc0.command, JSON.stringify(Object.assign({}, tc0.env, testEnvFor("gates", "gates-r" + m))), JSON.stringify(frozenFiles)];
+      const ga = [mainWt, updRound ? upd.base : planBase, h.fingerprint.tree, tc0.command, JSON.stringify(Object.assign({}, tc0.env, testEnvFor("gates", "gates-r" + rk))), JSON.stringify(frozenFiles)];
       // 8.0.0 (G7, ADR-1315): the security gate, a 3rd Bash call
       // car F (A-M5): sec_scan first, before code under test runs (it can rewrite a later scan dir)
       // 8.9.7 (#110): cover_diff's 7th arg, the census python coverage tier (the uv tier runs a bare pytest through uv)
-      await runGate("infra:gates:r" + m, [["security_scan", "sec_scan", [mainWt, ga[1], ga[2], ga[5], String(planFacts.est_diff_lines), AUDIT_IMAGE]], ["coverage", "cover_diff", ga.concat([censusCoverTier()])], ["mutation", "mutants", ga]], "Code");
+      await runGate("infra:gates:r" + rk, [["security_scan", "sec_scan", [mainWt, ga[1], ga[2], ga[5], String(planFacts.est_diff_lines), AUDIT_IMAGE]], ["coverage", "cover_diff", ga.concat([censusCoverTier()])], ["mutation", "mutants", ga]], "Code");
       const cov = state.gates.coverage;
       const mut = state.gates.mutation;
       const sec = state.gates.security_scan;
       // 8.0.0 (G4, ADR-1152): the held-out runner, after its own reset; the judge's fp-post hasher covers it
-      const hoR = await heldOutRun(ref, m, Object.assign({}, common, { criteria, test_cmd: tc0, plan_commit: updRound ? upd.base : planBase, code_tree: h.fingerprint.tree }));
-      await resetBuild("code-judge:r" + m, ["cjudge-r" + m], "Code");
+      const hoR = await heldOutRun(ref, m, Object.assign({}, common, { criteria, test_cmd: tc0, plan_commit: updRound ? upd.base : planBase, code_tree: h.fingerprint.tree }), rk);
+      await resetBuild("code-judge:r" + rk, ["cjudge-r" + rk], "Code");
       const jc = await judged(
         "fleet-code-judge",
-        "role:fleet-code-judge:r" + m,
-        "code-judge:r" + m,
+        "role:fleet-code-judge:r" + rk,
+        "code-judge:r" + rk,
         Object.assign({}, codeInputs, {
           code_tree: h.fingerprint.tree,
           coder_output: stripHeldOut(coder),
@@ -11251,13 +11272,13 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           held_out_results: hoR,
           script_findings: Object.assign({ coverage: { status: cov.status, reason: cov.reason, findings: cov.findings }, mutation: { status: mut.status, reason: mut.reason, survived: mut.findings }, security: { status: sec.status, reason: sec.reason, findings: sec.findings } }, SCRIPT_FINDINGS_GATES),
           repo_obligations: judgeObligations,
-          ...roleEnv("cjudge", "cjudge-r" + m),
+          ...roleEnv("cjudge", "cjudge-r" + rk),
         }, tc ? { test_conflict: tc } : {}),
         mainWt,
         "Code",
         h,
         hashedFiles,
-        { buildKeys: ["cjudge-r" + m] },
+        { buildKeys: ["cjudge-r" + rk] },
       );
       const cj = jc.r;
       last = jc.state;
@@ -11284,15 +11305,20 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         coderFindings = routed.filter((f) => f.target === "code");
         judgePrior = coderFindings.slice();
         lastFindings = coderFindings;
-        gate("code-judge r" + m + ": fix_code -> coder (" + coderFindings.length + " findings)");
+        gate("code-judge r" + rk + ": fix_code -> coder (" + coderFindings.length + " findings)");
         edge("code.fix", m, fpCode(h, coderFindings));
         continue;
       }
       if (cj.verdict === "fix_tests") {
         const tf = routed.filter((f) => f.target === "tests");
         lastFindings = tf;
-        gate("code-judge r" + m + ": fix_tests -> test-judge (" + tf.length + " findings)");
+        gate("code-judge r" + rk + ": fix_tests -> test-judge (" + tf.length + " findings)");
         edge("code.tests", m, fpCode(h, tf, "fix_tests"));
+        // 9.0.15 (#255, #253): in the last round only a fix_tests with no code finding (no test conflict, once per
+        // run) runs its tests and freeze, then the test-only pass; any other stops now, before any test work
+        const tcode = routed.filter((f) => f.target === "code");
+        const pass = !ex && !extraUsed && !tc && !tcode.length;
+        if (m >= MAX_CODE_ROUNDS && !pass) codeOut("");
         phase("Tests");
         const tl = await testLoop([], tf);
         if (tl) return testJudgeReplan(tl);
@@ -11303,12 +11329,17 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         });
         phase("Code");
         // a fix_tests verdict may also carry code findings: keep them
-        coderFindings = routed.filter((f) => f.target === "code");
+        coderFindings = tcode;
         judgePrior = coderFindings.slice();
+        if (m >= MAX_CODE_ROUNDS) {
+          extraPass = extraUsed = true;
+          coderFindings = [{ target: "code", criterion: null, finding: "test-only pass: the code judge routed tests only, and the new tests are frozen. Change no file: do steps 1 and 2 (run the frozen tests) and return the result. A changed file or a red frozen test stops the run." }];
+          gate("code round " + m + ": fix_tests with no code finding in the last code round -> one test-only pass (r" + m + "t: the coder changes no file, then the gates and the code judge)");
+        }
         continue;
       }
       if (cj.verdict !== "approve") halt("s", "failed", "code-judge returned no verdict");
-      repairSame(codeTree, "code-judge r" + m);
+      repairSame(codeTree, "code-judge r" + rk);
       // 8.0.0 (G4): an approve with a failing hidden example is fix_code; the coder learns the criterion only
       const hoF = state.gates.held_out;
       if (hoF.status === "failed") {
@@ -11353,6 +11384,12 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
             "code round " + m + ": the code judge ruled surviving mutant(s) " + mutT.map((f) => f.mutant.id).join(", ") + " target tests " + (updRound ? "after update-branch" : "after the augmentation round of this run") + "; one round per run",
             updRound ? "review" : "gates",
           );
+        // 9.0.15 (#255): no round is left after the augmentation round: no writer, test judge or freeze; the stop
+        // the round gave after it (the mutation gate's)
+        if (m >= MAX_CODE_ROUNDS) {
+          lastRoundGate = "mutation";
+          codeOut("");
+        }
         augAt = m;
         // 8.9.38 (#181): the owner, the testable criterion the most of these tests rulings name (a tie: plan order; none
         // named: the first testable criterion); the round's new file: its first test file, _mut<m> before its suffix
@@ -11394,7 +11431,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       // 6.1.0: after update-branch the surface at d; obligations see the PR net diff (u1 review paths) and the delta
       // 8.0.0 (#62 B2): one agent reads the hook surface, the first approving round's ruleset surface (a ref that seals
       // none) and the changed definitions; each is checked where its own step was (the obligations route first)
-      const surfL = "infra:surfaces:r" + m;
+      const surfL = "infra:surfaces:r" + rk;
       const hsRev = updRound ? upd.head : planBase;
       const hsT = makeTargets(judgeObligations);
       const rsSealed = buildRs || sealedRs(pf.ruleset_surface);
@@ -11427,7 +11464,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         edge("code.fix", m, fpCode(h, null));
         continue;
       }
-      gate("code-judge r" + m + ": approve of tree " + codeTree);
+      gate("code-judge r" + rk + ": approve of tree " + codeTree);
 
       // Max's rule: the approved diff never touches the hook surface
       if (!buildRs) buildRs = rsSealed || (await rulesetSurface(surfL + " ruleset_surface", mainWt, remoteSlug, defaultBranch, "Code", got));
@@ -11435,7 +11472,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       if (planFacts.changed_symbols) {
         const bc = await buildCallerCheck(surfL + " changed_defs", planFacts.changed_symbols, codeTree, planScopeFiles(planFacts), got, mainWt);
         gate(
-          "build caller check r" + m + ": no existing definition outside changed_symbols (" + bc.defs.length + " modified: " +
+          "build caller check r" + rk + ": no existing definition outside changed_symbols (" + bc.defs.length + " modified: " +
             (bc.defs.map((d) => d.name).join(", ") || "none") + "; " + bc.excluded.length + " excluded, " + bc.unclassified.length + " unclassified, " +
             bc.unattributed.length + " module-level change(s), each in a file the plan names)",
         );
@@ -11447,9 +11484,9 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       // the PR is only touched when its push, PR update and re-review all fit the agent cap
       if (prParent) reserve(OPEN_PR_SHIP_AGENTS, "the rebuilt commit on the open PR (commit, push, PR update, review)");
       enter("COMMIT");
-      await resetBuild("commit:r" + m, ["commit-r" + m], "Code");
+      await resetBuild("commit:r" + rk, ["commit-r" + rk], "Code");
       const cs = await infra(
-        "infra:commit:r" + m,
+        "infra:commit:r" + rk,
         commitStepPrompt(Object.assign({
           main_worktree: mainWt,
           branch,
@@ -11458,15 +11495,15 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           subject,
           hooks_path: frozen.git["core.hooksPath"] && frozen.git["core.hooksPath"] !== "UNSET" ? frozen.git["core.hooksPath"] : null,
           // the build vars of this commit's own dir (and the DSN)
-          hook_env: hookEnv("commit-r" + m),
+          hook_env: hookEnv("commit-r" + rk),
         }, prParent ? { parent: prParent } : {})),
         "Code",
         INFRA_AGENT,
       );
       if (cs.staged_tree !== codeTree)
-        halt("s", "needs_human", "commit step r" + m + ": staged tree " + cs.staged_tree + " != code tree " + codeTree + "; nothing committed", "commit");
+        halt("s", "needs_human", "commit step r" + rk + ": staged tree " + cs.staged_tree + " != code tree " + codeTree + "; nothing committed", "commit");
       if (cs.worktree_tree !== codeTree)
-        halt("s", "needs_human", "commit step r" + m + ": hook modified files (worktree tree " + cs.worktree_tree + " != code tree " + codeTree + "); never auto-accepted", "commit");
+        halt("s", "needs_human", "commit step r" + rk + ": hook modified files (worktree tree " + cs.worktree_tree + " != code tree " + codeTree + "); never auto-accepted", "commit");
       if (cs.commit_result === "hook_rejected") {
         const tail = String(cs.hook_tail || "").trim();
         coderFindings = [
@@ -11486,11 +11523,11 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         continue;
       }
       if (cs.commit_result !== "committed" || typeof cs.head !== "string" || !SHA_RE.test(cs.head))
-        halt("s", "failed", "commit step r" + m + " returned commit_result " + JSON.stringify(cs.commit_result || null) + " and head " + JSON.stringify(cs.head || null));
+        halt("s", "failed", "commit step r" + rk + " returned commit_result " + JSON.stringify(cs.commit_result || null) + " and head " + JSON.stringify(cs.head || null));
       if (cs.head_tree !== codeTree)
-        halt("s", "needs_human", "commit step r" + m + ": hook modified files (committed tree " + cs.head_tree + " != code tree " + codeTree + "); never auto-accepted", "commit");
+        halt("s", "needs_human", "commit step r" + rk + ": hook modified files (committed tree " + cs.head_tree + " != code tree " + codeTree + "); never auto-accepted", "commit");
       if (prParent && cs.parent !== prParent)
-        halt("s", "needs_human", "commit step r" + m + ": the commit's parent " + cs.parent + " is not the open PR's head " + prParent + "; the push would need a force", "commit");
+        halt("s", "needs_human", "commit step r" + rk + ": the commit's parent " + cs.parent + " is not the open PR's head " + prParent + "; the push would need a force", "commit");
       shipParent = prParent ? [prParent, codeTree] : null;
       expectedHead = cs.head;
       commitsMade = true;
@@ -11504,7 +11541,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       if (state.gatesNotRun.length && String(cj.reason || "").indexOf(GATES_PREFIX) !== 0)
         gate("warning: code-judge approve reason does not start with '" + GATES_PREFIX + "' although gates did not run");
       gate("committed tree " + codeTree + " as " + approvedSha + " (" + JSON.stringify(subject) + ")" + (prParent ? " on the open PR's head " + prParent : ""));
-      await saveState("committed", "infra:state:committed:r" + m);
+      await saveState("committed", "infra:state:committed:r" + rk);
 
       // push, PR, review, write-back
       const fix = await ship("push");
@@ -12387,7 +12424,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "e70b78861706a3f55b896d14382ff50a1189c9ebc26a2df498128a15070cca64";
+const RUN_SHA256 = "13df4841fa9f3b975185977b18ccd5567d2f675d3484a536e088abc35ace255b";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

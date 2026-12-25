@@ -112,7 +112,7 @@ function sandbox(state) {
   const log = (m) => calls.push(["log", m]);
   const sha256Hex = (s) => sha256(s);
   const canonical = (v) => JSON.stringify(v);
-  const src = budgetSrc() + pick("\nconst EDGES = {", "\n};\n") + pick("\nfunction findingsFp(", "\n}\n") + pick("\nconst FP_EDGES = ", ";\n") + pick("\nfunction edge(", "\n}\n");
+  const src = budgetSrc() + pick("\nconst EDGES = {", "\n};\n") + pick("\nfunction findingsFp(", "\n}\n") + pick("\nconst FP_EDGES = ", ";\n") + pick("\nconst FP_COUNTER = ", ";\n") + pick("\nfunction edge(", "\n}\n");
   const edge = new Function("state", "Stop", "halt", "log", "sha256Hex", "canonical", src + "\nreturn { edge, findingsFp };")(withLoop(state), TStop, halt, log, sha256Hex, canonical);
   return Object.assign(edge, { calls });
 }
