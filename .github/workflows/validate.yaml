@@ -88,6 +88,22 @@ jobs:
           fi
           echo "bwrap self-check probe passed: $(command -v bwrap)"
 
+      # The 9.0.16 suite_run tests (v9016_suite_record.test.mjs) need an
+      # unprivileged user, PID and mount namespace through `unshare`. They
+      # skip when the probe fails. The same AppArmor setting blocks it on a
+      # stock runner, and the bwrap step above does not always turn it off
+      # (bwrap can pass its probe with the setting still on). Turn it off
+      # here, then fail the job if the exact probe argv still fails, so the
+      # tests cannot skip without notice. The runner is a single-use VM.
+      - name: Allow unprivileged user namespaces for unshare
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          unshare --user --map-current-user --keep-caps --pid --fork \
+            --kill-child=SIGKILL --mount --mount-proc true
+          echo "unshare self-check probe passed"
+
       # The shell expands the file list. `node --test <dir>` treats a
       # directory as one file on Node 22 and later and fails.
       - name: Run plugin node tests
