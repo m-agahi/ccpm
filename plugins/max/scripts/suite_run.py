@@ -117,25 +117,18 @@ def fleet_git_c(cwd):
 # name as the agent PATH does, with a guard dir first (as scratch_copy.py run).
 # Prints {status: ran|not_run, reason, tree, exit_code (null at the deadline), timed_out, passed, failed, errors
 # (counts read from the runner's own summary, see counts(); null when absent, repeated or mixed with another runner's),
-# tail (the last 4 KiB of the output, control characters dropped; null before the run), args}. The process group is
-# killed and probed before the output is read; a process that left the group (setsid) is not seen, but it can change
-# nothing the record holds (no file is evidence) and the judge's worktree check stops on a worktree change. A git or argument error: non-zero exit.
+# args}. No text the code under test writes is printed (fifth review: it would reach the gates relay agent and the
+# judge); the counts are parsed here. The process group is killed and probed before the output is read; a process that
+# left the group (setsid) is not seen, but it can change nothing the record holds (no file is evidence) and the
+# judge's worktree check stops on a worktree change. A git or argument error: non-zero exit.
 import hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 G = ['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotePath=false']
 REFUSED = {'terraform', 'tofu', 'tfp', 'terragrunt', 'digger', 'atlantis'}
 HEX = re.compile(r'^(?:[0-9a-f]{40}|[0-9a-f]{64})$')
 os.environ['GIT_TERMINAL_PROMPT'] = '0'
-# fourth review: the judge's evidence is a bounded tail IN the digested output (no file: nothing left to rewrite)
-TAIL = [None]
-TAIL_MAX = 4096
-def tail_of(text):
-    # the last TAIL_MAX characters of the output (decoded with errors='replace'), control characters but newline and
-    # tab dropped
-    t = re.sub(r'[\x00-\x08\x0b-\x1f\x7f-\x9f]', '', text)
-    return t[-TAIL_MAX:]
 def emit(status, reason, exit_code=None, timed_out=False, counts=(None, None, None)):
     out = {'status': status, 'reason': reason, 'tree': sys.argv[2] if len(sys.argv) > 2 else None, 'exit_code': exit_code, 'timed_out': timed_out,
-           'passed': counts[0], 'failed': counts[1], 'errors': counts[2], 'tail': TAIL[0], 'args': sys.argv[1:], 'program': _PROG}
+           'passed': counts[0], 'failed': counts[1], 'errors': counts[2], 'args': sys.argv[1:], 'program': _PROG}
     out['digest'] = hashlib.sha256(json.dumps(out, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
     print(json.dumps(out, ensure_ascii=False))
     sys.exit(0)
@@ -316,7 +309,6 @@ try:
             time.sleep(0.1)
         out.seek(0)
         text = out.read().decode('utf-8', 'replace')
-    TAIL[0] = tail_of(text)
     if gone is not True:
         emit('not_run', 'a process of the test command is still alive after the run, or its group cannot be checked', None, late)
     if late:

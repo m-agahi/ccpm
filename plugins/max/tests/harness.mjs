@@ -2006,7 +2006,7 @@ export function suiteArgsOf(prompt) {
 }
 export function suiteOut(prompt, over) {
   const args = suiteArgsOf(prompt);
-  return Object.assign({ status: "ran", reason: "exit 0", tree: args[1] || null, exit_code: 0, timed_out: false, passed: 12, failed: 0, errors: null, tail: "ℹ tests 12\nℹ pass 12\nℹ fail 0", args }, over);
+  return Object.assign({ status: "ran", reason: "exit 0", tree: args[1] || null, exit_code: 0, timed_out: false, passed: 12, failed: 0, errors: null, args }, over);
 }
 // 8.9.22 (#150): the clippy_check.py slot; default: no clippy hook in the config, not_run
 export function clippyArgsOf(prompt) {

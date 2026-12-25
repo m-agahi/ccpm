@@ -5074,10 +5074,12 @@ summed), with no other runner's format in the output; else null, and suiteRecord
 report (junitxml, a reporter file) was not added: no one form covers node --test via npm, pytest and cargo, and code
 under test can write that file too. Third review: the program kills and probes the process group (os.killpg(pid, 0), up to 5
 s) before it reads the output. Fourth review: the log file (and its digested sha256, length and pre-judge check) is
-gone: a setsid or double-forked descendant leaves the group and could rewrite any file after a check; the evidence is
-the digested tail field (at most 4096 characters; suiteRecord rejects a longer one or none). The counts parsers are
+gone: a setsid or double-forked descendant leaves the group and could rewrite any file after a check. Fifth review: the
+tail field the fourth review added is gone too: test output would reach the gates relay agent (gatePrompt relays
+every slot) and the judge as prompt text. The record holds only program-made values (tree, exit code, counts,
+command, source); a green record is proved by exit 0 and the exact counts. The counts parsers are
 exact (node's whole summary block, a pytest banner of known parts, cargo results paired with
 their running lines). judged() gets a clean suite_result (counts and testCmdText(test_cmd), the PR test block's
-command); the judge alone gets the tail. The drift re-dispatch (retryOnDrift) reuses the first prompt, so it carries the
+command). The drift re-dispatch (retryOnDrift) reuses the first prompt, so it carries the
 same suite_record.
 ```

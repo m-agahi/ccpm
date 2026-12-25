@@ -179,11 +179,12 @@ const SCENARIOS = {
 // The third review adds log_sha256 and log_bytes (the same lists), and the build-reset schema gains the suite_log slot
 // type: the three pins move again; no default run carries a record, so no reset prompt gains the check command.
 // The fourth review replaces log, log_sha256 and log_bytes by the digested key tail and drops the reset's suite_log
-// slot: the three pins move again
+// slot: the three pins move again. The fifth review removes tail: the key list is the first 9.0.16 commit's again,
+// and so are the three pins
 const PINS = {
-  "plan then build (confirm ask)": { calls: 93, sha256: "ce0f6af8b4c457fdd97435e6476da128a7915f6cf4b7a36e9cee5e3060dace8d" },
-  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "ef9a8436942faab4ba47ac0883f45d296ada6fca69c0ce2c4dacd7ae7e552646" },
-  "short path (one test writer)": { calls: 92, sha256: "348075ff080f84a3cf10dbe568960a20c4dc800cae5805c65b6989e0a739a85b" },
+  "plan then build (confirm ask)": { calls: 93, sha256: "54bfe254ff292f0b27ed903ce868a83caa6792156fb16d95b47fc37bd7d61387" },
+  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "b2ac723226306f80493fd723838575b872a93d92e8aabd9b55b0291625388e17" },
+  "short path (one test writer)": { calls: 92, sha256: "7def6fa57ee85d08aa1bdae962093e01bbff589a9b788fe372922e9ab0351bee" },
   "probe": { calls: 3, sha256: "16e212ec3bb7bcb73a7888aca0db296835a999a0a7cc99a199b53850ee88eb90" },
 };
 
