@@ -1452,7 +1452,7 @@ return PROGRAM_SHA256;
 // ROLE_SHA256_BEGIN
 const ROLE_SHA256 = {
 "fleet-ci-classifier": "362eec412ce0ee49a76a24c39053a5114f66ab94853cfa37d54a5510fbd24a1a",
-"fleet-code-judge": "1698b5ba93f0d94d1db497b9f80ff1c24de06c6bc147cfefcb3f13c7d0ceb470",
+"fleet-code-judge": "b4e203e75df2ae9101960ddbcaecc50afa4def3f1726e14dd82a038b28f42f58",
 "fleet-coder": "67d9b6195daaddc19d12f50023c196fbcad8052b01c0a791340dd976b61bc05c",
 "fleet-held-out-runner": "ad20c17b87e8fc9842c4f4e0ae355c1e84cd4c475409288a18000a1317f0da69",
 "fleet-intent-judge": "8359606da781c47ef9e21866c4a5cc7e833857ea68d6f15d71220638dcea65ca",
@@ -6689,7 +6689,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "5172aade85b8a6894b678c53161bd0b96e6fd8fddeb51b857f4e5b3e3eb8d59d";
+const RUN_SHA256 = "1dc4b3e0b9e1594666578c2e4f456d94e91f3fbb75aa2a496158fd6359b04cec";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

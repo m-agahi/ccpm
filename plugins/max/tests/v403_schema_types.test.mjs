@@ -251,7 +251,9 @@ const READS = {
   },
   // 9.0.16 (#256): the suite record of the gates step's suite slot (digest- and args-checked by runGate)
   suiteRecord: {
-    "n number-literal": "prog:suite_run:failed",
+    "x.passed integer": "prog:suite_run:passed",
+    "x.failed number-literal": "prog:suite_run:failed",
+    "x.errors number-literal": "prog:suite_run:errors",
     "x.timed_out boolean": "prog:suite_run:timed_out",
     "x.exit_code number-literal": "prog:suite_run:exit_code",
     "tree string": PARSED_LOCAL,

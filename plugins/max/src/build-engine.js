@@ -2004,7 +2004,7 @@ function programTable() {
 // ROLE_SHA256_BEGIN
 const ROLE_SHA256 = {
   "fleet-ci-classifier": "362eec412ce0ee49a76a24c39053a5114f66ab94853cfa37d54a5510fbd24a1a",
-  "fleet-code-judge": "1698b5ba93f0d94d1db497b9f80ff1c24de06c6bc147cfefcb3f13c7d0ceb470",
+  "fleet-code-judge": "b4e203e75df2ae9101960ddbcaecc50afa4def3f1726e14dd82a038b28f42f58",
   "fleet-coder": "67d9b6195daaddc19d12f50023c196fbcad8052b01c0a791340dd976b61bc05c",
   "fleet-held-out-runner": "ad20c17b87e8fc9842c4f4e0ae355c1e84cd4c475409288a18000a1317f0da69",
   "fleet-intent-judge": "8359606da781c47ef9e21866c4a5cc7e833857ea68d6f15d71220638dcea65ca",
@@ -5642,10 +5642,12 @@ async function runGate(label, slots, phase, extra) {
 }
 // 9.0.16 (#256): the suite record the code judge reads instead of its own full run: only a suite_run result (digest
 // and args checked by runGate) that ran green, in time, on exactly the judged tree; anything else is null (the judge
-// runs the suite, as before). Never the coder's suite_result: an agent's claim is no record
+// runs the suite, as before). Never the coder's suite_result: an agent's claim is no record. Security review of the
+// first 9.0.16 commit: exit 0 alone is no evidence (an unparsed runner, a filter that matches nothing): the parsed summary must
+// show a completed run, passed > 0 and failed exactly 0; errors 0, or null for a runner that prints no error count
 function suiteRecord(x, args, tree) {
-  const z = (n) => n === null || n === 0;
-  if (!x || x.status !== "ran" || x.timed_out !== false || x.exit_code !== 0 || !z(x.failed) || !z(x.errors)) return null;
+  if (!x || x.status !== "ran" || x.timed_out !== false || x.exit_code !== 0) return null;
+  if (!Number.isInteger(x.passed) || x.passed <= 0 || x.failed !== 0 || !(x.errors === null || x.errors === 0)) return null;
   if (typeof tree !== "string" || x.tree !== tree || args[1] !== tree || canonical(x.args) !== canonical(args)) return null;
   return { tree, exit_code: 0, passed: x.passed, failed: x.failed, errors: x.errors, command: args[2], source: "suite_run" };
 }
@@ -12459,7 +12461,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "5172aade85b8a6894b678c53161bd0b96e6fd8fddeb51b857f4e5b3e3eb8d59d";
+const RUN_SHA256 = "1dc4b3e0b9e1594666578c2e4f456d94e91f3fbb75aa2a496158fd6359b04cec";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

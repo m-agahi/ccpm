@@ -166,6 +166,22 @@ test("9.0.16 #256: no suite slot, a red, timed-out or failing-count record is no
   }
 });
 
+test("9.0.16 #256 security review: exit 0 with no evidence of a completed run is no record (no summary, passed 0, failed null)", async () => {
+  for (const [why, over] of [
+    ["no summary", { passed: null, failed: null, errors: null }],
+    ["passed 0", { passed: 0, failed: 0 }],
+    ["passed null", { passed: null, failed: 0 }],
+    ["failed null", { passed: 5, failed: null }],
+    ["errors 1", { passed: 5, failed: 0, errors: 1 }],
+  ]) {
+    const out = await build({ "infra:gates:r1": gates(over) });
+    assert.ok(!("suite_record" in judgeIn(out)), why);
+    assert.ok(out.logs.some((l) => /suite record r1: ran \(exit 0\) -> the code judge runs the suite$/.test(l)), why + LF + out.logs.join(LF));
+  }
+  // errors 0 or null (a runner that prints no error count) with passed > 0 and failed 0 is a record
+  for (const errors of [0, null]) assert.ok("suite_record" in judgeIn(await build({ "infra:gates:r1": gates({ passed: 5, failed: 0, errors }) })), String(errors));
+});
+
 test("9.0.16 #256: a record of another tree, other args or a broken digest is no record", async () => {
   const other = (prompt) => {
     const s = suiteOut(prompt);

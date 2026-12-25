@@ -2247,7 +2247,8 @@ dependency audit and the ruff unused-code check of the gates plan.
 gate: the full `test_cmd` once on the judged tree, in a throwaway copy (a detached worktree with the tree read
 in), with the code judge's own env, NOT sandboxed (the code judge's own run is not either; the repo's suite is red
 in the sandbox). The code judge gets it as `suite_record` and skips its own full run only when the record's
-digest, program, args and tree check out and the run was green in time; any other record, or none, and the judge
+digest, program, args and tree check out and the run was green in time with a parsed summary (passed > 0, failed
+0; exit 0 alone is not enough); any other record, or none, and the judge
 runs the suite as before. With a record, the workflow sets the judge's `suite_result` from it (a failing run the
 judge reports itself is kept). The coder never runs the full suite; its `suite_result` is its last run of all
 frozen tests and is never a record. A suite record slot that is missing or broken is never retried or stopped on.

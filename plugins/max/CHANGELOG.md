@@ -15,7 +15,9 @@ max 9.0.16 (yaadgaar `#256`): one full test-suite run per code round.
   timed_out, passed, failed, errors and args, with a digest.
 - The code judge gets `suite_record` and does not run the full suite only when the workflow accepts the record:
   the relay's digest and program are the shipped program's, its args are the ones the workflow passed, its tree is
-  the judged tree, it ran in time and it is green (exit 0, no failed or error count). Any other record, or none,
+  the judged tree, it ran in time and it is green with evidence of a completed run (exit 0, a parsed summary with passed > 0 and
+  failed exactly 0, errors 0 or not printed by the runner; exit 0 with no parsed summary is no record, a security
+  review finding). Any other record, or none,
   is no record, and the judge runs the suite as before. The coder's `suite_result` is never a record. With a
   record, script code sets the judge's `suite_result` from it before the `pr_body_claim` guard and the PR test
   block read it; a failing run the judge reports itself is never overwritten.

@@ -5061,7 +5061,8 @@ adds the last judge's findings to the re-plan.
 The code round's gates step (runGate "infra:gates:r<m>") carries a 4th slot, suite (suite_run.py), passed as
 runGate's extra: it is in the same prompt and schema, but not in bad() (no retry, no stop) and not in state.gates.
 runGate returns {suite: gateResult(...)} (digest, program, args and status checked). suiteRecord() accepts only
-status ran, timed_out false, exit_code 0, failed and errors 0 or null, and x.tree === args[1] === the judged tree;
+status ran, timed_out false, exit_code 0, passed an integer > 0, failed exactly 0, errors 0 or null (security review
+of the first 9.0.16 commit: exit 0 with no parsed summary is no evidence), and x.tree === args[1] === the judged tree;
 else null and no suite_record input. judged() (opts.suiteRecord) sets r.suite_result from the record unless the
 judge's own suite_result is failing. The program's env is testEnvFor("cjudge", "cjudge-r<m>"): the judge's build
 dir, emptied by the judge's own reset after the gates step. Measured 2026-12-25 on ccpm 550a181: node --test is
