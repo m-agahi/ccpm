@@ -231,8 +231,8 @@ test("5.0.2 2007: the digest checks and the prompts read the one key table (sour
     // 8.10.5 (#176): runner_cfg too
     const surf = n === "changed_defs" || n === "pr_convention" || n === "runner_cfg" ? /\nfunction surfacesPrompt\([^]*?printsKeys\(p\.name\)/ : null;
     // 8.0.0 (G2): the gate step builds each gate program's list with printsKeys(id)
-    // 8.0.0 (G7): sec_scan too; 9.0.16 (#256): suite_run (the gate step's extra slot)
-    const gate = n === "cover_diff" || n === "mutants" || n === "sec_scan" || n === "suite_run" ? /\nfunction gatePrompt\([^]*?printsKeys\(id\)/ : null;
+    // 8.0.0 (G7): sec_scan too
+    const gate = n === "cover_diff" || n === "mutants" || n === "sec_scan" ? /\nfunction gatePrompt\([^]*?printsKeys\(id\)/ : null;
     assert.ok(re.test(SOURCE) || (surf && surf.test(SOURCE)) || (gate && gate.test(SOURCE)), n + ": no printsKeys(" + n + ") in a prompt");
   }
 });

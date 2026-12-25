@@ -9,7 +9,8 @@ max 9.0.16 (yaadgaar `#256`): one full test-suite run per code round.
 - The full test suite runs once per code round, not twice (`#256`). Run wf_831642b1-1ae ran `npm test` 6 times in 3
   code rounds (about 210 s each): the coder ran it, then the code judge ran it again on the same tree. Now the new
   shipped program `suite_run.py <worktree> <tree> <test_cmd> <env json>` (program 56) runs the full `test_cmd` once,
-  as a 4th call of the gates step, after the coder and before the code judge. It runs in a throwaway copy of the
+  in its own read-only relay `infra:suite:r<n>` after the gates step, before the code judge (one more capped agent
+  per code round). It runs in a throwaway copy of the
   judged tree (a detached worktree with the tree read in; its write-tree must equal the tree), with the code
   judge's own env (`test_cmd.env`, then the judge's `test_env`). It prints status, reason, tree, exit_code,
   timed_out, passed, failed, errors and args, with a digest. The counts come only from the summary format of
@@ -27,6 +28,14 @@ max 9.0.16 (yaadgaar `#256`): one full test-suite run per code round.
   or double-forked one too) ends when the namespace's init exits. Host files and the network stay reachable. No
   usable unshare is `not_run`, never the bare command. The namespace is not a sandbox: the run can still read and
   write what the user can.
+- Delta review design change: suite_run leaves the gates step for its own relay `infra:suite:r<n>`, which relays only
+  suite_run, so no text the code under test writes can reach the relay of the coverage, mutation and security
+  gates. The worst case left for the suite relay is a forged record, the exposure the judge had before 9.0.16 when
+  it ran the suite in its own session. As defence in depth the namespace now has `--kill-child=SIGKILL`, the run's
+  init is killed by its host pid before unshare, an empty tmpfs covers `/run/user/<uid>`, every capability is
+  dropped before the test command, and the child env has no `DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR`,
+  `SSH_AUTH_SOCK`, `DOCKER_HOST` or `TMUX`. Other host same-uid services (abstract sockets, the network) stay
+  reachable; the relay boundary, not the namespace, is the protection.
 - Third security review: the output is read only after the test command's process group is gone (killed, then probed
   for up to 5 s; a process still alive, or a group that cannot be checked, is `not_run`). Cargo counts pair each `test result:` line with its
   `running N tests` line (N is the sum of passed, failed, ignored and measured); node needs its whole summary block
@@ -46,7 +55,8 @@ max 9.0.16 (yaadgaar `#256`): one full test-suite run per code round.
   frozen tests now costs a code round (the judge routes it) instead of an in-round fix.
 - `suite_run.py` is not sandboxed, as the code judge's own suite run is not: the repo's suite is red in the
   `sandbox.py` sandbox (`v901_diff_harness.test.mjs`) and green on the host. The gate test runs stay sandboxed
-  (ADR-1319). suite_run is no gate: never in `gates_not_run`, and its slot is never retried or stopped on.
+  (ADR-1319). suite_run is no gate: never in `gates_not_run`; a missing, failed or broken suite relay is not retried and never
+  stops the run.
 
 ## [9.0.15] - 2026-12-25
 

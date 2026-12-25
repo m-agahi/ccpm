@@ -61,7 +61,7 @@ order.
 | `LOAD` | buildFromRef: load and verify the ref, resume decode | `buildFromRef` |
 | `TESTS` | testLoop: writers, format-tests, pre-freeze hooks, test judge | `testLoop` |
 | `FREEZE` | freeze: the hash freeze (a re-freeze too) | `freeze` |
-| `CODE` | a code round: coder, format-code, hasher, hash diff, gates, code judge | `buildFromRef` |
+| `CODE` | a code round: coder, format-code, hasher, hash diff, gates, suite record, code judge | `buildFromRef` |
 | `COMMIT` | the commit step and the committed run-state | `buildFromRef` |
 | `PUSH` | fleet scan, tf gate, push | `shipSteps` |
 | `PR` | PR open, PR body blocks | `shipSteps` |

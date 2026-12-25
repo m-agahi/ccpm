@@ -87,6 +87,7 @@ const INFRA_TIER = [
 ["infra:ruleset-surface", "sonnet"],
 ["infra:surfaces:", "sonnet"],
 ["infra:gates:", "sonnet"],
+["infra:suite:", "sonnet"],
 ["infra:uv-warm", "sonnet"],
 ["infra:clippy-lines:", "sonnet"],
 ["infra:replan-", "sonnet"],
@@ -1535,7 +1536,7 @@ const PROGRAM_SHA256 = {
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
 "state_write": "16a7acb9755f646396e0d4d3646a3bb82e65a2d3d6b82da67d540f3298aad637",
-"suite_run": "3b31b9bf5741d767633a770811eb4562fc3e3439f655925b104680200ac86a66",
+"suite_run": "bcf07d814c86eddf274e0fe30221fd4cee34eb36a23b81235735aadc1af80bd0",
 "test_db_decl": "ef9f162cdef75a138e7e7b38d72162cac7eaae245d3e1a4c296c6fc9a96696d9",
 "tf_gate": "247b64e4a6232cad1547e5a3e59d3c93239ad95f639d53926ef66191c779c431",
 "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -1645,7 +1646,8 @@ const PROGRAM_SLOTS=[
 [/^infra:ruleset-surface:/,[[null,"ruleset_surface"]]],
 [/^infra:uv-warm$/,[["lock_check","uv_lock_check"]]],
 [/^infra:surfaces:/,[["hook_surface","hook_surface"],["ruleset_surface","ruleset_surface"],["pr_convention","pr_convention"],["changed_defs","changed_defs"],["plan_dsn","plan_dsn"],["runner_cfg","runner_cfg"]]],
-[/^infra:gates:/,[["coverage","cover_diff"],["mutation","mutants"],["security_scan","sec_scan"],["suite","suite_run"]]],
+[/^infra:gates:/,[["coverage","cover_diff"],["mutation","mutants"],["security_scan","sec_scan"]]],
+[/^infra:suite:/,[["suite","suite_run"]]],
 [/^infra:held-out:write/,[[null,"held_out"]]],
 [/^infra:review-paths:/,[[null,"review_paths"]]],
 [/^infra:precommit-ids/,[[null,"precommit_ids"]]],
@@ -3845,14 +3847,13 @@ function gateResult(r,[g,id,args]){
 const x=r&&r[g];
 return x&&relayDigestOk(x,progKeys(id),id.split(":")[0])&&canonical(x.args)===canonical(args)&&GATE_STATUS.indexOf(x.status)>=0?x:null;
 }
-async function runGate(label,slots,phase,extra){
+async function runGate(label,slots,phase){
 const opts={schema:INFRA_SCHEMA,agentType:JUDGE_AGENT,phase};
-const all=slots.concat(extra||[]);
-let r=await dispatch(label,gatePrompt(all),opts);
+let r=await dispatch(label,gatePrompt(slots),opts);
 const bad=()=>slots.filter((s)=>!gateResult(r,s)).map((s)=>s[0]);
 if(bad().length){
 gate(label+": no usable result for "+bad().join(", ")+"; dispatched once more ("+label+DIGEST_RETRY+")");
-r=await dispatch(label+DIGEST_RETRY,gatePrompt(all)+"\nA first run gave no usable result: run each command again and copy every value exactly.",opts);
+r=await dispatch(label+DIGEST_RETRY,gatePrompt(slots)+"\nA first run gave no usable result: run each command again and copy every value exactly.",opts);
 if(bad().length)halt("s","needs_human",label+": gate "+bad().join(", ")+" erred or relayed no digest-checked result twice","gates");
 }
 for(const s of slots){
@@ -3864,7 +3865,21 @@ gate("gate "+g+": "+x.status+(x.reason?" ("+x.reason+")":""));
 if(/^tree red/.test(x.reason)||(x.status==="not_run"&&p)||(x.status==="partial"&&p&6))
 halt("s","needs_human",label+": gate "+g+" "+x.status+" ("+x.reason+")"+(p?" after an earlier round's result":""),"gates");
 }
-return Object.fromEntries((extra||[]).map((s)=>[s[0],gateResult(r,s)]));
+}
+async function suiteRelay(label,args,phase){
+const ic=infraCall(
+label,
+INFRA_STEP+"run the fleet suite program once, as one Bash call with timeout 600000 ms, never in the background. Read only; change no file. Run nothing else.\n"+
+inputsLine({program:"suite_run"})+
+RUN_EXACT+progCmd("suite_run",args)+"\n"+PRINTS_ONE+printsKeys("suite_run")+": "+relayAs("suite")+". Non-zero exit -> suite null.\n"+
+"Return {status: \"ok\", reason, suite}.",
+{schema:INFRA_SCHEMA,agentType:JUDGE_AGENT,phase},
+);
+reserve(1,label);
+state.agents++;
+const r=await agentT(ic.prompt,agentOpts(ic.opts,label,relayModel(label)));
+const x=r&&r.status==="ok"?r.suite:null;
+return x&&relayDigestOk(x,progKeys("suite_run"),"suite_run")&&canonical(x.args)===canonical(args)&&GATE_STATUS.indexOf(x.status)>=0?x:null;
 }
 function suiteRecord(x,args,tree){
 if(!x||x.status!=="ran"||x.timed_out!==false||x.exit_code!==0)return null;
@@ -7216,7 +7231,7 @@ const m=state.rounds.code;
 const rk=ex?m+"t":String(m);
 enter("CODE");
 lastRoundGate=null;
-reserve(11+(planFacts.changed_symbols?1:0)+(scriptPathsOf(planFacts.repo_obligations).length?1:0),"code round "+m);
+reserve(12+(planFacts.changed_symbols?1:0)+(scriptPathsOf(planFacts.repo_obligations).length?1:0),"code round "+m);
 const codeInputs=Object.assign({},common,planCtx,planFacts,{
 criteria,
 frozen_tests:frozenFiles.slice(),
@@ -7361,10 +7376,11 @@ const judgeObligations=await checkScripts("infra:check-scripts:r"+rk,planFacts.r
 await resetBuild("gates:r"+rk,["gates-r"+rk],"Code");
 const tc0=planFacts.test_cmd;
 const ga=[mainWt,updRound?upd.base:planBase,h.fingerprint.tree,tc0.command,JSON.stringify(Object.assign({},tc0.env,testEnvFor("gates","gates-r"+rk))),JSON.stringify(frozenFiles)];
+await runGate("infra:gates:r"+rk,[["security_scan","sec_scan",[mainWt,ga[1],ga[2],ga[5],String(planFacts.est_diff_lines),AUDIT_IMAGE]],["coverage","cover_diff",ga.concat([censusCoverTier()])],["mutation","mutants",ga]],"Code");
 const sa=[mainWt,h.fingerprint.tree,String(tc0.command),JSON.stringify(Object.assign({},tc0.env,testEnvFor("cjudge","cjudge-r"+rk)))];
-const extra=await runGate("infra:gates:r"+rk,[["security_scan","sec_scan",[mainWt,ga[1],ga[2],ga[5],String(planFacts.est_diff_lines),AUDIT_IMAGE]],["coverage","cover_diff",ga.concat([censusCoverTier()])],["mutation","mutants",ga]],"Code",[["suite","suite_run",sa]]);
-const sRec=suiteRecord(extra.suite,sa,h.fingerprint.tree);
-gate("suite record r"+rk+": "+(extra.suite?extra.suite.status+" ("+extra.suite.reason+")":"no digest-checked relay")+(sRec?" -> the code judge reads it":" -> the code judge runs the suite"));
+const sx=await suiteRelay("infra:suite:r"+rk,sa,"Code");
+const sRec=suiteRecord(sx,sa,h.fingerprint.tree);
+gate("suite record r"+rk+": "+(sx?sx.status+" ("+sx.reason+")":"no digest-checked relay")+(sRec?" -> the code judge reads it":" -> the code judge runs the suite"));
 const cov=state.gates.coverage;
 const mut=state.gates.mutation;
 const sec=state.gates.security_scan;
@@ -8188,7 +8204,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "b80e3876fb0f5149dc58f7e74a685d3684281de86cc05a47813d12e0b481c4fd";
+const RUN_SHA256 = "d41f1c564c635f908bce2579b0acfcd278c71d61f68a7ad68dc56c0137213a13";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

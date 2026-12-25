@@ -132,7 +132,8 @@ test("5.0.0 R1: no relay program and no relay agent; a happy run dispatches what
   // 8.9.3 (#117 d): + infra:state:ready (a post-PR run-state writer, outside the cap)
   // 8.9.8 (#124): + infra:pr-stats:open (the stats block after the first PR open, outside the cap)
   // 8.9.20 (#142): + infra:gate-tools:preflight
-  assert.equal(out.build.calls.length, 69, out.build.labels.join(", "));
+  // 9.0.16 (#256): + infra:suite:r1 (the suite record relay, capped)
+  assert.equal(out.build.calls.length, 70, out.build.labels.join(", "));
   for (const c of out.calls) assert.ok(!String(c.prompt).includes("agent_prompt_get"), c.label);
 });
 

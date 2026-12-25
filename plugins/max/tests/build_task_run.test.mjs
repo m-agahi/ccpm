@@ -4963,7 +4963,9 @@ test("2.1.0 agent cap 100: an auto run with a revise round and a review fix roun
   // 7.3.0 car 3: the post-PR state steps (after the first pr-opener) and the soft :ci tail too; with
   // them off the cap the CI write-back (infra:yaadgaar-*:ci) now runs instead of being cap-skipped
   const pr1 = out.calls.findIndex((c) => c.label === "role:fleet-pr-opener");
-  const work = out.calls.filter((c, i) => !/^infra:(path-check:|build-|pr-|orch-scan|ci-|fleet-cleanup|state:shipped)|^role:fleet-ci-classifier|^infra:[a-z:-]+:ci$/.test(c.label) && !(i > pr1 && /^infra:state:/.test(c.label)));
+  // 9.0.16 (#256): + one capped suite record relay per code round (2 here), so the run sits at the cap: the run lock
+  // claim (off the cap since 8.0.1 #76) is left out too, as capped() leaves it out
+  const work = out.calls.filter((c, i) => !/^infra:(path-check:|build-|pr-|orch-scan|ci-|fleet-cleanup|state:shipped|run-lock$)|^role:fleet-ci-classifier|^infra:[a-z:-]+:ci$/.test(c.label) && !(i > pr1 && /^infra:state:/.test(c.label)));
   assert.ok(out.calls.length > work.length, "the re-checks ran");
   assert.ok(work.length > 60, "dispatched " + work.length);
   assert.ok(work.length <= 100, "dispatched " + work.length + ": " + work.map((c) => c.label).join(", "));
@@ -8720,7 +8722,8 @@ test("3.0.0 review 8: every embedded program runs isolated (-I), the YAML loader
   // no program uses a third-party import (the YAML loader runs under pre-commit's interpreter)
   const progs = PROGRAM_BODIES;
   assert.ok(progs.length >= 10);
-  const stdlib = new Set(["fnmatch", "glob", "hashlib", "json", "os", "re", "shlex", "shutil", "subprocess", "sys", "tempfile", "stat", "collections", "functools", "itertools", "pathlib", "configparser", "tomllib", "io", "errno", "codecs", "sqlite3", "atexit", "time", "calendar", "socket", "resource", "ast", "base64", "secrets", "signal", "tokenize", "threading", "unicodedata", "difflib", "tarfile"]);
+  const stdlib = new Set(["fnmatch", "glob", "hashlib", "json", "os", "re", "shlex", "shutil", "subprocess", "sys", "tempfile", "stat", "collections", "functools", "itertools", "pathlib", "configparser", "tomllib", "io", "errno", "codecs", "sqlite3", "atexit", "time", "calendar", "socket", "resource", "ast", "base64", "secrets", "signal", "tokenize", "threading", "unicodedata", "difflib", "tarfile", "ctypes"]);
+  // 9.0.16 (#256): ctypes (stdlib) in suite_run.py: prctl for the child subreaper
   for (const [name, p] of progs) {
     for (const m of p.matchAll(/^\s*import ([A-Za-z0-9_, .]+)$/gm))
       for (const mod of m[1].split(",").map((x) => x.trim().split(" ")[0].split(".")[0]))

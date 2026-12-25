@@ -180,11 +180,13 @@ const SCENARIOS = {
 // type: the three pins move again; no default run carries a record, so no reset prompt gains the check command.
 // The fourth review replaces log, log_sha256 and log_bytes by the digested key tail and drops the reset's suite_log
 // slot: the three pins move again. The fifth review removes tail: the key list is the first 9.0.16 commit's again,
-// and so are the three pins
+// and so are the three pins. The delta review's design change moves suite_run out of the gates step into its own relay
+// infra:suite:r<m> (one more call per code round: calls + 1 in each build scenario; the gates prompt and schema lose
+// the suite slot, suite_run.py's sha moves): the three pins move
 const PINS = {
-  "plan then build (confirm ask)": { calls: 93, sha256: "54bfe254ff292f0b27ed903ce868a83caa6792156fb16d95b47fc37bd7d61387" },
-  "confirm auto (gates, then build in one run)": { calls: 92, sha256: "b2ac723226306f80493fd723838575b872a93d92e8aabd9b55b0291625388e17" },
-  "short path (one test writer)": { calls: 92, sha256: "7def6fa57ee85d08aa1bdae962093e01bbff589a9b788fe372922e9ab0351bee" },
+  "plan then build (confirm ask)": { calls: 94, sha256: "23567d71de4d61efe1bb3803d6b65f59c682e8ea9c83bda403241dc19bfb919e" },
+  "confirm auto (gates, then build in one run)": { calls: 93, sha256: "8d477204ea75b2047000ac6de48b02aa42db2f121bf34cf9dccd52aee3791540" },
+  "short path (one test writer)": { calls: 93, sha256: "7e43caa384b51e429cc06563d70fc27858b3451274836017cbbac8fce99b6442" },
   "probe": { calls: 3, sha256: "16e212ec3bb7bcb73a7888aca0db296835a999a0a7cc99a199b53850ee88eb90" },
 };
 

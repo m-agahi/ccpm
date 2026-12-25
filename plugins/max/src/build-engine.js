@@ -137,6 +137,8 @@ const INFRA_TIER = [
   ["infra:surfaces:", "sonnet"],
   // 8.0.0 (G2): a code round's gate programs (cover_diff runs the suite under coverage)
   ["infra:gates:", "sonnet"],
+  // 9.0.16 (#256): a code round's suite record (suite_run.py), its own relay
+  ["infra:suite:", "sonnet"],
   // 8.10.7 (#190): a frozen resume's gate uv cache warm (the test_cmd once, as the test judge runs it)
   ["infra:uv-warm", "sonnet"],
   // 8.9.22 (#150): the narrow-edit check of a clippy round
@@ -1988,7 +1990,7 @@ const PROGRAM_SHA256 = {
   "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
   "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
   "state_write": "16a7acb9755f646396e0d4d3646a3bb82e65a2d3d6b82da67d540f3298aad637",
-  "suite_run": "3b31b9bf5741d767633a770811eb4562fc3e3439f655925b104680200ac86a66",
+  "suite_run": "bcf07d814c86eddf274e0fe30221fd4cee34eb36a23b81235735aadc1af80bd0",
   "test_db_decl": "ef9f162cdef75a138e7e7b38d72162cac7eaae245d3e1a4c296c6fc9a96696d9",
   "tf_gate": "247b64e4a6232cad1547e5a3e59d3c93239ad95f639d53926ef66191c779c431",
   "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -2131,8 +2133,9 @@ const PROGRAM_SLOTS = [
   [/^infra:uv-warm$/, [["lock_check", "uv_lock_check"]]],
   [/^infra:surfaces:/, [["hook_surface", "hook_surface"], ["ruleset_surface", "ruleset_surface"], ["pr_convention", "pr_convention"], ["changed_defs", "changed_defs"], ["plan_dsn", "plan_dsn"], ["runner_cfg", "runner_cfg"]]],
   // 8.0.0 (G2): one slot per gate, named after the gate
-  // 9.0.16 (#256): + the suite record of the judged tree (suite_run, no gate: the code judge reads it)
-  [/^infra:gates:/, [["coverage", "cover_diff"], ["mutation", "mutants"], ["security_scan", "sec_scan"], ["suite", "suite_run"]]],
+  [/^infra:gates:/, [["coverage", "cover_diff"], ["mutation", "mutants"], ["security_scan", "sec_scan"]]],
+  // 9.0.16 (#256): the suite record of the judged tree, its own relay (never the gates step's)
+  [/^infra:suite:/, [["suite", "suite_run"]]],
   // 8.0.0 (G3): a write step (no digest retry)
   [/^infra:held-out:write/, [[null, "held_out"]]],
   [/^infra:review-paths:/, [[null, "review_paths"]]],
@@ -4335,7 +4338,7 @@ const STATES = [
   "TESTS",
   // freeze: the hash freeze (a re-freeze too)
   "FREEZE",
-  // a code round: coder, format-code, hasher, hash diff, gates, code judge
+  // a code round: coder, format-code, hasher, hash diff, gates, suite record, code judge
   "CODE",
   // the commit step and the committed run-state
   "COMMIT",
@@ -5615,16 +5618,13 @@ function gateResult(r, [g, id, args]) {
   const x = r && r[g];
   return x && relayDigestOk(x, progKeys(id), id.split(":")[0]) && canonical(x.args) === canonical(args) && GATE_STATUS.indexOf(x.status) >= 0 ? x : null;
 }
-// 9.0.16 (#256): extra, slots of the same agent that are no gate (the suite record): never retried or stopped on, never in
-// state.gates; returns {slot: its digest- and args-checked result, or null}
-async function runGate(label, slots, phase, extra) {
+async function runGate(label, slots, phase) {
   const opts = { schema: INFRA_SCHEMA, agentType: JUDGE_AGENT, phase };
-  const all = slots.concat(extra || []);
-  let r = await dispatch(label, gatePrompt(all), opts);
+  let r = await dispatch(label, gatePrompt(slots), opts);
   const bad = () => slots.filter((s) => !gateResult(r, s)).map((s) => s[0]);
   if (bad().length) {
     gate(label + ": no usable result for " + bad().join(", ") + "; dispatched once more (" + label + DIGEST_RETRY + ")");
-    r = await dispatch(label + DIGEST_RETRY, gatePrompt(all) + "\nA first run gave no usable result: run each command again and copy every value exactly.", opts);
+    r = await dispatch(label + DIGEST_RETRY, gatePrompt(slots) + "\nA first run gave no usable result: run each command again and copy every value exactly.", opts);
     if (bad().length) halt("s", "needs_human", label + ": gate " + bad().join(", ") + " erred or relayed no digest-checked result twice", "gates");
   }
   for (const s of slots) {
@@ -5638,7 +5638,28 @@ async function runGate(label, slots, phase, extra) {
     if (/^tree red/.test(x.reason) || (x.status === "not_run" && p) || (x.status === "partial" && p & 6))
       halt("s", "needs_human", label + ": gate " + g + " " + x.status + " (" + x.reason + ")" + (p ? " after an earlier round's result" : ""), "gates");
   }
-  return Object.fromEntries((extra || []).map((s) => [s[0], gateResult(r, s)]));
+}
+// 9.0.16 (#256, the delta review's design change): the suite record's own relay, never the gates step's. suite_run runs
+// the code under test, so text it writes could reach the agent that runs it; in its own agent that text can reach no
+// coverage, mutation or security relay. The worst case left is a forged suite record, the exposure of the judge's own
+// suite run before 9.0.16 (test output reached the judge's session). Read only; one attempt (a rerun costs a full
+// suite); a null, failed or unusable relay is no record (the judge runs the suite), never a stop
+async function suiteRelay(label, args, phase) {
+  const ic = infraCall(
+    label,
+    INFRA_STEP + "run the fleet suite program once, as one Bash call with timeout 600000 ms, never in the background. Read only; change no file. Run nothing else.\n" +
+      inputsLine({ program: "suite_run" }) +
+      RUN_EXACT + progCmd("suite_run", args) + "\n" + PRINTS_ONE + printsKeys("suite_run") + ": " + relayAs("suite") + ". Non-zero exit -> suite null.\n" +
+      "Return {status: \"ok\", reason, suite}.",
+    { schema: INFRA_SCHEMA, agentType: JUDGE_AGENT, phase },
+  );
+  // its own reserve, as the held-out runner's (the round's reserve also counts it); not dispatch(): no read retry
+  // (a rerun costs a full suite)
+  reserve(1, label);
+  state.agents++;
+  const r = await agentT(ic.prompt, agentOpts(ic.opts, label, relayModel(label)));
+  const x = r && r.status === "ok" ? r.suite : null;
+  return x && relayDigestOk(x, progKeys("suite_run"), "suite_run") && canonical(x.args) === canonical(args) && GATE_STATUS.indexOf(x.status) >= 0 ? x : null;
 }
 // 9.0.16 (#256): the suite record the code judge reads instead of its own full run: only a suite_run result (digest
 // and args checked by runGate) that ran green, in time, on exactly the judged tree; anything else is null (the judge
@@ -11121,7 +11142,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       const rk = ex ? m + "t" : String(m);
       enter("CODE");
       lastRoundGate = null;
-      reserve(11 + (planFacts.changed_symbols ? 1 : 0) + (scriptPathsOf(planFacts.repo_obligations).length ? 1 : 0), "code round " + m);
+      reserve(12 + (planFacts.changed_symbols ? 1 : 0) + (scriptPathsOf(planFacts.repo_obligations).length ? 1 : 0), "code round " + m);
       const codeInputs = Object.assign({}, common, planCtx, planFacts, {
         criteria,
         frozen_tests: frozenFiles.slice(),
@@ -11287,12 +11308,15 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       // 8.0.0 (G7, ADR-1315): the security gate, a 3rd Bash call
       // car F (A-M5): sec_scan first, before code under test runs (it can rewrite a later scan dir)
       // 8.9.7 (#110): cover_diff's 7th arg, the census python coverage tier (the uv tier runs a bare pytest through uv)
-      // 9.0.16 (#256): the suite record, a 4th Bash call: the full test_cmd once on the judged tree, with the code judge's
-      // own env (test_cmd.env, then its test_env: the judge's build dir, reset before the judge)
+      await runGate("infra:gates:r" + rk, [["security_scan", "sec_scan", [mainWt, ga[1], ga[2], ga[5], String(planFacts.est_diff_lines), AUDIT_IMAGE]], ["coverage", "cover_diff", ga.concat([censusCoverTier()])], ["mutation", "mutants", ga]], "Code");
+      // 9.0.16 (#256): the suite record, after the gates step, in its own relay (suiteRelay: text the code under test
+      // writes never reaches the gates relay; its worst case is a forged record, the judge's own exposure before 9.0.16):
+      // the full test_cmd once on the judged tree, with the code judge's own env (test_cmd.env, then its test_env: the
+      // judge's build dir, reset before the judge)
       const sa = [mainWt, h.fingerprint.tree, String(tc0.command), JSON.stringify(Object.assign({}, tc0.env, testEnvFor("cjudge", "cjudge-r" + rk)))];
-      const extra = await runGate("infra:gates:r" + rk, [["security_scan", "sec_scan", [mainWt, ga[1], ga[2], ga[5], String(planFacts.est_diff_lines), AUDIT_IMAGE]], ["coverage", "cover_diff", ga.concat([censusCoverTier()])], ["mutation", "mutants", ga]], "Code", [["suite", "suite_run", sa]]);
-      const sRec = suiteRecord(extra.suite, sa, h.fingerprint.tree);
-      gate("suite record r" + rk + ": " + (extra.suite ? extra.suite.status + " (" + extra.suite.reason + ")" : "no digest-checked relay") + (sRec ? " -> the code judge reads it" : " -> the code judge runs the suite"));
+      const sx = await suiteRelay("infra:suite:r" + rk, sa, "Code");
+      const sRec = suiteRecord(sx, sa, h.fingerprint.tree);
+      gate("suite record r" + rk + ": " + (sx ? sx.status + " (" + sx.reason + ")" : "no digest-checked relay") + (sRec ? " -> the code judge reads it" : " -> the code judge runs the suite"));
       const cov = state.gates.coverage;
       const mut = state.gates.mutation;
       const sec = state.gates.security_scan;
@@ -12468,7 +12492,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "b80e3876fb0f5149dc58f7e74a685d3684281de86cc05a47813d12e0b481c4fd";
+const RUN_SHA256 = "d41f1c564c635f908bce2579b0acfcd278c71d61f68a7ad68dc56c0137213a13";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

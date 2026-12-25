@@ -104,17 +104,21 @@ def fleet_git_c(cwd):
     return ['-C', cwd]
 # FLEET_GITDIR_END
 # max 9.0.16 (yaadgaar #256): the suite record of a code round. Args: <worktree> <tree> <test_cmd> <env json>.
-# The workflow runs it in the gates step, after the coder and before the code judge, on the judged tree; the code
+# The workflow runs it in its own relay (infra:suite:r<m>), after the gates step and before the code judge, on the judged tree; the code
 # judge reads its digest-checked record instead of running the full suite itself. Only a green record of the exact
 # judged tree is used; any other record, or none, and the judge runs the suite as before (the workflow checks the
 # record, never an agent). A throwaway detached worktree <dirname(worktree)>/scratch/copy-* at the worktree's HEAD
 # with <tree> read in (read-tree -u --reset; the main worktree is never touched); its write-tree must be <tree>.
 # <test_cmd> runs ONCE there (shlex argv, no shell, <paths> dropped), with the env added, the caps lifted, in its own
-# process group, which dies at the deadline (540 s, under the gates step's 600 s Bash call; FLEET_SUITE_RUN_DEADLINE
+# process group, which dies at the deadline (540 s, under the suite relay's 600 s Bash call; FLEET_SUITE_RUN_DEADLINE
 # may only lower it). Not in the sandbox.py sandbox (ccpm's suite is red there and green on the host, measured
 # 2026-12-25; the gate runs stay sandboxed, ADR-1319), but in its own user, PID and mount namespace with its own /proc
-# (B1, delta review): `unshare --user --map-current-user --pid --fork --mount --mount-proc`, unshare resolved on the
-# trusted PATH (no worktree, scratch or env PATH entry). Host files and the network stay reachable, so the suite
+# (B1, delta review): `unshare --user --map-current-user --keep-caps --pid --fork --kill-child=SIGKILL --mount
+# --mount-proc`, unshare resolved on the trusted PATH (no worktree, scratch or env PATH entry); its init (LAUNCH) puts an
+# empty tmpfs over /run/user/<uid> and drops every capability before it execs the test command, and the child env has
+# no DBUS_SESSION_BUS_ADDRESS, XDG_RUNTIME_DIR, SSH_AUTH_SOCK, DOCKER_HOST or TMUX. Defence in depth only: the run can
+# still reach other host same-uid services (an abstract socket, a socket path elsewhere, the network); the boundary is
+# the workflow's own relay for this program (infra:suite), which relays nothing else. Host files and the network stay reachable, so the suite
 # behaves as on the host; no process of the run sees a host pid, so none can write to this program's stdout (or any
 # other host process's fds) through /proc/<pid>/fd, and every process of the run (a setsid or double-forked one
 # too) dies when the namespace's init exits. No usable unshare (missing, or a failed self-check): not_run, never the
@@ -122,7 +126,7 @@ def fleet_git_c(cwd):
 # name as the agent PATH does, with a guard dir first (as scratch_copy.py run).
 # Prints {status: ran|not_run, reason, tree, exit_code (null at the deadline), timed_out, passed, failed, errors
 # (counts read from the runner's own summary, see counts(); null when absent, repeated or mixed with another runner's),
-# args}. No text the code under test writes is printed (fifth review: it would reach the gates relay agent and the
+# args}. No text the code under test writes is printed (fifth review: it would reach the relay agent and the
 # judge); the counts are parsed here. The process group is killed and probed before the output is read (a defence in
 # depth: the PID namespace already ends every process of the run when its init exits). A git or argument error:
 # non-zero exit.
@@ -237,6 +241,23 @@ def subreaper():
         ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0)
     except Exception:
         pass
+def children(pid):
+    # the host pids whose parent is pid (/proc/<pid>/task/<pid>/children, else a /proc scan)
+    try:
+        with open('/proc/%d/task/%d/children' % (pid, pid)) as fh:
+            return [int(x) for x in fh.read().split()]
+    except (OSError, ValueError):
+        pass
+    out = []
+    for d in os.listdir('/proc'):
+        if d.isdigit():
+            try:
+                with open('/proc/%s/stat' % d) as fh:
+                    if int(fh.read().rsplit(')', 1)[1].split()[1]) == pid:
+                        out.append(int(d))
+            except (OSError, ValueError, IndexError):
+                pass
+    return out
 def reap():
     while True:
         try:
@@ -274,7 +295,31 @@ if subprocess.run(G + fleet_git_c(wt) + ['cat-file', '-t', tree], capture_output
 scratch = os.path.join(os.path.realpath(os.path.dirname(os.path.realpath(wt))), 'scratch')
 path = clean_path((wt, scratch))
 # B1: unshare from the trusted PATH only (before any env PATH entry is added)
-NS = ['--user', '--map-current-user', '--pid', '--fork', '--mount', '--mount-proc']
+# design change B: --kill-child=SIGKILL (the run's init dies with unshare), --keep-caps for the launcher below only
+NS = ['--user', '--map-current-user', '--keep-caps', '--pid', '--fork', '--kill-child=SIGKILL', '--mount', '--mount-proc']
+# the run's init: an empty tmpfs over /run/user/<uid> (the host session's sockets: systemd --user, D-Bus), then every
+# capability of the user namespace dropped (ambient, effective, permitted, inheritable), then exec of the test command
+LAUNCH = (
+    "import ctypes, os, sys\n"
+    "libc = ctypes.CDLL(None, use_errno=True)\n"
+    "def die(w):\n"
+    "    sys.stderr.write('suite_run launcher: ' + w + ': ' + os.strerror(ctypes.get_errno()) + '\\n')\n"
+    "    os._exit(125)\n"
+    "d = '/run/user/%d' % os.getuid()\n"
+    "if os.path.isdir(d) and libc.mount(b'tmpfs', d.encode(), b'tmpfs', 0, b'mode=0700') != 0:\n"
+    "    die('tmpfs over ' + d)\n"
+    "libc.prctl(47, 4, 0, 0, 0)\n"
+    "class H(ctypes.Structure):\n"
+    "    _fields_ = [('v', ctypes.c_uint32), ('pid', ctypes.c_int)]\n"
+    "class D(ctypes.Structure):\n"
+    "    _fields_ = [('e', ctypes.c_uint32), ('p', ctypes.c_uint32), ('i', ctypes.c_uint32)]\n"
+    "if libc.capset(ctypes.byref(H(0x20080522, 0)), (D * 2)()) != 0:\n"
+    "    die('capset')\n"
+    "os.execvp(sys.argv[1], sys.argv[1:])\n"
+)
+WRAP = lambda av: [UNSHARE] + NS + ['--', sys.executable, '-I', '-S', '-c', LAUNCH] + av
+# design change B: no host session socket in the child env
+SCRUB = ('DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'SSH_AUTH_SOCK', 'DOCKER_HOST', 'TMUX')
 UNSHARE = shutil.which('unshare', path=path)
 if 'PATH' in env_in:
     ents = [e for e in env_in.pop('PATH').split(':') if e]
@@ -289,7 +334,7 @@ if exe and os.path.basename(os.path.realpath(exe)) in REFUSED:
 if not UNSHARE or os.path.basename(os.path.realpath(UNSHARE)) != 'unshare':
     emit('not_run', 'no unshare on the trusted PATH: the suite runs only in its own PID and mount namespace')
 try:
-    _sc = subprocess.run([UNSHARE] + NS + ['--', sys.executable, '-I', '-S', '-c', ''], cwd='/', env={'PATH': path}, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+    _sc = subprocess.run(WRAP([sys.executable, '-I', '-S', '-c', '']), cwd='/', env={'PATH': path}, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
     _why = None if _sc.returncode == 0 else 'exit %d: %s' % (_sc.returncode, _sc.stderr.decode('utf-8', 'replace').strip()[-200:])
 except (OSError, subprocess.TimeoutExpired) as e:
     _why = str(e)[:200]
@@ -316,13 +361,20 @@ try:
             # B1: the namespace prefix; argv (the REFUSED and PATH checks above ran on it) follows `--`. The group
             # leader is unshare; the run's init is its forked child, in the same process group
             subreaper()
-            p = subprocess.Popen([UNSHARE] + NS + ['--'] + argv, cwd=tmp, env=dict(os.environ, **env_in, PATH=guard + ':' + path), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, preexec_fn=lift, start_new_session=True)
+            cenv = {k: v for k, v in dict(os.environ, **env_in, PATH=guard + ':' + path).items() if k not in SCRUB}
+            p = subprocess.Popen(WRAP(argv), cwd=tmp, env=cenv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, preexec_fn=lift, start_new_session=True)
         except OSError as e:
             emit('not_run', 'test_cmd did not start: ' + str(e)[:300])
         try:
             code = p.wait(timeout=DEADLINE)
         except subprocess.TimeoutExpired:
             late = True
+        # design change B: the run's init (unshare's forked child) first, by its host pid, then the group
+        for c in children(p.pid):
+            try:
+                os.kill(c, signal.SIGKILL)
+            except OSError:
+                pass
         try:
             os.killpg(p.pid, signal.SIGKILL)
         except OSError:

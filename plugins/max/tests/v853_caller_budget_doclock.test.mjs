@@ -114,16 +114,18 @@ async function sameRunAt(cap) {
 }
 
 test("8.5.3 (#111, PR #108 review a) / 8.9.5: the same-run plan+build fits the cap its real agents need, with no read", async () => {
-  const out = await sameRunAt(63);
+  // 9.0.16 (#256): 64: + the suite record relay of code round 1 (one capped agent)
+  const out = await sameRunAt(64);
   assert.equal(out.result.status, "ok", out.result.reason);
   assert.deepEqual(reads(out), []);
   assert.ok(!out.labels.includes("infra:plan-chunks:r0w2"), out.labels.join(", "));
 });
 
 test("8.5.3 (#111, PR #108 review c): the agent cap still stops on real agents (one under the cap the real agents need)", async () => {
-  const out = await sameRunAt(62);
+  // 9.0.16 (#256): 63 (was 62): one under the cap the real agents need, the suite record relay counted
+  const out = await sameRunAt(63);
   assert.equal(out.result.status, "needs_human", out.result.reason);
-  assert.match(out.result.reason, /^agent cap 62 reached: /);
+  assert.match(out.result.reason, /^agent cap 63 reached: /);
 });
 
 // 8.9.5 (yaadgaar #112): the per-check auto bound (20 pages) is gone with the auto reads; 1001 doc hits pass

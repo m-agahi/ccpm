@@ -87,6 +87,7 @@ const INFRA_TIER = [
 ["infra:ruleset-surface", "sonnet"],
 ["infra:surfaces:", "sonnet"],
 ["infra:gates:", "sonnet"],
+["infra:suite:", "sonnet"],
 ["infra:uv-warm", "sonnet"],
 ["infra:clippy-lines:", "sonnet"],
 ["infra:replan-", "sonnet"],
@@ -1438,7 +1439,7 @@ const PROGRAM_SHA256 = {
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
 "state_write": "16a7acb9755f646396e0d4d3646a3bb82e65a2d3d6b82da67d540f3298aad637",
-"suite_run": "3b31b9bf5741d767633a770811eb4562fc3e3439f655925b104680200ac86a66",
+"suite_run": "bcf07d814c86eddf274e0fe30221fd4cee34eb36a23b81235735aadc1af80bd0",
 "test_db_decl": "ef9f162cdef75a138e7e7b38d72162cac7eaae245d3e1a4c296c6fc9a96696d9",
 "tf_gate": "247b64e4a6232cad1547e5a3e59d3c93239ad95f639d53926ef66191c779c431",
 "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -1564,7 +1565,8 @@ const PROGRAM_SLOTS=[
 [/^infra:ruleset-surface:/,[[null,"ruleset_surface"]]],
 [/^infra:uv-warm$/,[["lock_check","uv_lock_check"]]],
 [/^infra:surfaces:/,[["hook_surface","hook_surface"],["ruleset_surface","ruleset_surface"],["pr_convention","pr_convention"],["changed_defs","changed_defs"],["plan_dsn","plan_dsn"],["runner_cfg","runner_cfg"]]],
-[/^infra:gates:/,[["coverage","cover_diff"],["mutation","mutants"],["security_scan","sec_scan"],["suite","suite_run"]]],
+[/^infra:gates:/,[["coverage","cover_diff"],["mutation","mutants"],["security_scan","sec_scan"]]],
+[/^infra:suite:/,[["suite","suite_run"]]],
 [/^infra:held-out:write/,[[null,"held_out"]]],
 [/^infra:review-paths:/,[[null,"review_paths"]]],
 [/^infra:precommit-ids/,[[null,"precommit_ids"]]],
@@ -6689,7 +6691,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "b80e3876fb0f5149dc58f7e74a685d3684281de86cc05a47813d12e0b481c4fd";
+const RUN_SHA256 = "d41f1c564c635f908bce2579b0acfcd278c71d61f68a7ad68dc56c0137213a13";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

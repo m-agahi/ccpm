@@ -96,7 +96,8 @@ test("8.0.0 G4-6: the twelfth role ships: ROLE_COUNT, ROLES, REQUIRED_ON_OK, the
   assert.match(readme, /twelve role prompts/);
   assert.match(readme, /`fleet-held-out-runner`/);
   // 8.0.0 (G4): one more capped agent per code round
-  assert.match(SOURCE, /reserve\(11 \+ \(planFacts\.changed_symbols/);
+  // 9.0.16 (#256): 12 since the suite record relay (one more agent per code round)
+  assert.match(SOURCE, /reserve\(12 \+ \(planFacts\.changed_symbols/);
 });
 
 test("8.0.0 G4-1: all pass -> held_out ran; it leaves gates_not_run; the runner sits after infra:gates:r1 behind its own reset, before the judge's reset", async () => {
@@ -106,7 +107,8 @@ test("8.0.0 G4-1: all pass -> held_out ran; it leaves gates_not_run; the runner 
   noUnscripted(out);
   const i = out.labels.indexOf(R1);
   assert.ok(i > 0, out.labels.join(", "));
-  assert.deepEqual(out.labels.slice(i - 2, i + 3), ["infra:gates:r1", "infra:build-reset:held-out:r1", R1, "infra:build-reset:code-judge:r1", "role:fleet-code-judge:r1"]);
+  // 9.0.16 (#256): the suite record relay sits between the gate and the runner's reset
+  assert.deepEqual(out.labels.slice(i - 3, i + 3), ["infra:gates:r1", "infra:suite:r1", "infra:build-reset:held-out:r1", R1, "infra:build-reset:code-judge:r1", "role:fleet-code-judge:r1"]);
   // the reset runs the runner's PATH check and empties its build dir
   assert.match(call(out, "infra:build-reset:held-out:r1").prompt, /path_check\.py/);
   assert.match(call(out, "infra:build-reset:held-out:r1").prompt, /held-out-r1/);

@@ -37,7 +37,7 @@ export const WANT_AGENT = [
   [/^infra:push-probe/, "max:judge"],
   [/^(preflight|intake|hasher:)/, "max:judge"],
   [
-    /^infra:(role-read|path-check|branch-scan|verify-plan|read-state|policy|pr-view|pr-body|ci-logs|orch-scan|ci-watch|callers|check-scripts|precommit-ids|review-paths|remote-head|load-parked|fleet-branch|load-ref|tf-gate|hook-surface|ruleset-surface|surfaces|gates|uv-warm|clippy-lines|gate-tools|fleet-scan|hash-diff|gh-identity|yaadgaar-read|comments-list|page)(:|$|-)/,
+    /^infra:(role-read|path-check|branch-scan|verify-plan|read-state|policy|pr-view|pr-body|ci-logs|orch-scan|ci-watch|callers|check-scripts|precommit-ids|review-paths|remote-head|load-parked|fleet-branch|load-ref|tf-gate|hook-surface|ruleset-surface|surfaces|gates|suite|uv-warm|clippy-lines|gate-tools|fleet-scan|hash-diff|gh-identity|yaadgaar-read|comments-list|page)(:|$|-)/,
     "max:judge",
   ],
   [/^workspace$/, "max:infra-writer"],
@@ -524,8 +524,6 @@ async function runOneCore(script, args0, sink) {
           : workflowShadowOut([], [], r.session_project && typeof r.session_project === "object" && typeof r.session_project.cwd === "string" ? r.session_project.cwd : undefined);
     // 8.0.0 (G7): a gates stub with no security_scan slot relays the default (no runtime: partial)
     if (/^infra:gates:/.test(base) && r && typeof r === "object" && !rawResults.has(r) && r.status === "ok" && !("security_scan" in r)) r.security_scan = secOut(prompt);
-    // 9.0.16 (#256): a gates stub with no suite slot relays null (the program erred: no record, the judge runs the suite)
-    if (/^infra:gates:/.test(base) && r && typeof r === "object" && !rawResults.has(r) && r.status === "ok" && !("suite" in r)) r.suite = null;
     if (r && typeof r === "object" && !rawResults.has(r)) r = fillPrograms(base, r, prompt);
     const mut = script.__mutate;
     if (mut && r && typeof r === "object" && (mut.label instanceof RegExp ? mut.label.test(base) : mut.label === base)) r = mut.fn(r, prompt, label);
@@ -595,6 +593,8 @@ async function runOneCore(script, args0, sink) {
     // 8.0.0 (G2): an unscripted gate step finds no coverage tool (not_run)
     // 8.0.0 (G5): and runs no mutant (tool absent: not_run)
     if (!(label in script) && /^infra:gates:/.test(label)) return { status: "ok", reason: "ran", coverage: coverOut(prompt), mutation: mutOut(prompt), security_scan: secOut(prompt) };
+    // 9.0.16 (#256): an unscripted suite relay relays null (the program erred: no record, the judge runs the suite)
+    if (!(label in script) && /^infra:suite:/.test(label)) return { status: "ok", reason: "ran", suite: null };
     // 8.9.22 (#150): an unscripted narrow-edit check finds every change on a cited line
     if (!(label in script) && /^infra:clippy-lines:/.test(label)) return { status: "ok", reason: "checked", lines: clippyOut(prompt, { status: "ran", reason: "" }) };
     // 8.9.38 (#181): an unscripted dirty-tree check of a frozen resume finds no augmentation file
@@ -1757,8 +1757,9 @@ export const PROGRAM_LABELS = [
   // 8.0.0 (G3): the held-out store write (read lazily)
   [/^infra:held-out:write/, [[null, "held_out", PROGRAM_KEYS["held_out:write"] || null]]],
   // 8.0.0 (G2): a code round's gate programs, one slot per gate (read lazily)
-  // 9.0.16 (#256): + the suite record slot (read lazily)
-  [/^infra:gates:/, [["coverage", "cover_diff", PROGRAM_KEYS["cover_diff"] || null], ["mutation", "mutants", PROGRAM_KEYS["mutants"] || null], ["security_scan", "sec_scan", PROGRAM_KEYS["sec_scan"] || null], ["suite", "suite_run", PROGRAM_KEYS["suite_run"] || null]]],
+  [/^infra:gates:/, [["coverage", "cover_diff", PROGRAM_KEYS["cover_diff"] || null], ["mutation", "mutants", PROGRAM_KEYS["mutants"] || null], ["security_scan", "sec_scan", PROGRAM_KEYS["sec_scan"] || null]]],
+  // 9.0.16 (#256): the suite record's own relay (read lazily)
+  [/^infra:suite:/, [["suite", "suite_run", PROGRAM_KEYS["suite_run"] || null]]],
   [/^infra:path-check:/, [[null, "path_check", K("path_check")]]],
   // 8.9.11 (#125): preflight's census retry relays gate_tools in its own slot; 8.9.20 (#142): so does the census step
   [/^infra:gate-tools:/, [["gate_tools", "gate_tools", K("gate_tools")]]],

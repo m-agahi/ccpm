@@ -463,9 +463,10 @@ test("9.0.8 #205: the repair is refused after the held-out gate ran in this buil
 
 test("9.0.8 #205: retry.read never passes the agent cap: a null at the cap stops transient with a working handle", async () => {
   // with a cap of 28, infra:fleet-scan:push is the 28th capped agent of the build
+  // 9.0.16 (#256): 29: the suite record relay of code round 1 is one more capped agent before it
   const s = happy();
   s["infra:fleet-scan:push"] = [null, s["infra:fleet-scan:push"]];
-  atCap(s, 28);
+  atCap(s, 29);
   const out = await run(s, ARGS);
   assert.equal(out.result.reason, "agent infra:fleet-scan:push returned no result");
   assert.equal(out.result.stop_class, "transient");

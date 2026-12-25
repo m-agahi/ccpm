@@ -2243,10 +2243,12 @@ scratch dir; mutation: a private temp dir with no `.git`). The main worktree is 
 program has a deadline inside one Bash call (540 s; `sec_scan.py` 520 s). Not implemented (8.0.0): the
 dependency audit and the ruff unused-code check of the gates plan.
 
-**The suite record (9.0.16, yaadgaar #256).** The same agent runs a 4th program, `suite_run.py`, which is no
-gate: the full `test_cmd` once on the judged tree, in a throwaway copy (a detached worktree with the tree read
-in), with the code judge's own env, NOT sandboxed (the code judge's own run is not either; the repo's suite is red
-in the sandbox). The code judge gets it as `suite_record` and skips its own full run only when the record's
+**The suite record (9.0.16, yaadgaar #256).** After the gates step, its own read-only relay `infra:suite:r<n>`
+(sonnet, `max:judge`, capped) runs `suite_run.py`, which is no gate: the full `test_cmd` once on the judged tree, in
+a throwaway copy (a detached worktree with the tree read in), with the code judge's own env, not in the gate
+sandbox (the code judge's own run is not either; the repo's suite is red in the sandbox). The relay runs nothing
+else, so text the code under test writes can reach no coverage, mutation or security relay; its worst case is a
+forged suite record, which equals the judge's own exposure before 9.0.16 (test output reached the judge). The code judge gets it as `suite_record` and skips its own full run only when the record's
 digest, program, args and tree check out and the run was green in time with a parsed summary (passed > 0, failed
 0; exit 0 alone is not enough); any other record, or none, and the judge
 runs the suite as before. With a record, the workflow sets the judge's `suite_result` from it (a failing run the
@@ -2257,7 +2259,7 @@ agent or the judge as prompt text; the output is parsed after the test command's
 command runs in its own user, PID and mount namespace with its own /proc (`unshare`), so no test process can write to
 the program's stdout through `/proc/<pid>/fd`; without a usable unshare the record is `not_run`. Known limit: the summary is text that the
 code under test can print, as it can when the judge runs the suite. The coder never runs the full suite; its `suite_result` is its last run of all
-frozen tests and is never a record. A suite record slot that is missing or broken is never retried or stopped on.
+frozen tests and is never a record. A suite relay that is missing, failed or broken is not retried and never stops the run.
 
 - **Coverage** (gate 5): the added lines of the changed production `.py` files that no test ran,
   under the sealed pytest `test_cmd` and the coverage module, with the fleet's own rcfile (no

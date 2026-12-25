@@ -435,15 +435,15 @@ test("8.0.0 G5: mutants runs as the 2nd slot of infra:gates:r<m> (no new agent, 
   assert.deepEqual(argsOf(p, "mutants"), argsOf(p, "cover_diff").slice(0, 6));
   assert.equal(argsOf(p, "cover_diff")[6], "unsupported");
   // 8.0.0 (G7): the security gate is a slot too (v800_security); car F (A-M5): it runs first
-  // 9.0.16 (#256): + the suite record slot, last (no gate)
-  assert.deepEqual(inputsOf(p).gates, ["security_scan", "coverage", "mutation", "suite"]);
+  assert.deepEqual(inputsOf(p).gates, ["security_scan", "coverage", "mutation"]);
   // the default stub: no mutation run (not_run); the judge sees it; mutation stays listed with its reason
   const cj = inputsOf(call(out, "role:fleet-code-judge:r1").prompt);
   assert.deepEqual(cj.script_findings.mutation, { status: "not_run", reason: "tool absent: no mutation run", survived: [] });
   assert.deepEqual(out.result.gates_not_run.find((x) => x.gate === "mutation"), { gate: "mutation", reason: "tool absent: no mutation run" });
   assert.ok(out.logs.includes("gate mutation: not_run (tool absent: no mutation run)"), out.logs.join("\n"));
   // the cap: unchanged (no new capped agent)
-  assert.match(SOURCE, /reserve\(11 \+ \(planFacts\.changed_symbols/);
+  // 9.0.16 (#256): 12 since the suite record relay (one more agent per code round)
+  assert.match(SOURCE, /reserve\(12 \+ \(planFacts\.changed_symbols/);
 });
 
 test("8.0.0 G5-2: an approve with an unruled survivor becomes fix_code; a bad target or a blank reason rules nothing", async () => {

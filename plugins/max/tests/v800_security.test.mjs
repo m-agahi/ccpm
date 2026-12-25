@@ -524,8 +524,7 @@ test("8.0.0 G7: sec_scan runs as the 3rd slot of infra:gates:r<m> (no new agent)
   const p = call(out, "infra:gates:r1").prompt;
   // 8.0.0 car F (A-M5): security first, before any code under test runs (coverage, mutation)
   assert.ok(p.indexOf("sec_scan.py") < p.indexOf("cover_diff.py") && p.indexOf("cover_diff.py") < p.indexOf("mutants.py"), "security, coverage, mutation");
-  // 9.0.16 (#256): + the suite record slot, last (no gate)
-  assert.deepEqual(inputsOf(p).gates, ["security_scan", "coverage", "mutation", "suite"]);
+  assert.deepEqual(inputsOf(p).gates, ["security_scan", "coverage", "mutation"]);
   const a = argsOf(p, "sec_scan");
   const c = argsOf(p, "cover_diff");
   assert.deepEqual(a, [c[0], c[1], c[2], c[5], "80", AUDIT_IMAGE]);
@@ -533,7 +532,8 @@ test("8.0.0 G7: sec_scan runs as the 3rd slot of infra:gates:r<m> (no new agent)
   const cj = inputsOf(call(out, "role:fleet-code-judge:r1").prompt);
   assert.deepEqual(cj.script_findings.security, { status: "partial", reason: "container scan not run: no container runtime (podman or docker); always-on checks only", findings: [] });
   assert.deepEqual(out.result.gates_not_run.find((x) => x.gate === "security_scan"), { gate: "security_scan", reason: "container scan not run: no container runtime (podman or docker); always-on checks only" });
-  assert.match(SOURCE, /reserve\(11 \+ \(planFacts\.changed_symbols/);
+  // 9.0.16 (#256): 12 since the suite record relay (one more agent per code round)
+  assert.match(SOURCE, /reserve\(12 \+ \(planFacts\.changed_symbols/);
 });
 
 test("8.0.0 G7-1: an added shell=True line with no exemption turns an approve into fix_code; a reasoned exemption passes and security_scan leaves gates_not_run", async () => {
@@ -580,8 +580,9 @@ test("8.0.0 G7: a security tool that errors gets one retry, then needs_human at 
 
 test("8.0.0 G7: the program checklist: PROGRAM_COUNT 49 (50 since 8.1.0, 51 since 8.9.14, 52 since 8.9.22, 53 since 8.10.2, 54 since 8.10.5, 55 since 8.10.32, 56 since 9.0.16), the slot, the keys, the output types, the judge's role", () => {
   assert.equal(PROGRAM_COUNT, 56);
-  // 9.0.16 (#256): + the suite record slot, no gate
-  assert.match(SOURCE, /\[\/\^infra:gates:\/, \[\["coverage", "cover_diff"\], \["mutation", "mutants"\], \["security_scan", "sec_scan"\], \["suite", "suite_run"\]\]\]/);
+  assert.match(SOURCE, /\[\/\^infra:gates:\/, \[\["coverage", "cover_diff"\], \["mutation", "mutants"\], \["security_scan", "sec_scan"\]\]\]/);
+  // 9.0.16 (#256): the suite record has its own relay, never a gates slot
+  assert.match(SOURCE, /\[\/\^infra:suite:\/, \[\["suite", "suite_run"\]\]\]/);
   assert.deepEqual(K("sec_scan"), PROG_KEYS);
   assert.match(SOURCE, /\n  sec_scan: \{ status: STR, reason: STR_OR_NULL, findings: /);
   const role = readFileSync(join(HERE, "..", "roles", "fleet-code-judge.md"), "utf8");

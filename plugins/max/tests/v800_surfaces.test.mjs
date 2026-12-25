@@ -103,10 +103,12 @@ test("8.0.0 B2-2: an approving code round is one agent (hook surface and changed
   // 8.9.3 (#117 d): + infra:state:ready (a post-PR run-state writer, outside the cap)
   // 8.9.8 (#124): + infra:pr-stats:open (the stats block after the first PR open, outside the cap)
   // 8.9.20 (#142): + infra:gate-tools:preflight
-  assert.equal(out.build.calls.length, 69, out.build.labels.join(", "));
+  // 9.0.16 (#256): + infra:suite:r1 (the suite record relay, capped)
+  assert.equal(out.build.calls.length, 70, out.build.labels.join(", "));
   // 8.9.3 (#117 d): + infra:state:ready
   // 8.9.8 (#124): + infra:pr-stats:open
-  assert.equal(out.result.agents, 67);
+  // 9.0.16 (#256): + infra:suite:r1 (the suite record relay, capped)
+  assert.equal(out.result.agents, 68);
   const c = call(out, "infra:surfaces:r1");
   // the plan ref seals the ruleset surface: the build reads none
   assert.deepEqual(ran(c.prompt), ["hook_surface", "changed_defs"]);
@@ -125,7 +127,8 @@ test("8.0.0 B2-2: a ref that seals no ruleset surface reads it in round 1's merg
   // 8.9.3 (#117 d): + infra:state:ready (a post-PR run-state writer, outside the cap)
   // 8.9.8 (#124): + infra:pr-stats:open (the stats block after the first PR open, outside the cap)
   // 8.9.20 (#142): + infra:gate-tools:preflight
-  assert.equal(out.calls.length, 69, out.labels.join(", "));
+  // 9.0.16 (#256): + infra:suite:r1 (the suite record relay, capped)
+  assert.equal(out.calls.length, 70, out.labels.join(", "));
 });
 
 test("8.0.0 B2-3 order: an obligations failure routes to fix_code before a broken changed_defs, ruleset_surface or callers result of the same round is read", async () => {

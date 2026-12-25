@@ -106,6 +106,8 @@ const WANT = [
   [/^infra:surfaces:/, "sonnet"],
   // 8.0.0 (G2): a code round's gate programs
   [/^infra:gates:/, "sonnet"],
+  // 9.0.16 (#256): a code round's suite record relay
+  [/^infra:suite:/, "sonnet"],
   // 8.0.0 (G3)
   [/^infra:held-out:write$/, "sonnet"],
   [/^infra:replan-/, "sonnet"],
@@ -559,11 +561,13 @@ test("5.0.0 R1 (was 4.0.0 1990 AC-1990-1): absolute agent counts are 4.0.3's; ev
   // 8.9.3 (#117 d): + infra:state:ready (a post-PR run-state writer, outside the cap)
   // 8.9.8 (#124): + infra:pr-stats:open (the stats block after the first PR open, outside the cap)
   // 8.9.20 (#142): + infra:gate-tools:preflight (the census step, capped)
-  assert.equal(out.build.calls.length, 69, out.build.labels.join(", "));
+  // 9.0.16 (#256): + infra:suite:r1 (the suite record relay, capped)
+  assert.equal(out.build.calls.length, 70, out.build.labels.join(", "));
   // 8.9.3 (#117 d): + infra:state:ready
   // 8.9.8 (#124): + infra:pr-stats:open
   // 8.9.20 (#142): + infra:gate-tools:preflight
-  assert.equal(out.result.agents, 67);
+  // 9.0.16 (#256): + infra:suite:r1
+  assert.equal(out.result.agents, 68);
   for (const o of [out.plan, out.build]) {
     const first = o.calls[0];
     assert.equal(first.label, "preflight");
@@ -640,7 +644,8 @@ test("5.0.0 R1 (was 4.0.0 1990 AC-1990-3; 8.10.2: an old or missing record is re
     // 8.9.3 (#117 d): + infra:state:ready (a post-PR run-state writer, outside the cap)
     // 8.9.8 (#124): + infra:pr-stats:open (the stats block after the first PR open, outside the cap)
     // 8.9.20 (#142): + infra:gate-tools:preflight (the census step)
-    assert.equal(b.calls.length, 69);
+    // 9.0.16 (#256): + infra:suite:r1
+    assert.equal(b.calls.length, 70);
     assert.equal(b.labels.filter((l) => l === "preflight").length, 1);
   }
 });

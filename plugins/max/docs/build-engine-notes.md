@@ -5058,9 +5058,10 @@ adds the last judge's findings to the re-plan.
 ### 9.0.16 (yaadgaar #256)
 
 ```text
-The code round's gates step (runGate "infra:gates:r<m>") carries a 4th slot, suite (suite_run.py), passed as
-runGate's extra: it is in the same prompt and schema, but not in bad() (no retry, no stop) and not in state.gates.
-runGate returns {suite: gateResult(...)} (digest, program, args and status checked). suiteRecord() accepts only
+After the gates step, suiteRelay("infra:suite:r<m>") runs suite_run.py in its own judge-type agent (first versions
+of 9.0.16 ran it as a 4th gates slot; the delta review moved it out, so no text the code under test writes reaches
+the gates relay). One attempt, no retry; a null, failed or unusable relay is no record, never a stop; the result is
+digest, program, args and status checked. The code round reserves 12 agents (11 before). suiteRecord() accepts only
 status ran, timed_out false, exit_code 0, passed an integer > 0, failed exactly 0, errors 0 or null (security review
 of the first 9.0.16 commit: exit 0 with no parsed summary is no evidence), and x.tree === args[1] === the judged tree;
 else null and no suite_record input. judged() (opts.suiteRecord) sets r.suite_result from the record unless the
