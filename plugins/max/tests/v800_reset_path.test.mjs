@@ -215,7 +215,11 @@ test("8.0.0 B1-3: a bad path_check slot gets one standalone check on sonnet; a g
     assert.match(o2.result.reason, NOT_SHIMMED, what);
     assert.ok(o2.result.reason.includes(rl), what + ": " + o2.result.reason);
     assert.ok(!o2.labels.includes("role:fleet-code-judge:r1"), what);
-    assert.equal(o2.labels.filter((l) => /:relay-retry$/.test(l) && l.includes(site)).length, 1, what + ": no second retry");
+    // 9.0.18 (#257): the retry is a slim relay; its null gets the one slim fallback on max:judge (same label), unless an
+    // earlier fallback of the run turned slim relays off: still one retry
+    const rc = o2.calls.filter((c) => /:relay-retry$/.test(c.label) && c.label.includes(site));
+    assert.deepEqual([...new Set(rc.map((c) => c.label))], [rl], what + ": no second retry");
+    assert.deepEqual(rc.map((c) => c.opts.agentType), rc.length === 2 ? ["max:relay", "max:judge"] : ["max:judge"], what + ": at most the slim fallback");
   }
   // the retry finds a real tool: stop
   const s3 = happy();

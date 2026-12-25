@@ -189,6 +189,12 @@ const READS = {
     "out[k] array": "parsed: a clone of the last validated planner output", "e object": [PD, 2], "e array": [PD, 2], "x string": [PD, 2], "e[idk] string": PD,
   },
   schemaMiss: { "sc object": SM, "v array": SM, "sc.maxItems number": SM, "v object": SM, "sub boolean": SM },
+  // 9.0.18 (#257): a slim relay's answer is checked against the call's own schema (schemaMiss) before it is used; the
+  // fallback label is the call's own (a script-built string)
+  slimMiss: { "r object": "parsed: an agent answer checked against its call's schema (schemaMiss) before any read", "r array": "parsed: an agent answer checked against its call's schema (schemaMiss) before any read" },
+  slimAgain: { "label string-re": [PARSED_LOCAL, 2] },
+  // review of #257: a spent token budget keeps a slim throw a throw (no fallback)
+  relayT: { "budget object": "parsed: the runtime's budget global", "budget.remaining function": "parsed: the runtime's budget global" },
   // 8.10.17 (#191.7): the exit code of the warm step's `uv lock --check` (1: a stale or missing lock stops)
   // 8.10.32 (#206): the lock check program's slot
   uvWarm: { "lc.exit_code number-literal": "prog:uv_lock_check:exit_code" },
@@ -1352,6 +1358,7 @@ const READS = {
     "input.unattended boolean": [PARSED_ARGS, 2],
     "input.brief_marker boolean": PARSED_ARGS,
     "input.fresh_preflight boolean": PARSED_ARGS,
+    "input.slim_relays boolean": [PARSED_ARGS, 2],
     "input.date string": PARSED_ARGS,
     "input.date string-re": PARSED_ARGS,
     "ck.run string-re": PARSED_ARGS,
@@ -1654,7 +1661,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.17\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.17\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.18\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.18\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);

@@ -188,11 +188,14 @@ const SCENARIOS = {
 // default scenario has a fix round, so no delta input or delta schema is sent; same call counts: the three plan/build
 // pins move, probe unchanged. Checked in a scratch copy of this test: with only those four keys deleted from the Inputs
 // line of the role:scope-and-plan calls, every scenario gives the 9.0.16 pins
+// 9.0.18 (yaadgaar #257): every SLIM_LABELS call runs as max:relay (opts.agentType); no prompt, schema or model
+// changes, same call counts: all four pins move. Checked in a scratch copy of this test: with each max:relay call's
+// agentType mapped back to its WANT_AGENT type, every scenario gives the 9.0.17 pins
 const PINS = {
-  "plan then build (confirm ask)": { calls: 94, sha256: "01c096b813b03e50bff12604edb09b1f49533f633c604e13b82a98a1d2e4649d" },
-  "confirm auto (gates, then build in one run)": { calls: 93, sha256: "816042861670b84d5e6c43ee23c6f640cd06250504b309a4f9113809896d2e8c" },
-  "short path (one test writer)": { calls: 93, sha256: "e6df21233df3f3c7243db281b1f686fff589f4ddf7283cc213b4d72d48245db5" },
-  "probe": { calls: 3, sha256: "16e212ec3bb7bcb73a7888aca0db296835a999a0a7cc99a199b53850ee88eb90" },
+  "plan then build (confirm ask)": { calls: 94, sha256: "a8e570b2be9ef082f7dd612c57acbc92db6194599813bd7ddd75c7982ca6a50d" },
+  "confirm auto (gates, then build in one run)": { calls: 93, sha256: "1a704a1eb6d3718ee224e246c9dbd20c9c3a5ca858d1978a76a6f68985e5b074" },
+  "short path (one test writer)": { calls: 93, sha256: "41ff7a1f510dacbdacdf033248d57c936c6a5dca4449ec9cf7f788677e3b94cd" },
+  "probe": { calls: 3, sha256: "f83cb896b9e18f141129dca80c61a22bae6351910e410a9b1757227316868249" },
 };
 
 for (const [name, fn] of Object.entries(SCENARIOS)) {

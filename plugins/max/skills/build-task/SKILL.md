@@ -69,6 +69,9 @@ calls in the same run: its agents show in one group, `▸ max:build-run`. Never 
 
 1. **Input.** Take `$ARGUMENTS` as `input`. When it starts with the word `--auto`, drop that
    word from `input` and pass `unattended: true` in every Workflow call below (6.3.0, ADR-1239). When it
+   starts with the word `--no-slim` (alone, or right after `--auto`), drop that word too and pass
+   `slim_relays: false` in every Workflow call below (9.0.18: every program relay runs on its own agent
+   type, not `max:relay`). When it
    starts with the word `--unattended` (the name before 8.0.0, no alias), say "the flag is now --auto"
    and stop. If it is empty and the request came from the
    conversation, use the user's description of the change. Still empty -> print the usage line and

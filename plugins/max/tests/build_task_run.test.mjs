@@ -212,7 +212,7 @@ test("5.0.0 R1 (was preflight unreachable yadgar): a missing roles dir stops in 
   s.preflight = { scripts_probe: scriptsProbe({ hits: [{ hit: SCRIPTS_DIR, roles_real: "" }] }), scripts_dir: SCRIPTS_DIR };
   const out = await run(s, ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /roles dir .* resolves to "".*install max 9\.0\.17 from the marketplace/);
+  assert.match(out.result.reason, /roles dir .* resolves to "".*install max 9\.0\.18 from the marketplace/);
   assert.deepEqual(out.labels, ["preflight"]);
 });
 
@@ -274,7 +274,8 @@ test("judges run as the read-only max:judge agent", async () => {
   const out = await run(happy(), ARGS);
   assert.equal(call(out, "role:fleet-test-judge:r1").opts.agentType, "max:judge");
   assert.equal(call(out, "role:fleet-code-judge:r1").opts.agentType, "max:judge");
-  assert.equal(call(out, "hasher:freeze:f1").opts.agentType, "max:judge");
+  // 9.0.18 (#257): a hasher is a pure program relay: the slim max:relay (the judge's deny list), its fallback max:judge
+  assert.equal(call(out, "hasher:freeze:f1").opts.agentType, "max:relay");
   assert.notEqual(call(out, "role:fleet-coder:r1").opts.agentType, "max:judge");
   for (const c of out.calls) assert.notEqual(c.opts.isolation, "worktree", c.label);
 });
@@ -4977,7 +4978,8 @@ test("2.1.0 agent cap 100: an auto run with a revise round and a review fix roun
 test("2.1.0 every agent cap hit is logged", () => {
   // every cap check in the script logs its hit: reserve and the soft paths
   const hits = SOURCE.match(/agent cap " \+ MAX_AGENTS \+ " reached/g) || [];
-  assert.equal(hits.length, 3);
+  // 9.0.18 (#257): and the slim fallback skipped at the cap (relayT)
+  assert.equal(hits.length, 4);
   assert.match(SOURCE, /const MAX_AGENTS = 100;/);
 });
 
@@ -6391,7 +6393,7 @@ test("5.0.0 R1 (was 2.1.5 contract mismatch reload hint): an unusable scripts or
   const out = await runOne(s, ARGS);
   assert.equal(out.result.status, "needs_human");
   assert.match(out.result.reason, /roles dir .* resolves to ""/);
-  assert.match(out.result.reason, /this workflow is max 9\.0\.17; if the plugin was updated after this session started, run \/reload-plugins or start a new session/);
+  assert.match(out.result.reason, /this workflow is max 9\.0\.18; if the plugin was updated after this session started, run \/reload-plugins or start a new session/);
 });
 
 // 2.1.4 trial bug #7: a criterion about NBSP was written with a raw or
@@ -7104,7 +7106,7 @@ test("2.1.6 review: a symbol over the cap stays flagged; narrower symbols only i
 test("5.0.0 R1 (was 2.1.6 page below pin): a role file off its pin names the file, the hashes and the install", async () => {
   const out = await runOne(offPin(happy(), "scope-and-plan"), ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /the shipped fleet role files were changed: \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.17\/roles\/scope-and-plan\.md hashes 1{64}, not [0-9a-f]{64}; install max 9\.0\.17 from the marketplace/);
+  assert.match(out.result.reason, /the shipped fleet role files were changed: \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.18\/roles\/scope-and-plan\.md hashes 1{64}, not [0-9a-f]{64}; install max 9\.0\.18 from the marketplace/);
 });
 
 test("2.1.6 review: a ref sealed before 2.1.6 still builds, and the run says it has no caller coverage", async () => {
@@ -7766,7 +7768,8 @@ test("3.0.0 fixers: writers' test files are formatted before the ownership hash 
   assert.equal(out.result.status, "ok", out.result.reason);
   const l = out.labels;
   const ft = call(out, "infra:format-tests:r1");
-  assert.equal(ft.opts.agentType, "max:infra-writer", "the fixers write: max:infra-writer (8.4.0 #25), not max:judge");
+  // 9.0.18 (#257): the fixer program writes; its relay is the slim max:relay (fallback max:infra-writer), never max:judge
+  assert.equal(ft.opts.agentType, "max:relay", "the fixers' relay is the slim max:relay (9.0.18 #257), not max:judge");
   // 8.9.21 (#147): format-tests asks for the default formatter checks
   assert.deepEqual(inputsOf(ft.prompt).select, { paths: ["tests/test_a.py", "tests/test_b.py"], default_checks: true });
   assert.deepEqual(inputsOf(ft.prompt).frozen, []);
@@ -8819,7 +8822,7 @@ test("5.0.0 R1 (was 4.0.0 pins): ROLE_SHA256 holds the sha256 of every shipped r
 test("5.0.0 R1 (was 4.0.0 pins deploy order): a role file off its pin names the install, not a deploy order", async () => {
   const out = await runOne(offPin(happy(), "fleet-code-judge"), ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /fleet-code-judge\.md hashes .*install max 9\.0\.17/);
+  assert.match(out.result.reason, /fleet-code-judge\.md hashes .*install max 9\.0\.18/);
   assert.doesNotMatch(out.result.reason, /deploy order|agent_prompt_get/);
 });
 
@@ -9891,8 +9894,13 @@ test("3.1.0 PATH review: the workflow refuses PATH problems, a wrong repo argume
     const out = await runOne(s, ARGS);
     assert.equal(out.result.status, "needs_human", JSON.stringify(pc));
     assert.match(out.result.reason, re, JSON.stringify(pc));
-    // only the path_problems case is a relay that checks out: it stops at once
-    assert.deepEqual(out.labels, pc.path_problems.length ? ["preflight"] : ["preflight", "infra:path-check:preflight:relay-retry"], JSON.stringify(pc));
+    // only the path_problems case is a relay that checks out: it stops at once. 9.0.18 (#257): a retry relay that
+    // misses its schema (an entry that is no object, a shim flag that is no boolean) gets its one slim fallback
+    const e0 = pc.tools[TF_TOOLS[0]];
+    const miss = e0 !== null && e0 !== undefined && (typeof e0 !== "object" || typeof e0.shim !== "boolean");
+    assert.equal(out.logs.some((l) => l.startsWith("slim-fallback: infra:path-check:preflight:relay-retry ")), miss, JSON.stringify(pc));
+    const rl = ["infra:path-check:preflight:relay-retry"].concat(miss ? ["infra:path-check:preflight:relay-retry"] : []);
+    assert.deepEqual(out.labels, pc.path_problems.length ? ["preflight"] : ["preflight"].concat(rl), JSON.stringify(pc));
   }
   // a well-formed shim passes; the preflight prompt passes the repo to the program
   const s = happy();
@@ -10913,7 +10921,9 @@ function jsPathRecheck(agentStub) {
     "function gate() {}\nfunction halt(cls, status, msg, stopGate) { const e = new Error(msg); e.halt = { status, stopGate }; throw e; }\n" +
     'function nonced(p) { return p + "\\nRun nonce: " + state.nonce; }\n' +
     // 6.0.0 (ledger 2044): the token-counting wrapper of agent()
-    "const agentT = (p, o) => agent(p, o);\n";
+    "const agentT = (p, o) => agent(p, o);\n" +
+    // 9.0.18 (#257): the slim relay wrapper has its own tests (v9018_slim_relays)
+    "const relayT = agentT;\n";
   const fns = ["codePointCompare", "canonical", "utf8Bytes", "rotr", "sha256Hex", "relayDigestOk", "printedProgram", "programSha", "programProblem", "progCmd", "shQuote", "pathRelayProblem", "pathCheck", "pathRecheckPrompt", "infraModel", "programSlots", "nullable", "mergeProp", "slotKeys", "programSchema", "fileShaRule", "infraCall", "emitProg", "progKeys", "printsKeys", "returnKeys", "pathRecheckEnd"].map((n) => grab(n)).join("\n") +
     // 8.0.0 (#62 B1): one check, and the sonnet check a reset's bad slot hands over to
     grab("pathRecheckOne", "async function ") + grab("pathRecheckRetry", "async function ") + grab("pathRecheck", "async function ");

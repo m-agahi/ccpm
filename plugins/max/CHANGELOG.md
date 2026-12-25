@@ -1,5 +1,47 @@
 # Changelog
 
+## [9.0.18] - 2026-12-25
+
+max 9.0.18 (yaadgaar `#257`, re-scoped): slim relay agents for the pure program relays. Every gate, freeze, hash,
+digest and stop stays as it was.
+
+### Added
+
+- `agents/relay.md`, the agent type `max:relay`: `tools: Bash, Read, StructuredOutput` and the judge's
+  `disallowedTools`, `omitClaudeMd: true`, `model: inherit`, the safety block. It holds no privilege the judge or the
+  infra writer lacks; if the runtime ignored the allow list it would still be the judge.
+- `relayT`, the agent call of every program relay path (`dispatch`, `softDispatch`, `resetBuild`, `pathRecheckOne`,
+  `censusAgent`). A judge or infra-writer step whose label starts with one of `SLIM_LABELS` (`hasher:`,
+  `infra:path-check:`, `infra:hash-diff:`, `infra:read-state`, `infra:policy`, `infra:gate-tools:`,
+  `infra:build-reset:`, `infra:purge-bytecode`, `infra:freeze-ref`, `infra:format-`) runs as `max:relay`. The gates,
+  the suite (ADR-1826), the surfaces and every role keep their own type.
+- Mandatory fallback (Max): a slim relay that returns null, no object or a schema miss (`schemaMiss` on the call's
+  schema), or throws, runs once more on its own type with the same prompt, label and model, and logs
+  `slim-fallback: <label> (<fixed reason>)`. The caller's digest and args checks run on that answer; no digest or
+  args retry is spent, and the fallback is never a stop. A valid answer with status failed is no fallback. It counts
+  as the step's own retry: a PATH re-check in `pathChecks` and a reset in `buildResets` (outside the cap), any other
+  one capped agent, skipped at the cap (the census retry rule). The first fallback turns slim relays off for the rest
+  of the run (`state.slimOff = "fallback"`), so a runtime that drops StructuredOutput costs one agent a run.
+- Review (fail-open, blocking): an engine stop raised inside the slim call (`gitdirStop`'s integrity stop, any halt),
+  and a throw once the turn's token budget is spent, are rethrown: never a fallback, no latch. A slim hasher whose
+  program refused the worktree stops at `integrity` as before.
+- Off switches: `args.slim_relays` (`false` turns slim relays off for the run from the first agent, gate line
+  `slim relays off (args.slim_relays false)`; any other non-boolean stops at `needs_human`) and the source constant
+  `SLIM_RELAYS` (the shipped default, `true`).
+
+### Changed
+
+- `schemaMiss` moves out of the engine-only region, so both dists hold it (`slimMiss`).
+- Tests: `v9018_slim_relays` (new); `v840_agent_types` takes `max:relay` (the only type with an allow list) and
+  expects it for the slim labels of the happy run; the harness knows `RELAY_TYPE`, `SLIM_LABELS` and
+  `script.__slim`. Version pins 9.0.18.
+
+### Not verified (S6 smoke run)
+
+- Whether StructuredOutput is still added under a `tools:` allow list, whether the allow list cuts the schema
+  tokens, and whether `omitClaudeMd` takes effect for `max:relay`. 8.4.0's v840 test asserted "an allow list drops
+  StructuredOutput" with no recorded measurement; the fallback and its latch cover that case.
+
 ## [9.0.17] - 2026-12-25
 
 max 9.0.17 (yaadgaar `#258`, options b and e): a faster planner and plan-audit loop. Every gate, hash and stop stays

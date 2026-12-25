@@ -44,7 +44,8 @@ test("8.9.20 #142: one census agent right after preflight runs the literal comma
     assert.equal(out.labels[out.labels.indexOf("preflight") + 1], CENSUS, "right after preflight");
     const c = cs[0];
     assert.equal(c.opts.model, "sonnet");
-    assert.equal(c.opts.agentType, "max:judge");
+    // 9.0.18 (#257): a pure program relay: the slim max:relay (its fallback type is max:judge)
+    assert.equal(c.opts.agentType, "max:relay");
     assert.ok(c.prompt.includes("\n" + CMD + "\n"), "the literal command on its own line: " + c.prompt);
     assert.ok(!c.prompt.includes("<scripts_dir>"), "no placeholder for the agent to fill");
     assert.ok(!/path_check\.py|session_project\.py|ToolSearch/.test(c.prompt), "only the census runs");

@@ -247,6 +247,12 @@ test("8.0.0 G1-4: a malformed or digest-failed census never stops the run and ma
     const ran = what !== "no relay" && what !== "a string" && what !== "another program";
     const want = base.labels.slice();
     if (ran) want.splice(want.indexOf("infra:gate-tools:preflight") + 1, 0, "infra:gate-tools:preflight:relay-retry");
+    // 9.0.18 (#257): a census relay that misses its schema (gate_tools a string, a typed key of another type) is a slim
+    // miss: one fallback on max:judge, same label, before the retry rule; every later relay of the run then runs on
+    // its own type
+    const slim = ["a string", "a malformed matrix under a good digest", "languages not a list under a good digest"].indexOf(what) >= 0;
+    if (slim) want.splice(want.indexOf("infra:gate-tools:preflight") + 1, 0, "infra:gate-tools:preflight");
+    assert.equal(out.logs.some((l) => l.startsWith("slim-fallback: infra:gate-tools:preflight ")), slim, what + ": slim fallback");
     assert.deepEqual(out.labels, want, what + (ran ? ": one retry, one extra agent" : ": no retry"));
     const line = ran ? "gate census unusable (no digest-checked gate_tools after one retry): no gate tool available" : "gate census unusable (no gate_tools relay: the program did not run; no retry): no gate tool available";
     assert.ok(out.logs.some((l) => l.startsWith(line)), what);
