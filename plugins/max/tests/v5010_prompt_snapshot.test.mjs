@@ -183,10 +183,15 @@ const SCENARIOS = {
 // and so are the three pins. The delta review's design change moves suite_run out of the gates step into its own relay
 // infra:suite:r<m> (one more call per code round: calls + 1 in each build scenario; the gates prompt and schema lose
 // the suite slot, suite_run.py's sha moves): the three pins move
+// 9.0.17 (yaadgaar #258, options b and e): every scope-and-plan prompt gains the inputs callers_cmd, callers_cap,
+// self_check_rules and runtime_docs (the planner's callers self-check); the scope-and-plan role sha moves (masked); no
+// default scenario has a fix round, so no delta input or delta schema is sent; same call counts: the three plan/build
+// pins move, probe unchanged. Checked in a scratch copy of this test: with only those four keys deleted from the Inputs
+// line of the role:scope-and-plan calls, every scenario gives the 9.0.16 pins
 const PINS = {
-  "plan then build (confirm ask)": { calls: 94, sha256: "23567d71de4d61efe1bb3803d6b65f59c682e8ea9c83bda403241dc19bfb919e" },
-  "confirm auto (gates, then build in one run)": { calls: 93, sha256: "8d477204ea75b2047000ac6de48b02aa42db2f121bf34cf9dccd52aee3791540" },
-  "short path (one test writer)": { calls: 93, sha256: "7e43caa384b51e429cc06563d70fc27858b3451274836017cbbac8fce99b6442" },
+  "plan then build (confirm ask)": { calls: 94, sha256: "01c096b813b03e50bff12604edb09b1f49533f633c604e13b82a98a1d2e4649d" },
+  "confirm auto (gates, then build in one run)": { calls: 93, sha256: "816042861670b84d5e6c43ee23c6f640cd06250504b309a4f9113809896d2e8c" },
+  "short path (one test writer)": { calls: 93, sha256: "e6df21233df3f3c7243db281b1f686fff589f4ddf7283cc213b4d72d48245db5" },
   "probe": { calls: 3, sha256: "16e212ec3bb7bcb73a7888aca0db296835a999a0a7cc99a199b53850ee88eb90" },
 };
 

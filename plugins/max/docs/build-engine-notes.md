@@ -5087,3 +5087,18 @@ not_run. Inside, /proc shows only the run's pids, and the procfs mount cannot be
 this host), so /proc/<host pid>/fd is out of reach. The drift re-dispatch (retryOnDrift) reuses the first prompt, so it carries the
 same suite_record.
 ```
+
+### 9.0.17 (yaadgaar #258)
+
+```text
+planAndAudit gets the planner's output from plannerOut(ctx, plannerIn, sfx), the one place a plan is produced; every
+line after it runs unchanged on what it returns. With no ctx.deltaBase (round 0, a resume, the build's plan_wrong
+re-plan, which builds its ctx by hand) it is the old callRole + requireOk. With one (replanWithFindings sets
+deltaBase from ctx.validatedOut) it calls callRole with PLANNER_DELTA_SCHEMA (the full properties, optional, plus
+delta), deferCheck and noRetry. A non-ok status goes through checkRole + requireOk as before. A reply with delta:
+applyPlannerDelta(base, reply) then contractProblem on the merged object. A reply with no delta: today's retryOnDrift, checkRole and collect.
+A delta problem: one callRole under label + ":full" with the full schema, noRetry (checkRole halts on drift: that call
+is the round's one retry). outSnap is jclone(plan) taken before red() and keptSymbols mutate it; ctx.validatedOut
+is outSnap only when the round had no contract drift. schemaMiss covers type, enum, required, properties,
+additionalProperties and items, the keywords SCHEMAS use.
+```

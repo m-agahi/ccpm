@@ -108,7 +108,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.16";
+const FLEET_VERSION="9.0.17";
 const PLUGIN_NAME="max";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -1560,7 +1560,7 @@ const ROLE_SHA256 = {
 "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
 "plan-audit": "061c3b74847bd794c3591e3221d44e2a11e8f793e4e79e6fde26f6f3565f82ea",
 "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
-"scope-and-plan": "bd528dceeefaaef4f6692b7151d3a32cf0b2d77bc6dc238be81c62f90da1bd47"
+"scope-and-plan": "7a48018b71ed32806586876b404d4edc30f2467d06e7a0da11e7d83de8b951d5"
 };
 // ROLE_SHA256_END
 // SHARED_SHA256_BEGIN
@@ -3417,8 +3417,8 @@ return list
 .filter((x)=>x&&typeof x==="object"&&typeof x.summary==="string"&&x.summary.trim())
 .map((x)=>({summary:x.summary,path:typeof x.path==="string"?x.path:null}));
 }
-async function callRole(role,label,inputs,phaseName,agentType,deferCheck,noRetry,buildKeys){
-const opts={schema:SCHEMAS[role],phase:phaseName};
+async function callRole(role,label,inputs,phaseName,agentType,deferCheck,noRetry,buildKeys,schema){
+const opts={schema:schema||SCHEMAS[role],phase:phaseName};
 if(agentType)opts.agentType=agentType;
 if(TAIL_RE.test(label))state.tail++;
 reserve(1,label);
@@ -8205,7 +8205,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "74f2381eb9c053021b8cd7a3231bc5a6a138044c6aa2bd1a3c8a808247b405a1";
+const RUN_SHA256 = "563381928e638c2e7026f3a80d3f4850fde5f978da2ce92f6709684ea2a04b00";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

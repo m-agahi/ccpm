@@ -109,7 +109,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.16";
+const FLEET_VERSION="9.0.17";
 const PLUGIN_NAME="max";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -1463,7 +1463,7 @@ const ROLE_SHA256 = {
 "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
 "plan-audit": "061c3b74847bd794c3591e3221d44e2a11e8f793e4e79e6fde26f6f3565f82ea",
 "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
-"scope-and-plan": "bd528dceeefaaef4f6692b7151d3a32cf0b2d77bc6dc238be81c62f90da1bd47"
+"scope-and-plan": "7a48018b71ed32806586876b404d4edc30f2467d06e7a0da11e7d83de8b951d5"
 };
 // ROLE_SHA256_END
 // ROLE_DISPATCH_BEGIN
@@ -3452,8 +3452,8 @@ if(!r)return;
 if(Array.isArray(r.memory_notes)&&r.memory_notes.length)state.findings.push({role,notes:noteText(stripHeldOut(r.memory_notes))});
 if(role==="fleet-code-judge"&&Array.isArray(r.advisories)&&r.advisories.length)(state.judgeAdvisories=state.judgeAdvisories||[]).push(stripHeldOut(r.advisories.slice(0,20)).map(advRow));
 }
-async function callRole(role,label,inputs,phaseName,agentType,deferCheck,noRetry,buildKeys){
-const opts={schema:SCHEMAS[role],phase:phaseName};
+async function callRole(role,label,inputs,phaseName,agentType,deferCheck,noRetry,buildKeys,schema){
+const opts={schema:schema||SCHEMAS[role],phase:phaseName};
 if(agentType)opts.agentType=agentType;
 if(TAIL_RE.test(label))state.tail++;
 reserve(1,label);
@@ -4427,6 +4427,142 @@ const MAX_AUDIT_ROUNDS=2;
 function roundSuffix(base,n){
 return(base||"")+(n===0?"":n===1?":audit-fix":":audit-fix-"+n);
 }
+const DELTA_LISTS={criteria:"id",changed_symbols:"symbol",repo_obligations:"id"};
+const DELTA_OWN=["status","reason","role_file","shared_file","artefacts","memory_notes"];
+const DELTA_SET=["est_diff_lines","new_behaviour","change_kind","component","merge_after","touches_gate","allowed_additions","test_cmd",HELD_OUT_KEY,"tldr","plan_diff","fleet_estimate"];
+const DELTA_MAX=500;
+function jclone(v){
+return v===undefined?undefined:JSON.parse(JSON.stringify(v));
+}
+function deltaBaseView(base){
+const o=stripHeldOut(base);
+for(const k of DELTA_OWN)delete o[k];
+return o;
+}
+const PLANNER_SELF_CHECK=
+"Run the workflow's own caller grep on your draft, one Bash call per batch of at most "+CALLER_BATCH_SYMBOLS+" symbols: <callers_cmd> <worktree> <plan_path> '<symbols json>' <callers_cap> '<runtime_docs json>' "+
+"(<plan_path>: the plan doc you write; <symbols json>: a JSON list of your symbol names; <runtime_docs json>: runtime_docs as JSON). "+
+"It prints one JSON object: occurrences (per symbol, every hit as <path>:<line>), capped, auto_dont_care (per symbol, the doc and lock hits the workflow maps itself) and doctest_md. "+
+"Map every hit in occurrences that is not in auto_dont_care, remove every mapped `at` that is no hit, and run it again until nothing is left. Keep a capped symbol and name it in the plan's risks. "+
+"An exit that starts with FLEET_CALLERS_ON_DISK or FLEET_CALLERS_RELAY_CAP: run smaller batches, one symbol at the least. Any other non-zero exit: note it in reason and go on. "+
+"The workflow runs its own check after you; this run only lets you fix a miss before it costs a round.";
+const PLANNER_DELTA_RULES=
+"Edit the plan doc on disk as usual. Then return status, reason, role_file, shared_file and one delta object in place of the full keys (artefacts and memory_notes stay optional); never a full-output key beside delta. "+
+"The workflow applies the delta to delta_base and runs every check on the result, as on a full object. "+
+"delta.set: whole fields to replace, any of "+DELTA_SET.join(", ")+"; a field left out keeps its delta_base value; plan_path never changes. "+
+'delta.criteria and delta.repo_obligations (by id), delta.changed_symbols (by symbol): {"upsert": [<whole entry>], "remove": ["<id>"]}. '+
+"An upsert entry replaces the entry with its id, or is appended when the id is new; send whole entries, never part of one. Remove only ids delta_base holds; never name one id twice. "+
+'Example: {"set": {"plan_diff": ["..."]}, "criteria": {"upsert": [{"id": "AC2", "text": "...", "test_files": ["..."]}]}}. '+
+"A delta that does not apply cleanly (an unknown key, an id collision, a schema miss) costs one more full run in the same round.";
+const PLANNER_DELTA_SCHEMA=(()=>{
+const full=SCHEMAS["scope-and-plan"];
+const P=full.properties;
+const list=(k)=>({type:"object",additionalProperties:false,properties:{upsert:{type:"array",maxItems:DELTA_MAX,items:P[k].items},remove:{type:"array",maxItems:DELTA_MAX,items:STR}}});
+const set={};
+for(const k of DELTA_SET)set[k]=P[k];
+const delta={type:"object",additionalProperties:false,properties:{set:{type:"object",additionalProperties:false,properties:set}}};
+for(const k of Object.keys(DELTA_LISTS))delta.properties[k]=list(k);
+return Object.assign({},full,{properties:Object.assign({},P,{delta})});
+})();
+function schemaMiss(sc,v,at){
+if(!sc||typeof sc!=="object")return null;
+if(sc.type!==undefined&&!typeMatches(sc,v))return at+": type "+jsType(v);
+if(sc.enum&&v!==null&&sc.enum.indexOf(v)<0)return at+": value "+JSON.stringify(v);
+if(Array.isArray(v)){
+if(typeof sc.maxItems==="number"&&v.length>sc.maxItems)return at+": over "+sc.maxItems+" entries";
+if(sc.items)for(let i=0;i<v.length;i++){
+const m=schemaMiss(sc.items,v[i],at+"["+i+"]");
+if(m)return m;
+}
+}else if(v&&typeof v==="object"){
+for(const k of sc.required||[])if(!(k in v))return at+": missing "+k;
+const props=sc.properties||{};
+for(const k of Object.keys(v)){
+const sub=Object.prototype.hasOwnProperty.call(props,k)?props[k]:sc.additionalProperties;
+if(sub===false)return at+": unknown key "+k;
+const m=schemaMiss(sub,v[k],at?at+"."+k:k);
+if(m)return m;
+}
+}
+return null;
+}
+function applyPlannerDelta(base,r){
+const d=r.delta;
+const why=(w)=>({why:w});
+if(!d||typeof d!=="object"||Array.isArray(d))return why("delta is not an object");
+for(const k of Object.keys(r))if(k!=="delta"&&DELTA_OWN.indexOf(k)<0)return why("full-output key "+k+" beside the delta");
+for(const k of Object.keys(d))if(k!=="set"&&!(k in DELTA_LISTS))return why("unknown delta key "+JSON.stringify(k));
+const out=jclone(base);
+const set=d.set==null?{}:d.set;
+if(typeof set!=="object"||Array.isArray(set))return why("set is not an object");
+for(const k of Object.keys(set)){
+if(DELTA_SET.indexOf(k)<0)return why("unknown set key "+JSON.stringify(k));
+out[k]=jclone(set[k]);
+}
+for(const k of Object.keys(DELTA_LISTS)){
+const ops=d[k];
+if(ops==null)continue;
+const idk=DELTA_LISTS[k];
+if(typeof ops!=="object"||Array.isArray(ops)||Object.keys(ops).some((x)=>x!=="upsert"&&x!=="remove"))return why(k+": only upsert and remove");
+const up=ops.upsert==null?[]:ops.upsert;
+const rm=ops.remove==null?[]:ops.remove;
+if(!Array.isArray(up)||!Array.isArray(rm)||up.length>DELTA_MAX||rm.length>DELTA_MAX)return why(k+": upsert and remove are lists of at most "+DELTA_MAX);
+const cur=Array.isArray(out[k])?out[k]:null;
+const ids=cur?cur.map((e)=>(e&&typeof e==="object"&&!Array.isArray(e)?e[idk]:undefined)):[];
+if(!cur||ids.some((x)=>typeof x!=="string")||new Set(ids).size!==ids.length)return why(k+": the base has no list of unique "+idk+" keys");
+const seen={};
+for(const x of rm){
+if(typeof x!=="string"||ids.indexOf(x)<0)return why(k+": remove names "+JSON.stringify(x)+", which the base does not hold");
+if(seen[x])return why(k+": "+idk+" "+JSON.stringify(x)+" twice");
+seen[x]=true;
+}
+for(const e of up){
+if(!e||typeof e!=="object"||Array.isArray(e)||typeof e[idk]!=="string")return why(k+": an upsert entry has no string "+idk);
+if(seen[e[idk]])return why(k+": "+idk+" "+JSON.stringify(e[idk])+" collides (twice, or in upsert and remove)");
+seen[e[idk]]=true;
+}
+const merged=cur.filter((e)=>rm.indexOf(e[idk])<0);
+for(const e of up){
+const i=merged.findIndex((x)=>x[idk]===e[idk]);
+if(i>=0)merged[i]=jclone(e);
+else merged.push(jclone(e));
+}
+out[k]=merged;
+}
+for(const k of DELTA_OWN){
+if(k in r)out[k]=jclone(r[k]);
+else delete out[k];
+}
+const miss=schemaMiss(SCHEMAS["scope-and-plan"],out,"");
+if(miss)return why("the merged object misses the schema at "+(miss.replace(/^: /,"")||"the root"));
+return{plan:out};
+}
+async function plannerOut(ctx,plannerIn,sfx){
+const role="scope-and-plan";
+const label="role:"+role+sfx;
+if(!plannerIn.output_mode)return requireOk(role,await callRole(role,label,plannerIn,"Plan"));
+const r=await callRole(role,label,plannerIn,"Plan",null,true,true,null,PLANNER_DELTA_SCHEMA);
+if(r.status!=="ok")return requireOk(role,checkRole(role,r));
+if(!("delta"in r)){
+const r2=await retryOnDrift(role,label,rolePrompt(role,plannerIn),{schema:PLANNER_DELTA_SCHEMA,phase:"Plan"},r);
+checkRole(role,r2);
+collect(role,r2);
+return requireOk(role,r2);
+}
+const m=applyPlannerDelta(ctx.deltaBase,r);
+const why=m.why||contractProblem(role,m.plan);
+if(!why){
+gate(label+": delta merged onto the last validated output ("+Object.keys(r.delta).sort().join(", ")+")");
+collect(role,m.plan);
+return m.plan;
+}
+gate(label+": delta refused ("+why+"); one full re-emission");
+const full=Object.assign({},plannerIn,{delta_refused:String(why).slice(0,500)});
+delete full.output_mode;
+delete full.delta_base;
+delete full.delta_rules;
+return requireOk(role,await callRole(role,label+":full",full,"Plan",null,false,true));
+}
 function roundSnapshot(plan){
 const crit=plan&&Array.isArray(plan.criteria)?plan.criteria:[];
 return{
@@ -4510,6 +4646,8 @@ budgetStop("re-plan round "+(round+1));
 return planAndAudit(
 Object.assign({},ctx,{
 resume:null,
+deltaBase:ctx.validatedOut||null,
+validatedOut:null,
 auditRound:round+1,
 priorRound:next,
 suffix:roundSuffix(ctx.baseSuffix,round+1),
@@ -5073,6 +5211,8 @@ mode:"commit=false",
 },dbInputs("plan"));
 if(ctx.priorDraft)plannerIn.prior_draft=ctx.priorDraft;
 if(ctx.priorRound)plannerIn.prior_round=priorRoundView(ctx.priorRound);
+Object.assign(plannerIn,{callers_cmd:scratchCopyCmd("callers"),callers_cap:MAX_SYMBOL_HITS,self_check_rules:PLANNER_SELF_CHECK,runtime_docs:ctx.runtimeDocs});
+if(ctx.deltaBase&&!ctx.resume)Object.assign(plannerIn,{output_mode:"delta",delta_base:deltaBaseView(ctx.deltaBase),delta_rules:PLANNER_DELTA_RULES});
 if(ctx.planRs&&ctx.planRs.checks.length)plannerIn.required_checks=ctx.planRs.checks;
 const rs=ctx.resume;
 state.audited=null;
@@ -5085,7 +5225,8 @@ const u=await infra("infra:unpark-plan",INFRA_STEP+"copy the audited draft plan 
 requireProgram(u,"parked","infra:unpark-plan");
 if(!relayDigestOk(u,progKeys("parked:unpark"),"parked")||canonical(u.args)!==canonical(a))halt("s","failed","infra:unpark-plan: the relay"+NOT_DIGEST+" or arguments","contract");
 }
-const plan=rs?JSON.parse(rs.plan):requireOk("scope-and-plan",await callRole("scope-and-plan","role:scope-and-plan"+sfx,plannerIn,"Plan"));
+const plan=rs?JSON.parse(rs.plan):await plannerOut(ctx,plannerIn,sfx);
+const outSnap=rs?null:jclone(plan);
 if(typeof plan.plan_path!=="string"||!normPath(plan.plan_path)||!Array.isArray(plan.criteria))
 halt("s","failed","scope-and-plan returned no plan_path/criteria");
 const ppBad=planPathProblem(plan.plan_path);
@@ -5117,6 +5258,7 @@ const ws=(state.warnings=state.warnings||[]);
 for(const x of rx)if(!ws.some((w)=>w.gate==="re-plan-relaxed"&&w.reason===x))ws.push({gate:"re-plan-relaxed",criterion:(/^criterion (\S+) /.exec(x)||[])[1]||null,round:ctx.auditRound||0,reason:x});
 ctx=Object.assign({},ctx,{relaxed:rx});
 }
+ctx=Object.assign({},ctx,{validatedOut:drift.length?null:outSnap});
 const tc0=plan.test_cmd&&typeof plan.test_cmd==="object"&&typeof plan.test_cmd.command==="string"&&plan.test_cmd.command.trim()?plan.test_cmd:null;
 const tcProblem=tc0?testCmdProblem(tc0):null;
 if(tcProblem)halt("s","needs_human","test_cmd refused: "+tcProblem+": "+JSON.stringify(tc0.command),"commands");
@@ -6692,7 +6834,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "74f2381eb9c053021b8cd7a3231bc5a6a138044c6aa2bd1a3c8a808247b405a1";
+const RUN_SHA256 = "563381928e638c2e7026f3a80d3f4850fde5f978da2ce92f6709684ea2a04b00";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

@@ -1,5 +1,43 @@
 # Changelog
 
+## [9.0.17] - 2026-12-25
+
+max 9.0.17 (yaadgaar `#258`, options b and e): a faster planner and plan-audit loop. Every gate, hash and stop stays
+as it was.
+
+### Changed
+
+- A fix round's planner returns a delta, not the full output (`#258`, option e). In 10 measured plan runs each fix
+  round sent the whole 84-94 KB StructuredOutput again, about 1790 s over 9 fix rounds. Now a round after a refusal
+  gets `output_mode: "delta"`, `delta_base` (its last output that cleared the contract checks, with no held-out
+  example) and `delta_rules`. It returns `delta`: `set` (whole fields to replace; never `plan_path`) and, keyed by
+  stable ids, `criteria` and `repo_obligations` (by `id`) and `changed_symbols` (by `symbol`), each
+  `{upsert, remove}`. Script code merges the delta onto that output; the reply's own role and shared file, status
+  and reason come from the reply only. Every check of a full output then runs on the merged object: the contract
+  checks, the command allowlists, the scope and secret-path checks, the criteria and confusable-character checks,
+  the caller map check and the script caller grep, the dropped-symbol check, the surfaces, the DSN checks, the
+  format step, the progress fingerprint, the plan audit (it reads the merged criteria and the real plan file) and
+  the seal. The plan doc stays the real file the planner edits.
+- A delta that does not apply cleanly (an unknown key, a full-output key beside it, a removed id the base does not
+  hold, an id twice or in both lists, a merged object that misses the schema, a contract problem) gets one full
+  re-emission in the same round (`role:scope-and-plan<round>:full`, with `delta_refused`), never a pass. That call
+  is the round's one contract retry: its drift stops on the contract, as today's retry does. A full reply in a fix
+  round is still accepted with no extra call, and keeps today's one drift retry. A round refused for contract drift is no delta base: the next round
+  returns the full object. The held-out examples of the base stay in the merged object (the sealed store keeps
+  them).
+- The planner checks its own caller map before it hands off (`#258`, option b). In `#249` the first refusal came from
+  the script caller check (unmapped hits), and it cost a whole round (about 540 s). Every planner round now gets
+  `callers_cmd` (the shipped `callers.py`, the program the script check runs), `callers_cap`, `runtime_docs` and
+  `self_check_rules`: run it on the draft in batches, map every hit not in `auto_dont_care`, drop every mapped line
+  that is no hit, repeat until clean. The script caller check after the planner is unchanged and stays binding.
+
+### Not done
+
+- Dropping the advisor tool from the planner (Max's third approved change) is not in this release. The advisor is a
+  server tool with no name that agent `disallowedTools`, permission rules or hook matchers can match (Claude Code
+  tools reference); it is turned off only per session (`CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1`, `advisorModel` unset,
+  or `/advisor off`). That is a settings change, so it goes to Max.
+
 ## [9.0.16] - 2026-12-25
 
 max 9.0.16 (yaadgaar `#256`): one full test-suite run per code round.
