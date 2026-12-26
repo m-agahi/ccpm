@@ -78,7 +78,7 @@ test("7.4.0 #66 E2: pr_state.py merge whose branch delete raises prints merged t
     const gh =
       "#!" + PY + "\nimport json, os, sys\nD = " + JSON.stringify(dir) + "\na = sys.argv[1:]\n" +
       "pr = json.load(open(D + '/pr.json'))\n" +
-      "if a[:2] == ['repo', 'view']:\n    print(json.dumps({'nameWithOwner': 'o/r', 'owner': {'login': 'o'}, 'squashMergeAllowed': True, 'mergeCommitAllowed': True, 'rebaseMergeAllowed': False, 'autoMergeAllowed': False}))\n    sys.exit(0)\n" +
+      "if a[:2] == ['repo', 'view']:\n    print(json.dumps({'nameWithOwner': 'o/r', 'owner': {'login': 'o'}, 'squashMergeAllowed': True, 'mergeCommitAllowed': True, 'rebaseMergeAllowed': False}))\n    sys.exit(0)\n" +
       "if a[:2] == ['pr', 'checks']:\n    print(json.dumps([{'name': 'test', 'state': 'SUCCESS', 'bucket': 'pass', 'link': None}]))\n    sys.exit(0)\n" +
       "if a[:2] == ['pr', 'merge']:\n    pr.update(state='MERGED', mergeCommit={'oid': " + JSON.stringify(MC) + "})\n    json.dump(pr, open(D + '/pr.json', 'w'))\n    sys.exit(0)\n" +
       "if a[:2] == ['pr', 'view'] and '--json' in a:\n    print(json.dumps({k: pr.get(k) for k in a[a.index('--json') + 1].split(',')}))\n    sys.exit(0)\n" +

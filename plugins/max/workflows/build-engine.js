@@ -110,7 +110,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.21";
+const FLEET_VERSION="9.0.22";
 const PLUGIN_NAME="max";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -1464,7 +1464,7 @@ const PROGRAM_SHA256 = {
 "policy": "cc6e2915dfb969338e46d0dc114c870739727db275e513d63b2c0e71c49dae43",
 "pr_body_block": "f1825b370fb62f6c630a505f22c7b4f799e8b5fb697fd57326eb4f9069cbdd93",
 "pr_convention": "45e8df7b25854f6f0dc92edad9128572d6c056fb4a2761a91478109b6824d600",
-"pr_state": "39f850300122c3afcaed25b2031477a34c24126c6f062fdecb9243a0505ab3a3",
+"pr_state": "5d25129e1129ac33a5e1e211af5b2a75e71037e7af2e7f5de4035907733e8ed2",
 "pr_test_block": "f730c6c6eb3daaafcae5e245d2d11d244b17ce743a2d31698a6965503c94ba81",
 "precommit_ids": "2246975462db6e010d2d137249c7123223b233dd4d4cb4ae28a6a250adbaef4e",
 "purge": "6b5c7741f6dcb5732e337ab18cb3a8d7028de06802a878418ba4a2166e248dc9",
@@ -6945,7 +6945,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "33e175b59248f7fb97525237eca53a45730a30ee40c97d872762964e0966bd98";
+const RUN_SHA256 = "cec7029d325c1e9e822c1d9dafa7057344b0ba44fb81abc3df5e582bddb0c3e3";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
