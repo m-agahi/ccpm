@@ -42,7 +42,9 @@ the one line `- Version bump: A.B.C -> A.B.D. Recommended: A.B.D.` (a patch bump
 the section is the only recognised Open decisions heading with no mention outside it
 (`plan_hash.py` prints `open_decisions_mention` and `open_decisions_headings`), the plan has exactly
 one `version_bump` repo obligation whose whole instruction is `Bump the version A.B.C -> A.B.D.`, and there is
-no CI `test_cmd` advisory. It records
+no CI `test_cmd` advisory. The precondition is also a whole-file check on the raw plan bytes
+(`version_bump_only_eligible`): ASCII only, "open decision" exactly once (on the line
+`## Open decisions`), that one canonical line under it, and no fence line at or after it. It records
 `open_decisions: pass` in `auto_decisions`. Any other text, and every attended run, still asks.
 
 The input is any of: a yaadgaar task id (when that MCP server is present; every project keeps its

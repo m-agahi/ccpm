@@ -5166,7 +5166,7 @@ ran. The caller: a plan finding takes edge replan.judge then planWrong("tool-pro
 
 ### 9.0.23 (yaadgaar #265)
 
-```text
+````text
 versionBumpOnly(sec, obligations) (shared region) returns {from, to} or null: count 1, unknown null, truncated false,
 the raw section text full-matches "^- Version bump: N.N.N -> N.N.N\. Recommended: N.N.N\.$" with N = (0|[1-9][0-9]{0,5}),
 same major and minor, patch + 1, Recommended equal to the target; open_decisions_mention false and
@@ -5178,4 +5178,9 @@ decisions text from odWhy and autoDecide("open_decisions", "pass", versionBumpRe
 ctx.decideBump (plan mode passes ua): sealAt counts ctx.gates when the staged section passes. Build mode rerunGates:
 the same check under state.unattended && !ciAdv before the ask. replan(): the open-decisions ask is skipped when the
 check passes and ciAdv is null (the ciAdv branch still asks); the unattended build branch records the decision.
-```
+Third security review: plan_hash.py version_bump_only(d) on the raw bytes: (False, None, None) unless every byte is
+< 0x80 and no control byte but \t \n; re.I open[\s_-]*decision matches once, its line is "## Open decisions"; fence
+lines (lstrip(' ') starts with ``` or ~~~) are even and all before that line; the non-blank lines after it up to a
+line starting with "#" are one _VB_LINE fullmatch with the patch rule. Keys version_bump_only_eligible (BOOL),
+version_bump_from / version_bump_to (STR_OR_NULL); versionBumpOnly requires true and equal from/to.
+````

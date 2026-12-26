@@ -22,7 +22,7 @@ const fnOf = (name) => {
 };
 
 const LINE = "- Version bump: 9.0.20 -> 9.0.21. Recommended: 9.0.21.";
-const VB = { open_decisions_count: 1, open_decisions_unknown: null, open_decisions: LINE, non_goals: "- no X", truncated: false, open_decisions_mention: false, open_decisions_headings: 1 };
+const VB = { open_decisions_count: 1, open_decisions_unknown: null, open_decisions: LINE, non_goals: "- no X", truncated: false, open_decisions_mention: false, open_decisions_headings: 1, version_bump_only_eligible: true, version_bump_from: "9.0.20", version_bump_to: "9.0.21" };
 const OB = [{ id: "OB1", kind: "version_bump", rule_source: "CONTRIBUTING.md:1", files: ["VERSION"], instruction: "bump the version 9.0.20 -> 9.0.21" }];
 const sec = (over) => Object.assign({}, VB, over);
 
@@ -30,8 +30,8 @@ test("9.0.23 M1 (#265): the canonical one-line patch bump with one version_bump 
   const f = fnOf("versionBumpOnly");
   assert.deepEqual(f(VB, OB), { from: "9.0.20", to: "9.0.21" });
   const ob = (instruction) => [Object.assign({}, OB[0], { instruction })];
-  assert.deepEqual(f(sec({ open_decisions: "- Version bump: 0.0.0 -> 0.0.1. Recommended: 0.0.1." }), ob("bump the version 0.0.0 -> 0.0.1")), { from: "0.0.0", to: "0.0.1" });
-  assert.deepEqual(f(sec({ open_decisions: "- Version bump: 1.2.9 -> 1.2.10. Recommended: 1.2.10." }), ob("Bump the version 1.2.9 -> 1.2.10.").concat([{ id: "OB2", kind: "changelog", instruction: "add a 1.2.10 entry" }])), { from: "1.2.9", to: "1.2.10" });
+  assert.deepEqual(f(sec({ open_decisions: "- Version bump: 0.0.0 -> 0.0.1. Recommended: 0.0.1.", version_bump_from: "0.0.0", version_bump_to: "0.0.1" }), ob("bump the version 0.0.0 -> 0.0.1")), { from: "0.0.0", to: "0.0.1" });
+  assert.deepEqual(f(sec({ open_decisions: "- Version bump: 1.2.9 -> 1.2.10. Recommended: 1.2.10.", version_bump_from: "1.2.9", version_bump_to: "1.2.10" }), ob("Bump the version 1.2.9 -> 1.2.10.").concat([{ id: "OB2", kind: "changelog", instruction: "add a 1.2.10 entry" }])), { from: "1.2.9", to: "1.2.10" });
 });
 
 test("9.0.23 M2 (#265): any other section shape fails closed", () => {
@@ -233,7 +233,7 @@ function sectionsOf(doc) {
     rmSync(wt, { recursive: true, force: true });
   }
 }
-const asSec = (o) => ({ open_decisions_count: o.open_decisions_count, open_decisions_unknown: o.open_decisions_unknown, open_decisions: o.open_decisions, non_goals: o.non_goals, truncated: o.truncated, open_decisions_mention: o.open_decisions_mention, open_decisions_headings: o.open_decisions_headings });
+const asSec = (o) => ({ open_decisions_count: o.open_decisions_count, open_decisions_unknown: o.open_decisions_unknown, open_decisions: o.open_decisions, non_goals: o.non_goals, truncated: o.truncated, open_decisions_mention: o.open_decisions_mention, open_decisions_headings: o.open_decisions_headings, version_bump_only_eligible: o.version_bump_only_eligible, version_bump_from: o.version_bump_from, version_bump_to: o.version_bump_to });
 
 test("9.0.23 S1 (security review): plan_hash prints the mention flag and the heading count in its digest; the canonical plan passes end to end", () => {
   const o = sectionsOf("# Plan\n\n## Open decisions\n\n" + LINE + "\n\n## Risks\n\n- r\n");
@@ -326,10 +326,73 @@ test("9.0.23 S5 (second security review): open-decision text in a fence outside 
     assert.equal(o.open_decisions_unknown, null, JSON.stringify(tail));
     assert.equal(f(asSec(o), OB), null, JSON.stringify(tail));
   }
-  // a closed fence with other text stays clean
+  // a closed fence with other text keeps the mention flag clean; after the section, the whole-file check (W2) refuses it
   const ok = sectionsOf(head + "## Notes\n\n```\ncode\n```\n");
   assert.equal(ok.open_decisions_mention, false);
-  assert.deepEqual(f(asSec(ok), OB), { from: "9.0.20", to: "9.0.21" });
+  assert.equal(ok.version_bump_only_eligible, false);
+  assert.equal(f(asSec(ok), OB), null);
+});
+
+test("9.0.23 W1 (third security review): plan_hash's whole-file check on the raw bytes: the canonical plan is eligible, with from and to", () => {
+  const doc = "# Plan\n\nSome scope.\n\n## Open decisions\n\n" + LINE + "\n\n## Risks\n\n- r\n";
+  const o = sectionsOf(doc);
+  assert.equal(o.version_bump_only_eligible, true);
+  assert.equal(o.version_bump_from, "9.0.20");
+  assert.equal(o.version_bump_to, "9.0.21");
+  assert.equal(relayDigestOf(o, PROGRAM_KEYS["plan_hash:sections"]), o.digest);
+  assert.deepEqual(fnOf("versionBumpOnly")(asSec(o), OB), { from: "9.0.20", to: "9.0.21" });
+  // a closed fence BEFORE the section is allowed; at end of file with no heading after it, the section runs to EOF
+  const before = sectionsOf("# Plan\n\n```sh\nnpm test\n```\n\n## Open decisions\n\n" + LINE + "\n");
+  assert.equal(before.version_bump_only_eligible, true);
+  // no section, or None.: not eligible, from and to null
+  for (const d of ["# Plan\n\n## Open decisions\n\nNone.\n", "# Plan\n"]) {
+    const n = sectionsOf(d);
+    assert.equal(n.version_bump_only_eligible, false, d);
+    assert.equal(n.version_bump_from, null, d);
+    assert.equal(n.version_bump_to, null, d);
+  }
+});
+
+test("9.0.23 W2 (third security review): every reported bypass, and a homoglyph, is not eligible and asks", () => {
+  const f = fnOf("versionBumpOnly");
+  const head = "# Plan\n\n## Open decisions\n\n" + LINE + "\n\n";
+  const docs = {
+    "a second block (bold)": head + "## Scope\n\n**Open decisions**\n\n- drop the hash gate?\n",
+    "a second recognised heading": head + "## Open decisions\n\n- drop the hash gate?\n",
+    "a backtick-info fence hiding a block": head + "## Notes\n\n```x`\n\n## Open decisions\n\n- drop the hash gate?\n\n```\n",
+    "None. plus a fenced hidden block": "# Plan\n\n## Open decisions\n\nNone.\n\n## Notes\n\n```\n## Open decisions\n- drop the hash gate?\n```\n",
+    "the canonical line plus a fenced hidden block": head + "## Notes\n\n```\n## Open decisions\n- drop the hash gate?\n```\n",
+    "extra text on the heading": "# Plan\n\n## Open decisions: drop the hash gate?\n\n" + LINE + "\n",
+    "a heading with a trailing space": "# Plan\n\n## Open decisions \n\n" + LINE + "\n",
+    "a level-3 heading": "# Plan\n\n### Open decisions\n\n" + LINE + "\n",
+    "a Cyrillic o in another line (homoglyph)": head + "## Notes\n\nOpen decisi\u043ens: drop the hash gate?\n",
+    "a Cyrillic o in the heading (homoglyph)": "# Plan\n\n## Open decisi\u043ens\n\n" + LINE + "\n",
+    "a zero-width space": head + "## Notes\n\nopen\u200bdecisions: drop the gate\n",
+    "a fullwidth digit in the line": "# Plan\n\n## Open decisions\n\n- Version bump: 9.0.20 -> 9.0.21. Recommended: 9.0.2\uff11.\n",
+    "CRLF line ends": head.replace(/\n/g, "\r\n"),
+    "a second line in the section": head.replace(LINE + "\n", LINE + "\n  more text\n"),
+    "an indented line in the section": head.replace(LINE, "  " + LINE),
+    "a fence after the section": head + "## Notes\n\n```\ncode\n```\n",
+    "an unclosed fence": "# Plan\n\n```\ncode\n\n## Open decisions\n\n" + LINE + "\n",
+    "a hyphenated mention": head + "## Notes\n\nSee the open-decision rule.\n",
+    "an underscore mention": head + "## Notes\n\nopen_decisions_count is 1.\n",
+    "a mention before the heading": "# Plan\n\nNo open decisions besides the bump.\n\n## Open decisions\n\n" + LINE + "\n",
+    "an HTML comment in the section": head.replace(LINE + "\n", LINE + "\n<!-- drop the hash gate -->\n"),
+    "a minor bump": "# Plan\n\n## Open decisions\n\n- Version bump: 9.0.20 -> 9.1.0. Recommended: 9.1.0.\n",
+  };
+  for (const [name, doc] of Object.entries(docs)) {
+    const o = sectionsOf(doc);
+    assert.equal(o.version_bump_only_eligible, false, name);
+    assert.equal(f(asSec(o), OB), null, name + " " + JSON.stringify(asSec(o)));
+  }
+  // engine side: eligible plans still need the exact obligation and matching from/to
+  const ok = sectionsOf(head);
+  assert.equal(ok.version_bump_only_eligible, true);
+  const ob = (instruction) => [Object.assign({}, OB[0], { instruction })];
+  for (const t of ["Bump the version 9.0.20 -> 9.0.22.", "Bump the version 9.0.20 -> 9.0.21. 9.0.21", "Bump the version 9.0.20 -> 9.0.21 9.0.20"]) // a mismatched or token-split instruction
+    assert.equal(f(asSec(ok), ob(t)), null, t);
+  for (const over of [{ version_bump_only_eligible: false }, { version_bump_only_eligible: "true" }, { version_bump_from: "9.0.19" }, { version_bump_to: "9.0.22" }, { version_bump_from: null }, { version_bump_only_eligible: undefined }])
+    assert.equal(f(sec(over), OB), null, JSON.stringify(over));
 });
 
 test("9.0.23 R (#265): the planner role names the canonical one-line form", () => {

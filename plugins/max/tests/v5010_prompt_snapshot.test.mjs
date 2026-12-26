@@ -201,11 +201,13 @@ const SCENARIOS = {
 // 9.0.23 (security review of #265): plan_hash sections mode prints open_decisions_mention and open_decisions_headings;
 // the plan_hash keys the stage-plan, verify-plan-commit and verify-plan prompts name and their schema grow by both.
 // Same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with the two keys out of
-// PROGRAM_KEYS "plan_hash:sections" and the plan_hash schema, every scenario gives the 9.0.22 pins
+// PROGRAM_KEYS "plan_hash:sections" and the plan_hash schema, every scenario gives the 9.0.22 pins. Third review:
+// version_bump_only_eligible, version_bump_from and version_bump_to join both; the three plan/build pins move again
+// (checked the same way: without the three keys, the pins of the second review come back)
 const PINS = {
-  "plan then build (confirm ask)": { calls: 94, sha256: "4c74f620c22c3ff64377b715c366744cda1066855626a1beac6bfc3570567008" },
-  "confirm auto (gates, then build in one run)": { calls: 93, sha256: "5610ade4ac67d37d4a4d9ed21faee62222ed2030ba69ee5036c5c8e4f19f71d0" },
-  "short path (one test writer)": { calls: 93, sha256: "f4d7488b0120a5cc829b3734d720677801fd0d7208eb4a3a0984497a32319248" },
+  "plan then build (confirm ask)": { calls: 94, sha256: "e4f7f6c2cf5a25b667b0d74a67dd09b34fa272f64e641245195688117dfb49b2" },
+  "confirm auto (gates, then build in one run)": { calls: 93, sha256: "b32c31da0fc00bfe0fb6358cbe7af039fadf4ba4bf57c1caa246ebfd0af50f7c" },
+  "short path (one test writer)": { calls: 93, sha256: "8ceee922cfe190cd59b0211d63ed9ac5ec7a27e5075feea5b42540cf3104278c" },
   "probe": { calls: 3, sha256: "f83cb896b9e18f141129dca80c61a22bae6351910e410a9b1757227316868249" },
 };
 

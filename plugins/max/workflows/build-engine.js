@@ -1458,7 +1458,7 @@ const PROGRAM_SHA256 = {
 "path_check": "6a4b0802e16d87850763935068826f1c9c4671ca458a93165c997721921658d7",
 "plan_dsn": "33394c10417545129c5c056cd2a4dd075198f3c786b123c8b3ad8226cf37d11b",
 "plan_files": "0a2a09d284dbecea8b92b08c6118eb332008b234cc6299dd1740fba063659d58",
-"plan_hash": "e06d30ab1b2a12b72260e60ed518e82058cf8fdae9a62e262e33ebcd00cdee1e",
+"plan_hash": "1579fea5b3337b83282b643f1c1a5a43c9150e0f10a2f59c71291669e5dfbea5",
 "plan_ref": "b6ad6a9261ec5aab23ec8ca6f9a1d5a512c0754139a1ad9bc8b2d98b58d4ff7f",
 "plan_ref_write": "60d8101f7a0d2da42822c2a18a6735f70343c0bd030e6a5f8cbc98a2fa4bda1d",
 "policy": "cc6e2915dfb969338e46d0dc114c870739727db275e513d63b2c0e71c49dae43",
@@ -1657,7 +1657,7 @@ const PROGRAM_KEYS={
 "exclude_add":["added","exclude","args"],
 "purge":["purged","args"],
 "plan_hash":["plan_sha256","blob","args"],
-"plan_hash:sections":["plan_sha256","blob","args","open_decisions_count","open_decisions_unknown","open_decisions","non_goals","truncated","open_decisions_mention","open_decisions_headings"],
+"plan_hash:sections":["plan_sha256","blob","args","open_decisions_count","open_decisions_unknown","open_decisions","non_goals","truncated","open_decisions_mention","open_decisions_headings","version_bump_only_eligible","version_bump_from","version_bump_to"],
 "format_files":["ran","note","runs","stable","files","changed","refused","purged","purged_paths","frozen_changed","frozen_map","hook_failed","hook_failures","hook_head","hook_sha256","hook_timeout","fix_timeout","unknown_hooks","base_red","checked_hooks","default_hooks","check_notes"],
 "plan_ref_write":["plan_commit","plan_base","tag_sha","reused","plan_file","dirty"],
 "plan_files":["head","commit","parent","files","args","dsn_paths"],
@@ -1807,7 +1807,7 @@ marker:STR,
 args:STRS,
 digest:STR,
 },
-plan_hash:{plan_sha256:STR,blob:STR_OR_NULL,args:STRS,open_decisions_count:INT_OR_NULL,open_decisions_unknown:STR_OR_NULL,open_decisions:STR_OR_NULL,non_goals:STR_OR_NULL,truncated:BOOL,open_decisions_mention:BOOL,open_decisions_headings:INT,digest:STR},
+plan_hash:{plan_sha256:STR,blob:STR_OR_NULL,args:STRS,open_decisions_count:INT_OR_NULL,open_decisions_unknown:STR_OR_NULL,open_decisions:STR_OR_NULL,non_goals:STR_OR_NULL,truncated:BOOL,open_decisions_mention:BOOL,open_decisions_headings:INT,version_bump_only_eligible:BOOL,version_bump_from:STR_OR_NULL,version_bump_to:STR_OR_NULL,digest:STR},
 fleet_branch:{slugs:STRS,owned:STRS,args:STRS,digest:STR},
 exclude_add:{added:STRS,exclude:STR,args:STRS,digest:STR},
 purge:{purged:INT,args:STRS,digest:STR},
@@ -6088,10 +6088,12 @@ for(const k of["open_decisions","non_goals"])if(ph[k]!==null&&typeof ph[k]!=="st
 if(typeof ph.truncated!=="boolean")return"no usable truncated";
 if(typeof ph.open_decisions_mention!=="boolean")return"no usable open_decisions_mention";
 if(!Number.isInteger(ph.open_decisions_headings)||ph.open_decisions_headings<0)return"no usable open_decisions_headings";
+if(typeof ph.version_bump_only_eligible!=="boolean")return"no usable version_bump_only_eligible";
+for(const k of["version_bump_from","version_bump_to"])if(ph[k]!==null&&typeof ph[k]!=="string")return"no usable "+k;
 return null;
 }
 function sectionsOf(ph){
-return{open_decisions_count:ph.open_decisions_count,open_decisions_unknown:ph.open_decisions_unknown,open_decisions:ph.open_decisions,non_goals:ph.non_goals,truncated:ph.truncated,open_decisions_mention:ph.open_decisions_mention,open_decisions_headings:ph.open_decisions_headings};
+return{open_decisions_count:ph.open_decisions_count,open_decisions_unknown:ph.open_decisions_unknown,open_decisions:ph.open_decisions,non_goals:ph.non_goals,truncated:ph.truncated,open_decisions_mention:ph.open_decisions_mention,open_decisions_headings:ph.open_decisions_headings,version_bump_only_eligible:ph.version_bump_only_eligible,version_bump_from:ph.version_bump_from,version_bump_to:ph.version_bump_to};
 }
 function sectionsFields(sec){
 return{open_decisions_count:sec.open_decisions_count,open_decisions_unknown:sec.open_decisions_unknown,open_decisions:sec.open_decisions,non_goals:sec.non_goals,sections_truncated:sec.truncated};
@@ -6113,6 +6115,7 @@ const m=new RegExp("^- Version bump: "+N+"\\."+N+"\\."+N+" -> "+N+"\\."+N+"\\."+
 if(!m||m[1]!==m[4]||m[2]!==m[5]||Number(m[6])!==Number(m[3])+1||m[4]!==m[7]||m[5]!==m[8]||m[6]!==m[9])return null;
 const from=m[1]+"."+m[2]+"."+m[3];
 const to=m[4]+"."+m[5]+"."+m[6];
+if(sec.version_bump_only_eligible!==true||sec.version_bump_from!==from||sec.version_bump_to!==to)return null;
 if(!Array.isArray(obligations))return null;
 const vbs=obligations.filter((o)=>o&&typeof o==="object"&&o.kind==="version_bump");
 if(vbs.length!==1||typeof vbs[0].instruction!=="string")return null;
@@ -6970,7 +6973,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "d58d10189b613f50ac248eb39764ce578359e54d6338f788b94d69e436e196a9";
+const RUN_SHA256 = "1eef32c983b48d530bfa5a2199e7d9af58558ccbf1a2c223f92823739cf5668e";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

@@ -929,6 +929,7 @@ const READS = {
     "obligations array": SP + "repo_obligations",
     "sec.open_decisions_mention boolean": "prog:plan_hash:open_decisions_mention",
     "sec.open_decisions_headings number-literal": "prog:plan_hash:open_decisions_headings",
+    "sec.version_bump_only_eligible boolean": "prog:plan_hash:version_bump_only_eligible",
     "o object": OB,
     "vbs.length number-literal": PARSED_LOCAL,
     "vbs[0].instruction string": OB + ".instruction",
@@ -936,10 +937,12 @@ const READS = {
   // 8.10.21 (yaadgaar #207, ADR-1761): plan_hash.py sections mode (k: open_decisions, then non_goals, both STR_OR_NULL)
   planSectionsProblem: {
     "n integer": "prog:plan_hash:open_decisions_count",
-    "ph[k] string": "prog:plan_hash:open_decisions",
+    // k: open_decisions, then non_goals; 9.0.23: version_bump_from, then version_bump_to (STR_OR_NULL)
+    "ph[k] string": ["prog:plan_hash:open_decisions", 2],
     "ph.truncated boolean": "prog:plan_hash:truncated",
     "ph.open_decisions_mention boolean": "prog:plan_hash:open_decisions_mention",
     "ph.open_decisions_headings integer": "prog:plan_hash:open_decisions_headings",
+    "ph.version_bump_only_eligible boolean": "prog:plan_hash:version_bump_only_eligible",
   },
   // 7.3.0 (#47a): the shared rewrite loop; a program's exit-3 list (it only picks chunks to write again)
   chunkRounds: { "r.bad_chunks array": "infra:bad_chunks", "i integer": "infra:bad_chunks[]" },

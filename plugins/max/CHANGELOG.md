@@ -21,6 +21,14 @@
   requires both. A backtick line whose info string holds a backtick is no fence (CommonMark), in the section
   parser and in the count. Other count rules do not change (security reviews: a canonical line plus a second Open
   decisions block kept the count at 1).
+- The auto-decide precondition is a whole-file check on the raw plan bytes, with no markdown parsing (third security
+  review: each parser rule had a differential). `plan_hash.py` sections mode prints `version_bump_only_eligible` with
+  `version_bump_from` / `version_bump_to` in its digest. It is true only when all of these hold: the file is ASCII
+  with no control byte but tab and LF; `open[\s_-]*decision` (any case) matches exactly once, on the line
+  `## Open decisions` (nothing else on it); the non-blank lines after it, up to the next line that starts with `#` or
+  the end, are exactly the one canonical patch-bump line; no fence line (` ``` ` or `~~~`) at or after the heading,
+  and an even number of fence lines in the file. `versionBumpOnly` requires it, with the same from and to. The
+  parser and the attended count do not change.
 - `roles/scope-and-plan.md`: a patch bump the brief does not name is the one-line Open decisions item above, and a
   `version_bump` instruction is exactly `Bump the version A.B.C -> A.B.D.` (equal text cut elsewhere in the role;
   34,937 characters).

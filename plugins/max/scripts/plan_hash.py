@@ -225,6 +225,45 @@ def count_of(bodies):
         top = sum(1 for i in items if i == min(items)) if items else 0
         n += max(1, top)
     return n
+# 9.0.23 (third security review of #265): the auto-decide precondition is a whole-file check on the RAW bytes, with no
+# fence or section parsing; the parser above stays as it is for the attended count
+_OD_ANY = re.compile(r'open[\s_-]*decision', re.I)
+_V = r'(0|[1-9][0-9]{0,5})'
+_VB_LINE = re.compile(r'- Version bump: ' + r'\.'.join([_V] * 3) + ' -> ' + r'\.'.join([_V] * 3) + r'\. Recommended: ' + r'\.'.join([_V] * 3) + r'\.')
+def version_bump_only(d):
+    # (eligible, from, to): pure ASCII with no control byte but tab and LF; "open decision" (any case, spaces, _ or -
+    # between) matches exactly once, on the line "## Open decisions"; the non-blank lines after it up to the next line
+    # starting with '#' (or EOF) are exactly one canonical patch-bump line; no fence line (``` or ~~~ after leading
+    # spaces) at or after the heading, and an even number of fence lines in the file
+    no = (False, None, None)
+    if any(b >= 0x80 or (b < 0x20 and b not in (0x09, 0x0a)) for b in d):
+        return no
+    text = d.decode('ascii')
+    hits = list(_OD_ANY.finditer(text))
+    if len(hits) != 1:
+        return no
+    lines = text.split('\n')
+    at = text.count('\n', 0, hits[0].start())
+    if lines[at] != '## Open decisions':
+        return no
+    fences = [i for i, ln in enumerate(lines) if ln.lstrip(' ').startswith(('```', '~~~'))]
+    if len(fences) % 2 or any(i >= at for i in fences):
+        return no
+    body = []
+    for ln in lines[at + 1:]:
+        if ln.startswith('#'):
+            break
+        if ln.strip():
+            body.append(ln)
+    if len(body) != 1:
+        return no
+    m = _VB_LINE.fullmatch(body[0])
+    if not m:
+        return no
+    g = m.groups()
+    if g[0] != g[3] or g[1] != g[4] or int(g[5]) != int(g[2]) + 1 or g[3:6] != g[6:9]:
+        return no
+    return (True, '.'.join(g[0:3]), '.'.join(g[3:6]))
 def confined(wt, rel):
     # security review (6.0.0): <wt>/<rel> with no '..', NUL, backslash or symlinked component, inside wt
     if not re.fullmatch(r'[A-Za-z0-9._/-]+', rel) or rel.startswith('/') or '..' in rel.split('/'):
@@ -260,6 +299,7 @@ if mode == 'sections':
     # recognised heading count, apart from the count
     out['open_decisions_mention'] = secs.pop('mention_any')
     out['open_decisions_headings'] = len(secs['open_decisions'])
+    out['version_bump_only_eligible'], out['version_bump_from'], out['version_bump_to'] = version_bump_only(d)
     out['open_decisions_unknown'] = None
     if not secs['open_decisions']:
         out['open_decisions_count'] = None

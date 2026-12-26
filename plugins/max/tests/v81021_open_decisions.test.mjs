@@ -159,7 +159,7 @@ test("8.10.21 P7: without the sections argument plan_hash prints what it printed
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(Object.keys(JSON.parse(r.stdout)).sort(), ["args", "blob", "digest", "plan_sha256", "program"]);
     const sec = spawnSync("python3", ["-I", PH, wt, "", "a.md", "sections"], { encoding: "utf8" });
-    assert.deepEqual(Object.keys(JSON.parse(sec.stdout)).sort(), ["args", "blob", "digest", "non_goals", "open_decisions", "open_decisions_count", "open_decisions_headings", "open_decisions_mention", "open_decisions_unknown", "plan_sha256", "program", "truncated"]);
+    assert.deepEqual(Object.keys(JSON.parse(sec.stdout)).sort(), ["args", "blob", "digest", "non_goals", "open_decisions", "open_decisions_count", "open_decisions_headings", "open_decisions_mention", "open_decisions_unknown", "plan_sha256", "program", "truncated", "version_bump_from", "version_bump_only_eligible", "version_bump_to"]);
     const bad = spawnSync("python3", ["-I", PH, wt, "", "a.md", "other"], { encoding: "utf8" });
     assert.notEqual(bad.status, 0);
   } finally {

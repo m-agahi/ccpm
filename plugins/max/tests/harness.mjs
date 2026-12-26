@@ -1928,7 +1928,7 @@ export function fillPrograms(label, r, prompt) {
     const sec = CUR_SCRIPT.s && CUR_SCRIPT.s.__sections;
     const o = typeof sec === "function" ? sec(label) : sec;
     // 9.0.23 (security review of #265): a scenario's sections with no mention flag or heading count get the defaults
-    Object.assign(r.plan_hash, { open_decisions_mention: false, open_decisions_headings: 1 }, o || { open_decisions_count: 0, open_decisions_unknown: null, open_decisions: "None.", non_goals: null, truncated: false });
+    Object.assign(r.plan_hash, { open_decisions_mention: false, open_decisions_headings: 1, version_bump_only_eligible: false, version_bump_from: null, version_bump_to: null }, o || { open_decisions_count: 0, open_decisions_unknown: null, open_decisions: "None.", non_goals: null, truncated: false });
   }
   if (/^infra:verify-plan$/.test(label)) {
   }
