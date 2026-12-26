@@ -5134,7 +5134,7 @@ continues; the loop top reads suiteRetry: no cap check, no budgetStop (edge alre
 m + "s". judged() strips red from opts.suiteRecord and sets suite_result from it unless the judge's own run is red; claimGreen
 (a green run with counts the judge claims over a red record) is returned with {r, state}. After the approve check, a
 red record: claimGreen or suitePreFail(cj.suite_result) halts needs_human (J_BUILD, "gates", fixed reason); else
-fix_code (gate "suite"). No agent claim skips the red handling. suite_run.py: did_not_start(text, code) after the deadline check,
+fix_code (gate "suite"). No agent claim skips the red handling. suite_run.py: did_not_start(text, code, direct) after the deadline check,
 before emit('ran'); NOT_STARTED is fixed text; LAUNCH maps an exec OSError to exit 127.
 Review of #217: suiteRecord returns a red record with null counts for status ran, an integer exit != 0 and counts
 that did not parse; suiteRedText then says "counts not parsed". suite_run.py calls did_not_start(text, code, direct):

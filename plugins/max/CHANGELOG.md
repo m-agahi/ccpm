@@ -49,6 +49,10 @@ freeze, hash, digest or stop gets weaker; a missing or mismatched record still m
   The pattern list is closed on purpose. Accepted costs: pytest's summary after a collection error, and a wrapped run
   (`npm test`) in a copy that lacks ignored dependencies, give a red record (the coder's retry, then the judge; an
   approve on the judge's own green run stops for a human).
+- Delta review of 9543c2c: `direct_runner` accepts `--test` only among node's leading flags (a flag's separate value
+  skipped), so `node run.js --test` is not direct, and never with `-e`, `-p`, `--eval` or `--print`. The
+  approve-on-own-run stop adds that the suite copy holds tracked files only, so a red copy with a green worktree
+  usually means a missing ignored dependency (node_modules, .venv) or generated file.
 - Review of #217: a code judge that names `preexisting_failures` turns later suite retries off (it only skips work);
   the rounds-exhausted stop names the last red suite record and says to run the full suite on that tree by hand.
 

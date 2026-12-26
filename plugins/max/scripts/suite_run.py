@@ -260,6 +260,10 @@ NOT_STARTED_RE = re.compile(r"^(?:E\s+)?ModuleNotFoundError: No module named |^(
 # lacks ignored dependencies, give a red record. No more patterns: this list is closed on purpose.
 ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-_]')
 PYQ_RE = re.compile(r'^\s*\d+ (?:passed|failed|errors?|skipped|xfailed|xpassed|warnings?|deselected|rerun)\b.* in [0-9.]+s\b', re.M)
+# node flags whose value is the next word (so it is not the script)
+NODE_VALUE_FLAGS = {'-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions', '--env-file',
+                    '--input-type', '--test-reporter', '--test-reporter-destination', '--test-name-pattern',
+                    '--test-skip-pattern', '--test-concurrency', '--test-timeout', '--test-shard', '--watch-path'}
 def direct_runner(argv):
     # node --test or pytest run directly (a leading env and NAME=VALUE words skipped), never through a wrapper
     a = list(argv)
@@ -271,7 +275,17 @@ def direct_runner(argv):
         return False
     b = os.path.basename(a[0])
     if b in ('node', 'nodejs'):
-        return '--test' in a[1:]
+        # delta review of 9543c2c: --test only among the leading flags (a flag's separate value skipped); the first
+        # other word is the script (node run.js --test is not the runner); an eval or print flag is never direct
+        i = 1
+        while i < len(a) and a[i].startswith('-'):
+            f = a[i].split('=', 1)[0]
+            if f in ('-e', '--eval', '-p', '--print'):
+                return False
+            if f == '--test':
+                return True
+            i += 2 if ('=' not in a[i] and f in NODE_VALUE_FLAGS) else 1
+        return False
     if b == 'pytest':
         return True
     return bool(re.fullmatch(r'python(?:3(?:\.[0-9]+)?)?', b)) and a[1:3] == ['-m', 'pytest']

@@ -170,7 +170,8 @@ test("9.0.19 #259 item 3: the no-summary path: a direct node run that prints no 
   try {
     // the worktree runs it (node_modules is there); the copy has tracked files only
     assert.equal(spawnSync("node", ["t.js"], { cwd: f.wt }).status, 0);
-    const r = prog([f.wt, f.tree, "node t.js --test", "{}"]);
+    // a direct run (--require before --test) whose preload cannot load a module: node exits before the runner starts
+    const r = prog([f.wt, f.tree, "node --require ./t.js --test", "{}"]);
     assert.equal(r.code, 0, r.err);
     assert.equal(r.out.status, "not_run");
     assert.equal(r.out.reason, /NOT_STARTED = '([^'\n]+)'\n/.exec(TEXT)[1]);
@@ -367,6 +368,16 @@ test("9.0.19 #259 security review of 59d4304: ANSI is stripped, pytest -q counts
     [["node", "--test"], true],
     [["/usr/bin/node", "--test", "tests/"], true],
     [["nodejs", "--test-reporter=tap", "--test"], true],
+    // delta review of 9543c2c: --test only before the first word that is not a flag (or a flag's value); no eval
+    [["node", "run.js", "--test"], false],
+    [["node", "-e", "x", "--test"], false],
+    [["node", "--eval=x", "--test"], false],
+    [["node", "-p", "x", "--test"], false],
+    [["node", "--print", "x", "--test"], false],
+    [["node", "--require", "x", "--test"], true],
+    [["node", "-r", "./pre.js", "--test", "t.js"], true],
+    [["node", "--import", "tsx", "--test", "t.ts"], true],
+    [["node", "--test-reporter", "tap", "--test"], true],
     [["env", "A=1", "node", "--test"], true],
     [["pytest", "-q"], true],
     [["/usr/bin/pytest"], true],
@@ -374,6 +385,7 @@ test("9.0.19 #259 security review of 59d4304: ANSI is stripped, pytest -q counts
     [["python", "-m", "pytest", "-x"], true],
     [["python3.12", "-m", "pytest"], true],
     [["node", "t.js"], false],
+    [["node", "t.js", "--test"], false],
     [["npm", "test"], false],
     [["pnpm", "test"], false],
     [["yarn", "test"], false],
@@ -404,8 +416,11 @@ test("9.0.19 #259 security review of c42e942: the program: a summary twice, a br
   assert.deepEqual([o.status, o.exit_code, o.passed], ["ran", 1, null], "a broken summary");
   o = progCase(say(line), "node t.js");
   assert.deepEqual([o.status, o.exit_code], ["ran", 1], "an unknown runner");
+  o = progCase(say(line), "node --require ./t.js --test");
+  assert.equal(o.status, "not_run", "a direct runner with no summary: the residual");
+  // delta review of 9543c2c: --test after the script is the script's argument, not the runner: not direct
   o = progCase(say(line), "node t.js --test");
-  assert.equal(o.status, "not_run", "a known runner with no summary: the residual");
+  assert.deepEqual([o.status, o.exit_code], ["ran", 1], "node t.js --test is not a direct runner");
 });
 
 test("9.0.19 #259 B1 (a): the program keeps a red node run with passing tests and a module line as ran with its counts", { skip: !HAVE_PY || NO_NS }, () => {
@@ -430,7 +445,7 @@ test("9.0.19 #259 security review of 59d4304: the program: npm test with the mod
     assert.equal(o.status, "ran", JSON.stringify(o));
     assert.equal(o.exit_code, 1);
     // a direct node run that prints no summary (the 9.0.16 fixture form) is the residual: not_run
-    const d = prog([f.wt, tree, "node t.js --test", "{}"]).out;
+    const d = prog([f.wt, tree, "node --require ./t.js --test", "{}"]).out;
     assert.equal(d.status, "not_run", JSON.stringify(d));
     // the real node --test runner prints its own summary around a test file that cannot load: ran, a red record
     const r = prog([f.wt, tree, "node --test t.js", "{}"]).out;
@@ -471,6 +486,13 @@ test("9.0.19 #259 B1 (b): a ran record with a non-zero exit and null counts is a
     const rec = judgeIn(out, "1s").suite_record;
     assert.deepEqual([rec.exit_code, rec.passed, rec.failed, rec.errors], [1, null, null, null], why);
   }
+});
+
+test("9.0.19 #259 delta review of 9543c2c: the approve-on-own-run stop says why a red copy can have a green worktree", async () => {
+  const s = retry(happy({ script: { [SUITE(1)]: relay(RED), [SUITE("1s")]: relay(RED) } }), { verdict: "approve", suite_result: { command: "pytest", exit_code: 0, passed: 14, failed: 0, errors: 0 } });
+  const out = await run(s, ARGS);
+  assert.equal(out.result.status, "needs_human", out.result.reason);
+  assert.match(out.result.reason, /run the full suite on that tree by hand; the suite copy holds tracked files only; a red copy with a green worktree usually means an ignored dependency \(node_modules, \.venv\) or a generated file is missing$/);
 });
 
 test("9.0.19 #259 review: a judge that names pre-existing failures turns later suite retries off; the rounds stop names a red suite record", async () => {
