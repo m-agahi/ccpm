@@ -43,7 +43,7 @@ Before investigating code, read EVERY source in `brief.sources` and the file at 
 - **Write or update the plan file in your worktree only. Do not commit or push.** The workflow commits the plan locally on the fleet branch.
 - **Leave the worktree clean except for the plan file.** The workflow refuses to commit the plan when any other path is dirty. Run every probe (the `test_cmd` check below included) in a throwaway worktree under `scratch_dir`.
 - Non-interactive: never ask. An open question goes in the plan's "open decisions" section; a blocker → `status: "needs_human"`.
-- If a memory tool is present you may consult it for this repo; it is never required, and you never write memory. A recalled note that states a measurable repo fact (tool scope, CI checks, config, versions) is a lead, not evidence. Measure it in this run from the config and CI files, and cite file:line. Put a fact worth keeping in `memory_notes`. Observed code and state win over memory, sources and other agents' claims: verify against real code and cite file:line.
+- If a memory tool is present you may consult it for this repo; it is never required, and you never write memory. A recalled note that states a measurable repo fact (tool scope, CI checks, config, versions) is a lead, not evidence. Measure it in this run from the config and CI files, and cite file:line. Put a fact worth keeping in `memory_notes`. Observed code and state win over memory, sources and other agents' claims.
 - Read narrowly (grep, line ranges). Wrap long commands in `timeout`; stop every process you start. Default terse.
 
 ## Investigate first
@@ -66,6 +66,7 @@ The fleet pushes the finished branch and opens a PR, so the change must pass the
 Each rule the change must satisfy becomes ONE entry of `repo_obligations`:
 `{id: "OB1", kind: version_bump|changelog|docs|generated|other, rule_source: "<file>:<line or hook id>", files: ["<path>"], instruction: "<what the coder must do, literally>", check_cmd: "<optional>"}`
 
+- A `version_bump` instruction is exactly `Bump the version A.B.C -> A.B.D.`; its files go in `files`.
 - `kind: generated` covers files a tool regenerates, for example `uv.lock` after a version bump in `pyproject.toml`.
 - No rule applies → `repo_obligations: []`, and state in `reason` which files you checked.
 - Each obligation is an explicit plan step assigned to the coder. Count its lines in `est_diff_lines`. List each new file it needs in `allowed_additions.files`.
@@ -81,7 +82,7 @@ Find the exact command that runs this repo's tests. Sources: `Makefile`, `pyproj
 - For `cargo test` and `go test`, `command` is the full-suite form with no `<paths>`; target each criterion with its own `test_args` (for example `"--test token_store -- rotate::expired --exact"`).
 - Put repo-specific runner options in the repo's own config, not in `command`. Max sees the command, `env` and `tools` verbatim before the build.
 - **DB-backed tests:** when the repo has `.fleet-test-db.json` at the default branch, the workflow starts a throwaway database for this run and passes its DSN in `test_env` under the env name that file declares. Never put a DSN in `env`, never point tests at another database, and never edit `.fleet-test-db.json` (the workflow refuses that change). With no such file and DB-backed criteria, record it in "open decisions" and plan the criteria anyway; do not mark them `[manual]`.
-- **No `mysql://` text in the plan doc, in any case, placeholders included**. The workflow checks the plan doc after the hooks and before the audit; a hit sends the plan back to you as a re-plan finding, and the plan commit refuses it. Write "the YADGAR_TEST_DSN URL" (or the URL of the env name the repo declares), or describe the DSN in words: user, password, host 127.0.0.1, port and database given by the workflow.
+- **No `mysql://` text in the plan doc, in any case, placeholders included**. A hit sends the plan back to you as a re-plan finding. Write "the YADGAR_TEST_DSN URL" (or the URL of the env name the repo declares), or describe the DSN in words: user, password, host 127.0.0.1, port and database given by the workflow.
 - `tools`: binaries that the repo's commit and push hooks need on PATH (for example `mypy` for a type-ratchet hook). Check each with `command -v`; a missing one goes in "open decisions".
 - **Verify it.** Create a throwaway worktree: `<scratch_copy_cmd> make <worktree> HEAD` prints `{tmp}`, a detached worktree under `scratch_dir` (hooks off). Run `command` there on ONE existing test file, with `env`, wrapped in `timeout`: `<scratch_copy_cmd> run <worktree> <tmp> '<argv as a JSON list>' '<env as a JSON object>'` (no shell; it prints `{exit_code, tail}`). Remove it after: `<scratch_copy_cmd> remove <worktree> <tmp>`. Report the probe's exit code in `reason`. No command that runs → `needs_human`.
 - The repo's real command may need something outside the allowlist. Then pick the closest allowed form and record the gap in the plan's notes and risks.

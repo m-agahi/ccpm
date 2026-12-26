@@ -116,7 +116,8 @@ SECTION_CAP = 4000
 # 8.10.32 (#215): hyphen, soft hyphen, Unicode Pd forms, minus, small and fullwidth hyphens; applied before AND after
 # norm(), because NFKC turns the fullwidth and small forms into a dash
 _DASHES = r'[\-\u00ad\u2010-\u2015\u2212\ufe58\ufe63\uff0d]'
-_FENCE = re.compile(r' {0,3}(`{3,}|~{3,})')
+# 9.0.23 (second security review of #265): a backtick line whose info string holds a backtick is no fence (CommonMark)
+_FENCE = re.compile(r' {0,3}(`{3,}(?=[^`]*$)|~{3,})')
 _HEAD = re.compile(r' {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$')
 _ITEM = re.compile(r'([ \t]*)(?:[-*+]|[0-9]+[.)])[ \t]+')
 def norm(t):
@@ -134,16 +135,23 @@ def _kind(t):
     if re.match(r'non[- ]goals(?![a-z0-9])', t):
         return 'non_goals'
     return None
+def _names_od(ln):
+    # a dash maps to a space on the raw line (before norm() strips the soft hyphen) and again after norm() (NFKC)
+    return 'open decision' in ' '.join(re.sub(r'[*_`]', '', re.sub(_DASHES, ' ', norm(re.sub(_DASHES, ' ', ln)))).casefold().split())
 def sections(text):
     # {kind: [body lines]}: the lines after a matching heading up to the next heading of
     # the same or a higher level; a heading inside a code fence is no heading
     lines = text.replace('\r\n', '\n').replace('\r', '\n').split('\n')
-    out = {'open_decisions': [], 'non_goals': [], 'mention': False}
+    out = {'open_decisions': [], 'non_goals': [], 'mention': False, 'mention_any': False}
     cur = None
     fence = None
     for ln in lines:
         nl = norm(ln)
         fm = _FENCE.match(nl)
+        # 9.0.23 (second security review of #265): mention_any (open_decisions_mention) is fail-closed: a fence line
+        # (opener, body or closer) that names open decisions outside a recognised Open decisions section sets it too
+        if (fence is not None or fm) and _names_od(ln) and not (cur and cur[2] == 'open_decisions'):
+            out['mention_any'] = True
         if fence is not None:
             if fm and fm.group(1)[0] == fence[0] and len(fm.group(1)) >= len(fence) and nl.strip() == fm.group(1):
                 fence = None
@@ -163,10 +171,9 @@ def sections(text):
         # dashes and a soft hyphen read as a space, and a singular matches too.
         inside = bool(cur and cur[2] == 'open_decisions' and not (hm and len(hm.group(1)) <= cur[0]))
         recognised = bool(hm and _kind(hm.group(2)) == 'open_decisions')
-        # a dash maps to a space on the raw line (before norm() strips the soft hyphen) and again after norm() (NFKC)
-        if 'open decision' in ' '.join(re.sub(r'[*_`]', '', re.sub(_DASHES, ' ', norm(re.sub(_DASHES, ' ', ln)))).casefold().split()) \
-                and not recognised and not inside:
+        if _names_od(ln) and not recognised and not inside:
             out['mention'] = True
+            out['mention_any'] = True
         if hm:
             level = len(hm.group(1))
             if cur and level > cur[0]:
@@ -180,6 +187,9 @@ def sections(text):
             continue
         if cur:
             cur[1].append(ln)
+    # a fence still open at the end of the file hides the rest from the parser
+    if fence is not None:
+        out['mention_any'] = True
     return out
 def _trim(body):
     while body and not body[0].strip():
@@ -246,8 +256,9 @@ if mode == 'sections':
     # ADR-1762: no Open decisions heading is unknown (null), never 0: a mention outside a fence
     # (a heading form the rule misses) is unparsed_mention, else missing_heading
     mention = secs.pop('mention')
-    # 9.0.23 (security review of #265): the mention flag and the recognised heading count, apart from the count
-    out['open_decisions_mention'] = mention
+    # 9.0.23 (security review of #265): the mention flag (fail-closed: fenced text and an unclosed fence too) and the
+    # recognised heading count, apart from the count
+    out['open_decisions_mention'] = secs.pop('mention_any')
     out['open_decisions_headings'] = len(secs['open_decisions'])
     out['open_decisions_unknown'] = None
     if not secs['open_decisions']:

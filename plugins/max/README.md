@@ -41,7 +41,7 @@ One exception (9.0.23, yaadgaar #265): an unattended run decides a section whose
 the one line `- Version bump: A.B.C -> A.B.D. Recommended: A.B.D.` (a patch bump, `D = C + 1`) when
 the section is the only recognised Open decisions heading with no mention outside it
 (`plan_hash.py` prints `open_decisions_mention` and `open_decisions_headings`), the plan has exactly
-one `version_bump` repo obligation whose instruction names exactly those two versions, and there is
+one `version_bump` repo obligation whose whole instruction is `Bump the version A.B.C -> A.B.D.`, and there is
 no CI `test_cmd` advisory. It records
 `open_decisions: pass` in `auto_decisions`. Any other text, and every attended run, still asks.
 

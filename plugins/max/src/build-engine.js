@@ -2033,7 +2033,7 @@ const PROGRAM_SHA256 = {
   "path_check": "6a4b0802e16d87850763935068826f1c9c4671ca458a93165c997721921658d7",
   "plan_dsn": "33394c10417545129c5c056cd2a4dd075198f3c786b123c8b3ad8226cf37d11b",
   "plan_files": "0a2a09d284dbecea8b92b08c6118eb332008b234cc6299dd1740fba063659d58",
-  "plan_hash": "a38218859bea616f3d11149cc01486509f59947a49119a7eab672fbb59aeafa2",
+  "plan_hash": "e06d30ab1b2a12b72260e60ed518e82058cf8fdae9a62e262e33ebcd00cdee1e",
   "plan_ref": "b6ad6a9261ec5aab23ec8ca6f9a1d5a512c0754139a1ad9bc8b2d98b58d4ff7f",
   "plan_ref_write": "60d8101f7a0d2da42822c2a18a6735f70343c0bd030e6a5f8cbc98a2fa4bda1d",
   "policy": "cc6e2915dfb969338e46d0dc114c870739727db275e513d63b2c0e71c49dae43",
@@ -2084,7 +2084,7 @@ const ROLE_SHA256 = {
   "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
   "plan-audit": "c6a8eb0d332ee24ac6c72d0f6d2e20eceac7ace36bdf79f4e23ba1edab6e104b",
   "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
-  "scope-and-plan": "814b803d76c2e12004108386482830d12e76f0ab7fd6a8ea84a3ec9c7d1085e5"
+  "scope-and-plan": "880a8e7f3ec634eed53d9d6c15b5dbe3b61f39452c7aa12da5c44efe34f03a28"
 };
 // ROLE_SHA256_END
 // ONLY_ENGINE_BEGIN
@@ -8559,7 +8559,8 @@ function openDecisionsText(sec, note = true) {
 }
 // 9.0.23 (yaadgaar #265): {from, to} when the sealed section is ONLY the one-line patch bump of the strict form (raw
 // ASCII, no leading zeros) under one recognised heading with no mention elsewhere, and the plan has exactly one
-// version_bump obligation whose instruction names exactly those two versions; else null. Unattended decides only this
+// version_bump obligation whose whole instruction is "Bump the version <from> -> <to>." (strict, anchored); else
+// null. Unattended decides only this
 function versionBumpOnly(sec, obligations) {
   if (!sec || sec.open_decisions_count !== 1 || sec.open_decisions_unknown !== null || sec.truncated !== false || typeof sec.open_decisions !== "string") return null;
   if (sec.open_decisions_mention !== false || sec.open_decisions_headings !== 1) return null;
@@ -8571,9 +8572,10 @@ function versionBumpOnly(sec, obligations) {
   if (!Array.isArray(obligations)) return null;
   const vbs = obligations.filter((o) => o && typeof o === "object" && o.kind === "version_bump");
   if (vbs.length !== 1 || typeof vbs[0].instruction !== "string") return null;
-  // the obligation is the action: every token with a (Unicode) digit-dot-digit is exactly from or to, and both appear
-  const toks = vbs[0].instruction.split(/[\s,;:()\[\]{}<>`'"]+|->/).map((t) => t.replace(/\.$/, "")).filter((t) => /\p{Nd}\.\p{Nd}/u.test(t));
-  if (!toks.every((t) => t === from || t === to) || toks.indexOf(from) < 0 || toks.indexOf(to) < 0) return null;
+  // the obligation is the action: its WHOLE instruction is the strict form, naming exactly from -> to (files in files)
+  const V = "((?:0|[1-9][0-9]{0,5})\\.(?:0|[1-9][0-9]{0,5})\\.(?:0|[1-9][0-9]{0,5}))";
+  const im = new RegExp("^[Bb]ump the version " + V + " -> " + V + "\\.?$").exec(vbs[0].instruction);
+  if (!im || im[1] !== from || im[2] !== to) return null;
   return { from, to };
 }
 // the reason of the auto_decisions entry
@@ -13043,7 +13045,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "37749bd4a69a2ffb149979d7731209d14b383c52ddf9f4aa49854b178d7aeea1";
+const RUN_SHA256 = "d58d10189b613f50ac248eb39764ce578359e54d6338f788b94d69e436e196a9";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

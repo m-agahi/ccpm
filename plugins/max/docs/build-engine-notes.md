@@ -5171,9 +5171,8 @@ versionBumpOnly(sec, obligations) (shared region) returns {from, to} or null: co
 the raw section text full-matches "^- Version bump: N.N.N -> N.N.N\. Recommended: N.N.N\.$" with N = (0|[1-9][0-9]{0,5}),
 same major and minor, patch + 1, Recommended equal to the target; open_decisions_mention false and
 open_decisions_headings 1 (plan_hash.py sections mode prints both; planSectionsProblem requires a boolean and an
-integer >= 0; sectionsOf carries them); exactly one obligation of kind version_bump whose instruction, split on
-whitespace, ,;:()[]{}<>`'" and "->" (one trailing "." dropped), has every token matching \p{Nd}\.\p{Nd} equal to
-from or to, and both present.
+integer >= 0; sectionsOf carries them); exactly one obligation of kind version_bump whose whole instruction
+full-matches "^[Bb]ump the version V -> V\.?$" (V = N.N.N as above) with the captures equal to from and to, in order.
 Plan mode: vb = ua && !ciAdv ? versionBumpOnly(pc.sections, p.planFacts.repo_obligations) : null; vb drops the open
 decisions text from odWhy and autoDecide("open_decisions", "pass", versionBumpReason(vb)). commitPlanAndRef takes
 ctx.decideBump (plan mode passes ua): sealAt counts ctx.gates when the staged section passes. Build mode rerunGates:
