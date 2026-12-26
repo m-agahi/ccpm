@@ -1,5 +1,12 @@
 # Changelog
 
+## [9.0.21] - 2026-12-26
+
+### Fixed
+
+- `direct_runner` in `scripts/suite_run.py` stops the node leading-flag scan at `--`: `node -- --test x` is no longer
+  a direct node test run, so a module line with exit 1 there is a started run (yaadgaar `#262`).
+
 ## [9.0.20] - 2026-12-26
 
 max 9.0.20 (yaadgaar `#252`): the real-tool probe, the plan-audit over-refusal check, and fewer test rounds. No gate,

@@ -278,7 +278,7 @@ def direct_runner(argv):
         # delta review of 9543c2c: --test only among the leading flags (a flag's separate value skipped); the first
         # other word is the script (node run.js --test is not the runner); an eval or print flag is never direct
         i = 1
-        while i < len(a) and a[i].startswith('-'):
+        while i < len(a) and a[i].startswith('-') and a[i] != '--':
             f = a[i].split('=', 1)[0]
             if f in ('-e', '--eval', '-p', '--print'):
                 return False

@@ -573,3 +573,41 @@ test("9.0.19 #259 item 1 (security review): a judge's pre-existing-failure claim
   assert.match(out.result.reason, /the code judge approves on a run of its own; an agent's report never clears a verified red record/);
   assert.ok(!out.labels.some((l) => /^infra:commit:/.test(l)), out.labels.join(", "));
 });
+
+// ---------------------------------------------------------------- yaadgaar #262 AC1: `--` ends the leading-flag scan
+
+test("y262 AC1: direct_runner is false for node or nodejs when --test comes only after a `--` word", { skip: !HAVE_PY }, () => {
+  const argv = [
+    // AC1: the main examples
+    [["node", "--", "--test", "x"], false],
+    [["nodejs", "--", "--test"], false],
+    [["/usr/bin/node", "--", "--test", "t.js"], false],
+    [["env", "A=1", "node", "--", "--test", "t.js"], false],
+    // AC1: boundary: a flag with = before --, and a flag with a separate value before --
+    [["node", "--test-reporter=tap", "--", "--test"], false],
+    [["node", "-r", "./pre.js", "--", "--test", "t.js"], false],
+    // AC1: triangulation: a different script word and flag after --; and --test before -- stays direct
+    [["node", "--", "--test", "other.js", "--test"], false],
+    [["nodejs", "--", "--test-only"], false],
+    [["node", "--test", "--", "t.js"], true],
+    [["node", "--test"], true],
+  ];
+  const d = py(argv.map((c) => ["direct_runner", c[0]]));
+  argv.forEach((c, i) => assert.equal(d[i], c[1], c[0].join(" ")));
+});
+
+test("y262 AC1: did_not_start is false for a module line with exit 1 when the argv is node -- --test", { skip: !HAVE_PY }, () => {
+  const drv = "import json, os, re, sys\n" + block() + "\nout = []\nfor text, code, argv in json.load(sys.stdin):\n    out.append(did_not_start(text, code, direct_runner(argv)))\nprint(json.dumps(out))\n";
+  const line = "\nError: Cannot find module 'x'";
+  const cases = [
+    // AC1: did_not_start(..., direct_runner(["node","--","--test","x"])) is false
+    [line, 1, ["node", "--", "--test", "x"], false],
+    [line, 1, ["nodejs", "--", "--test"], false],
+    // AC1: triangulation: the same text with a real direct runner still counts as not started
+    [line, 1, ["node", "--test", "x"], true],
+  ];
+  const r = spawnSync("python3", ["-I", "-c", drv], { input: JSON.stringify(cases.map((c) => c.slice(0, 3))), encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  const got = JSON.parse(r.stdout);
+  cases.forEach((c, i) => assert.equal(got[i], c[3], c[2].join(" ")));
+});
