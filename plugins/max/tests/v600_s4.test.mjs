@@ -120,7 +120,7 @@ test("review B1: ci_watch.py: settled and every check passed is green", () => {
 
 // ---------------------------------------------------------------- S1, S2, S3: pr_state.py merge
 
-const REPO_OK = (over) => ({ argv: ["repo", "view"], out: Object.assign({ nameWithOwner: "o/r", owner: { login: "o" }, squashMergeAllowed: true, mergeCommitAllowed: false, rebaseMergeAllowed: false, autoMergeAllowed: true }, over) });
+const REPO_OK = (over) => ({ argv: ["repo", "view"], out: Object.assign({ nameWithOwner: "o/r", owner: { login: "o" }, squashMergeAllowed: true, mergeCommitAllowed: false, rebaseMergeAllowed: false }, over) });
 const OPEN = { state: "OPEN", headRefOid: SHA1, headRefName: "fleet/x", mergeStateStatus: "CLEAN" };
 const MERGES = { argv: ["pr", "merge"], set: { state: "MERGED", mergeCommit: { oid: "e".repeat(40) } } };
 const GONE = { argv: ["api", "repos/o/r/branches/fleet/x"], err: "HTTP 404", code: 1 };
@@ -163,7 +163,7 @@ test("review S2: pr_state.py merge and update refuse a repo that resolves to ano
 });
 
 test("review S3: a refused direct merge falls back to auto-merge bound to the head, with --delete-branch; merged only at the expected head", () => {
-  let dir = fakeForge(OPEN, [REPO_OK(), { argv: ["pr", "checks"], out: [CHECK("test", "pass")] }, { argv: ["pr", "merge", "7", "-R", "o/r", "--squash", "--match-head-commit", SHA1, "--delete-branch", "--auto"], set: { autoMergeRequest: { enabledAt: "t" } } }, { argv: ["pr", "merge"], err: "the base branch policy prohibits the merge", code: 1 }]);
+  let dir = fakeForge(OPEN, [REPO_OK(), { argv: ["api", "repos/o/r"], out: { allow_auto_merge: true } }, { argv: ["pr", "checks"], out: [CHECK("test", "pass")] }, { argv: ["pr", "merge", "7", "-R", "o/r", "--squash", "--match-head-commit", SHA1, "--delete-branch", "--auto"], set: { autoMergeRequest: { enabledAt: "t" } } }, { argv: ["pr", "merge"], err: "the base branch policy prohibits the merge", code: 1 }]);
   try {
     const o = prog("pr_state", dir, ["merge", "gh", "o/r", "7", SHA1]);
     assert.deepEqual([o.error, o.merged, o.auto_enabled, o.blocked], [null, false, true, null]);

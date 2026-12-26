@@ -1,5 +1,16 @@
 # Changelog
 
+## [9.0.22] - 2026-12-26
+
+### Fixed
+
+- `pr_state.py merge` and `update` no longer ask `gh repo view --json` for `autoMergeAllowed`. gh (2.107.0) has no
+  such repo field, so every merge step stopped with "Unknown JSON field". The repo's auto-merge setting now comes from
+  the REST field `allow_auto_merge` (`gh api repos/<owner>/<repo>`), read only when the direct merge is refused. Only a
+  JSON `true` enables `--auto`; an error, a missing field or any other value does not (fail closed) (yaadgaar `#266`).
+- A failed gh or git call in `pr_state.py` (`run()`) puts only the first stderr line in the reason. Before, the reason kept the last 500
+  bytes, which for an unknown `--json` field was the field list and not the error.
+
 ## [9.0.21] - 2026-12-26
 
 ### Fixed

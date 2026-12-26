@@ -223,7 +223,8 @@ class Fail(Exception):
 def run(*a, timeout=120, cmd=None, net=False):
     r = subprocess.run([cmd or gh] + list(a), capture_output=True, timeout=timeout, preexec_fn=lift if (not cmd or net) else None)
     if r.returncode != 0:
-        raise Fail((cmd or 'gh') + ' ' + ' '.join(a[:2]) + ': ' + r.stderr.decode('utf-8', 'replace').strip()[-500:])
+        # 9.0.22 (#266): gh's first line only; gh appends long detail (an unknown --json field lists every field)
+        raise Fail((cmd or 'gh') + ' ' + ' '.join(a[:2]) + ': ' + (r.stderr.decode('utf-8', 'replace').strip().splitlines() or [''])[0][:500])
     return r.stdout.decode('utf-8', 'replace')
 
 
@@ -240,13 +241,23 @@ def open_at(v, sha):
 
 def same_repo():
     # a transferred or renamed repo redirects: the forge's own name and owner decide
-    rv = json.loads(run('repo', 'view', slug, '--json', 'owner,nameWithOwner,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed,autoMergeAllowed'))
+    rv = json.loads(run('repo', 'view', slug, '--json', 'owner,nameWithOwner,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed'))
     nwo, own = str(rv.get('nameWithOwner') or ''), str((rv.get('owner') or {}).get('login') or '')
     if nwo.lower() != slug.lower():
         raise Fail('the repo ' + slug + ' resolves to ' + json.dumps(nwo) + ' on the forge')
     if not own or own.lower() in WORK or nwo.split('/')[0].lower() in WORK:
         raise Fail('the repo owner ' + json.dumps(own) + ' is a work owner or unknown: the fleet never merges or updates its branch')
     return rv
+
+
+def auto_merge_allowed():
+    # 9.0.22 (#266): gh repo view has no auto-merge field; the REST field allow_auto_merge decides.
+    # Fail closed: only a JSON true enables --auto; an error, a missing field or any other value does not.
+    try:
+        d = json.loads(run('api', 'repos/' + slug))
+    except (Fail, ValueError, OSError, subprocess.SubprocessError):
+        return False
+    return isinstance(d, dict) and d.get('allow_auto_merge') is True
 
 
 def checks(req=True):
@@ -396,7 +407,10 @@ try:
                 # a direct merge first, bound to <sha> by --match-head-commit; native auto-merge only
                 # when it is refused: it relies on the forge's required checks to merge later.
                 # Residual risk: a later push by a write-access account keeps auto-merge enabled.
-                for extra in ([],) + ((['--auto'],) if rv.get('autoMergeAllowed') else ()):
+                for extra in ([], ['--auto']):
+                    # the auto-merge setting is read only when the direct merge is refused
+                    if extra and not auto_merge_allowed():
+                        break
                     try:
                         run(*(base + extra))
                         out['blocked'] = None
