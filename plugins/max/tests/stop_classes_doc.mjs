@@ -154,6 +154,8 @@ const SPECIAL = [
   [/^"m"$/, "a deterministic repair with no judgment"],
 ];
 const JREASON = [
+  // 9.0.19 (#259 item 1, security review)
+  [/the suite record of tree/, "the code judge approves on a run of its own over a verified red suite record (the copy and the worktree disagree, or pre-existing failures): no agent report clears the record; a human runs the suite"],
   [/full path but no testable criteria/, "no criterion names a test file: the task or plan needs a human edit"],
   [/CALLER_SUMMARY_CAP_ONE/, "one symbol has too many callers to relay: a narrower name or scope is a human choice"],
   [/plan-audit verdict/, "the plan audit did not approve (a human reads its findings); a missing verdict is a relay contract break (safety)"],
@@ -318,7 +320,7 @@ export function render(source) {
   for (const r of rows) for (const c of r.names.split(" / ")) count[c] = (count[c] || 0) + 1;
   const counts = ["safety", "judgment", "transient", "mechanical", "per caller"].map((c) => c + " " + (count[c] || 0)).join(", ");
   return [
-    "# Stop classes of build-engine.js (max 9.0.18)",
+    "# Stop classes of build-engine.js (max 9.0.19)",
     "",
     "yaadgaar #108 step 5, ADR-1397. Every stop site of `src/build-engine.js` names its stop class in",
     "script code, as the first argument of `halt`, `stop` or `planFindingsStop`. No LLM sets or",

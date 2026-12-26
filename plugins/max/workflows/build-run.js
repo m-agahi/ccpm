@@ -108,7 +108,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.18";
+const FLEET_VERSION="9.0.19";
 const PLUGIN_NAME="max";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -1539,7 +1539,7 @@ const PROGRAM_SHA256 = {
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
 "state_write": "16a7acb9755f646396e0d4d3646a3bb82e65a2d3d6b82da67d540f3298aad637",
-"suite_run": "bcf07d814c86eddf274e0fe30221fd4cee34eb36a23b81235735aadc1af80bd0",
+"suite_run": "cd9ec0a17942639dbf8a8ac26e3f23323822d86660507d329b943e9595edcae1",
 "test_db_decl": "ef9f162cdef75a138e7e7b38d72162cac7eaae245d3e1a4c296c6fc9a96696d9",
 "tf_gate": "247b64e4a6232cad1547e5a3e59d3c93239ad95f639d53926ef66191c779c431",
 "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -1553,8 +1553,8 @@ return PROGRAM_SHA256;
 // ROLE_SHA256_BEGIN
 const ROLE_SHA256 = {
 "fleet-ci-classifier": "362eec412ce0ee49a76a24c39053a5114f66ab94853cfa37d54a5510fbd24a1a",
-"fleet-code-judge": "b4e203e75df2ae9101960ddbcaecc50afa4def3f1726e14dd82a038b28f42f58",
-"fleet-coder": "67d9b6195daaddc19d12f50023c196fbcad8052b01c0a791340dd976b61bc05c",
+"fleet-code-judge": "8e43c9f20d465f2307f8da2701588cb3fe77dce7c744ebc732e58841da65b24b",
+"fleet-coder": "002a1629afbf42304d377cc8262d18d5b2f9742a0125c7d25a6d823e1e621fd5",
 "fleet-held-out-runner": "ad20c17b87e8fc9842c4f4e0ae355c1e84cd4c475409288a18000a1317f0da69",
 "fleet-intent-judge": "8359606da781c47ef9e21866c4a5cc7e833857ea68d6f15d71220638dcea65ca",
 "fleet-pr-opener": "3d091d4e2093f5b58c511bd4ebcb3806e24a00569e53967a30806d811dcbe054",
@@ -3081,6 +3081,7 @@ const EDGES={
 "tests.fix":["TESTS","TESTS",3],
 "code.fix":["CODE","CODE",3],
 "code.tests":["CODE","TESTS",3],
+"code.suite":["CODE","CODE",3],
 "code.aug":["CODE","TESTS",1],
 "code.clippy":["CODE","TESTS",1],
 "commit.hook":["COMMIT","CODE",3],
@@ -3805,11 +3806,16 @@ halt("s","needs_human","judge mutated worktree: "+role+" ("+label+") changed "+l
 checkRole(role,r);
 collect(role,r);
 if(!(opts&&opts.allowNotOk))requireOk(role,r);
+let claimGreen=false;
 if(role==="fleet-code-judge"&&opts&&opts.suiteRecord&&r.status==="ok"){
 const own=r.suite_result&&typeof r.suite_result==="object"?r.suite_result:{};
 const red=(Number.isInteger(own.exit_code)&&own.exit_code!==0)||(Number.isInteger(own.failed)&&own.failed>0)||(Number.isInteger(own.errors)&&own.errors>0);
-if(!red)r.suite_result=Object.assign({},opts.suiteRecord);
-gate(label+": suite_result "+(red?"kept (the judge reports a failing run of its own)":"from the suite record"));
+const recRed=opts.suiteRecord.red===true;
+claimGreen=recRed&&!red&&own.exit_code===0&&Number.isInteger(own.passed)&&own.passed>0&&own.failed===0;
+const rec=Object.assign({},opts.suiteRecord);
+delete rec.red;
+if(!red)r.suite_result=rec;
+gate(label+": suite_result "+(red?"kept (the judge reports a failing run of its own)":recRed?"from the red suite record"+(claimGreen?" (the judge claims a green run of its own)":""):"from the suite record"));
 }
 if(role==="fleet-code-judge"&&r.verdict==="fix_code"){
 const isTag=(f)=>
@@ -3824,7 +3830,7 @@ r.routed_findings=rest;
 if(!rest.length)r.verdict="approve";
 }
 }
-return{r,state:after};
+return{r,state:after,claimGreen};
 }
 function finish(status,reason){
 return{
@@ -3951,10 +3957,20 @@ const x=r&&r.status==="ok"?r.suite:null;
 return x&&relayDigestOk(x,progKeys("suite_run"),"suite_run")&&canonical(x.args)===canonical(args)&&GATE_STATUS.indexOf(x.status)>=0?x:null;
 }
 function suiteRecord(x,args,tree){
-if(!x||x.status!=="ran"||x.timed_out!==false||x.exit_code!==0)return null;
-if(!Number.isInteger(x.passed)||x.passed<=0||x.failed!==0||!(x.errors===null||x.errors===0))return null;
+if(!x||x.status!=="ran"||x.timed_out!==false||!Number.isInteger(x.exit_code))return null;
 if(typeof tree!=="string"||x.tree!==tree||args[1]!==tree||canonical(x.args)!==canonical(args))return null;
-return{tree,exit_code:0,passed:x.passed,failed:x.failed,errors:x.errors,command:args[2],source:"suite_run"};
+const ints=Number.isInteger(x.passed)&&x.passed>=0&&Number.isInteger(x.failed)&&x.failed>=0&&(x.errors===null||(Number.isInteger(x.errors)&&x.errors>=0));
+if(!ints)return x.exit_code!==0?{tree,exit_code:x.exit_code,passed:null,failed:null,errors:null,command:args[2],source:"suite_run",red:true}:null;
+const rec={tree,exit_code:x.exit_code,passed:x.passed,failed:x.failed,errors:x.errors,command:args[2],source:"suite_run"};
+if(x.exit_code!==0||x.failed>0||x.errors>0)return Object.assign(rec,{red:true});
+return x.passed>0?Object.assign(rec,{red:false}):null;
+}
+function suitePreFail(x){
+return!!x&&typeof x==="object"&&Array.isArray(x.preexisting_failures)&&x.preexisting_failures.some((t)=>typeof t==="string"&&!!t.trim());
+}
+function suiteRedText(r){
+if(!Number.isInteger(r.passed)||!Number.isInteger(r.failed))return"exit "+r.exit_code+", counts not parsed";
+return"exit "+r.exit_code+", "+r.passed+" passed, "+r.failed+" failed, "+(r.errors===null?"errors not reported":r.errors+" errors");
 }
 function unruled(findings,rulings){
 const ok=(Array.isArray(rulings)?rulings:[]).filter((x)=>x&&typeof x.id==="string"&&typeof x.reason==="string"&&x.reason.trim()).map((x)=>x.id);
@@ -7279,27 +7295,36 @@ let clippyAt=0;
 let extraPass=false;
 let extraUsed=false;
 const m0=state.rounds.code;
+let lastSuiteRed=null;
 const codeOut=(why)=>
 halt(updRound?J_BASE:J_BUILD_R(state.branch),
 "needs_human",
 "code rounds exhausted ("+(why||MAX_CODE_ROUNDS)+") without code-judge approval"+
 (updRound?" in the code rounds after update-branch":"")+
 (lastRoundGate?"; last round rejected by the "+lastRoundGate+" gate":"")+
+(lastSuiteRed?"; the suite record of tree "+lastSuiteRed.tree+" was red ("+lastSuiteRed.text+"): run the full suite on that tree by hand":"")+
 (updRound?"; re-plan on the new base or fix by hand":""),
 updRound?"review":"rounds",
 );
 const fpCode=(h,f,n)=>({hard:n===null?null:[h.fingerprint.tree,n||lastRoundGate||"fix_code"],findings:f,stop:codeOut});
+let suiteRetryAt=0;
+let suiteRetry=false;
+let preNamed=false;
+const roundNeed=11+(planFacts.changed_symbols?1:0)+(scriptPathsOf(planFacts.repo_obligations).length?1:0);
 try{
 for(;;){
 const ex=extraPass;
 extraPass=false;
-if(state.rounds.code>=MAX_CODE_ROUNDS&&!ex)codeOut("");
-if(state.rounds.code>m0&&!commitsMade&&budgetHandle())budgetStop(ex?"the test-only pass of code round "+state.rounds.code:"code round "+(state.rounds.code+1));
-if(!ex)state.rounds.code++;
+const sr=suiteRetry;
+suiteRetry=false;
+if(state.rounds.code>=MAX_CODE_ROUNDS&&!ex&&!sr)codeOut("");
+if(!sr&&state.rounds.code>m0&&!commitsMade&&budgetHandle())budgetStop(ex?"the test-only pass of code round "+state.rounds.code:"code round "+(state.rounds.code+1));
+if(!ex&&!sr)state.rounds.code++;
 const m=state.rounds.code;
-const rk=ex?m+"t":String(m);
+const rk=ex?m+"t":sr?m+"s":String(m);
 enter("CODE");
 lastRoundGate=null;
+lastSuiteRed=null;
 reserve(11+(planFacts.changed_symbols?1:0)+(scriptPathsOf(planFacts.repo_obligations).length?1:0),"code round "+m);
 const codeInputs=Object.assign({},common,planCtx,planFacts,{
 criteria,
@@ -7449,7 +7474,15 @@ await runGate("infra:gates:r"+rk,[["security_scan","sec_scan",[mainWt,ga[1],ga[2
 const sa=[mainWt,h.fingerprint.tree,String(tc0.command),JSON.stringify(Object.assign({},tc0.env,testEnvFor("cjudge","cjudge-r"+rk)))];
 const sx=await suiteRelay("infra:suite:r"+rk,sa,"Code");
 const sRec=suiteRecord(sx,sa,h.fingerprint.tree);
-gate("suite record r"+rk+": "+(sx?sx.status+" ("+sx.reason+")":"no digest-checked relay")+(sRec?" -> the code judge reads it":" -> the code judge runs the suite"));
+const sRetry=!!sRec&&sRec.red&&!ex&&!tc&&coder.status==="ok"&&suiteRetryAt!==m&&!preNamed&&capped()+roundNeed<=MAX_AGENTS;
+gate("suite record r"+rk+": "+(sx?sx.status+" ("+sx.reason+")":"no digest-checked relay")+(sRetry?" -> red: the coder runs once more in code round "+m+" (r"+m+"s)":sRec?" -> the code judge reads it"+(sRec.red?" (red)":""):" -> the code judge runs the suite"));
+if(sRetry){
+suiteRetryAt=m;
+suiteRetry=true;
+coderFindings=coderFindings.concat([{target:"code",criterion:null,finding:"suite record: the workflow's full test run on your tree is red: "+suiteRedText(sRec)+". A test outside the frozen tests fails, or the suite exits non-zero: find the regression and fix production code. Its output is not relayed: run the repo's full test command once yourself (foreground, timeout-wrapped, output to a file) to see which tests fail."}]);
+edge("code.suite",m);
+continue;
+}
 const cov=state.gates.coverage;
 const mut=state.gates.mutation;
 const sec=state.gates.security_scan;
@@ -7465,7 +7498,7 @@ coder_output:stripHeldOut(coder),
 hash_recheck:hashRecheck(frozen,h.hashes,mainWt),
 prior_findings:stripHeldOut(judgePrior),
 held_out_results:hoR,
-...(sRec?{suite_record:{tree:sRec.tree,exit_code:0,passed:sRec.passed,failed:sRec.failed,errors:sRec.errors,command:sRec.command,source:sRec.source}}:{}),
+...(sRec?{suite_record:{tree:sRec.tree,exit_code:sRec.exit_code,passed:sRec.passed,failed:sRec.failed,errors:sRec.errors,command:sRec.command,source:sRec.source}}:{}),
 script_findings:Object.assign({coverage:{status:cov.status,reason:cov.reason,findings:cov.findings},mutation:{status:mut.status,reason:mut.reason,survived:mut.findings},security:{status:sec.status,reason:sec.reason,findings:sec.findings}},SCRIPT_FINDINGS_GATES),
 repo_obligations:judgeObligations,
 ...roleEnv("cjudge","cjudge-r"+rk),
@@ -7474,9 +7507,11 @@ mainWt,
 "Code",
 h,
 hashedFiles,
-{buildKeys:["cjudge-r"+rk],suiteRecord:sRec?{exit_code:0,passed:sRec.passed,failed:sRec.failed,errors:sRec.errors,command:testCmdText(tc0)}:null},
+{buildKeys:["cjudge-r"+rk],suiteRecord:sRec?{exit_code:sRec.exit_code,passed:sRec.passed,failed:sRec.failed,errors:sRec.errors,command:testCmdText(tc0),red:sRec.red}:null},
 );
 const cj=jc.r;
+if(suitePreFail(cj.suite_result))preNamed=true;
+lastSuiteRed=sRec&&sRec.red?{tree:sRec.tree,text:suiteRedText(sRec)}:null;
 last=jc.state;
 codeTree=jc.state.fingerprint.tree;
 const routed=cj.routed_findings||[];
@@ -7530,6 +7565,20 @@ continue;
 }
 if(cj.verdict!=="approve")halt("s","failed","code-judge returned no verdict");
 repairSame(codeTree,"code-judge r"+rk);
+if(sRec&&sRec.red&&(jc.claimGreen||suitePreFail(cj.suite_result)))
+halt(updRound?J_BASE:J_BUILD(state.branch),
+"needs_human",
+"code round "+m+": the suite record of tree "+sRec.tree+" is red ("+suiteRedText(sRec)+") and the code judge approves on a run of its own; an agent's report never clears a verified red record: run the full suite on that tree by hand; the suite copy holds tracked files only; a red copy with a green worktree usually means an ignored dependency (node_modules, .venv) or a generated file is missing",
+"gates",
+);
+if(sRec&&sRec.red){
+coderFindings=[{target:"code",criterion:null,finding:"suite record: the workflow's full test run on your tree is red: "+suiteRedText(sRec)+". Fix production code so the full suite passes; run the repo's full test command once yourself (foreground, timeout-wrapped, output to a file) to see which tests fail."}];
+judgePrior=coderFindings.slice();
+lastRoundGate="suite";
+gate("code round "+m+": suite gate: code-judge approve converted to fix_code ("+suiteRedText(sRec)+")");
+edge("code.fix",m,fpCode(h,coderFindings));
+continue;
+}
 const hoF=state.gates.held_out;
 if(hoF.status==="failed"){
 coderFindings=hoF.findings.map((c)=>({target:"code",criterion:c,finding:"criterion "+c+" fails a hidden example"}));
@@ -8273,7 +8322,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "9869d2eb1090119f87a5e8a60880ca1504b559bd5cb0552a1a7f4a8e94479ed2";
+const RUN_SHA256 = "71e9e69d54107c4e695b29679ea81c517cb1ef8c1f1671af076cd61c4a174441";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

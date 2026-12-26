@@ -105,9 +105,11 @@ def fleet_git_c(cwd):
 # FLEET_GITDIR_END
 # max 9.0.16 (yaadgaar #256): the suite record of a code round. Args: <worktree> <tree> <test_cmd> <env json>.
 # The workflow runs it in its own relay (infra:suite:r<m>), after the gates step and before the code judge, on the judged tree; the code
-# judge reads its digest-checked record instead of running the full suite itself. Only a green record of the exact
-# judged tree is used; any other record, or none, and the judge runs the suite as before (the workflow checks the
-# record, never an agent). A throwaway detached worktree <dirname(worktree)>/scratch/copy-* at the worktree's HEAD
+# judge reads its digest-checked record instead of running the full suite itself. The workflow (never an agent)
+# checks the record against the exact judged tree, command and env: a green record (exit 0, parsed counts, passed > 0)
+# stands for the judge's run; since 9.0.19 (#259) a red one (a non-zero exit, or failed or errors > 0, counts parsed or
+# not) is a fail: the coder's in-round retry, then the judge. Any other result, or none, and the judge runs the suite
+# as before. A run that did not start in the copy is not_run (did_not_start). A throwaway detached worktree <dirname(worktree)>/scratch/copy-* at the worktree's HEAD
 # with <tree> read in (read-tree -u --reset; the main worktree is never touched); its write-tree must be <tree>.
 # <test_cmd> runs ONCE there (shlex argv, no shell, <paths> dropped), with the env added, the caps lifted, in its own
 # process group, which dies at the deadline (540 s, under the suite relay's 600 s Bash call; FLEET_SUITE_RUN_DEADLINE
@@ -132,6 +134,8 @@ def fleet_git_c(cwd):
 # non-zero exit.
 import hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 G = ['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotePath=false']
+# 9.0.19 (#259 item 3): fixed text, never a module name or any output
+NOT_STARTED = 'the test command did not start in the copy (exit 126 or 127, or a missing-module line from a direct node --test or pytest run that printed no runner summary)'
 REFUSED = {'terraform', 'tofu', 'tfp', 'terragrunt', 'digger', 'atlantis'}
 HEX = re.compile(r'^(?:[0-9a-f]{40}|[0-9a-f]{64})$')
 os.environ['GIT_TERMINAL_PROMPT'] = '0'
@@ -146,6 +150,9 @@ def git(cwd, *a):
     if r.returncode != 0:
         sys.exit('git ' + ' '.join(a[:2]) + ' failed: ' + r.stderr.decode('utf-8', 'replace')[-1000:])
     return r.stdout.decode('utf-8', 'replace').strip()
+# COUNTS_BEGIN
+# max 9.0.19 (yaadgaar #259 item 5): LOOSE through did_not_start() is the parser block; the tests run it without a
+# namespace (tests/v9019_suite_followups.test.mjs). It uses only json, os and re.
 # second security review of 9.0.16: the counts come from free text the code under test can also write (as the
 # judge's own run can be fooled the same way). Hardened: the parser is the test command's own runner's (runner());
 # the counts are null unless that runner's summary appears exactly once (cargo: its per-binary lines, summed) and no
@@ -232,6 +239,64 @@ def counts(text, kind):
     if pend is not None or not blocks:
         return none
     return tot[0], tot[1], None
+# max 9.0.19 (yaadgaar #259 item 3): did the test command start in the copy? Exit 126 or 127 (the launcher's exec
+# failed, or a shell found no command) with no runner summary, or a direct run's missing-module line with no runner
+# summary, did not start: not_run with the fixed reason NOT_STARTED. Only a bool leaves this check, never the matched
+# text. It does NOT handle a copy that lacks ignored dependencies (node_modules, .venv) in general: a real node --test
+# run prints its summary around a test file that cannot load (measured: tests 1, pass 0, fail 1, exit 1), and pytest
+# prints one after a collection error, so those runs are red records (the fail-closed trade-off, ADR-1822).
+# (measured 2026-12-25 on node --test (spec and tap reporters), npm test and pytest: the tap reporter puts "# " before
+# the subprocess's stderr lines)
+NOT_STARTED_RE = re.compile(r"^(?:E\s+)?ModuleNotFoundError: No module named |^(?:#\s*)?\s*Error: Cannot find module '|\bcode: 'MODULE_NOT_FOUND'|\[ERR_MODULE_NOT_FOUND\]: Cannot find (?:module|package) '", re.M)
+# Review of #217 and the security reviews of c42e942 and 59d4304 (fail-closed). ANSI escapes are stripped first. Any
+# runner summary in the text (a LOOSE or NODE_RE line, or pytest -q's "3 passed, 1 failed in 0.2s"; parsed or not,
+# twice or conflicting) means the command started, so the run is never not_run: a test that prints the module line, or
+# a change that deletes a module, stays a red record (ran with its counts, or null counts, which the workflow takes as
+# red). The module rule applies only to a direct run (direct_runner: node --test, pytest, python -m pytest, no wrapper)
+# with no summary; any other command (npm/pnpm/yarn test, make, bash -c, uv run) is not_run only on exit 126 or 127.
+# Remaining residual, accepted: a direct node --test or pytest run with no summary (a test that hard-exits the runner)
+# and a module line is not_run, so the judge runs the suite and decides: the 9.0.18 behaviour, so no gate is weaker
+# than before (ADR-1822). Accepted costs: pytest's summary after a collection error, and a wrapped run in a copy that
+# lacks ignored dependencies, give a red record. No more patterns: this list is closed on purpose.
+ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-_]')
+PYQ_RE = re.compile(r'^\s*\d+ (?:passed|failed|errors?|skipped|xfailed|xpassed|warnings?|deselected|rerun)\b.* in [0-9.]+s\b', re.M)
+# node flags whose value is the next word (so it is not the script)
+NODE_VALUE_FLAGS = {'-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions', '--env-file',
+                    '--input-type', '--test-reporter', '--test-reporter-destination', '--test-name-pattern',
+                    '--test-skip-pattern', '--test-concurrency', '--test-timeout', '--test-shard', '--watch-path'}
+def direct_runner(argv):
+    # node --test or pytest run directly (a leading env and NAME=VALUE words skipped), never through a wrapper
+    a = list(argv)
+    if a and os.path.basename(a[0]) == 'env':
+        a = a[1:]
+    while a and re.match(r'^[A-Za-z_][A-Za-z0-9_]*=', a[0]):
+        a = a[1:]
+    if not a:
+        return False
+    b = os.path.basename(a[0])
+    if b in ('node', 'nodejs'):
+        # delta review of 9543c2c: --test only among the leading flags (a flag's separate value skipped); the first
+        # other word is the script (node run.js --test is not the runner); an eval or print flag is never direct
+        i = 1
+        while i < len(a) and a[i].startswith('-'):
+            f = a[i].split('=', 1)[0]
+            if f in ('-e', '--eval', '-p', '--print'):
+                return False
+            if f == '--test':
+                return True
+            i += 2 if ('=' not in a[i] and f in NODE_VALUE_FLAGS) else 1
+        return False
+    if b == 'pytest':
+        return True
+    return bool(re.fullmatch(r'python(?:3(?:\.[0-9]+)?)?', b)) and a[1:3] == ['-m', 'pytest']
+def did_not_start(text, code, direct):
+    if not isinstance(code, int) or isinstance(code, bool) or code == 0:
+        return False
+    t = ANSI_RE.sub('', text)
+    if any(r.search(t) for r in LOOSE.values()) or NODE_RE.search(t) or PYQ_RE.search(t):
+        return False
+    return code in (126, 127) or (bool(direct) and bool(NOT_STARTED_RE.search(t)))
+# COUNTS_END
 def subreaper():
     # B1 follow-up: orphans of the run (the namespace's processes once its init is gone) reparent to this program, not
     # to an ancestor that never reaps them (a test runner's pid 1 when this program itself runs inside one), so a
@@ -315,7 +380,10 @@ LAUNCH = (
     "    _fields_ = [('e', ctypes.c_uint32), ('p', ctypes.c_uint32), ('i', ctypes.c_uint32)]\n"
     "if libc.capset(ctypes.byref(H(0x20080522, 0)), (D * 2)()) != 0:\n"
     "    die('capset')\n"
-    "os.execvp(sys.argv[1], sys.argv[1:])\n"
+    "try:\n"
+    "    os.execvp(sys.argv[1], sys.argv[1:])\n"
+    "except OSError:\n"
+    "    os._exit(127)\n"
 )
 WRAP = lambda av: [UNSHARE] + NS + ['--', sys.executable, '-I', '-S', '-c', LAUNCH] + av
 # design change B: no host session socket in the child env
@@ -403,7 +471,12 @@ try:
         emit('not_run', 'a process of the test command is still alive after the run, or its group cannot be checked', None, late)
     if late:
         emit('not_run', 'the suite hit the %d s deadline' % DEADLINE, None, True, counts(text, runner(argv)))
-    emit('ran', 'exit %d' % code, code, False, counts(text, runner(argv)))
+    # 9.0.19 (#259 item 3): a run that did not start in the copy is no record, whatever its summary says
+    got = counts(text, runner(argv))
+    direct = direct_runner(argv)
+    if did_not_start(text, code, direct):
+        emit('not_run', NOT_STARTED, code)
+    emit('ran', 'exit %d' % code, code, False, got)
 finally:
     shutil.rmtree(guard, ignore_errors=True)
     if added:

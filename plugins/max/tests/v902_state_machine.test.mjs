@@ -78,9 +78,13 @@ test("9.0.2 #126 car 3: the edge sites are pinned, in source order (R3)", () => 
       "buildFromRef code.fix m",
       "buildFromRef code.fix m",
       "buildFromRef code.clippy 1",
+      // 9.0.19 (#259 item 2): the red suite record's in-round coder retry
+      "buildFromRef code.suite m",
       "buildFromRef replan.judge 1",
       "buildFromRef code.fix m",
       "buildFromRef code.tests m",
+      // 9.0.19 (#259 item 1): the suite gate (an approve on a red suite record)
+      "buildFromRef code.fix m",
       "buildFromRef code.fix m",
       "buildFromRef code.fix m",
       "buildFromRef code.fix m",
@@ -95,7 +99,7 @@ test("9.0.2 #126 car 3: the edge sites are pinned, in source order (R3)", () => 
   );
   // every state is entered somewhere, and every edge has a site
   assert.deepEqual(SCAN.states.map((s) => s.name), ["INTAKE", "PLAN", "SEAL", "CONFIRM", "LOAD", "TESTS", "FREEZE", "CODE", "COMMIT", "PUSH", "PR", "REVIEW", "WRITEBACK", "STATS", "READY", "CI", "REPLAN", "DONE", "STOP"]);
-  assert.deepEqual(Object.keys(SCAN.edges).sort(), ["ci.fix", "ci.rerun", "ci.rewatch", "ci.update", "code.aug", "code.clippy", "code.fix", "code.tests", "commit.hook", "plan.audit", "plan.secret", "push.hook", "repair.judgment", "replan.build", "replan.judge", "retry.read", "review.body", "review.code", "review.update", "tests.fix"]);
+  assert.deepEqual(Object.keys(SCAN.edges).sort(), ["ci.fix", "ci.rerun", "ci.rewatch", "ci.update", "code.aug", "code.clippy", "code.fix", "code.suite", "code.tests", "commit.hook", "plan.audit", "plan.secret", "push.hook", "repair.judgment", "replan.build", "replan.judge", "retry.read", "review.body", "review.code", "review.update", "tests.fix"]);
 });
 
 test("9.0.2 #126 car 3: each cap of EDGES is the constant its site checks; a once-only edge has cap 1", () => {

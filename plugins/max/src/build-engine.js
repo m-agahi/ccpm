@@ -170,7 +170,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "9.0.18";
+const FLEET_VERSION = "9.0.19";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "max";
 // ONLY_ENGINE_BEGIN
@@ -2004,7 +2004,7 @@ const PROGRAM_SHA256 = {
   "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
   "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
   "state_write": "16a7acb9755f646396e0d4d3646a3bb82e65a2d3d6b82da67d540f3298aad637",
-  "suite_run": "bcf07d814c86eddf274e0fe30221fd4cee34eb36a23b81235735aadc1af80bd0",
+  "suite_run": "cd9ec0a17942639dbf8a8ac26e3f23323822d86660507d329b943e9595edcae1",
   "test_db_decl": "ef9f162cdef75a138e7e7b38d72162cac7eaae245d3e1a4c296c6fc9a96696d9",
   "tf_gate": "247b64e4a6232cad1547e5a3e59d3c93239ad95f639d53926ef66191c779c431",
   "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -2020,8 +2020,8 @@ function programTable() {
 // ROLE_SHA256_BEGIN
 const ROLE_SHA256 = {
   "fleet-ci-classifier": "362eec412ce0ee49a76a24c39053a5114f66ab94853cfa37d54a5510fbd24a1a",
-  "fleet-code-judge": "b4e203e75df2ae9101960ddbcaecc50afa4def3f1726e14dd82a038b28f42f58",
-  "fleet-coder": "67d9b6195daaddc19d12f50023c196fbcad8052b01c0a791340dd976b61bc05c",
+  "fleet-code-judge": "8e43c9f20d465f2307f8da2701588cb3fe77dce7c744ebc732e58841da65b24b",
+  "fleet-coder": "002a1629afbf42304d377cc8262d18d5b2f9742a0125c7d25a6d823e1e621fd5",
   "fleet-held-out-runner": "ad20c17b87e8fc9842c4f4e0ae355c1e84cd4c475409288a18000a1317f0da69",
   "fleet-intent-judge": "8359606da781c47ef9e21866c4a5cc7e833857ea68d6f15d71220638dcea65ca",
   "fleet-pr-opener": "3d091d4e2093f5b58c511bd4ebcb3806e24a00569e53967a30806d811dcbe054",
@@ -4396,6 +4396,9 @@ const EDGES = {
   "code.fix": ["CODE", "CODE", 3],
   // code judge fix_tests: a testLoop, then a re-freeze, then the next code round
   "code.tests": ["CODE", "TESTS", 3],
+  // 9.0.19 (#259 item 2): a red suite record: the coder once more in the same code round (r<m>s), once per round, its
+  // round number the round's; no fingerprint (the round's fingerprint entry is the one its later loop-back writes)
+  "code.suite": ["CODE", "CODE", 3],
   // surviving mutants ruled tests: the augmentation round, once per run (augAt)
   "code.aug": ["CODE", "TESTS", 1],
   // a clippy lint on a frozen test line (ADR-1490): one clippy round per run (clippyAt)
@@ -5339,11 +5342,19 @@ async function judged(role, label, roundTag, inputs, worktree, phaseName, pre, f
   // 9.0.16 (#256): with a suite record the judge does not run the full suite, and its suite_result is the record's (set
   // here, by script code, before the guard below and the PR test block read it), unless the judge reports a failing run
   // of its own: a red result is never overwritten
+  // 9.0.19 (#259 item 1, security review): a red record is the suite_result unless the judge reports a red run of its
+  // own (red either way). An agent's report never clears a verified red record: a green claim is replaced by it
+  let claimGreen = false;
   if (role === "fleet-code-judge" && opts && opts.suiteRecord && r.status === "ok") {
     const own = r.suite_result && typeof r.suite_result === "object" ? r.suite_result : {};
     const red = (Number.isInteger(own.exit_code) && own.exit_code !== 0) || (Number.isInteger(own.failed) && own.failed > 0) || (Number.isInteger(own.errors) && own.errors > 0);
-    if (!red) r.suite_result = Object.assign({}, opts.suiteRecord);
-    gate(label + ": suite_result " + (red ? "kept (the judge reports a failing run of its own)" : "from the suite record"));
+    const recRed = opts.suiteRecord.red === true;
+    // a green run with counts the judge claims over a red record: only ever a reason to stop (never to pass)
+    claimGreen = recRed && !red && own.exit_code === 0 && Number.isInteger(own.passed) && own.passed > 0 && own.failed === 0;
+    const rec = Object.assign({}, opts.suiteRecord);
+    delete rec.red;
+    if (!red) r.suite_result = rec;
+    gate(label + ": suite_result " + (red ? "kept (the judge reports a failing run of its own)" : recRed ? "from the red suite record" + (claimGreen ? " (the judge claims a green run of its own)" : "") : "from the suite record"));
   }
   // 6.3.3 (2144): a review finding of category pr_body_claim is a PR-body fix, never a code fix.
   // Only the exact reviewFindingText shape with no criterion counts; with no other finding
@@ -5364,7 +5375,7 @@ async function judged(role, label, roundTag, inputs, worktree, phaseName, pre, f
       if (!rest.length) r.verdict = "approve";
     }
   }
-  return { r, state: after };
+  return { r, state: after, claimGreen };
 }
 
 function finish(status, reason) {
@@ -5766,11 +5777,29 @@ async function suiteRelay(label, args, phase) {
 // runs the suite, as before). Never the coder's suite_result: an agent's claim is no record. Security review of the
 // first 9.0.16 commit: exit 0 alone is no evidence (an unparsed runner, a filter that matches nothing): the parsed summary must
 // show a completed run, passed > 0 and failed exactly 0; errors 0, or null for a runner that prints no error count
+// 9.0.19 (#259 item 1): a red record too, under the same binding (digest, program, args, tree): ran in time, an integer
+// exit code, integer passed and failed counts (errors an integer or null), and exit != 0, failed > 0 or errors > 0.
+// Null or ambiguous counts are still no record. A red record can only lead to a fail: script code sets the judge's
+// suite_result from it (judged()) and turns an approve on it into fix_code (the suite gate)
 function suiteRecord(x, args, tree) {
-  if (!x || x.status !== "ran" || x.timed_out !== false || x.exit_code !== 0) return null;
-  if (!Number.isInteger(x.passed) || x.passed <= 0 || x.failed !== 0 || !(x.errors === null || x.errors === 0)) return null;
+  if (!x || x.status !== "ran" || x.timed_out !== false || !Number.isInteger(x.exit_code)) return null;
   if (typeof tree !== "string" || x.tree !== tree || args[1] !== tree || canonical(x.args) !== canonical(args)) return null;
-  return { tree, exit_code: 0, passed: x.passed, failed: x.failed, errors: x.errors, command: args[2], source: "suite_run" };
+  const ints = Number.isInteger(x.passed) && x.passed >= 0 && Number.isInteger(x.failed) && x.failed >= 0 && (x.errors === null || (Number.isInteger(x.errors) && x.errors >= 0));
+  // review of #217 (B1, fail-closed): a non-zero exit with counts that did not parse (a summary printed twice, no
+  // summary) is a red record with null counts, never no record
+  if (!ints) return x.exit_code !== 0 ? { tree, exit_code: x.exit_code, passed: null, failed: null, errors: null, command: args[2], source: "suite_run", red: true } : null;
+  const rec = { tree, exit_code: x.exit_code, passed: x.passed, failed: x.failed, errors: x.errors, command: args[2], source: "suite_run" };
+  if (x.exit_code !== 0 || x.failed > 0 || x.errors > 0) return Object.assign(rec, { red: true });
+  return x.passed > 0 ? Object.assign(rec, { red: false }) : null;
+}
+// 9.0.19 (#259 items 1, 2): does a code judge's suite_result name A/B-proven pre-existing failures (a test id each)?
+function suitePreFail(x) {
+  return !!x && typeof x === "object" && Array.isArray(x.preexisting_failures) && x.preexisting_failures.some((t) => typeof t === "string" && !!t.trim());
+}
+// 9.0.19 (#259 items 1, 2): a red record as a finding: the counts only (ADR-1826: no text of the run)
+function suiteRedText(r) {
+  if (!Number.isInteger(r.passed) || !Number.isInteger(r.failed)) return "exit " + r.exit_code + ", counts not parsed";
+  return "exit " + r.exit_code + ", " + r.passed + " passed, " + r.failed + " failed, " + (r.errors === null ? "errors not reported" : r.errors + " errors");
 }
 // 8.0.0 (G1, ADR-1316): the findings no ruling covers; a ruling names the finding's id and gives a reason
 function unruled(findings, rulings) {
@@ -11369,6 +11398,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   // 8.7.0 (#108 step 4): the budget is checked before each later round of this loop until the first commit (a frozen
   // resume keeps the coder's edits; after a commit the run-state resume refuses them, and the review check bounds each cycle)
   const m0 = state.rounds.code;
+  // 9.0.19 (review of #217): the last judged round's red suite record ({tree, text}), for the rounds stop's hint
+  let lastSuiteRed = null;
   // 9.0.6 (car 6): the code rounds' stop: the rounds are spent (why ""), or no progress
   const codeOut = (why) =>
     halt(updRound ? J_BASE : J_BUILD_R(state.branch),
@@ -11377,25 +11408,39 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         // 6.1.0 review S1: after update-branch it is a review outcome (CI stop code review)
         (updRound ? " in the code rounds after update-branch" : "") +
         (lastRoundGate ? "; last round rejected by the " + lastRoundGate + " gate" : "") +
+        (lastSuiteRed ? "; the suite record of tree " + lastSuiteRed.tree + " was red (" + lastSuiteRed.text + "): run the full suite on that tree by hand" : "") +
         (updRound ? "; re-plan on the new base or fix by hand" : ""),
       updRound ? "review" : "rounds",
     );
   // fpState: this round's post-coder tree and the cause (the gate, or the judge's verdict); fpFindings: the findings
   const fpCode = (h, f, n) => ({ hard: n === null ? null : [h.fingerprint.tree, n || lastRoundGate || "fix_code"], findings: f, stop: codeOut });
+  // 9.0.19 (#259 item 2): the code round whose red suite record sent the coder back once (r<m>s)
+  let suiteRetryAt = 0;
+  let suiteRetry = false;
+  // review of #217: a code judge of this build named pre-existing suite failures: no later suite retry. It only skips
+  // work (the red record still goes to the judge, and an approve on it still stops); it never leads to a commit
+  let preNamed = false;
+  // the capped agents a code round reserves (the same sum as its reserve() call below; the retry pass checks it)
+  const roundNeed = 11 + (planFacts.changed_symbols ? 1 : 0) + (scriptPathsOf(planFacts.repo_obligations).length ? 1 : 0);
   try {
     for (;;) {
       // 9.0.15 (#253): the test-only pass runs in the last round (its number, labels r<m>t); the counter stays at its cap
       const ex = extraPass;
       extraPass = false;
-      if (state.rounds.code >= MAX_CODE_ROUNDS && !ex) codeOut("");
+      // 9.0.19 (#259 item 2): the suite retry pass runs in its round (labels r<m>s); the counter stays, and the edge
+      // code.suite already checked the run cap
+      const sr = suiteRetry;
+      suiteRetry = false;
+      if (state.rounds.code >= MAX_CODE_ROUNDS && !ex && !sr) codeOut("");
       // 9.0.9 (yaadgaar #237): only where its stop has a handle (not after a re-freeze)
-      if (state.rounds.code > m0 && !commitsMade && budgetHandle()) budgetStop(ex ? "the test-only pass of code round " + state.rounds.code : "code round " + (state.rounds.code + 1));
-      if (!ex) state.rounds.code++;
+      if (!sr && state.rounds.code > m0 && !commitsMade && budgetHandle()) budgetStop(ex ? "the test-only pass of code round " + state.rounds.code : "code round " + (state.rounds.code + 1));
+      if (!ex && !sr) state.rounds.code++;
       const m = state.rounds.code;
       // the round's label token
-      const rk = ex ? m + "t" : String(m);
+      const rk = ex ? m + "t" : sr ? m + "s" : String(m);
       enter("CODE");
       lastRoundGate = null;
+      lastSuiteRed = null;
       reserve(11 + (planFacts.changed_symbols ? 1 : 0) + (scriptPathsOf(planFacts.repo_obligations).length ? 1 : 0), "code round " + m);
       const codeInputs = Object.assign({}, common, planCtx, planFacts, {
         criteria,
@@ -11570,7 +11615,19 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       const sa = [mainWt, h.fingerprint.tree, String(tc0.command), JSON.stringify(Object.assign({}, tc0.env, testEnvFor("cjudge", "cjudge-r" + rk)))];
       const sx = await suiteRelay("infra:suite:r" + rk, sa, "Code");
       const sRec = suiteRecord(sx, sa, h.fingerprint.tree);
-      gate("suite record r" + rk + ": " + (sx ? sx.status + " (" + sx.reason + ")" : "no digest-checked relay") + (sRec ? " -> the code judge reads it" : " -> the code judge runs the suite"));
+      // 9.0.19 (#259 item 2): a red record sends the coder back once in this round, before the held-out runner and the
+      // judge: an ok coder, not the test-only pass, no test conflict, once per round, and the headroom for the retry
+      // pass's reserve (the retry never adds a cap stop); else the red record goes to the judge
+      const sRetry = !!sRec && sRec.red && !ex && !tc && coder.status === "ok" && suiteRetryAt !== m && !preNamed && capped() + roundNeed <= MAX_AGENTS;
+      gate("suite record r" + rk + ": " + (sx ? sx.status + " (" + sx.reason + ")" : "no digest-checked relay") + (sRetry ? " -> red: the coder runs once more in code round " + m + " (r" + m + "s)" : sRec ? " -> the code judge reads it" + (sRec.red ? " (red)" : "") : " -> the code judge runs the suite"));
+      if (sRetry) {
+        suiteRetryAt = m;
+        suiteRetry = true;
+        // the counts only (ADR-1826); the findings the coder had this round stay
+        coderFindings = coderFindings.concat([{ target: "code", criterion: null, finding: "suite record: the workflow's full test run on your tree is red: " + suiteRedText(sRec) + ". A test outside the frozen tests fails, or the suite exits non-zero: find the regression and fix production code. Its output is not relayed: run the repo's full test command once yourself (foreground, timeout-wrapped, output to a file) to see which tests fail." }]);
+        edge("code.suite", m);
+        continue;
+      }
       const cov = state.gates.coverage;
       const mut = state.gates.mutation;
       const sec = state.gates.security_scan;
@@ -11588,7 +11645,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           // the findings still pending for this judge ([] in round 1)
           prior_findings: stripHeldOut(judgePrior),
           held_out_results: hoR,
-          ...(sRec ? { suite_record: { tree: sRec.tree, exit_code: 0, passed: sRec.passed, failed: sRec.failed, errors: sRec.errors, command: sRec.command, source: sRec.source } } : {}),
+          ...(sRec ? { suite_record: { tree: sRec.tree, exit_code: sRec.exit_code, passed: sRec.passed, failed: sRec.failed, errors: sRec.errors, command: sRec.command, source: sRec.source } } : {}),
           script_findings: Object.assign({ coverage: { status: cov.status, reason: cov.reason, findings: cov.findings }, mutation: { status: mut.status, reason: mut.reason, survived: mut.findings }, security: { status: sec.status, reason: sec.reason, findings: sec.findings } }, SCRIPT_FINDINGS_GATES),
           repo_obligations: judgeObligations,
           ...roleEnv("cjudge", "cjudge-r" + rk),
@@ -11598,9 +11655,11 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         h,
         hashedFiles,
         // review nit: what reaches suite_result (and the PR opener): the counts and the PR test block's command only
-        { buildKeys: ["cjudge-r" + rk], suiteRecord: sRec ? { exit_code: 0, passed: sRec.passed, failed: sRec.failed, errors: sRec.errors, command: testCmdText(tc0) } : null },
+        { buildKeys: ["cjudge-r" + rk], suiteRecord: sRec ? { exit_code: sRec.exit_code, passed: sRec.passed, failed: sRec.failed, errors: sRec.errors, command: testCmdText(tc0), red: sRec.red } : null },
       );
       const cj = jc.r;
+      if (suitePreFail(cj.suite_result)) preNamed = true;
+      lastSuiteRed = sRec && sRec.red ? { tree: sRec.tree, text: suiteRedText(sRec) } : null;
       last = jc.state;
       codeTree = jc.state.fingerprint.tree;
       const routed = cj.routed_findings || [];
@@ -11660,6 +11719,24 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       }
       if (cj.verdict !== "approve") halt("s", "failed", "code-judge returned no verdict");
       repairSame(codeTree, "code-judge r" + rk);
+      // 9.0.19 (#259 item 1, security review): an approve on a red suite record never passes: the record is the
+      // workflow's own digest-checked run of exactly this tree, command and env, and no agent report clears it. A judge
+      // that approves on a run of its own (a green run with counts: the copy and the worktree disagree, or pre-existing
+      // failures it names) stops the run for a human with a fixed reason; any other approve is fix_code (the suite gate)
+      if (sRec && sRec.red && (jc.claimGreen || suitePreFail(cj.suite_result)))
+        halt(updRound ? J_BASE : J_BUILD(state.branch),
+          "needs_human",
+          "code round " + m + ": the suite record of tree " + sRec.tree + " is red (" + suiteRedText(sRec) + ") and the code judge approves on a run of its own; an agent's report never clears a verified red record: run the full suite on that tree by hand; the suite copy holds tracked files only; a red copy with a green worktree usually means an ignored dependency (node_modules, .venv) or a generated file is missing",
+          "gates",
+        );
+      if (sRec && sRec.red) {
+        coderFindings = [{ target: "code", criterion: null, finding: "suite record: the workflow's full test run on your tree is red: " + suiteRedText(sRec) + ". Fix production code so the full suite passes; run the repo's full test command once yourself (foreground, timeout-wrapped, output to a file) to see which tests fail." }];
+        judgePrior = coderFindings.slice();
+        lastRoundGate = "suite";
+        gate("code round " + m + ": suite gate: code-judge approve converted to fix_code (" + suiteRedText(sRec) + ")");
+        edge("code.fix", m, fpCode(h, coderFindings));
+        continue;
+      }
       // 8.0.0 (G4): an approve with a failing hidden example is fix_code; the coder learns the criterion only
       const hoF = state.gates.held_out;
       if (hoF.status === "failed") {
@@ -12746,7 +12823,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "9869d2eb1090119f87a5e8a60880ca1504b559bd5cb0552a1a7f4a8e94479ed2";
+const RUN_SHA256 = "71e9e69d54107c4e695b29679ea81c517cb1ef8c1f1671af076cd61c4a174441";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

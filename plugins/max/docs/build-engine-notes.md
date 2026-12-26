@@ -5121,3 +5121,23 @@ agentT runs once on opts as given. The answer goes back to the caller, whose dig
 main(): args.slim_relays must be a boolean when present; false sets state.slimOff = "arg" before the first agent.
 state crosses the engine split seam, so the child keeps the switch and the latch.
 ```
+
+### 9.0.19 (yaadgaar #259)
+
+```text
+suiteRecord(x, args, tree) returns {tree, exit_code, passed, failed, errors, command, source, red} or null: the same
+binding as 9.0.16 (relayDigestOk in suiteRelay, x.args === args, x.tree === args[1] === tree), then integer counts;
+red when exit != 0, failed > 0 or errors > 0, else green only with passed > 0. The code loop: roundNeed is the round's
+reserve; after the suite relay, sRetry (red, !ex, !tc, coder ok, suiteRetryAt !== m, !suitePre, capped() + roundNeed
+<= MAX_AGENTS) appends a counts-only "suite record:" finding to coderFindings, takes edge("code.suite", m) and
+continues; the loop top reads suiteRetry: no cap check, no budgetStop (edge already ran it), no round increment, rk
+m + "s". judged() strips red from opts.suiteRecord and sets suite_result from it unless the judge's own run is red; claimGreen
+(a green run with counts the judge claims over a red record) is returned with {r, state}. After the approve check, a
+red record: claimGreen or suitePreFail(cj.suite_result) halts needs_human (J_BUILD, "gates", fixed reason); else
+fix_code (gate "suite"). No agent claim skips the red handling. suite_run.py: did_not_start(text, code, direct) after the deadline check,
+before emit('ran'); NOT_STARTED is fixed text; LAUNCH maps an exec OSError to exit 127.
+Review of #217: suiteRecord returns a red record with null counts for status ran, an integer exit != 0 and counts
+that did not parse; suiteRedText then says "counts not parsed". suite_run.py calls did_not_start(text, code, direct):
+ANSI stripped; any LOOSE, NODE_RE or PYQ_RE match is never not_run; the module rule needs direct_runner(argv). preNamed (a judge's suitePreFail) only gates sRetry.
+lastSuiteRed ({tree, text}, reset at each pass, set after the judge) adds the hint to codeOut's reason.
+```
