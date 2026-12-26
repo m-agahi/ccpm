@@ -246,6 +246,9 @@ if mode == 'sections':
     # ADR-1762: no Open decisions heading is unknown (null), never 0: a mention outside a fence
     # (a heading form the rule misses) is unparsed_mention, else missing_heading
     mention = secs.pop('mention')
+    # 9.0.23 (security review of #265): the mention flag and the recognised heading count, apart from the count
+    out['open_decisions_mention'] = mention
+    out['open_decisions_headings'] = len(secs['open_decisions'])
     out['open_decisions_unknown'] = None
     if not secs['open_decisions']:
         out['open_decisions_count'] = None

@@ -11,9 +11,9 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { ARGS, PB, PC, PSHA, SOURCE, SCRIPTS_SRC, happy, runOne, run, inputsOf, commitStub } from "./harness.mjs";
+import { ARGS, PB, PC, PSHA, SOURCE, SCRIPTS_SRC, happy, runOne, run, inputsOf, commitStub, scratchRepo, sh, spawnSync, PROGRAM_KEYS, relayDigestOf } from "./harness.mjs";
 
 const fnOf = (name) => {
   const i = SOURCE.indexOf("function " + name + "(");
@@ -22,15 +22,16 @@ const fnOf = (name) => {
 };
 
 const LINE = "- Version bump: 9.0.20 -> 9.0.21. Recommended: 9.0.21.";
-const VB = { open_decisions_count: 1, open_decisions_unknown: null, open_decisions: LINE, non_goals: "- no X", truncated: false };
+const VB = { open_decisions_count: 1, open_decisions_unknown: null, open_decisions: LINE, non_goals: "- no X", truncated: false, open_decisions_mention: false, open_decisions_headings: 1 };
 const OB = [{ id: "OB1", kind: "version_bump", rule_source: "CONTRIBUTING.md:1", files: ["VERSION"], instruction: "bump the version 9.0.20 -> 9.0.21" }];
 const sec = (over) => Object.assign({}, VB, over);
 
 test("9.0.23 M1 (#265): the canonical one-line patch bump with one version_bump obligation passes", () => {
   const f = fnOf("versionBumpOnly");
   assert.deepEqual(f(VB, OB), { from: "9.0.20", to: "9.0.21" });
-  assert.deepEqual(f(sec({ open_decisions: "- Version bump: 0.0.0 -> 0.0.1. Recommended: 0.0.1." }), OB), { from: "0.0.0", to: "0.0.1" });
-  assert.deepEqual(f(sec({ open_decisions: "- Version bump: 1.2.9 -> 1.2.10. Recommended: 1.2.10." }), OB.concat([{ id: "OB2", kind: "changelog" }])), { from: "1.2.9", to: "1.2.10" });
+  const ob = (instruction) => [Object.assign({}, OB[0], { instruction })];
+  assert.deepEqual(f(sec({ open_decisions: "- Version bump: 0.0.0 -> 0.0.1. Recommended: 0.0.1." }), ob("bump 0.0.0 -> 0.0.1")), { from: "0.0.0", to: "0.0.1" });
+  assert.deepEqual(f(sec({ open_decisions: "- Version bump: 1.2.9 -> 1.2.10. Recommended: 1.2.10." }), ob("bump 1.2.9 -> 1.2.10").concat([{ id: "OB2", kind: "changelog", instruction: "add a 1.2.10 entry" }])), { from: "1.2.9", to: "1.2.10" });
 });
 
 test("9.0.23 M2 (#265): any other section shape fails closed", () => {
@@ -215,6 +216,78 @@ test("9.0.23 E6 (#265): an unattended plan_wrong re-plan whose only open decisio
   assert.equal(ask.result.status, "awaiting_confirmation", ask.result.reason);
   assert.ok(decisions(ask).some((x) => /^plan_wrong: ask \(code-judge re-plan 1: the plan has 1 open decision/.test(x)), decisions(ask).join("\n"));
   assert.ok(!decisions(ask).some((x) => /^open_decisions:/.test(x)));
+});
+
+// ---------------------------------------------------------------- security review of #221: fail-open fixes
+
+// plan_hash.py sections mode on a plan doc (the worktree file)
+function sectionsOf(doc) {
+  const wt = scratchRepo("fleet-9023-");
+  try {
+    mkdirSync(join(wt, "docs/plans"), { recursive: true });
+    writeFileSync(join(wt, "docs/plans/x.md"), doc);
+    const r = spawnSync("python3", ["-I", join(SCRIPTS_SRC, "plan_hash.py"), wt, "", "docs/plans/x.md", "sections"], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  } finally {
+    rmSync(wt, { recursive: true, force: true });
+  }
+}
+const asSec = (o) => ({ open_decisions_count: o.open_decisions_count, open_decisions_unknown: o.open_decisions_unknown, open_decisions: o.open_decisions, non_goals: o.non_goals, truncated: o.truncated, open_decisions_mention: o.open_decisions_mention, open_decisions_headings: o.open_decisions_headings });
+
+test("9.0.23 S1 (security review): plan_hash prints the mention flag and the heading count in its digest; the canonical plan passes end to end", () => {
+  const o = sectionsOf("# Plan\n\n## Open decisions\n\n" + LINE + "\n\n## Risks\n\n- r\n");
+  assert.equal(o.open_decisions_count, 1);
+  assert.equal(o.open_decisions_mention, false);
+  assert.equal(o.open_decisions_headings, 1);
+  assert.equal(relayDigestOf(o, PROGRAM_KEYS["plan_hash:sections"]), o.digest);
+  assert.deepEqual(fnOf("versionBumpOnly")(asSec(o), OB), { from: "9.0.20", to: "9.0.21" });
+  const none = sectionsOf("# Plan\n\n## Scope\n\nx\n");
+  assert.equal(none.open_decisions_mention, false);
+  assert.equal(none.open_decisions_headings, 0);
+});
+
+test("9.0.23 S2 (security review): the canonical line plus a second Open decisions block, mention or heading, is never decided", () => {
+  const f = fnOf("versionBumpOnly");
+  const head = "# Plan\n\n## Open decisions\n\n" + LINE + "\n\n";
+  for (const [tail, mention, headings] of [
+    ["## Scope\n\n**Open decisions**\n\n- drop the hash gate?\n", true, 1],
+    ["## Scope\n\n**Open decisions:** drop the hash gate?\n", true, 1],
+    ["## Notes\n\nOne more open decision: drop the hash gate?\n", true, 1],
+    ["## Open decisions\n\n", false, 2],
+    ["## Open decisions\n\nNone.\n", false, 2],
+  ]) {
+    const o = sectionsOf(head + tail);
+    assert.equal(o.open_decisions_mention, mention, JSON.stringify(tail));
+    assert.equal(o.open_decisions_headings, headings, JSON.stringify(tail));
+    assert.equal(f(asSec(o), OB), null, JSON.stringify(tail) + " " + JSON.stringify(asSec(o)));
+  }
+  // the typed fields themselves: a mention, a second heading or a missing field fails closed
+  for (const over of [{ open_decisions_mention: true }, { open_decisions_headings: 2 }, { open_decisions_headings: 0 }, { open_decisions_mention: undefined }, { open_decisions_headings: undefined }, { open_decisions_mention: "false" }])
+    assert.equal(f(sec(over), OB), null, JSON.stringify(over));
+});
+
+test("9.0.23 S3 (security review): the version_bump obligation must name exactly the decided from and to versions", () => {
+  const f = fnOf("versionBumpOnly");
+  const ob = (instruction) => [Object.assign({}, OB[0], { instruction })];
+  for (const t of ["bump the version 9.0.20 -> 9.0.21", "Bump 9.0.20 to 9.0.21 in plugin.json and README.md:160.", "9.0.20->9.0.21 (`FLEET_VERSION`, marketplace.json)"])
+    assert.deepEqual(f(VB, ob(t)), { from: "9.0.20", to: "9.0.21" }, t);
+  for (const t of [
+    "bump the version 9.0.20 -> 9.1.0", // another target
+    "bump the version to 9.0.21", // no from
+    "bump the version from 9.0.20", // no to
+    "bump the version", // none
+    "bump 9.0.20 -> 9.0.21; also pin 1.2.3", // another semver
+    "bump 9.0.20 -> 9.0.21 and 9.0.22", // a third version
+    "bump 9.0.20 -> 9.0.21-rc1",
+    "bump v9.0.20 -> v9.0.21",
+    "bump 19.0.20 -> 19.0.21",
+    "bump 9.0.20 -> 9.0.21.1",
+    "bump 9.0.20 -> 9.0.21, see 2.0",
+    "bump 9.0.20 \u2192 9.0.21 \uff19.0.21",
+  ])
+    assert.equal(f(VB, ob(t)), null, t);
+  for (const bad of [null, undefined, 7, ["9.0.20 -> 9.0.21"]]) assert.equal(f(VB, ob(bad)), null, JSON.stringify(bad));
 });
 
 test("9.0.23 R (#265): the planner role names the canonical one-line form", () => {

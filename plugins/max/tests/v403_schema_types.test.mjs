@@ -927,14 +927,19 @@ const READS = {
     "sec.open_decisions string": "prog:plan_hash:open_decisions",
     "sec.truncated boolean": "prog:plan_hash:truncated",
     "obligations array": SP + "repo_obligations",
+    "sec.open_decisions_mention boolean": "prog:plan_hash:open_decisions_mention",
+    "sec.open_decisions_headings number-literal": "prog:plan_hash:open_decisions_headings",
     "o object": OB,
-    "length number-literal": PARSED_LOCAL,
+    "vbs.length number-literal": PARSED_LOCAL,
+    "vbs[0].instruction string": OB + ".instruction",
   },
   // 8.10.21 (yaadgaar #207, ADR-1761): plan_hash.py sections mode (k: open_decisions, then non_goals, both STR_OR_NULL)
   planSectionsProblem: {
     "n integer": "prog:plan_hash:open_decisions_count",
     "ph[k] string": "prog:plan_hash:open_decisions",
     "ph.truncated boolean": "prog:plan_hash:truncated",
+    "ph.open_decisions_mention boolean": "prog:plan_hash:open_decisions_mention",
+    "ph.open_decisions_headings integer": "prog:plan_hash:open_decisions_headings",
   },
   // 7.3.0 (#47a): the shared rewrite loop; a program's exit-3 list (it only picks chunks to write again)
   chunkRounds: { "r.bad_chunks array": "infra:bad_chunks", "i integer": "infra:bad_chunks[]" },

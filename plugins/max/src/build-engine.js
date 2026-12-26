@@ -2033,7 +2033,7 @@ const PROGRAM_SHA256 = {
   "path_check": "6a4b0802e16d87850763935068826f1c9c4671ca458a93165c997721921658d7",
   "plan_dsn": "33394c10417545129c5c056cd2a4dd075198f3c786b123c8b3ad8226cf37d11b",
   "plan_files": "0a2a09d284dbecea8b92b08c6118eb332008b234cc6299dd1740fba063659d58",
-  "plan_hash": "41c288b4cae98c2a480faff5d187d889faab721538548a9265159c3bca7a6100",
+  "plan_hash": "a38218859bea616f3d11149cc01486509f59947a49119a7eab672fbb59aeafa2",
   "plan_ref": "b6ad6a9261ec5aab23ec8ca6f9a1d5a512c0754139a1ad9bc8b2d98b58d4ff7f",
   "plan_ref_write": "60d8101f7a0d2da42822c2a18a6735f70343c0bd030e6a5f8cbc98a2fa4bda1d",
   "policy": "cc6e2915dfb969338e46d0dc114c870739727db275e513d63b2c0e71c49dae43",
@@ -2275,7 +2275,8 @@ const PROGRAM_KEYS = {
   "plan_hash": ["plan_sha256", "blob", "args"],
   // 8.10.21 (yaadgaar #207, ADR-1761): the plan doc's Open decisions and Non-goals sections
   // 8.10.21 (ADR-1762): open_decisions_count null is unknown, with open_decisions_unknown missing_heading, unparsed_mention or empty_section
-  "plan_hash:sections": ["plan_sha256", "blob", "args", "open_decisions_count", "open_decisions_unknown", "open_decisions", "non_goals", "truncated"],
+  // 9.0.23 (security review of #265): open_decisions_mention and open_decisions_headings, apart from the count
+  "plan_hash:sections": ["plan_sha256", "blob", "args", "open_decisions_count", "open_decisions_unknown", "open_decisions", "non_goals", "truncated", "open_decisions_mention", "open_decisions_headings"],
   "format_files": ["ran", "note", "runs", "stable", "files", "changed", "refused", "purged", "purged_paths", "frozen_changed", "frozen_map", "hook_failed", "hook_failures", "hook_head", "hook_sha256", "hook_timeout", "fix_timeout", "unknown_hooks", "base_red", "checked_hooks", "default_hooks", "check_notes"],
   "plan_ref_write": ["plan_commit", "plan_base", "tag_sha", "reused", "plan_file", "dirty"],
   "plan_files": ["head", "commit", "parent", "files", "args", "dsn_paths"],
@@ -2447,7 +2448,7 @@ const PROGRAM_OUT = {
     args: STRS,
     digest: STR,
   },
-  plan_hash: { plan_sha256: STR, blob: STR_OR_NULL, args: STRS, open_decisions_count: INT_OR_NULL, open_decisions_unknown: STR_OR_NULL, open_decisions: STR_OR_NULL, non_goals: STR_OR_NULL, truncated: BOOL, digest: STR },
+  plan_hash: { plan_sha256: STR, blob: STR_OR_NULL, args: STRS, open_decisions_count: INT_OR_NULL, open_decisions_unknown: STR_OR_NULL, open_decisions: STR_OR_NULL, non_goals: STR_OR_NULL, truncated: BOOL, open_decisions_mention: BOOL, open_decisions_headings: INT, digest: STR },
   fleet_branch: { slugs: STRS, owned: STRS, args: STRS, digest: STR },
   // 7.3.0 (#9)
   exclude_add: { added: STRS, exclude: STR, args: STRS, digest: STR },
@@ -8534,10 +8535,12 @@ function planSectionsProblem(ph) {
     return "no usable open_decisions_count and open_decisions_unknown (" + JSON.stringify([n === undefined ? null : n, u === undefined ? null : u]) + ")";
   for (const k of ["open_decisions", "non_goals"]) if (ph[k] !== null && typeof ph[k] !== "string") return "no usable " + k;
   if (typeof ph.truncated !== "boolean") return "no usable truncated";
+  if (typeof ph.open_decisions_mention !== "boolean") return "no usable open_decisions_mention";
+  if (!Number.isInteger(ph.open_decisions_headings) || ph.open_decisions_headings < 0) return "no usable open_decisions_headings";
   return null;
 }
 function sectionsOf(ph) {
-  return { open_decisions_count: ph.open_decisions_count, open_decisions_unknown: ph.open_decisions_unknown, open_decisions: ph.open_decisions, non_goals: ph.non_goals, truncated: ph.truncated };
+  return { open_decisions_count: ph.open_decisions_count, open_decisions_unknown: ph.open_decisions_unknown, open_decisions: ph.open_decisions, non_goals: ph.non_goals, truncated: ph.truncated, open_decisions_mention: ph.open_decisions_mention, open_decisions_headings: ph.open_decisions_headings };
 }
 // the result fields of the sealed plan's sections (null text: no such heading)
 function sectionsFields(sec) {
@@ -8555,14 +8558,23 @@ function openDecisionsText(sec, note = true) {
     : "the plan has " + sec.open_decisions_count + " open decision(s) (ADR-1761: a non-empty Open decisions section asks under every confirm mode)" + (note ? OD_BUILD_NOTE : "");
 }
 // 9.0.23 (yaadgaar #265): {from, to} when the sealed section is ONLY the one-line patch bump of the strict form (raw
-// ASCII, no leading zeros) and the plan has exactly one version_bump obligation, else null; unattended decides only this
+// ASCII, no leading zeros) under one recognised heading with no mention elsewhere, and the plan has exactly one
+// version_bump obligation whose instruction names exactly those two versions; else null. Unattended decides only this
 function versionBumpOnly(sec, obligations) {
   if (!sec || sec.open_decisions_count !== 1 || sec.open_decisions_unknown !== null || sec.truncated !== false || typeof sec.open_decisions !== "string") return null;
+  if (sec.open_decisions_mention !== false || sec.open_decisions_headings !== 1) return null;
   const N = "(0|[1-9][0-9]{0,5})";
   const m = new RegExp("^- Version bump: " + N + "\\." + N + "\\." + N + " -> " + N + "\\." + N + "\\." + N + "\\. Recommended: " + N + "\\." + N + "\\." + N + "\\.$").exec(sec.open_decisions);
   if (!m || m[1] !== m[4] || m[2] !== m[5] || Number(m[6]) !== Number(m[3]) + 1 || m[4] !== m[7] || m[5] !== m[8] || m[6] !== m[9]) return null;
-  if (!Array.isArray(obligations) || obligations.filter((o) => o && typeof o === "object" && o.kind === "version_bump").length !== 1) return null;
-  return { from: m[1] + "." + m[2] + "." + m[3], to: m[4] + "." + m[5] + "." + m[6] };
+  const from = m[1] + "." + m[2] + "." + m[3];
+  const to = m[4] + "." + m[5] + "." + m[6];
+  if (!Array.isArray(obligations)) return null;
+  const vbs = obligations.filter((o) => o && typeof o === "object" && o.kind === "version_bump");
+  if (vbs.length !== 1 || typeof vbs[0].instruction !== "string") return null;
+  // the obligation is the action: every token with a (Unicode) digit-dot-digit is exactly from or to, and both appear
+  const toks = vbs[0].instruction.split(/[\s,;:()\[\]{}<>`'"]+|->/).map((t) => t.replace(/\.$/, "")).filter((t) => /\p{Nd}\.\p{Nd}/u.test(t));
+  if (!toks.every((t) => t === from || t === to) || toks.indexOf(from) < 0 || toks.indexOf(to) < 0) return null;
+  return { from, to };
 }
 // the reason of the auto_decisions entry
 function versionBumpReason(vb) {
@@ -13031,7 +13043,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "a599e5d9693141d244cbc9ce14108597b4b385b045f767fd880184cbf813ad30";
+const RUN_SHA256 = "37749bd4a69a2ffb149979d7731209d14b383c52ddf9f4aa49854b178d7aeea1";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

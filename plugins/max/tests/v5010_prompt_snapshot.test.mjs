@@ -198,10 +198,14 @@ const SCENARIOS = {
 // tool_probe (the code judge's script_findings stay, the pr-opener and result lists grow); the plan-audit and
 // scope-and-plan role shas and the scratch_copy program pin move (masked). No default scenario declares wraps_tools,
 // so no probe agent runs: same call counts: the three plan/build pins move, probe unchanged
+// 9.0.23 (security review of #265): plan_hash sections mode prints open_decisions_mention and open_decisions_headings;
+// the plan_hash keys the stage-plan, verify-plan-commit and verify-plan prompts name and their schema grow by both.
+// Same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with the two keys out of
+// PROGRAM_KEYS "plan_hash:sections" and the plan_hash schema, every scenario gives the 9.0.22 pins
 const PINS = {
-  "plan then build (confirm ask)": { calls: 94, sha256: "595233a0c9ae8c1cfee5b56e0a39b535849adde371bf4b2d8b479cef69bf8272" },
-  "confirm auto (gates, then build in one run)": { calls: 93, sha256: "01c737d06d9985891ddce321857d120a3614634da5db3204e2331d22f87bdfc0" },
-  "short path (one test writer)": { calls: 93, sha256: "0645ea463ccac1341b0c17476beb147828daa295300b12a2d9736744dea52ae7" },
+  "plan then build (confirm ask)": { calls: 94, sha256: "4c74f620c22c3ff64377b715c366744cda1066855626a1beac6bfc3570567008" },
+  "confirm auto (gates, then build in one run)": { calls: 93, sha256: "5610ade4ac67d37d4a4d9ed21faee62222ed2030ba69ee5036c5c8e4f19f71d0" },
+  "short path (one test writer)": { calls: 93, sha256: "f4d7488b0120a5cc829b3734d720677801fd0d7208eb4a3a0984497a32319248" },
   "probe": { calls: 3, sha256: "f83cb896b9e18f141129dca80c61a22bae6351910e410a9b1757227316868249" },
 };
 

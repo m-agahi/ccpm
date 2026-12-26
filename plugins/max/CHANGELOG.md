@@ -7,12 +7,18 @@
 - Unattended runs decide one open decision: the routine patch version bump (yaadgaar `#265`, Max's ruling "(b)
   Unattended decides it"). `versionBumpOnly` (script code in the engine) passes only when the sealed plan's Open
   decisions section counts exactly 1, is known and not truncated, its whole text is the one line
-  `- Version bump: A.B.C -> A.B.D. Recommended: A.B.D.` (ASCII, no leading zeros, `D = C + 1`), and the plan has
-  exactly one `version_bump` repo obligation. The run then records `open_decisions: pass` in `auto_decisions` and
+  `- Version bump: A.B.C -> A.B.D. Recommended: A.B.D.` (ASCII, no leading zeros, `D = C + 1`), under exactly one
+  recognised Open decisions heading with no mention outside it, and the plan has exactly one `version_bump` repo
+  obligation whose `instruction` names both versions and no other version-like token (every token with a digit, a
+  dot and a digit must be the from or the to version). The run then records `open_decisions: pass` in `auto_decisions` and
   runs the auto gates. Plan mode, a build-mode confirm `auto` relaunch and an unattended `plan_wrong` re-plan use the
   same check; the seal counts the auto gate agents. Anything else still asks under every confirm mode (ADR-1761,
   ADR-1762): free prose, a second decision, a minor or major bump, an unknown or truncated section, no or two
   `version_bump` obligations, a CI `test_cmd` advisory, and every attended run.
+- `scripts/plan_hash.py` sections mode also prints `open_decisions_mention` (a mention outside the recognised
+  sections) and `open_decisions_headings` (the recognised heading count), in its digest; the engine types and
+  requires both. The count rules do not change (security review: a canonical line plus a second Open decisions
+  block kept the count at 1).
 - `roles/scope-and-plan.md`: a patch bump the brief does not name is the one-line Open decisions item above
   (equal text cut elsewhere in the role; 34,982 characters).
 
