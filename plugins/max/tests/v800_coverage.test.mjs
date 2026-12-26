@@ -353,7 +353,7 @@ test("8.0.0 G2: each code round runs infra:gates:r<m> (cover_diff, read-only, so
 
 test("8.0.0 G2-4: no coverage tool: not_run, and coverage stays in gates_not_run with the program's reason", async () => {
   const out = await run(happy(), ARGS);
-  assert.deepEqual(out.result.gates_not_run.map((x) => x.gate), ["mutation", "coverage", "security_scan", "held_out"]);
+  assert.deepEqual(out.result.gates_not_run.map((x) => x.gate), ["mutation", "coverage", "security_scan", "held_out", "tool_probe"]);
   assert.equal(out.result.gates_not_run.find((x) => x.gate === "coverage").reason, "no coverage tool: coverage is not on PATH");
 });
 
@@ -377,10 +377,10 @@ test("8.0.0 G2-3: a reasoned exemption passes, and coverage leaves gates_not_run
   const out = await run(happy({ script: { "infra:gates:r1": gatesStub(UNCOVERED), "role:fleet-code-judge:r1": approve(ex) } }), ARGS);
   assert.equal(out.result.status, "ok", out.result.reason);
   assert.ok(!out.labels.includes("role:fleet-coder:r2"));
-  assert.deepEqual(out.result.gates_not_run.map((x) => x.gate), ["mutation", "security_scan", "held_out"]);
+  assert.deepEqual(out.result.gates_not_run.map((x) => x.gate), ["mutation", "security_scan", "held_out", "tool_probe"]);
   // a clean ran result leaves the list too
   const clean = await run(happy({ script: { "infra:gates:r1": gatesStub({}) } }), ARGS);
-  assert.deepEqual(clean.result.gates_not_run.map((x) => x.gate), ["mutation", "security_scan", "held_out"]);
+  assert.deepEqual(clean.result.gates_not_run.map((x) => x.gate), ["mutation", "security_scan", "held_out", "tool_probe"]);
 });
 
 test("8.0.0 G2-7: an exemption with an empty or blank reason is refused (schema and script)", async () => {

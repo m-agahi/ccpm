@@ -93,6 +93,9 @@ test("9.0.2 #126 car 3: the edge sites are pinned, in source order (R3)", () => 
       "buildFromRef code.aug 1",
       "buildFromRef code.fix m",
       "buildFromRef code.fix m",
+      // 9.0.20 (#252): the real-tool probe (a plan finding re-plans, a code finding is a fix round)
+      "buildFromRef replan.judge 1",
+      "buildFromRef code.fix m",
       "buildFromRef commit.hook m",
       "buildFromRef replan.build ++state.loop.replans",
     ],

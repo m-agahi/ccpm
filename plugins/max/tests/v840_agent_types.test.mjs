@@ -158,6 +158,7 @@ const ROLE_WANT = {
   "gate-change-nonweakening-sweep": "max:judge",
   "fleet-ci-classifier": "max:judge",
   "fleet-held-out-runner": "max:judge",
+  "fleet-tool-probe": "max:judge",
 };
 
 test("8.4.0 #25: the engine names the four types once (9.0.18: and max:relay), and ROLE_AGENT maps every role to its type", () => {

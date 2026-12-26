@@ -5141,3 +5141,25 @@ that did not parse; suiteRedText then says "counts not parsed". suite_run.py cal
 ANSI stripped; any LOOSE, NODE_RE or PYQ_RE match is never not_run; the module rule needs direct_runner(argv). preNamed (a judge's suitePreFail) only gates sRetry.
 lastSuiteRed ({tree, text}, reset at each pass, set after the judge) adds the hint to codeOut's reason.
 ```
+
+### 9.0.20 (yaadgaar #252)
+
+```text
+Plan mode: wrapsToolsProblem(plan.wraps_tools) halts at gate commands (after the test_cmd allowlist); planFacts seals
+wrapsToolsOf(plan.wraps_tools) ([{tool, program}] or null); roundSnapshot carries wraps_tools only when the plan has
+tools, and relaxedReasons adds "wraps_tools dropped <tool>" (wrapsDropped, engine only); DELTA_SET lists wraps_tools.
+replan() (build mode) compares ref.plan_facts.wraps_tools with the new plan's and appends the dropped tools to
+p.relaxed before commitPlanAndRef seals it. buildFromRef: wrapsTools = wrapsToolsOf(pf.wraps_tools) (a malformed
+sealed value halts at commands), probeOff the not_run reason. The code round's reserve and roundNeed add 2 when
+wrapsTools && !updRound. After got.end() (every approve converter and hookGate passed), before the commit:
+toolProbe(wrapsTools, rk, {common, criteria, test_cmd, plan_commit, code_tree}, jc.state, mainWt, hashedFiles):
+a terraform-family name (FORBIDDEN_WORD_RE) is not_run before any agent; else resetBuild, reserve(2), the role agent
+(JUDGE_AGENT, scratch_copy_cmd with FLEET_SCRATCH_RUN_DEADLINE=300, tool_check_cmd = progCmd scratch_copy which
+<worktree> <sorted names json>), the fp-post hasher against jc.state (judge mutated worktree: fingerprint stop), the
+role checks, then tool_check: programProblem + relayDigestOk(progKeys("scratch_copy:which")) + exact args + exactly
+the names, each a boolean, else contract. An absent tool is not_run; fixtures (at most 5, unique ids, shape and result
+enums, a wrong one with target code or plan and a finding of 1-2000 chars, else target null) off schema is contract.
+Wrong fixtures: state.gates.tool_probe failed, return {code, plan, ids}; else fewer than 3 that ran is not_run, else
+ran. The caller: a plan finding takes edge replan.judge then planWrong("tool-probe"); a code finding is fix_code
+(lastRoundGate tool_probe, edge code.fix). GATE_DEFAULTS gains tool_probe (TOOL_PROBE_NOT_RUN). MAX_TEST_ROUNDS 2.
+```

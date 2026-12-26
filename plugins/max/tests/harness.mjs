@@ -31,7 +31,7 @@ export const AGENT_TYPES = ["max:judge", "max:builder", "max:infra-writer", "max
 export const WANT_AGENT = [
   [/^role:(scope-and-plan|fleet-test-writer|fleet-coder)(:|$)/, "max:builder"],
   [/^role:fleet-pr-opener(:|$)/, "max:infra-writer"],
-  [/^role:(plan-audit|fleet-test-judge|fleet-code-judge|fleet-intent-judge|pr-review|gate-change-nonweakening-sweep|fleet-ci-classifier|fleet-held-out-runner)(:|$)/, "max:judge"],
+  [/^role:(plan-audit|fleet-test-judge|fleet-code-judge|fleet-intent-judge|pr-review|gate-change-nonweakening-sweep|fleet-ci-classifier|fleet-held-out-runner|fleet-tool-probe)(:|$)/, "max:judge"],
   [/^infra:yaadgaar-writeback/, "max:yaadgaar-writer"],
   [/^infra:comments-post/, "max:infra-writer"],
   [/^infra:push-probe/, "max:judge"],
@@ -126,7 +126,7 @@ export function inputsOf(prompt) {
   }
 }
 
-// The twelve fleet roles (5.0.0, R1; their prompts ship as plugins/max/roles/<role>.md; 8.0.0 G4: + the held-out runner).
+// The thirteen fleet roles (5.0.0, R1; their prompts ship as plugins/max/roles/<role>.md; 8.0.0 G4: + the held-out runner; 9.0.20: + the real-tool probe).
 export const ROLE_NAMES = [
   "scope-and-plan",
   "plan-audit",
@@ -140,6 +140,8 @@ export const ROLE_NAMES = [
   "gate-change-nonweakening-sweep",
   "fleet-ci-classifier",
   "fleet-held-out-runner",
+  // 9.0.20 (yaadgaar #252)
+  "fleet-tool-probe",
 ];
 export const ROLES_SRC = join(HERE, "..", "roles");
 // the shipped role file text, by role
@@ -179,6 +181,7 @@ export const REQUIRED_DEFAULTS = {
   "gate-change-nonweakening-sweep": { verdict: "non_weakening", units: [], findings: [] },
   "fleet-ci-classifier": { checks: [] },
   "fleet-held-out-runner": { store: "missing", store_digest: null, results: null },
+  "fleet-tool-probe": { tool_check: null, fixtures: [] },
 };
 
 // The skill passes a fresh run_nonce on every invocation; scenario args that
@@ -1587,7 +1590,7 @@ export function verifyStub(store) {
 // script's own check (its PROGRAM_SHA256 table entry, 4.0.1) meets the file's. A stub that
 // names a program, or a __raw stub, is left alone.
 export const SCRIPTS_SRC = join(HERE, "..", "scripts");
-export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/max/9.0.19/scripts";
+export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/max/9.0.20/scripts";
 const GEN = await import(join(SCRIPTS_SRC, "gen.mjs"));
 // [[program name, sha256 the workflow's PROGRAM_SHA256 table holds]] (4.0.1)
 export const PROGRAMS = Object.entries(GEN.programs(SOURCE));

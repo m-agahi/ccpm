@@ -28,6 +28,7 @@ const ROLES=[
 "gate-change-nonweakening-sweep",
 "fleet-ci-classifier",
 "fleet-held-out-runner",
+"fleet-tool-probe",
 ];
 const TIERS=["fable","opus","sonnet","haiku"];
 // INFRA_TIER_BEGIN
@@ -109,7 +110,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.19";
+const FLEET_VERSION="9.0.20";
 const PLUGIN_NAME="max";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -127,6 +128,7 @@ const REQUIRED_ON_OK={
 "gate-change-nonweakening-sweep":["verdict","units","findings"],
 "fleet-ci-classifier":["checks"],
 "fleet-held-out-runner":["store","store_digest","results"],
+"fleet-tool-probe":["tool_check","fixtures"],
 };
 const CI_CAUSES="diff pre_existing flaky infra".split(" ");
 const CHANGE_KINDS=["bug_fix","feature","refactor","chore"];
@@ -207,6 +209,7 @@ const ROLE_AGENT={
 "gate-change-nonweakening-sweep":JUDGE_AGENT,
 "fleet-ci-classifier":JUDGE_AGENT,
 "fleet-held-out-runner":JUDGE_AGENT,
+"fleet-tool-probe":JUDGE_AGENT,
 };
 const LEDGER_PROJECT_RE=/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const MAX_AGENTS=100;
@@ -227,6 +230,8 @@ const ID_KINDS=["ledger","yaadgaar","jira","github","codeberg"];
 const LEDGER_KINDS=["ledger","yaadgaar"];
 const PROPOSED_RE=/Proposed plan change:\s*(.+?)\s*$/m;
 const MUTANT_TARGETS=["tests","code","equivalent"];
+const PROBE_SHAPES=["empty","declaration_only","alt_config","large","other"];
+const PROBE_RESULTS=["ok","wrong","not_run"];
 const ADVISORY_IDS="os_exit coverage_api settrace setprofile monitoring self_hash atexit_status coverage_lock uv_sources uv_index coverage_entry_point coverage_path sitecustomize usercustomize pth venv pyvenv_cfg".split(" ");
 const HUNK_RE=/^@@ -\d{1,9}(?:,\d{1,9})? \+\d{1,9}(?:,\d{1,9})? @@/;
 const ADV_CHAR_RE=/(?! )[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Zs}\x60<>]/u;
@@ -414,6 +419,7 @@ type:"object",
 properties:{command:STR,paths_placeholder:STR,env:{type:"object",additionalProperties:STR},tools:STRS},
 required:["command"],
 },
+wraps_tools:{type:["array","null"],items:{type:"object",properties:{tool:STR,program:STR},required:["tool","program"]}},
 held_out_examples:ANY_ARRAY,
 tldr:STR,
 plan_diff:STRS,
@@ -549,6 +555,17 @@ findings:REVIEW_FINDINGS,
 store:{type:"string",enum:["ok","missing","mismatch","error","timeout","sandbox"]},
 store_digest:STR_OR_NULL,
 results:{type:["array","null"],items:{type:"object",properties:{criterion:STR,index:INT,pass:BOOL}}},
+}),
+"fleet-tool-probe":roleSchema({
+tool_check:{type:["object","null"]},
+fixtures:{
+type:"array",
+items:{
+type:"object",
+properties:{id:STR,shape:{type:"string",enum:PROBE_SHAPES},result:{type:"string",enum:PROBE_RESULTS},target:{type:["string","null"],enum:["code","plan",null]},finding:STR_OR_NULL},
+required:["id","shape","result","target","finding"],
+},
+},
 }),
 };
 const STRICT={};
@@ -1130,6 +1147,29 @@ i=close+1;
 }
 return{tokens};
 }
+const WRAPS_TOOL_RE=/^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$/;
+function wrapsToolsProblem(w){
+if(w===undefined||w===null)return null;
+if(!Array.isArray(w)||w.length>4)return"at most 4 entries in a list";
+const seen=[];
+for(let i=0;i<w.length;i++){
+const e=w[i];
+if(!e||typeof e!=="object"||Array.isArray(e))return"entry "+i+" is not an object";
+if(typeof e.tool!=="string"||!WRAPS_TOOL_RE.test(e.tool))return"entry "+i+": tool must be a plain name ([A-Za-z0-9_.+-], at most 64)";
+if(typeof e.program!=="string"||!e.program||e.program.length>200||e.program.startsWith("/")||e.program.split("/").some((x)=>x===""||x==="."||x==="..")||fencePathProblem(e.program))
+return"entry "+i+": program must be a relative repo path with no empty or dot segment";
+if(seen.indexOf(e.tool)>=0)return"tool "+e.tool+" is listed twice";
+seen.push(e.tool);
+}
+return null;
+}
+function wrapsToolsOf(w){
+return Array.isArray(w)&&w.length&&!wrapsToolsProblem(w)?w.map((e)=>({tool:e.tool,program:e.program})):null;
+}
+function wrapsDropped(before,after){
+const now=(Array.isArray(after)?after:[]).map((e)=>e&&e.tool);
+return(Array.isArray(before)?before:[]).map((e)=>e&&e.tool).filter((x)=>typeof x==="string"&&now.indexOf(x)<0).map((x)=>"wraps_tools dropped "+x);
+}
 function testCmdProblem(tc){
 const cmd=tc&&tc.command;
 if(typeof cmd!=="string"||!cmd.trim())return"no command";
@@ -1437,7 +1477,7 @@ const PROGRAM_SHA256 = {
 "runner_cfg": "b93b83358a0b701eb365a3123f1538477eed10e55187cf9f770da12b0a7d5657",
 "runtime_docs": "b92a6e5a65ecfce2bb791ac7c72123fc1fab30241e2e2b3808ffb96c0b052708",
 "sandbox": "4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b",
-"scratch_copy": "b8cbc0bab42262b279c24eacd19ccb8c4a9ab48e9a6ad07cf15b2fc9c6f632d9",
+"scratch_copy": "d8c98177c1bdd8532531dbec336473ad582fbd8baf7291f4f71e6f3f1f3a1625",
 "script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
@@ -1463,10 +1503,11 @@ const ROLE_SHA256 = {
 "fleet-pr-opener": "3d091d4e2093f5b58c511bd4ebcb3806e24a00569e53967a30806d811dcbe054",
 "fleet-test-judge": "98db5cc93ce660810f9a4d59fb54c7abeab8e35cc1b66e82a9a1b6fb624d49a2",
 "fleet-test-writer": "0b5c7b55d736e5886467726c38114e12b1162770575cad9152e29b99eebbb32f",
+"fleet-tool-probe": "cd5f88619c556e8b32468c750f96992e2ba797d8c9d962a42c5ac860d383a027",
 "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
-"plan-audit": "061c3b74847bd794c3591e3221d44e2a11e8f793e4e79e6fde26f6f3565f82ea",
+"plan-audit": "c6a8eb0d332ee24ac6c72d0f6d2e20eceac7ace36bdf79f4e23ba1edab6e104b",
 "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
-"scope-and-plan": "7a48018b71ed32806586876b404d4edc30f2467d06e7a0da11e7d83de8b951d5"
+"scope-and-plan": "1d4e2dd3fd812749d0e85399de0abb66d2570596a35f2d2deed94688947c8d8d"
 };
 // ROLE_SHA256_END
 // ROLE_DISPATCH_BEGIN
@@ -1479,6 +1520,7 @@ const ROLE_DISPATCH = {
 "fleet-pr-opener": "DISPATCH: model=sonnet (fallback=opus)",
 "fleet-test-judge": "DISPATCH: model=opus (fallback=sonnet)",
 "fleet-test-writer": "DISPATCH: model=sonnet (fallback=opus)",
+"fleet-tool-probe": "DISPATCH: model=opus (fallback=sonnet)",
 "gate-change-nonweakening-sweep": "DISPATCH: model=opus (fallback=sonnet)",
 "plan-audit": "DISPATCH: model=fable (fallback=opus)",
 "pr-review": "DISPATCH: model=opus (fallback=sonnet)",
@@ -1594,6 +1636,7 @@ const PROGRAM_KEYS={
 "suite_run":["status","reason","tree","exit_code","timed_out","passed","failed","errors","args"],
 "held_out:write":["sha256","count","per_criterion","dropped","args"],
 "held_out:show":["examples","sha256","store_digest","args"],
+"scratch_copy:which":["tools","args"],
 "gh_identity":["origin","repos","args"],
 "hasher":["fingerprint","hashes","scripts","rc_none","own_refs","foreign_refs"],
 "hasher:base":["fingerprint","hashes","changed","added","scripts","rc_none","own_refs","foreign_refs"],
@@ -3121,7 +3164,7 @@ const STATES=[
 const EDGES={
 "plan.audit":["PLAN","PLAN",2],
 "plan.secret":["PLAN","PLAN",1],
-"tests.fix":["TESTS","TESTS",3],
+"tests.fix":["TESTS","TESTS",2],
 "code.fix":["CODE","CODE",3],
 "code.tests":["CODE","TESTS",3],
 "code.suite":["CODE","CODE",3],
@@ -4503,7 +4546,7 @@ return(base||"")+(n===0?"":n===1?":audit-fix":":audit-fix-"+n);
 }
 const DELTA_LISTS={criteria:"id",changed_symbols:"symbol",repo_obligations:"id"};
 const DELTA_OWN=["status","reason","role_file","shared_file","artefacts","memory_notes"];
-const DELTA_SET=["est_diff_lines","new_behaviour","change_kind","component","merge_after","touches_gate","allowed_additions","test_cmd",HELD_OUT_KEY,"tldr","plan_diff","fleet_estimate"];
+const DELTA_SET=["est_diff_lines","new_behaviour","change_kind","component","merge_after","touches_gate","allowed_additions","test_cmd","wraps_tools",HELD_OUT_KEY,"tldr","plan_diff","fleet_estimate"];
 const DELTA_REQUIRED=[HELD_OUT_KEY,"tldr","plan_diff"];
 const DELTA_MAX=500;
 function jclone(v){
@@ -4624,6 +4667,7 @@ return{
 change_kind:plan&&CHANGE_KINDS.indexOf(plan.change_kind)>=0?plan.change_kind:null,
 new_behaviour:plan&&typeof plan.new_behaviour==="boolean"?plan.new_behaviour:null,
 criteria:crit.filter((c)=>c&&typeof c==="object"&&!Array.isArray(c)).map((c)=>({id:String(c.id||""),text:String(c.text||"")})),
+...(wrapsToolsOf(plan&&plan.wraps_tools)?{wraps_tools:wrapsToolsOf(plan.wraps_tools)}:{}),
 };
 }
 function relaxedReasons(prior,now){
@@ -4632,6 +4676,7 @@ if(!r0||typeof r0!=="object"||Array.isArray(r0)||!Array.isArray(r0.criteria))ret
 const out=[];
 if(now.change_kind==="bug_fix"&&r0.change_kind!=="bug_fix")out.push("change_kind "+r0.change_kind+"\u2192bug_fix");
 if(r0.new_behaviour!==false&&now.new_behaviour===false)out.push("new_behaviour "+r0.new_behaviour+"\u2192false");
+out.push(...wrapsDropped(r0.wraps_tools,now.wraps_tools));
 const named={};
 for(const f of Array.isArray(prior.findings)?prior.findings:[])if(f&&typeof f.criterion==="string")named[f.criterion.trim()]=true;
 for(const c0 of r0.criteria){
@@ -5317,6 +5362,8 @@ ctx=Object.assign({},ctx,{validatedOut:drift.length?null:outSnap});
 const tc0=plan.test_cmd&&typeof plan.test_cmd==="object"&&typeof plan.test_cmd.command==="string"&&plan.test_cmd.command.trim()?plan.test_cmd:null;
 const tcProblem=tc0?testCmdProblem(tc0):null;
 if(tcProblem)halt("s","needs_human","test_cmd refused: "+tcProblem+": "+JSON.stringify(tc0.command),"commands");
+const wtProblem=wrapsToolsProblem(plan.wraps_tools);
+if(wtProblem)halt("s","needs_human","wraps_tools refused: "+wtProblem,"commands");
 for(const c of plan.criteria){
 const ta=criterionTestArgsProblem(tc0,c);
 if(ta)halt("s","needs_human","criterion "+String((c&&c.id)||"")+" "+ta,"commands");
@@ -5359,6 +5406,7 @@ changed_symbols:cs.clean,
 remote_url:validRemoteUrl(ctx.remoteUrl)?ctx.remoteUrl:null,
 runtime_docs:ctx.runtimeDocs,
 merge_after:typeof plan.merge_after==="string"&&plan.merge_after.trim()?plan.merge_after.trim():null,
+wraps_tools:wrapsToolsOf(plan.wraps_tools),
 };
 gate(
 "plan: test_cmd "+JSON.stringify(plan.test_cmd.command)+", "+obligations.length+" repo obligation(s)"+
@@ -6491,7 +6539,8 @@ enter("REPLAN");
 const{ref,brief,names,lay,common,date,history,remoteSlug,remoteUrl,runtimeDocs}=ctx;
 const who=ctx.source||"code-judge";
 if(!ctx.findings.length)halt("s","needs_human",who+" verdict plan_wrong without a plan finding");
-const proposed=proposedChanges(ctx.findings,gate);
+const probeText=(f)=>"real-tool probe: fixture "+f.fixture+" ("+f.shape+"): finding text withheld (it may quote output of the code under test); the re-plan's plan_diff says what changed";
+const proposed=who==="tool-probe"?ctx.findings.map(probeText):proposedChanges(ctx.findings,gate);
 gate(who+" verdict plan_wrong: "+proposed.join("; "));
 const n=history.replans+1;
 const superseded=lay.branch+"--superseded-"+n;
@@ -6527,6 +6576,13 @@ runtimeDocs,
 suffix:":replan",
 maxRounds:0,
 });
+const wdr=wrapsDropped(ref.plan_facts.wraps_tools,p.planFacts.wraps_tools);
+if(wdr.length){
+p.relaxed=p.relaxed.concat(wdr.filter((x)=>p.relaxed.indexOf(x)<0));
+gate("re-plan relaxed: "+wdr.join("; "));
+const ws=(state.warnings=state.warnings||[]);
+ws.push(...wdr.map((x)=>({gate:"re-plan-relaxed",criterion:null,round:0,reason:x})));
+}
 const pc=await commitPlanAndRef({
 worktree:replanWt,
 branch:null,
@@ -6601,7 +6657,7 @@ return{build:[ctx.input,date,pc.tiny,lay,ctx.ws,{rerunGates:false,intent:g.inten
 }
 return{out:awaiting(who+" plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref",p,pc,Object.assign({
 proposed_plan_change:proposed,
-plan_findings:ctx.findings,
+plan_findings:who==="tool-probe"?ctx.findings.map((f)=>({target:f.target,criterion:f.criterion,finding:probeText(f)})):ctx.findings,
 superseded_ref:superseded,
 superseded_tree_ref:supersededTree,
 superseded_head:ctx.expectedHead,
@@ -6889,7 +6945,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "71e9e69d54107c4e695b29679ea81c517cb1ef8c1f1671af076cd61c4a174441";
+const RUN_SHA256 = "d88c84358156c10a003878e64e76857ac0c11dbf06cdb8d7992d1972d7b46a4a";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

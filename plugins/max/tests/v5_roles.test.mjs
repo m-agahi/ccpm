@@ -22,7 +22,7 @@ import { SOURCE, ARGS, happy, run, runOne, spawnSync, inputsOf, ROLE_NAMES, ROLE
 async function realProbe(mutate) {
   const home = mkdtempSync(join(tmpdir(), "fleet-roles-probe-"));
   try {
-    const ver = join(home, ".claude", "plugins", "cache", "mkt", "max", "9.0.19");
+    const ver = join(home, ".claude", "plugins", "cache", "mkt", "max", "9.0.20");
     mkdirSync(join(ver, "scripts"), { recursive: true });
     for (const [n] of PROGRAMS) cpSync(join(SCRIPTS_SRC, n + ".py"), join(ver, "scripts", n + ".py"));
     cpSync(ROLES_SRC, join(ver, "roles"), { recursive: true });
@@ -262,7 +262,7 @@ test("5.0.0 R1: plan mode seals history.preflight {fleet_version, role_sha256}, 
   assert.equal(out.result.status, "awaiting_confirmation", out.result.reason);
   const p = JSON.parse(s.__store[out.result.plan_ref.plan_commit]).history.preflight;
   assert.deepEqual(Object.keys(p).sort(), ["fleet_version", "role_sha256"]);
-  assert.equal(p.fleet_version, "9.0.19");
+  assert.equal(p.fleet_version, "9.0.20");
   assert.deepEqual(p.role_sha256, PIN);
 });
 
@@ -309,7 +309,7 @@ test("5.0.0 R1 real execution: the probe, run by bash over a real plugin cache, 
   const ok = await realProbe();
   assert.equal(ok.result.status, "awaiting_confirmation", ok.result.reason);
   // 8.0.0 (G4): twelve
-  assert.ok(ok.logs.some((l) => /all 12 role files at their ROLE_SHA256 pins/.test(l)));
+  assert.ok(ok.logs.some((l) => /all 13 role files at their ROLE_SHA256 pins/.test(l)));
   const cases = [
     [(d) => writeFileSync(join(d, "plan-audit.md"), ROLE_TEXT["plan-audit"] + "x"), /plan-audit\.md hashes [0-9a-f]{64}, not /],
     [(d) => writeFileSync(join(d, "extra.md"), "x"), /extra\.md is not a shipped role file/],

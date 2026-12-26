@@ -149,6 +149,9 @@ function requiredAt(schema, slot) {
 test("4.0.2 1997: every shipped program a prompt can run has a PROGRAM_SLOTS entry (discovered from the source)", () => {
   const names = new Set();
   for (const m of SOURCE.matchAll(/progCmd\("([a-z_]+)"/g)) names.add(m[1]);
+  // 9.0.20 (#252): the real-tool probe role runs scratch_copy.py which through progCmd; toolProbe checks its tool_check
+  // (program pin, digest, args) itself: a role's program, no infra slot (scratch_copy stays roleRun below)
+  if (/tool_check_cmd: progCmd\("scratch_copy", \["which"\]/.test(SOURCE)) names.delete("scratch_copy");
   // the wrappers and the preflight's hand-built command (scripts_dir is not resolved yet)
   if (/\nfunction planHashCmd\([^]*?progCmd\("plan_hash"/.test(SOURCE)) names.add("plan_hash");
   if (/\nfunction planRefsCmd\([^]*?progCmd\("plan_ref"/.test(SOURCE)) names.add("plan_ref");

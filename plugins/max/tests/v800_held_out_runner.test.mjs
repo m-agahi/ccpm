@@ -81,10 +81,11 @@ const decoded = (prompt) => {
 const hoGate = (out) => out.result.gates_not_run && out.result.gates_not_run.find((g) => g.gate === "held_out");
 
 test("8.0.0 G4-6: the twelfth role ships: ROLE_COUNT, ROLES, REQUIRED_ON_OK, the schema, the DISPATCH line, the README list", () => {
-  assert.equal(ROLE_COUNT, 12);
-  assert.equal(ROLE_NAMES.length, 12);
+  // 9.0.20 (#252): 13, the real-tool probe after the runner
+  assert.equal(ROLE_COUNT, 13);
+  assert.equal(ROLE_NAMES.length, 13);
   assert.ok(ROLE_NAMES.includes(RUNNER));
-  assert.match(SOURCE, /\n  "fleet-held-out-runner",\n\];/, "ROLES ends with the runner");
+  assert.match(SOURCE, /\n  "fleet-held-out-runner",\n  \/\/ 9\.0\.20 \(yaadgaar #252\)[^\n]*\n  "fleet-tool-probe",\n\];/, "ROLES: the runner, then the probe");
   assert.match(SOURCE, /"fleet-held-out-runner": \["store", "store_digest", "results"\]/, "REQUIRED_ON_OK");
   assert.match(SOURCE, /"fleet-held-out-runner": "DISPATCH: model=sonnet \(fallback=opus\)"/);
   const t = readFileSync(join(HERE, "..", "roles", RUNNER + ".md"), "utf8");
@@ -93,7 +94,7 @@ test("8.0.0 G4-6: the twelfth role ships: ROLE_COUNT, ROLES, REQUIRED_ON_OK, the
   assert.match(t, /<held_out_cmd> show <task_id> <plan_sha256> <held_out\.sha256>/);
   assert.match(t, /scratch_copy_cmd> make <worktree> <plan_commit>/);
   const readme = readFileSync(join(HERE, "..", "README.md"), "utf8");
-  assert.match(readme, /twelve role prompts/);
+  assert.match(readme, /thirteen role prompts/);
   assert.match(readme, /`fleet-held-out-runner`/);
   // 8.0.0 (G4): one more capped agent per code round
   assert.match(SOURCE, /reserve\(11 \+ \(planFacts\.changed_symbols/);

@@ -55,6 +55,8 @@ const ROLES = [
   "fleet-ci-classifier",
   // 8.0.0 (G4, ADR-1152): runs the sealed held-out examples in a scratch copy
   "fleet-held-out-runner",
+  // 9.0.20 (yaadgaar #252): runs the changed program with the real tools it wraps, on fixtures beyond the plan's examples
+  "fleet-tool-probe",
 ];
 // ONLY_ENGINE_BEGIN
 const TIERS = ["fable", "opus", "sonnet", "haiku"];
@@ -170,7 +172,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "9.0.19";
+const FLEET_VERSION = "9.0.20";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "max";
 // ONLY_ENGINE_BEGIN
@@ -192,6 +194,7 @@ const REQUIRED_ON_OK = {
   "gate-change-nonweakening-sweep": ["verdict", "units", "findings"],
   "fleet-ci-classifier": ["checks"],
   "fleet-held-out-runner": ["store", "store_digest", "results"],
+  "fleet-tool-probe": ["tool_check", "fixtures"],
 };
 // 2034: the only labels the CI classifier can give
 const CI_CAUSES = "diff pre_existing flaky infra".split(" ");
@@ -342,6 +345,7 @@ const ROLE_AGENT = {
   "gate-change-nonweakening-sweep": JUDGE_AGENT,
   "fleet-ci-classifier": JUDGE_AGENT,
   "fleet-held-out-runner": JUDGE_AGENT,
+  "fleet-tool-probe": JUDGE_AGENT,
 };
 const LEDGER_PROJECT_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 // ONLY_RUN_BEGIN
@@ -355,8 +359,9 @@ const MAX_AGENTS = 100;
 // Build resets, path checks, the PR tail and the run-state writers after the PR is open sit outside the cap.
 const REVIEW_AGENTS = 7;
 const OPEN_PR_SHIP_AGENTS = 1 + 3 + 2 + REVIEW_AGENTS + 1;
-// per test-loop entry (initial, and each fix_tests re-entry)
-const MAX_TEST_ROUNDS = 3;
+// per test-loop entry (initial, and each fix_tests re-entry); 9.0.20 (yaadgaar #252): 3 -> 2, the saved agents pay
+// for the real-tool probe
+const MAX_TEST_ROUNDS = 2;
 // total coder rounds; a fix_tests detour counts as one
 const MAX_CODE_ROUNDS = 3;
 // ONLY_RUN_END
@@ -405,11 +410,16 @@ const SCRIPT_FINDINGS_NOT_RUN = { status: "not_run", reason: "fleet v2: mutation
 // own result is in its key, and the role reads only those
 const SCRIPT_FINDINGS_GATES = { status: "not_run", reason: "fleet v2: the top level is no gate; see coverage, mutation and security" };
 // 8.0.0 (G1, ADR-1316): the gates gates_not_run lists unless a digest-checked ran result of this code round exists
-const GATE_DEFAULTS = [["mutation", SCRIPT_FINDINGS_NOT_RUN], ["coverage", SCRIPT_FINDINGS_NOT_RUN], ["security_scan", SCRIPT_FINDINGS_NOT_RUN], ["held_out", HELD_OUT_NOT_RUN]];
+// 9.0.20 (yaadgaar #252): the real-tool probe, run only for a plan that declares wraps_tools
+const TOOL_PROBE_NOT_RUN = { status: "not_run", reason: "the plan declares no wrapped tool" };
+const GATE_DEFAULTS = [["mutation", SCRIPT_FINDINGS_NOT_RUN], ["coverage", SCRIPT_FINDINGS_NOT_RUN], ["security_scan", SCRIPT_FINDINGS_NOT_RUN], ["held_out", HELD_OUT_NOT_RUN], ["tool_probe", TOOL_PROBE_NOT_RUN]];
 const GATE_STATUS = ["ran", "partial", "not_run"];
 const GATES3 = ["coverage", "mutation", "security_scan"];
 // ONLY_RUN_END
 const MUTANT_TARGETS = ["tests", "code", "equivalent"];
+// 9.0.20 (yaadgaar #252): the probe's fixture shapes and results
+const PROBE_SHAPES = ["empty", "declaration_only", "alt_config", "large", "other"];
+const PROBE_RESULTS = ["ok", "wrong", "not_run"];
 // 8.9.17 (#133): the code judge's advisory tamper signature ids (step 9 of its role), at most 20 entries
 const ADVISORY_IDS = "os_exit coverage_api settrace setprofile monitoring self_hash atexit_status coverage_lock uv_sources uv_index coverage_entry_point coverage_path sitecustomize usercustomize pth venv pyvenv_cfg".split(" ");
 const HUNK_RE = /^@@ -\d{1,9}(?:,\d{1,9})? \+\d{1,9}(?:,\d{1,9})? @@/;
@@ -694,6 +704,8 @@ const SCHEMAS = {
       properties: { command: STR, paths_placeholder: STR, env: { type: "object", additionalProperties: STR }, tools: STRS },
       required: ["command"],
     },
+    // 9.0.20 (yaadgaar #252): optional; the external tools the changed program runs (wrapsToolsProblem checks them)
+    wraps_tools: { type: ["array", "null"], items: { type: "object", properties: { tool: STR, program: STR }, required: ["tool", "program"] } },
     // stripped on receipt (HELD_OUT_KEY)
     held_out_examples: ANY_ARRAY,
     tldr: STR,
@@ -839,6 +851,18 @@ const SCHEMAS = {
     store: { type: "string", enum: ["ok", "missing", "mismatch", "error", "timeout", "sandbox"] },
     store_digest: STR_OR_NULL,
     results: { type: ["array", "null"], items: { type: "object", properties: { criterion: STR, index: INT, pass: BOOL } } },
+  }),
+  // 9.0.20 (yaadgaar #252): tool_check is scratch_copy.py which's own output (digest-checked); toolProbe checks the rest
+  "fleet-tool-probe": roleSchema({
+    tool_check: { type: ["object", "null"] },
+    fixtures: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { id: STR, shape: { type: "string", enum: PROBE_SHAPES }, result: { type: "string", enum: PROBE_RESULTS }, target: { type: ["string", "null"], enum: ["code", "plan", null] }, finding: STR_OR_NULL },
+        required: ["id", "shape", "result", "target", "finding"],
+      },
+    },
   }),
 };
 const STRICT = {};
@@ -1541,6 +1565,35 @@ function splitTestCmd(cmd) {
   }
   return { tokens };
 }
+// 9.0.20 (yaadgaar #252): the plan's wraps_tools ([{tool, program}], null or absent: none). A terraform-family tool
+// name is accepted here (refusing it would over-refuse a plan); the build gives it not_run before any agent
+const WRAPS_TOOL_RE = /^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$/;
+function wrapsToolsProblem(w) {
+  if (w === undefined || w === null) return null;
+  if (!Array.isArray(w) || w.length > 4) return "at most 4 entries in a list";
+  const seen = [];
+  for (let i = 0; i < w.length; i++) {
+    const e = w[i];
+    if (!e || typeof e !== "object" || Array.isArray(e)) return "entry " + i + " is not an object";
+    if (typeof e.tool !== "string" || !WRAPS_TOOL_RE.test(e.tool)) return "entry " + i + ": tool must be a plain name ([A-Za-z0-9_.+-], at most 64)";
+    if (typeof e.program !== "string" || !e.program || e.program.length > 200 || e.program.startsWith("/") || e.program.split("/").some((x) => x === "" || x === "." || x === "..") || fencePathProblem(e.program))
+      return "entry " + i + ": program must be a relative repo path with no empty or dot segment";
+    if (seen.indexOf(e.tool) >= 0) return "tool " + e.tool + " is listed twice";
+    seen.push(e.tool);
+  }
+  return null;
+}
+// the sealed form: [{tool, program}] or null (none)
+function wrapsToolsOf(w) {
+  return Array.isArray(w) && w.length && !wrapsToolsProblem(w) ? w.map((e) => ({ tool: e.tool, program: e.program })) : null;
+}
+// ONLY_ENGINE_BEGIN
+// the wrapped tools a later plan drops (each a relaxed re-plan)
+function wrapsDropped(before, after) {
+  const now = (Array.isArray(after) ? after : []).map((e) => e && e.tool);
+  return (Array.isArray(before) ? before : []).map((e) => e && e.tool).filter((x) => typeof x === "string" && now.indexOf(x) < 0).map((x) => "wraps_tools dropped " + x);
+}
+// ONLY_ENGINE_END
 function testCmdProblem(tc) {
   const cmd = tc && tc.command;
   if (typeof cmd !== "string" || !cmd.trim()) return "no command";
@@ -1999,7 +2052,7 @@ const PROGRAM_SHA256 = {
   "runner_cfg": "b93b83358a0b701eb365a3123f1538477eed10e55187cf9f770da12b0a7d5657",
   "runtime_docs": "b92a6e5a65ecfce2bb791ac7c72123fc1fab30241e2e2b3808ffb96c0b052708",
   "sandbox": "4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b",
-  "scratch_copy": "b8cbc0bab42262b279c24eacd19ccb8c4a9ab48e9a6ad07cf15b2fc9c6f632d9",
+  "scratch_copy": "d8c98177c1bdd8532531dbec336473ad582fbd8baf7291f4f71e6f3f1f3a1625",
   "script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
   "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
   "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
@@ -2027,10 +2080,11 @@ const ROLE_SHA256 = {
   "fleet-pr-opener": "3d091d4e2093f5b58c511bd4ebcb3806e24a00569e53967a30806d811dcbe054",
   "fleet-test-judge": "98db5cc93ce660810f9a4d59fb54c7abeab8e35cc1b66e82a9a1b6fb624d49a2",
   "fleet-test-writer": "0b5c7b55d736e5886467726c38114e12b1162770575cad9152e29b99eebbb32f",
+  "fleet-tool-probe": "cd5f88619c556e8b32468c750f96992e2ba797d8c9d962a42c5ac860d383a027",
   "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
-  "plan-audit": "061c3b74847bd794c3591e3221d44e2a11e8f793e4e79e6fde26f6f3565f82ea",
+  "plan-audit": "c6a8eb0d332ee24ac6c72d0f6d2e20eceac7ace36bdf79f4e23ba1edab6e104b",
   "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
-  "scope-and-plan": "7a48018b71ed32806586876b404d4edc30f2467d06e7a0da11e7d83de8b951d5"
+  "scope-and-plan": "1d4e2dd3fd812749d0e85399de0abb66d2570596a35f2d2deed94688947c8d8d"
 };
 // ROLE_SHA256_END
 // ONLY_ENGINE_BEGIN
@@ -2044,6 +2098,7 @@ const ROLE_DISPATCH = {
   "fleet-pr-opener": "DISPATCH: model=sonnet (fallback=opus)",
   "fleet-test-judge": "DISPATCH: model=opus (fallback=sonnet)",
   "fleet-test-writer": "DISPATCH: model=sonnet (fallback=opus)",
+  "fleet-tool-probe": "DISPATCH: model=opus (fallback=sonnet)",
   "gate-change-nonweakening-sweep": "DISPATCH: model=opus (fallback=sonnet)",
   "plan-audit": "DISPATCH: model=fable (fallback=opus)",
   "pr-review": "DISPATCH: model=opus (fallback=sonnet)",
@@ -2188,6 +2243,8 @@ const PROGRAM_KEYS = {
   // 8.0.0 (G3): show runs in G4's runner role
   "held_out:write": ["sha256", "count", "per_criterion", "dropped", "args"],
   "held_out:show": ["examples", "sha256", "store_digest", "args"],
+  // 9.0.20 (yaadgaar #252): the real-tool probe's tool check (a role field, checked in toolProbe)
+  "scratch_copy:which": ["tools", "args"],
   // 5.0.8
   "gh_identity": ["origin", "repos", "args"],
   "hasher": ["fingerprint", "hashes", "scripts", "rc_none", "own_refs", "foreign_refs"],
@@ -4389,9 +4446,9 @@ const EDGES = {
   "plan.audit": ["PLAN", "PLAN", 2],
   // a secret-like path in the plan scope re-plans once (ADR-1482): a second one is the scope stop
   "plan.secret": ["PLAN", "PLAN", 1],
-  // test judge revise, or a pre-freeze hook failure: the next test round of this testLoop (short path: 2 rounds)
-  "tests.fix": ["TESTS", "TESTS", 3],
-  // code judge fix_code, or a gate finding (contract, hash, held_out, coverage, security, mutation, obligations):
+  // test judge revise, or a pre-freeze hook failure: the next test round of this testLoop (9.0.20: 2 rounds, short path too)
+  "tests.fix": ["TESTS", "TESTS", 2],
+  // code judge fix_code, or a gate finding (contract, hash, held_out, coverage, security, mutation, obligations, tool_probe):
   // the next code round (the shared code counter state.rounds.code)
   "code.fix": ["CODE", "CODE", 3],
   // code judge fix_tests: a testLoop, then a re-freeze, then the next code round
@@ -5943,6 +6000,90 @@ async function heldOutRun(ref, m, inputs, rk = m) {
   return { status: "ran", reason: null, results: res };
 }
 
+// 9.0.20 (yaadgaar #252): the real-tool probe of an approved tree. One read-only role agent (max:judge) runs the changed
+// program with the real tools the plan's wraps_tools names, on 3 to 5 scratch fixtures, in scratch_copy.py's sandbox.
+// It reads output of the code under test, like the held-out runner and the code judge (ADR-1826 binds relay agents):
+// none of its text enters a relay prompt, a digest, the gate log or the PR body; the log holds fixed text, fixture ids
+// and shapes only. Tool presence is scratch_copy.py which's digest-checked output, never the agent's word. It can only
+// add red: a wrong fixture is a code or plan finding; an absent tool, a terraform-family tool, or fewer than
+// PROBE_MIN_RAN fixtures that ran is not_run (state.gates.tool_probe, so gates_not_run lists it). Returns {code, plan,
+// ids} (the routed findings) or null (no finding).
+const PROBE_ROLE = "fleet-tool-probe";
+// its run deadline (s, set by the engine) and its fixture counts
+const PROBE_DEADLINE = 300;
+const PROBE_MIN_RAN = 3;
+const PROBE_MAX_FIXTURES = 5;
+async function toolProbe(tools, rk, inputs, pre, worktree, files) {
+  const set = (status, reason) => {
+    state.gates.tool_probe = { status, reason, findings: [], round: state.rounds.code };
+    gate("gate tool_probe: " + status + " (" + reason + ")");
+    return null;
+  };
+  const names = Array.from(new Set(tools.map((e) => e.tool))).sort();
+  // the sandbox refuses a terraform-family program anywhere in argv: nothing could run
+  if (names.some((n) => FORBIDDEN_WORD_RE.test(n))) return set("not_run", "a terraform-family tool: the sandbox refuses it");
+  const k = "tool-probe-r" + rk;
+  await resetBuild("tool-probe:r" + rk, [k], "Code");
+  const label = "role:" + PROBE_ROLE + ":r" + rk;
+  reserve(2, label);
+  state.agents++;
+  const wa = [worktree, JSON.stringify(names)];
+  const dirs = Object.fromEntries("HOME TMPDIR XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME".split(" ").map((v) => [v, buildDirOf(k) + "/" + v]));
+  const r = await roleAgent(
+    PROBE_ROLE,
+    label,
+    rolePrompt(PROBE_ROLE, Object.assign({}, inputs, {
+      wraps_tools: tools,
+      worktree,
+      // the engine sets the run deadline (scratch_copy.py only ever lowers it)
+      scratch_copy_cmd: "FLEET_SCRATCH_RUN_DEADLINE=" + PROBE_DEADLINE + " " + scratchCopyCmd(),
+      tool_check_cmd: progCmd("scratch_copy", ["which"].concat(wa)),
+    }, roleEnv("cjudge", k, dirs))),
+    { schema: SCHEMAS[PROBE_ROLE], phase: "Code", agentType: JUDGE_AGENT },
+  );
+  const post = await hasher("hasher:fp-post:tool-probe:r" + rk, worktree, files, "Code");
+  if (!sameState(pre, post, worktree)) {
+    let what = [];
+    if (pre.fingerprint.head !== post.fingerprint.head) what.push("HEAD");
+    if (pre.fingerprint.tree !== post.fingerprint.tree) what.push("tree");
+    what = what.concat(keyNames(await expandKeys(changedKeys(pre.hashes, post.hashes, worktree), pre.hashes, post.hashes, "tool-probe:r" + rk, "Code")));
+    halt("s", "needs_human", "judge mutated worktree: " + PROBE_ROLE + " (" + label + ") changed " + logPath(what.join(", ")) + "; verdict discarded", "fingerprint");
+  }
+  // the role's own text is never logged (it may quote output of the code under test)
+  const st = r && r.status === "failed" ? "failed" : "needs_human";
+  if (!r || r.status !== "ok") halt("s", st, label + " returned " + st, "role");
+  if (roleFileProblem(PROBE_ROLE, { role_file: r.role_file }) || driftOf(PROBE_ROLE, r)) halt("s", "failed", label + ": contract drift", "contract");
+  const bad = (why) => halt("s", "failed", label + ": " + why, "contract");
+  const tc = r.tool_check;
+  const tcOk =
+    !!tc && typeof tc === "object" && !Array.isArray(tc) && !programProblem(tc, "scratch_copy") && relayDigestOk(tc, progKeys("scratch_copy:which"), "scratch_copy") && canonical(tc.args) === canonical(wa) &&
+    !!tc.tools && typeof tc.tools === "object" && !Array.isArray(tc.tools) && canonical(Object.keys(tc.tools).sort()) === canonical(names) && names.every((n) => typeof tc.tools[n] === "boolean");
+  if (!tcOk) bad("no digest-checked tool check (scratch_copy.py which on " + names.join(", ") + ")");
+  const absent = names.filter((n) => tc.tools[n] !== true);
+  if (absent.length) return set("not_run", "tool absent: " + absent.join(", "));
+  const fx = r.fixtures;
+  if (!Array.isArray(fx) || fx.length > PROBE_MAX_FIXTURES) bad("fixtures must be a list of at most " + PROBE_MAX_FIXTURES);
+  const ids = [];
+  fx.forEach((f, i) => {
+    const ok =
+      !!f && typeof f === "object" && typeof f.id === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(f.id) && ids.indexOf(f.id) < 0 && PROBE_SHAPES.indexOf(f.shape) >= 0 && PROBE_RESULTS.indexOf(f.result) >= 0 &&
+      (f.result === "wrong" ? (f.target === "code" || f.target === "plan") && typeof f.finding === "string" && !!f.finding.trim() && f.finding.length <= 2000 : f.target === null);
+    if (!ok) bad("fixture " + i + " is off the schema");
+    ids.push(f.id);
+  });
+  const wrong = fx.filter((f) => f.result === "wrong");
+  const ran = fx.filter((f) => f.result !== "not_run");
+  if (wrong.length) {
+    set("failed", wrong.length + " wrong fixture(s): " + wrong.map((f) => f.id + " (" + f.shape + ")").join(", "));
+    // fixture and shape (checked above) let replan() log and return fixed text only; finding goes to the coder or planner
+    const routed = (f) => ({ target: f.target, criterion: null, finding: "real-tool probe: fixture " + f.id + " (" + f.shape + "): " + f.finding.trim(), fixture: f.id, shape: f.shape });
+    return { code: wrong.filter((f) => f.target === "code").map(routed), plan: wrong.filter((f) => f.target === "plan").map(routed), ids: wrong.map((f) => f.id) };
+  }
+  if (ran.length < PROBE_MIN_RAN) return set("not_run", ran.length + " of " + fx.length + " fixture(s) ran (at least " + PROBE_MIN_RAN + " must)");
+  set("ran", ran.length + " of " + fx.length + " fixture(s) ran: " + ran.map((f) => f.shape).join(", "));
+  return null;
+}
+
 // 8.0.0 (G6): the augmentation round's new file: the first test-named file of its owner criterion, _mut<m> before its
 // suffix; 8.9.38 (#181): of the owner, not of the first testable criterion, so the name gives the owner back on a resume
 // 8.10.6 (#185 item 8): a test-named basename (also the frozen resume's unjudged-test check)
@@ -6461,7 +6602,7 @@ const DELTA_LISTS = { criteria: "id", changed_symbols: "symbol", repo_obligation
 // the keys of the reply itself (never merged from the base)
 const DELTA_OWN = ["status", "reason", "role_file", "shared_file", "artefacts", "memory_notes"];
 // the whole fields a delta may replace (plan_path never: a draft stays at its path)
-const DELTA_SET = ["est_diff_lines", "new_behaviour", "change_kind", "component", "merge_after", "touches_gate", "allowed_additions", "test_cmd", HELD_OUT_KEY, "tldr", "plan_diff", "fleet_estimate"];
+const DELTA_SET = ["est_diff_lines", "new_behaviour", "change_kind", "component", "merge_after", "touches_gate", "allowed_additions", "test_cmd", "wraps_tools", HELD_OUT_KEY, "tldr", "plan_diff", "fleet_estimate"];
 // review of #215 (B1, nit 1): the set keys every delta must carry. The held-out examples (whole list, for the
 // criteria as they now stand: the planner never sees the base's), the tldr Max confirms and the plan_diff the audit
 // reads; a delta without one is refused (the full re-emission)
@@ -6597,6 +6738,8 @@ function roundSnapshot(plan) {
     change_kind: plan && CHANGE_KINDS.indexOf(plan.change_kind) >= 0 ? plan.change_kind : null,
     new_behaviour: plan && typeof plan.new_behaviour === "boolean" ? plan.new_behaviour : null,
     criteria: crit.filter((c) => c && typeof c === "object" && !Array.isArray(c)).map((c) => ({ id: String(c.id || ""), text: String(c.text || "") })),
+    // 9.0.20 (yaadgaar #252): dropping a wrapped tool is a relaxed re-plan (the key only when the plan has tools)
+    ...(wrapsToolsOf(plan && plan.wraps_tools) ? { wraps_tools: wrapsToolsOf(plan.wraps_tools) } : {}),
   };
 }
 
@@ -6607,6 +6750,7 @@ function relaxedReasons(prior, now) {
   const out = [];
   if (now.change_kind === "bug_fix" && r0.change_kind !== "bug_fix") out.push("change_kind " + r0.change_kind + "\u2192bug_fix");
   if (r0.new_behaviour !== false && now.new_behaviour === false) out.push("new_behaviour " + r0.new_behaviour + "\u2192false");
+  out.push(...wrapsDropped(r0.wraps_tools, now.wraps_tools));
   const named = {};
   for (const f of Array.isArray(prior.findings) ? prior.findings : []) if (f && typeof f.criterion === "string") named[f.criterion.trim()] = true;
   for (const c0 of r0.criteria) {
@@ -7532,6 +7676,9 @@ async function planAndAudit(ctx0) {
   const tc0 = plan.test_cmd && typeof plan.test_cmd === "object" && typeof plan.test_cmd.command === "string" && plan.test_cmd.command.trim() ? plan.test_cmd : null;
   const tcProblem = tc0 ? testCmdProblem(tc0) : null;
   if (tcProblem) halt("s", "needs_human", "test_cmd refused: " + tcProblem + ": " + JSON.stringify(tc0.command), "commands");
+  // 9.0.20 (yaadgaar #252)
+  const wtProblem = wrapsToolsProblem(plan.wraps_tools);
+  if (wtProblem) halt("s", "needs_human", "wraps_tools refused: " + wtProblem, "commands");
   for (const c of plan.criteria) {
     const ta = criterionTestArgsProblem(tc0, c);
     if (ta) halt("s", "needs_human", "criterion " + String((c && c.id) || "") + " " + ta, "commands");
@@ -7583,6 +7730,8 @@ async function planAndAudit(ctx0) {
     // 8.9.14 review of 3d945e5 (1): the runtime-doc list this plan's caller check used; the build must keep it
     runtime_docs: ctx.runtimeDocs,
     merge_after: typeof plan.merge_after === "string" && plan.merge_after.trim() ? plan.merge_after.trim() : null,
+    // 9.0.20 (yaadgaar #252): the tools the build's real-tool probe runs (null: no probe)
+    wraps_tools: wrapsToolsOf(plan.wraps_tools),
   };
   gate(
     "plan: test_cmd " + JSON.stringify(plan.test_cmd.command) + ", " + obligations.length + " repo obligation(s)" +
@@ -9492,6 +9641,10 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     gate("plan ref sealed before 2.1.6: no changed_symbols; this build runs without caller coverage");
     gate("build caller check skipped: plan ref sealed before 2.1.6 (changed_symbols null)");
   }
+  // 9.0.20 (yaadgaar #252): the real-tool probe's tools (null: no probe); a ref sealed before 9.0.20 has no key
+  if (wrapsToolsProblem(pf.wraps_tools)) halt("s", "needs_human", "plan ref wraps_tools refused: " + wrapsToolsProblem(pf.wraps_tools), "commands");
+  const wrapsTools = wrapsToolsOf(pf.wraps_tools);
+  const probeOff = wrapsTools ? null : "wraps_tools" in pf ? TOOL_PROBE_NOT_RUN.reason : "a plan ref sealed with no wraps_tools key (before the probe)";
   const shortPath = isShortPath(planFacts);
   state.path = shortPath ? "short" : "full";
   const maxTestRounds = shortPath ? MAX_SHORT_TEST_ROUNDS : MAX_TEST_ROUNDS;
@@ -11421,7 +11574,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   // work (the red record still goes to the judge, and an approve on it still stops); it never leads to a commit
   let preNamed = false;
   // the capped agents a code round reserves (the same sum as its reserve() call below; the retry pass checks it)
-  const roundNeed = 11 + (planFacts.changed_symbols ? 1 : 0) + (scriptPathsOf(planFacts.repo_obligations).length ? 1 : 0);
+  // 9.0.20 (yaadgaar #252): + the real-tool probe and its fp-post hasher (2) when it runs
+  const roundNeed = 11 + (planFacts.changed_symbols ? 1 : 0) + (scriptPathsOf(planFacts.repo_obligations).length ? 1 : 0) + (wrapsTools && !updRound ? 2 : 0);
   try {
     for (;;) {
       // 9.0.15 (#253): the test-only pass runs in the last round (its number, labels r<m>t); the counter stays at its cap
@@ -11441,7 +11595,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       enter("CODE");
       lastRoundGate = null;
       lastSuiteRed = null;
-      reserve(11 + (planFacts.changed_symbols ? 1 : 0) + (scriptPathsOf(planFacts.repo_obligations).length ? 1 : 0), "code round " + m);
+      reserve(11 + (planFacts.changed_symbols ? 1 : 0) + (scriptPathsOf(planFacts.repo_obligations).length ? 1 : 0) + (wrapsTools && !updRound ? 2 : 0), "code round " + m);
       const codeInputs = Object.assign({}, common, planCtx, planFacts, {
         criteria,
         frozen_tests: frozenFiles.slice(),
@@ -11877,6 +12031,27 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         );
       }
       got.end();
+      // 9.0.20 (yaadgaar #252): the real-tool probe of the approved tree, after every scripted gate and the hook gate
+      // (nothing red reaches it), before the commit. It can only add red: a wrong fixture is plan_wrong (target plan,
+      // first) or fix_code (target code) under the existing caps; a not_run never stops the commit
+      if (!wrapsTools || updRound) {
+        state.gates.tool_probe = { status: "not_run", reason: updRound ? "not run on the forge's merge after update-branch" : probeOff, findings: [], round: state.rounds.code };
+      } else {
+        const pr = await toolProbe(wrapsTools, rk, Object.assign({}, common, { criteria, test_cmd: planFacts.test_cmd, plan_commit: planBase, code_tree: codeTree }), jc.state, mainWt, hashedFiles);
+        if (pr && pr.plan.length) {
+          edge("replan.judge", 1);
+          return planWrong("tool-probe", pr.plan, jc.state.fingerprint.head, codeTree, !!tc);
+        }
+        if (pr) {
+          // the finding text reaches the coder only; the next judge gets fixed text (the probe checks the fix again)
+          coderFindings = pr.code.map((f) => ({ target: f.target, criterion: f.criterion, finding: f.finding }));
+          judgePrior = pr.code.map((f) => ({ target: f.target, criterion: f.criterion, finding: "real-tool probe: fixture " + f.fixture + " (" + f.shape + ") was wrong; the probe runs again after your approve" }));
+          lastRoundGate = "tool_probe";
+          gate("code round " + m + ": tool_probe gate: approve -> fix_code (" + pr.ids.length + " fixture(s): " + pr.ids.join(", ") + ")");
+          edge("code.fix", m, fpCode(h, coderFindings));
+          continue;
+        }
+      }
       const subject = commitsMade ? subj.fix(m) : subj.main;
       // 7.4.0 (#61): the re-plan of an open PR: its first commit sits on the PR's head
       const prParent = !commitsMade && opt.prHead ? opt.prHead : null;
@@ -12095,7 +12270,10 @@ async function replan(ctx) {
   const { ref, brief, names, lay, common, date, history, remoteSlug, remoteUrl, runtimeDocs } = ctx;
   const who = ctx.source || "code-judge";
   if (!ctx.findings.length) halt("s", "needs_human", who + " verdict plan_wrong without a plan finding");
-  const proposed = proposedChanges(ctx.findings, gate);
+  // 9.0.20 (yaadgaar #252, security review): a real-tool probe finding may quote output of the code under test: the
+  // gate log and the result get fixed text (fixture id, shape) only; the full text goes to the planner's brief only
+  const probeText = (f) => "real-tool probe: fixture " + f.fixture + " (" + f.shape + "): finding text withheld (it may quote output of the code under test); the re-plan's plan_diff says what changed";
+  const proposed = who === "tool-probe" ? ctx.findings.map(probeText) : proposedChanges(ctx.findings, gate);
   gate(who + " verdict plan_wrong: " + proposed.join("; "));
   const n = history.replans + 1;
   const superseded = lay.branch + "--superseded-" + n;
@@ -12132,6 +12310,14 @@ async function replan(ctx) {
     suffix: ":replan",
     maxRounds: 0,
   });
+  // 9.0.20 (yaadgaar #252): a re-plan that drops a wrapped tool of the old ref is a relaxed re-plan (sealed below)
+  const wdr = wrapsDropped(ref.plan_facts.wraps_tools, p.planFacts.wraps_tools);
+  if (wdr.length) {
+    p.relaxed = p.relaxed.concat(wdr.filter((x) => p.relaxed.indexOf(x) < 0));
+    gate("re-plan relaxed: " + wdr.join("; "));
+    const ws = (state.warnings = state.warnings || []);
+    ws.push(...wdr.map((x) => ({ gate: "re-plan-relaxed", criterion: null, round: 0, reason: x })));
+  }
   const pc = await commitPlanAndRef({
     worktree: replanWt,
     branch: null,
@@ -12231,7 +12417,7 @@ async function replan(ctx) {
   }
   return { out: awaiting(who + " plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref", p, pc, Object.assign({
     proposed_plan_change: proposed,
-    plan_findings: ctx.findings,
+    plan_findings: who === "tool-probe" ? ctx.findings.map((f) => ({ target: f.target, criterion: f.criterion, finding: probeText(f) })) : ctx.findings,
     superseded_ref: superseded,
     superseded_tree_ref: supersededTree,
     superseded_head: ctx.expectedHead,
@@ -12823,7 +13009,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "71e9e69d54107c4e695b29679ea81c517cb1ef8c1f1671af076cd61c4a174441";
+const RUN_SHA256 = "d88c84358156c10a003878e64e76857ac0c11dbf06cdb8d7992d1972d7b46a4a";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

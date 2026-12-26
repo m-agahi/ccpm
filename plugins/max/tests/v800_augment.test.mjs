@@ -494,29 +494,25 @@ test("8.9.37 #180: a later round that changes a covering test so it no longer na
 test("8.9.37 #180: a later round that deletes a covering test: the judge gets the deleted test and its revise keeps the file unfrozen", async () => {
   const gone = { status: "ok", reason: "gone", verdict: "revise", routed_findings: [{ target: "tests", criterion: "AC1", finding: "test_equal_inputs is listed but missing from the file" }], checked: [] };
   const s = aug2([CTRL], { "role:fleet-test-judge:r3": gone });
-  // MAX_TEST_ROUNDS (3) per test loop: the augmentation's rounds are test rounds 2, 3 and 4
-  // 9.0.6 (yaadgaar #126 car 6): rounds 3 and 4 write new trees and round 4 gets a new finding (a repeat of an
-  // earlier round is a no-progress stop), so the augmentation's rounds run to the cap
+  // MAX_TEST_ROUNDS (9.0.20, #252: 2) per test loop: the augmentation's rounds are test rounds 2 and 3
+  // 9.0.6 (yaadgaar #126 car 6): round 3 writes a new tree (a repeat of an earlier round is a no-progress stop), so the
+  // augmentation's rounds run to the cap
   const fp3 = { head: FP_A.head, tree: "A3" };
-  const fp4 = { head: FP_A.head, tree: "A4" };
   Object.assign(s, {
     "hasher:post-writers:r3": Object.assign({}, s["hasher:post-writers:r3"], { fingerprint: fp3 }),
     "hasher:fp-post:test-judge:r3": { status: "ok", fingerprint: fp3 },
-    "role:fleet-test-writer:AC1:r4": { status: "ok", reason: "x", criterion_id: "AC1", tests: [CTRL], files: [NEW] },
-    "hasher:post-writers:r4": { status: "ok", fingerprint: fp4, changed: [NEW], hashes: AUG },
-    "role:fleet-test-judge:r4": Object.assign({}, gone, { routed_findings: [{ target: "tests", criterion: "AC1", finding: "test_equal_inputs is still missing from the file" }] }),
-    "hasher:fp-post:test-judge:r4": { status: "ok", fingerprint: fp4 },
   });
   const out = await run(s, ARGS);
   noUnscripted(out);
   assert.equal(out.result.status, "needs_human", out.result.reason);
   assert.equal(out.result.stop_gate, "rounds", out.result.reason);
-  assert.match(out.result.reason, /^test rounds exhausted \(3\) without test-judge approval/);
+  assert.match(out.result.reason, /^test rounds exhausted \(2\) without test-judge approval/);
   assert.ok(!out.build.labels.includes("hasher:freeze:f2"), "never frozen");
-  for (const l of ["role:fleet-test-judge:r3", "role:fleet-test-judge:r4"]) {
+  for (const l of ["role:fleet-test-judge:r3"]) {
     assert.ok(out.build.labels.includes(l), l);
     assert.ok(inputsOf(call(out, l).prompt).writer_outputs[0].tests.some((x) => x.name === "test_equal_inputs"), l);
   }
+  assert.ok(!out.build.labels.includes("role:fleet-test-judge:r4"), "no third augmentation round");
 });
 
 test("8.9.37 #180: the ses-portal shape: round 2 covers both survivors, round 3 reports one new test that names neither", async () => {

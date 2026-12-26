@@ -463,7 +463,7 @@ test("8.0.0 G5-2: an approve with an unruled survivor becomes fix_code; a bad ta
   assert.deepEqual(cj.script_findings.mutation, { status: "ran", reason: SURV.reason, survived: SURV.survived });
   // every survivor ruled equivalent with a reason: approve holds, mutation leaves gates_not_run
   assert.ok(!out.labels.includes("role:fleet-coder:r2"));
-  assert.deepEqual(out.result.gates_not_run.map((x) => x.gate), ["coverage", "security_scan", "held_out"]);
+  assert.deepEqual(out.result.gates_not_run.map((x) => x.gate), ["coverage", "security_scan", "held_out", "tool_probe"]);
 });
 
 test("8.0.0 G5-3: target code routes the survivor to the coder; target tests goes to the augmentation round (G6, v800_augment)", async () => {

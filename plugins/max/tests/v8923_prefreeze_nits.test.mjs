@@ -256,14 +256,14 @@ test("8.9.23 #151 (N1): the texts fit default ids: the unknown-hook stop names t
   assert.equal(u.result.stop_gate, "policy");
   assert.match(u.result.reason, /: the policy's pre_freeze_hooks id\(s\) cannot run at the pre-commit stage: nope: not in \.pre-commit-config\.yaml; fix the policy file or the config/);
   const FAIL = fmtOut([["tests/test_a.py", "cargo-fmt"]], ["cargo-fmt"], ["cargo-fmt"]);
-  const s = happy({ script: Object.assign({ "infra:policy": policyWith(undefined), "infra:format-tests:r1": FAIL, "infra:format-tests:r2": FAIL, "infra:format-tests:r3": FAIL }, round(2, ["AC1"]), round(3, ["AC1"])) });
+  const s = happy({ script: Object.assign({ "infra:policy": policyWith(undefined), "infra:format-tests:r1": FAIL, "infra:format-tests:r2": FAIL }, round(2, ["AC1"])) });
   // 9.0.6 (yaadgaar #126 car 6): each round's writers leave a new tree (an unchanged tree is a no-progress stop), so
-  // the hook failure runs to the last round
-  for (const n of [2, 3]) s["hasher:post-writers:r" + n].fingerprint = { head: FP_TESTS.head, tree: "TW" + n };
+  // the hook failure runs to the last round (9.0.20, #252: round 2 of 2)
+  for (const n of [2]) s["hasher:post-writers:r" + n].fingerprint = { head: FP_TESTS.head, tree: "TW" + n };
   const out = await run(s, ARGS);
   noUnscripted(out);
   assert.equal(out.result.stop_gate, "rounds");
-  assert.match(out.result.reason, /: pre-freeze checks still fail after 3 test round\(s\): tests\/test_a\.py \(cargo-fmt\); a test file is never frozen while a checked hook fails on it/);
+  assert.match(out.result.reason, /: pre-freeze checks still fail after 2 test round\(s\): tests\/test_a\.py \(cargo-fmt\); a test file is never frozen while a checked hook fails on it/);
   assert.match(gl(out), /infra:format-tests:r1: pre-freeze checks fail on tests\/test_a\.py \(cargo-fmt\); fix_tests round to AC1/);
   const f = inputsOf(call(out, "role:fleet-test-writer:AC1:r2").prompt).routed_findings[0].finding;
   assert.match(f, /^pre-freeze checks \(the policy's pre_freeze_hooks or a default formatter\) fail on your test file\(s\)/);

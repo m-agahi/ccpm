@@ -40,9 +40,10 @@ test("7.4.0 #4 D1: the README stop_gate list names every STOP_GATES entry, in sr
 });
 
 // 8.0.0 (G4): twelve, with fleet-held-out-runner
-test("7.4.0 #28 D2: README says twelve role prompts (8.0.0 G4) and names fleet-ci-classifier", () => {
-  assert.equal(ROLE_NAMES.length, 12);
-  assert.ok(FLAT.includes("twelve role prompts"));
+test("7.4.0 #28 D2: README says thirteen role prompts (8.0.0 G4: twelve; 9.0.20: thirteen) and names fleet-ci-classifier", () => {
+  assert.equal(ROLE_NAMES.length, 13);
+  assert.ok(FLAT.includes("thirteen role prompts"));
+  assert.ok(!/\btwelve role prompts\b/.test(FLAT), "a stale 'twelve role prompts'");
   assert.ok(!/\beleven role prompts\b/.test(FLAT), "a stale 'eleven role prompts'");
   assert.ok(!/\bten role prompts\b/.test(FLAT), "a stale 'ten role prompts'");
   const req = flat(README.slice(README.indexOf("## Requirements"), README.indexOf("\n## ", README.indexOf("## Requirements") + 5)));

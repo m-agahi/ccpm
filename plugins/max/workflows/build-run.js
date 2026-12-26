@@ -29,6 +29,7 @@ const ROLES=[
 "gate-change-nonweakening-sweep",
 "fleet-ci-classifier",
 "fleet-held-out-runner",
+"fleet-tool-probe",
 ];
 // INFRA_TIER_BEGIN
 const INFRA_TIER = [
@@ -108,7 +109,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.19";
+const FLEET_VERSION="9.0.20";
 const PLUGIN_NAME="max";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -123,6 +124,7 @@ const REQUIRED_ON_OK={
 "gate-change-nonweakening-sweep":["verdict","units","findings"],
 "fleet-ci-classifier":["checks"],
 "fleet-held-out-runner":["store","store_digest","results"],
+"fleet-tool-probe":["tool_check","fixtures"],
 };
 const CI_CAUSES="diff pre_existing flaky infra".split(" ");
 const MAX_CI_FIX=2;
@@ -207,13 +209,14 @@ const ROLE_AGENT={
 "gate-change-nonweakening-sweep":JUDGE_AGENT,
 "fleet-ci-classifier":JUDGE_AGENT,
 "fleet-held-out-runner":JUDGE_AGENT,
+"fleet-tool-probe":JUDGE_AGENT,
 };
 const LEDGER_PROJECT_RE=/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const PUSH_SLUG_RE=/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9._-]{1,100}$/;
 const MAX_AGENTS=100;
 const REVIEW_AGENTS=7;
 const OPEN_PR_SHIP_AGENTS=1+3+2+REVIEW_AGENTS+1;
-const MAX_TEST_ROUNDS=3;
+const MAX_TEST_ROUNDS=2;
 const MAX_CODE_ROUNDS=3;
 const SHORT_PATH_MAX_DIFF=20;
 const SHA_RE=/^[0-9a-f]{7,40}$/;
@@ -233,10 +236,13 @@ const LEDGER_SECTION="Fleet build";
 const HELD_OUT_NOT_RUN={status:"not_run",reason:"runs in the code rounds only"};
 const SCRIPT_FINDINGS_NOT_RUN={status:"not_run",reason:"fleet v2: mutation/coverage/scan gates are not run yet"};
 const SCRIPT_FINDINGS_GATES={status:"not_run",reason:"fleet v2: the top level is no gate; see coverage, mutation and security"};
-const GATE_DEFAULTS=[["mutation",SCRIPT_FINDINGS_NOT_RUN],["coverage",SCRIPT_FINDINGS_NOT_RUN],["security_scan",SCRIPT_FINDINGS_NOT_RUN],["held_out",HELD_OUT_NOT_RUN]];
+const TOOL_PROBE_NOT_RUN={status:"not_run",reason:"the plan declares no wrapped tool"};
+const GATE_DEFAULTS=[["mutation",SCRIPT_FINDINGS_NOT_RUN],["coverage",SCRIPT_FINDINGS_NOT_RUN],["security_scan",SCRIPT_FINDINGS_NOT_RUN],["held_out",HELD_OUT_NOT_RUN],["tool_probe",TOOL_PROBE_NOT_RUN]];
 const GATE_STATUS=["ran","partial","not_run"];
 const GATES3=["coverage","mutation","security_scan"];
 const MUTANT_TARGETS=["tests","code","equivalent"];
+const PROBE_SHAPES=["empty","declaration_only","alt_config","large","other"];
+const PROBE_RESULTS=["ok","wrong","not_run"];
 const ADVISORY_IDS="os_exit coverage_api settrace setprofile monitoring self_hash atexit_status coverage_lock uv_sources uv_index coverage_entry_point coverage_path sitecustomize usercustomize pth venv pyvenv_cfg".split(" ");
 const HUNK_RE=/^@@ -\d{1,9}(?:,\d{1,9})? \+\d{1,9}(?:,\d{1,9})? @@/;
 const ADV_CHAR_RE=/(?! )[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Zs}\x60<>]/u;
@@ -471,6 +477,7 @@ type:"object",
 properties:{command:STR,paths_placeholder:STR,env:{type:"object",additionalProperties:STR},tools:STRS},
 required:["command"],
 },
+wraps_tools:{type:["array","null"],items:{type:"object",properties:{tool:STR,program:STR},required:["tool","program"]}},
 held_out_examples:ANY_ARRAY,
 tldr:STR,
 plan_diff:STRS,
@@ -606,6 +613,17 @@ findings:REVIEW_FINDINGS,
 store:{type:"string",enum:["ok","missing","mismatch","error","timeout","sandbox"]},
 store_digest:STR_OR_NULL,
 results:{type:["array","null"],items:{type:"object",properties:{criterion:STR,index:INT,pass:BOOL}}},
+}),
+"fleet-tool-probe":roleSchema({
+tool_check:{type:["object","null"]},
+fixtures:{
+type:"array",
+items:{
+type:"object",
+properties:{id:STR,shape:{type:"string",enum:PROBE_SHAPES},result:{type:"string",enum:PROBE_RESULTS},target:{type:["string","null"],enum:["code","plan",null]},finding:STR_OR_NULL},
+required:["id","shape","result","target","finding"],
+},
+},
 }),
 };
 const STRICT={};
@@ -1199,6 +1217,25 @@ i=close+1;
 }
 return{tokens};
 }
+const WRAPS_TOOL_RE=/^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$/;
+function wrapsToolsProblem(w){
+if(w===undefined||w===null)return null;
+if(!Array.isArray(w)||w.length>4)return"at most 4 entries in a list";
+const seen=[];
+for(let i=0;i<w.length;i++){
+const e=w[i];
+if(!e||typeof e!=="object"||Array.isArray(e))return"entry "+i+" is not an object";
+if(typeof e.tool!=="string"||!WRAPS_TOOL_RE.test(e.tool))return"entry "+i+": tool must be a plain name ([A-Za-z0-9_.+-], at most 64)";
+if(typeof e.program!=="string"||!e.program||e.program.length>200||e.program.startsWith("/")||e.program.split("/").some((x)=>x===""||x==="."||x==="..")||fencePathProblem(e.program))
+return"entry "+i+": program must be a relative repo path with no empty or dot segment";
+if(seen.indexOf(e.tool)>=0)return"tool "+e.tool+" is listed twice";
+seen.push(e.tool);
+}
+return null;
+}
+function wrapsToolsOf(w){
+return Array.isArray(w)&&w.length&&!wrapsToolsProblem(w)?w.map((e)=>({tool:e.tool,program:e.program})):null;
+}
 function testCmdProblem(tc){
 const cmd=tc&&tc.command;
 if(typeof cmd!=="string"||!cmd.trim())return"no command";
@@ -1534,7 +1571,7 @@ const PROGRAM_SHA256 = {
 "runner_cfg": "b93b83358a0b701eb365a3123f1538477eed10e55187cf9f770da12b0a7d5657",
 "runtime_docs": "b92a6e5a65ecfce2bb791ac7c72123fc1fab30241e2e2b3808ffb96c0b052708",
 "sandbox": "4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b",
-"scratch_copy": "b8cbc0bab42262b279c24eacd19ccb8c4a9ab48e9a6ad07cf15b2fc9c6f632d9",
+"scratch_copy": "d8c98177c1bdd8532531dbec336473ad582fbd8baf7291f4f71e6f3f1f3a1625",
 "script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
@@ -1560,10 +1597,11 @@ const ROLE_SHA256 = {
 "fleet-pr-opener": "3d091d4e2093f5b58c511bd4ebcb3806e24a00569e53967a30806d811dcbe054",
 "fleet-test-judge": "98db5cc93ce660810f9a4d59fb54c7abeab8e35cc1b66e82a9a1b6fb624d49a2",
 "fleet-test-writer": "0b5c7b55d736e5886467726c38114e12b1162770575cad9152e29b99eebbb32f",
+"fleet-tool-probe": "cd5f88619c556e8b32468c750f96992e2ba797d8c9d962a42c5ac860d383a027",
 "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
-"plan-audit": "061c3b74847bd794c3591e3221d44e2a11e8f793e4e79e6fde26f6f3565f82ea",
+"plan-audit": "c6a8eb0d332ee24ac6c72d0f6d2e20eceac7ace36bdf79f4e23ba1edab6e104b",
 "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
-"scope-and-plan": "7a48018b71ed32806586876b404d4edc30f2467d06e7a0da11e7d83de8b951d5"
+"scope-and-plan": "1d4e2dd3fd812749d0e85399de0abb66d2570596a35f2d2deed94688947c8d8d"
 };
 // ROLE_SHA256_END
 // SHARED_SHA256_BEGIN
@@ -1675,6 +1713,7 @@ const PROGRAM_KEYS={
 "suite_run":["status","reason","tree","exit_code","timed_out","passed","failed","errors","args"],
 "held_out:write":["sha256","count","per_criterion","dropped","args"],
 "held_out:show":["examples","sha256","store_digest","args"],
+"scratch_copy:which":["tools","args"],
 "gh_identity":["origin","repos","args"],
 "hasher":["fingerprint","hashes","scripts","rc_none","own_refs","foreign_refs"],
 "hasher:base":["fingerprint","hashes","changed","added","scripts","rc_none","own_refs","foreign_refs"],
@@ -3078,7 +3117,7 @@ const STATES=[
 const EDGES={
 "plan.audit":["PLAN","PLAN",2],
 "plan.secret":["PLAN","PLAN",1],
-"tests.fix":["TESTS","TESTS",3],
+"tests.fix":["TESTS","TESTS",2],
 "code.fix":["CODE","CODE",3],
 "code.tests":["CODE","TESTS",3],
 "code.suite":["CODE","CODE",3],
@@ -4068,6 +4107,76 @@ hoStop("results off the sealed per_criterion");
 const fails=Object.keys(pc).filter((c)=>res.some((x)=>x.criterion===c&&!x.pass));
 set(fails.length?"failed":"ran",res.filter((x)=>x.pass).length+" of "+res.length+" pass",fails);
 return{status:"ran",reason:null,results:res};
+}
+const PROBE_ROLE="fleet-tool-probe";
+const PROBE_DEADLINE=300;
+const PROBE_MIN_RAN=3;
+const PROBE_MAX_FIXTURES=5;
+async function toolProbe(tools,rk,inputs,pre,worktree,files){
+const set=(status,reason)=>{
+state.gates.tool_probe={status,reason,findings:[],round:state.rounds.code};
+gate("gate tool_probe: "+status+" ("+reason+")");
+return null;
+};
+const names=Array.from(new Set(tools.map((e)=>e.tool))).sort();
+if(names.some((n)=>FORBIDDEN_WORD_RE.test(n)))return set("not_run","a terraform-family tool: the sandbox refuses it");
+const k="tool-probe-r"+rk;
+await resetBuild("tool-probe:r"+rk,[k],"Code");
+const label="role:"+PROBE_ROLE+":r"+rk;
+reserve(2,label);
+state.agents++;
+const wa=[worktree,JSON.stringify(names)];
+const dirs=Object.fromEntries("HOME TMPDIR XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME".split(" ").map((v)=>[v,buildDirOf(k)+"/"+v]));
+const r=await roleAgent(
+PROBE_ROLE,
+label,
+rolePrompt(PROBE_ROLE,Object.assign({},inputs,{
+wraps_tools:tools,
+worktree,
+scratch_copy_cmd:"FLEET_SCRATCH_RUN_DEADLINE="+PROBE_DEADLINE+" "+scratchCopyCmd(),
+tool_check_cmd:progCmd("scratch_copy",["which"].concat(wa)),
+},roleEnv("cjudge",k,dirs))),
+{schema:SCHEMAS[PROBE_ROLE],phase:"Code",agentType:JUDGE_AGENT},
+);
+const post=await hasher("hasher:fp-post:tool-probe:r"+rk,worktree,files,"Code");
+if(!sameState(pre,post,worktree)){
+let what=[];
+if(pre.fingerprint.head!==post.fingerprint.head)what.push("HEAD");
+if(pre.fingerprint.tree!==post.fingerprint.tree)what.push("tree");
+what=what.concat(keyNames(await expandKeys(changedKeys(pre.hashes,post.hashes,worktree),pre.hashes,post.hashes,"tool-probe:r"+rk,"Code")));
+halt("s","needs_human","judge mutated worktree: "+PROBE_ROLE+" ("+label+") changed "+logPath(what.join(", "))+"; verdict discarded","fingerprint");
+}
+const st=r&&r.status==="failed"?"failed":"needs_human";
+if(!r||r.status!=="ok")halt("s",st,label+" returned "+st,"role");
+if(roleFileProblem(PROBE_ROLE,{role_file:r.role_file})||driftOf(PROBE_ROLE,r))halt("s","failed",label+": contract drift","contract");
+const bad=(why)=>halt("s","failed",label+": "+why,"contract");
+const tc=r.tool_check;
+const tcOk=
+!!tc&&typeof tc==="object"&&!Array.isArray(tc)&&!programProblem(tc,"scratch_copy")&&relayDigestOk(tc,progKeys("scratch_copy:which"),"scratch_copy")&&canonical(tc.args)===canonical(wa)&&
+!!tc.tools&&typeof tc.tools==="object"&&!Array.isArray(tc.tools)&&canonical(Object.keys(tc.tools).sort())===canonical(names)&&names.every((n)=>typeof tc.tools[n]==="boolean");
+if(!tcOk)bad("no digest-checked tool check (scratch_copy.py which on "+names.join(", ")+")");
+const absent=names.filter((n)=>tc.tools[n]!==true);
+if(absent.length)return set("not_run","tool absent: "+absent.join(", "));
+const fx=r.fixtures;
+if(!Array.isArray(fx)||fx.length>PROBE_MAX_FIXTURES)bad("fixtures must be a list of at most "+PROBE_MAX_FIXTURES);
+const ids=[];
+fx.forEach((f,i)=>{
+const ok=
+!!f&&typeof f==="object"&&typeof f.id==="string"&&/^[A-Za-z0-9_-]{1,32}$/.test(f.id)&&ids.indexOf(f.id)<0&&PROBE_SHAPES.indexOf(f.shape)>=0&&PROBE_RESULTS.indexOf(f.result)>=0&&
+(f.result==="wrong"?(f.target==="code"||f.target==="plan")&&typeof f.finding==="string"&&!!f.finding.trim()&&f.finding.length<=2000:f.target===null);
+if(!ok)bad("fixture "+i+" is off the schema");
+ids.push(f.id);
+});
+const wrong=fx.filter((f)=>f.result==="wrong");
+const ran=fx.filter((f)=>f.result!=="not_run");
+if(wrong.length){
+set("failed",wrong.length+" wrong fixture(s): "+wrong.map((f)=>f.id+" ("+f.shape+")").join(", "));
+const routed=(f)=>({target:f.target,criterion:null,finding:"real-tool probe: fixture "+f.id+" ("+f.shape+"): "+f.finding.trim(),fixture:f.id,shape:f.shape});
+return{code:wrong.filter((f)=>f.target==="code").map(routed),plan:wrong.filter((f)=>f.target==="plan").map(routed),ids:wrong.map((f)=>f.id)};
+}
+if(ran.length<PROBE_MIN_RAN)return set("not_run",ran.length+" of "+fx.length+" fixture(s) ran (at least "+PROBE_MIN_RAN+" must)");
+set("ran",ran.length+" of "+fx.length+" fixture(s) ran: "+ran.map((f)=>f.shape).join(", "));
+return null;
 }
 const TEST_NAME_RE=/^test_|_test\.|[.-](test|spec)\.|Test\./;
 const TEST_NOT_CODE_RE=/\.(md|rst|txt|json|yaml|yml|toml|ini|cfg|csv|tsv|snap|html|htm|css|svg|png|jpe?g|gif|webp|ico|bmp|pdf)$/i;
@@ -5686,6 +5795,9 @@ if(!planFacts.changed_symbols){
 gate("plan ref sealed before 2.1.6: no changed_symbols; this build runs without caller coverage");
 gate("build caller check skipped: plan ref sealed before 2.1.6 (changed_symbols null)");
 }
+if(wrapsToolsProblem(pf.wraps_tools))halt("s","needs_human","plan ref wraps_tools refused: "+wrapsToolsProblem(pf.wraps_tools),"commands");
+const wrapsTools=wrapsToolsOf(pf.wraps_tools);
+const probeOff=wrapsTools?null:"wraps_tools"in pf?TOOL_PROBE_NOT_RUN.reason:"a plan ref sealed with no wraps_tools key (before the probe)";
 const shortPath=isShortPath(planFacts);
 state.path=shortPath?"short":"full";
 const maxTestRounds=shortPath?MAX_SHORT_TEST_ROUNDS:MAX_TEST_ROUNDS;
@@ -7310,7 +7422,7 @@ const fpCode=(h,f,n)=>({hard:n===null?null:[h.fingerprint.tree,n||lastRoundGate|
 let suiteRetryAt=0;
 let suiteRetry=false;
 let preNamed=false;
-const roundNeed=11+(planFacts.changed_symbols?1:0)+(scriptPathsOf(planFacts.repo_obligations).length?1:0);
+const roundNeed=11+(planFacts.changed_symbols?1:0)+(scriptPathsOf(planFacts.repo_obligations).length?1:0)+(wrapsTools&&!updRound?2:0);
 try{
 for(;;){
 const ex=extraPass;
@@ -7325,7 +7437,7 @@ const rk=ex?m+"t":sr?m+"s":String(m);
 enter("CODE");
 lastRoundGate=null;
 lastSuiteRed=null;
-reserve(11+(planFacts.changed_symbols?1:0)+(scriptPathsOf(planFacts.repo_obligations).length?1:0),"code round "+m);
+reserve(11+(planFacts.changed_symbols?1:0)+(scriptPathsOf(planFacts.repo_obligations).length?1:0)+(wrapsTools&&!updRound?2:0),"code round "+m);
 const codeInputs=Object.assign({},common,planCtx,planFacts,{
 criteria,
 frozen_tests:frozenFiles.slice(),
@@ -7696,6 +7808,23 @@ bc.unattributed.length+" module-level change(s), each in a file the plan names)"
 );
 }
 got.end();
+if(!wrapsTools||updRound){
+state.gates.tool_probe={status:"not_run",reason:updRound?"not run on the forge's merge after update-branch":probeOff,findings:[],round:state.rounds.code};
+}else{
+const pr=await toolProbe(wrapsTools,rk,Object.assign({},common,{criteria,test_cmd:planFacts.test_cmd,plan_commit:planBase,code_tree:codeTree}),jc.state,mainWt,hashedFiles);
+if(pr&&pr.plan.length){
+edge("replan.judge",1);
+return planWrong("tool-probe",pr.plan,jc.state.fingerprint.head,codeTree,!!tc);
+}
+if(pr){
+coderFindings=pr.code.map((f)=>({target:f.target,criterion:f.criterion,finding:f.finding}));
+judgePrior=pr.code.map((f)=>({target:f.target,criterion:f.criterion,finding:"real-tool probe: fixture "+f.fixture+" ("+f.shape+") was wrong; the probe runs again after your approve"}));
+lastRoundGate="tool_probe";
+gate("code round "+m+": tool_probe gate: approve -> fix_code ("+pr.ids.length+" fixture(s): "+pr.ids.join(", ")+")");
+edge("code.fix",m,fpCode(h,coderFindings));
+continue;
+}
+}
 const subject=commitsMade?subj.fix(m):subj.main;
 const prParent=!commitsMade&&opt.prHead?opt.prHead:null;
 if(prParent)reserve(OPEN_PR_SHIP_AGENTS,"the rebuilt commit on the open PR (commit, push, PR update, review)");
@@ -8322,7 +8451,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "71e9e69d54107c4e695b29679ea81c517cb1ef8c1f1671af076cd61c4a174441";
+const RUN_SHA256 = "d88c84358156c10a003878e64e76857ac0c11dbf06cdb8d7992d1972d7b46a4a";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
