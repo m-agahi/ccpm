@@ -6075,7 +6075,8 @@ async function toolProbe(tools, rk, inputs, pre, worktree, files) {
   const ran = fx.filter((f) => f.result !== "not_run");
   if (wrong.length) {
     set("failed", wrong.length + " wrong fixture(s): " + wrong.map((f) => f.id + " (" + f.shape + ")").join(", "));
-    const routed = (f) => ({ target: f.target, criterion: null, finding: "real-tool probe: fixture " + f.id + " (" + f.shape + "): " + f.finding.trim() });
+    // fixture and shape (checked above) let replan() log and return fixed text only; finding goes to the coder or planner
+    const routed = (f) => ({ target: f.target, criterion: null, finding: "real-tool probe: fixture " + f.id + " (" + f.shape + "): " + f.finding.trim(), fixture: f.id, shape: f.shape });
     return { code: wrong.filter((f) => f.target === "code").map(routed), plan: wrong.filter((f) => f.target === "plan").map(routed), ids: wrong.map((f) => f.id) };
   }
   if (ran.length < PROBE_MIN_RAN) return set("not_run", ran.length + " of " + fx.length + " fixture(s) ran (at least " + PROBE_MIN_RAN + " must)");
@@ -12042,8 +12043,9 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           return planWrong("tool-probe", pr.plan, jc.state.fingerprint.head, codeTree, !!tc);
         }
         if (pr) {
-          coderFindings = pr.code;
-          judgePrior = coderFindings.slice();
+          // the finding text reaches the coder only; the next judge gets fixed text (the probe checks the fix again)
+          coderFindings = pr.code.map((f) => ({ target: f.target, criterion: f.criterion, finding: f.finding }));
+          judgePrior = pr.code.map((f) => ({ target: f.target, criterion: f.criterion, finding: "real-tool probe: fixture " + f.fixture + " (" + f.shape + ") was wrong; the probe runs again after your approve" }));
           lastRoundGate = "tool_probe";
           gate("code round " + m + ": tool_probe gate: approve -> fix_code (" + pr.ids.length + " fixture(s): " + pr.ids.join(", ") + ")");
           edge("code.fix", m, fpCode(h, coderFindings));
@@ -12268,7 +12270,10 @@ async function replan(ctx) {
   const { ref, brief, names, lay, common, date, history, remoteSlug, remoteUrl, runtimeDocs } = ctx;
   const who = ctx.source || "code-judge";
   if (!ctx.findings.length) halt("s", "needs_human", who + " verdict plan_wrong without a plan finding");
-  const proposed = proposedChanges(ctx.findings, gate);
+  // 9.0.20 (yaadgaar #252, security review): a real-tool probe finding may quote output of the code under test: the
+  // gate log and the result get fixed text (fixture id, shape) only; the full text goes to the planner's brief only
+  const probeText = (f) => "real-tool probe: fixture " + f.fixture + " (" + f.shape + "): finding text withheld (it may quote output of the code under test); the re-plan's plan_diff says what changed";
+  const proposed = who === "tool-probe" ? ctx.findings.map(probeText) : proposedChanges(ctx.findings, gate);
   gate(who + " verdict plan_wrong: " + proposed.join("; "));
   const n = history.replans + 1;
   const superseded = lay.branch + "--superseded-" + n;
@@ -12412,7 +12417,7 @@ async function replan(ctx) {
   }
   return { out: awaiting(who + " plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref", p, pc, Object.assign({
     proposed_plan_change: proposed,
-    plan_findings: ctx.findings,
+    plan_findings: who === "tool-probe" ? ctx.findings.map((f) => ({ target: f.target, criterion: f.criterion, finding: probeText(f) })) : ctx.findings,
     superseded_ref: superseded,
     superseded_tree_ref: supersededTree,
     superseded_head: ctx.expectedHead,
@@ -13004,7 +13009,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "b6458943df80d6b23c5aa6b8bdca1abc537100d82e2dd4f3688bdbaf65ee24cb";
+const RUN_SHA256 = "d88c84358156c10a003878e64e76857ac0c11dbf06cdb8d7992d1972d7b46a4a";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

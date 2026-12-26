@@ -28,6 +28,12 @@ freeze, hash, digest or stop gets weaker: the probe can only add red, and a prob
   intent) and a changed program that runs an external executable the plan does not list in `wraps_tools`, both
   `plan_defect`. `scope-and-plan.md` asks for `wraps_tools` and for the intent of every refusal.
 
+- Security review of #218: a probe finding's text (it may quote output of the code under test) reaches only the coder
+  (target code) or the re-planner and its audit (target plan, through the brief). `replan()` logs and returns
+  (`proposed_plan_change`, `plan_findings`) fixed text with the fixture id and shape only when the source is
+  `tool-probe`; the next code judge's `prior_findings` get fixed text too. A test checks that the text is in no log,
+  result, PR body step or other agent prompt.
+
 ### Changed
 
 - Part 3: `MAX_TEST_ROUNDS` 3 -> 2 per test-loop entry (the edge `tests.fix` cap too). The saved test round (at least

@@ -6539,7 +6539,8 @@ enter("REPLAN");
 const{ref,brief,names,lay,common,date,history,remoteSlug,remoteUrl,runtimeDocs}=ctx;
 const who=ctx.source||"code-judge";
 if(!ctx.findings.length)halt("s","needs_human",who+" verdict plan_wrong without a plan finding");
-const proposed=proposedChanges(ctx.findings,gate);
+const probeText=(f)=>"real-tool probe: fixture "+f.fixture+" ("+f.shape+"): finding text withheld (it may quote output of the code under test); the re-plan's plan_diff says what changed";
+const proposed=who==="tool-probe"?ctx.findings.map(probeText):proposedChanges(ctx.findings,gate);
 gate(who+" verdict plan_wrong: "+proposed.join("; "));
 const n=history.replans+1;
 const superseded=lay.branch+"--superseded-"+n;
@@ -6656,7 +6657,7 @@ return{build:[ctx.input,date,pc.tiny,lay,ctx.ws,{rerunGates:false,intent:g.inten
 }
 return{out:awaiting(who+" plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref",p,pc,Object.assign({
 proposed_plan_change:proposed,
-plan_findings:ctx.findings,
+plan_findings:who==="tool-probe"?ctx.findings.map((f)=>({target:f.target,criterion:f.criterion,finding:probeText(f)})):ctx.findings,
 superseded_ref:superseded,
 superseded_tree_ref:supersededTree,
 superseded_head:ctx.expectedHead,
@@ -6944,7 +6945,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "b6458943df80d6b23c5aa6b8bdca1abc537100d82e2dd4f3688bdbaf65ee24cb";
+const RUN_SHA256 = "d88c84358156c10a003878e64e76857ac0c11dbf06cdb8d7992d1972d7b46a4a";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

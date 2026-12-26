@@ -2288,8 +2288,9 @@ from the agent. A `wrong` fixture with target `plan` is `plan_wrong` (the re-pla
 runs), fewer than 3 fixtures that ran (a timed-out fixture did not run), no `wraps_tools`, or a round after
 update-branch is `not_run` in `gates_not_run`, and the commit goes on. The probe reads output of the code under test,
 as the held-out runner and the code judge do; ADR-1826 binds relay agents, and none of its text reaches a relay
-prompt, a digest, the gate log or the PR body (its findings reach the coder or the planner, as code-judge findings
-do). It can only add red. Known limit: the trigger is the planner's declaration, which plan-audit checks; an
+prompt, a digest, the gate log, the run result or the PR body: a code finding's text reaches the coder only (the
+next judge gets fixed text), a plan finding's text the re-planner and its audit only (the log and the result name the
+fixture and shape). It can only add red. Known limit: the trigger is the planner's declaration, which plan-audit checks; an
 undeclared tool is not probed. The test rounds per test-loop entry drop from 3 to 2 (`MAX_TEST_ROUNDS`) to pay for it.
 
 - **Coverage** (gate 5): the added lines of the changed production `.py` files that no test ran,

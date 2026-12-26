@@ -4171,7 +4171,7 @@ const wrong=fx.filter((f)=>f.result==="wrong");
 const ran=fx.filter((f)=>f.result!=="not_run");
 if(wrong.length){
 set("failed",wrong.length+" wrong fixture(s): "+wrong.map((f)=>f.id+" ("+f.shape+")").join(", "));
-const routed=(f)=>({target:f.target,criterion:null,finding:"real-tool probe: fixture "+f.id+" ("+f.shape+"): "+f.finding.trim()});
+const routed=(f)=>({target:f.target,criterion:null,finding:"real-tool probe: fixture "+f.id+" ("+f.shape+"): "+f.finding.trim(),fixture:f.id,shape:f.shape});
 return{code:wrong.filter((f)=>f.target==="code").map(routed),plan:wrong.filter((f)=>f.target==="plan").map(routed),ids:wrong.map((f)=>f.id)};
 }
 if(ran.length<PROBE_MIN_RAN)return set("not_run",ran.length+" of "+fx.length+" fixture(s) ran (at least "+PROBE_MIN_RAN+" must)");
@@ -7817,8 +7817,8 @@ edge("replan.judge",1);
 return planWrong("tool-probe",pr.plan,jc.state.fingerprint.head,codeTree,!!tc);
 }
 if(pr){
-coderFindings=pr.code;
-judgePrior=coderFindings.slice();
+coderFindings=pr.code.map((f)=>({target:f.target,criterion:f.criterion,finding:f.finding}));
+judgePrior=pr.code.map((f)=>({target:f.target,criterion:f.criterion,finding:"real-tool probe: fixture "+f.fixture+" ("+f.shape+") was wrong; the probe runs again after your approve"}));
 lastRoundGate="tool_probe";
 gate("code round "+m+": tool_probe gate: approve -> fix_code ("+pr.ids.length+" fixture(s): "+pr.ids.join(", ")+")");
 edge("code.fix",m,fpCode(h,coderFindings));
@@ -8451,7 +8451,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "b6458943df80d6b23c5aa6b8bdca1abc537100d82e2dd4f3688bdbaf65ee24cb";
+const RUN_SHA256 = "d88c84358156c10a003878e64e76857ac0c11dbf06cdb8d7992d1972d7b46a4a";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
