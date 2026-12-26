@@ -2268,9 +2268,11 @@ frozen tests and is never a record. A suite relay that is missing, failed or bro
 record that is left goes to the judge, whose `suite_result` it then is (no agent report clears it). An approve on it
 is converted to `fix_code`; an approve on a run of the judge's own that would clear it (green with counts, or
 pre-existing failures only) stops at `needs_human`. A run that did not start in the copy (exit 126
-or 127, or a missing-module line from a known runner that printed no summary: the copy has no ignored
-`node_modules` or `.venv`) is `not_run` with a fixed reason; any runner summary in the output keeps the run a red
-record.
+or 127, or a missing-module line from a direct `node --test` or `pytest` run that printed no summary) is `not_run`
+with a fixed reason; any runner summary in the output keeps the run a red record, and a wrapped command (`npm test`,
+make) is `not_run` only on exit 126 or 127. Known cost: the copy holds tracked files only, and a real `node --test`,
+`npm test` or pytest run prints its summary even when a test file cannot load a module. So a repo whose tests need
+ignored `node_modules` or `.venv` gets a RED record from the copy, not `not_run` (the fail-closed trade-off, ADR-1822).
 
 - **Coverage** (gate 5): the added lines of the changed production `.py` files that no test ran,
   under the sealed pytest `test_cmd` and the coverage module, with the fleet's own rcfile (no

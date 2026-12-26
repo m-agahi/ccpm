@@ -135,7 +135,7 @@ def fleet_git_c(cwd):
 import hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 G = ['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotePath=false']
 # 9.0.19 (#259 item 3): fixed text, never a module name or any output
-NOT_STARTED = 'the test command did not start in the copy (exit 126 or 127, or a missing module): the copy holds tracked files only, so ignored dependencies such as node_modules or .venv are not there'
+NOT_STARTED = 'the test command did not start in the copy (exit 126 or 127, or a missing-module line from a direct node --test or pytest run that printed no runner summary)'
 REFUSED = {'terraform', 'tofu', 'tfp', 'terragrunt', 'digger', 'atlantis'}
 HEX = re.compile(r'^(?:[0-9a-f]{40}|[0-9a-f]{64})$')
 os.environ['GIT_TERMINAL_PROMPT'] = '0'
@@ -239,28 +239,49 @@ def counts(text, kind):
     if pend is not None or not blocks:
         return none
     return tot[0], tot[1], None
-# max 9.0.19 (yaadgaar #259 item 3): did the test command start in the copy? The copy holds the tracked files only, so a
-# repo that needs ignored files (node_modules, .venv) can fail there and pass on the host. Exit 126 or 127 (the
-# launcher's exec failed, or a shell found no command), or a red run with a fixed missing-module line, did not start:
-# not_run with the fixed reason NOT_STARTED, before the counts decide anything (a missing module can still print a red
-# summary). Only a bool leaves this check, never the matched text. Text the code under test writes can match too; that
-# only makes the run not_run (no record, the judge runs the suite), never a record.
+# max 9.0.19 (yaadgaar #259 item 3): did the test command start in the copy? Exit 126 or 127 (the launcher's exec
+# failed, or a shell found no command) with no runner summary, or a direct run's missing-module line with no runner
+# summary, did not start: not_run with the fixed reason NOT_STARTED. Only a bool leaves this check, never the matched
+# text. It does NOT handle a copy that lacks ignored dependencies (node_modules, .venv) in general: a real node --test
+# run prints its summary around a test file that cannot load (measured: tests 1, pass 0, fail 1, exit 1), and pytest
+# prints one after a collection error, so those runs are red records (the fail-closed trade-off, ADR-1822).
 # (measured 2026-12-25 on node --test (spec and tap reporters), npm test and pytest: the tap reporter puts "# " before
 # the subprocess's stderr lines)
 NOT_STARTED_RE = re.compile(r"^(?:E\s+)?ModuleNotFoundError: No module named |^(?:#\s*)?\s*Error: Cannot find module '|\bcode: 'MODULE_NOT_FOUND'|\[ERR_MODULE_NOT_FOUND\]: Cannot find (?:module|package) '", re.M)
-# Review of #217 and the security review of c42e942 (fail-closed): any runner summary in the text (a LOOSE or NODE_RE
-# line of any runner, parsed or not, twice or conflicting) means the command started, so the run is never not_run (a
-# test that prints the module line, or a change that deletes a module, stays a red record: ran with its counts, or
-# null counts, which the workflow takes as red). The module rule applies only to a known runner (kind) with no summary
-# at all; for an unknown runner only exit 126 or 127 counts. Accepted residual: a known runner with no summary and the
-# line, or a hard exit 126 or 127 with no summary, is not_run (the judge decides). Accepted cost: pytest's banner line
-# after a collection error is a summary, so that run stays red in the copy
-def did_not_start(text, code, kind):
+# Review of #217 and the security reviews of c42e942 and 59d4304 (fail-closed). ANSI escapes are stripped first. Any
+# runner summary in the text (a LOOSE or NODE_RE line, or pytest -q's "3 passed, 1 failed in 0.2s"; parsed or not,
+# twice or conflicting) means the command started, so the run is never not_run: a test that prints the module line, or
+# a change that deletes a module, stays a red record (ran with its counts, or null counts, which the workflow takes as
+# red). The module rule applies only to a direct run (direct_runner: node --test, pytest, python -m pytest, no wrapper)
+# with no summary; any other command (npm/pnpm/yarn test, make, bash -c, uv run) is not_run only on exit 126 or 127.
+# Remaining residual, accepted: a direct node --test or pytest run with no summary (a test that hard-exits the runner)
+# and a module line is not_run, so the judge runs the suite and decides: the 9.0.18 behaviour, so no gate is weaker
+# than before (ADR-1822). Accepted costs: pytest's summary after a collection error, and a wrapped run in a copy that
+# lacks ignored dependencies, give a red record. No more patterns: this list is closed on purpose.
+ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-_]')
+PYQ_RE = re.compile(r'^\s*\d+ (?:passed|failed|errors?|skipped|xfailed|xpassed|warnings?|deselected|rerun)\b.* in [0-9.]+s\b', re.M)
+def direct_runner(argv):
+    # node --test or pytest run directly (a leading env and NAME=VALUE words skipped), never through a wrapper
+    a = list(argv)
+    if a and os.path.basename(a[0]) == 'env':
+        a = a[1:]
+    while a and re.match(r'^[A-Za-z_][A-Za-z0-9_]*=', a[0]):
+        a = a[1:]
+    if not a:
+        return False
+    b = os.path.basename(a[0])
+    if b in ('node', 'nodejs'):
+        return '--test' in a[1:]
+    if b == 'pytest':
+        return True
+    return bool(re.fullmatch(r'python(?:3(?:\.[0-9]+)?)?', b)) and a[1:3] == ['-m', 'pytest']
+def did_not_start(text, code, direct):
     if not isinstance(code, int) or isinstance(code, bool) or code == 0:
         return False
-    if any(r.search(text) for r in LOOSE.values()) or NODE_RE.search(text):
+    t = ANSI_RE.sub('', text)
+    if any(r.search(t) for r in LOOSE.values()) or NODE_RE.search(t) or PYQ_RE.search(t):
         return False
-    return code in (126, 127) or (kind is not None and bool(NOT_STARTED_RE.search(text)))
+    return code in (126, 127) or (bool(direct) and bool(NOT_STARTED_RE.search(t)))
 # COUNTS_END
 def subreaper():
     # B1 follow-up: orphans of the run (the namespace's processes once its init is gone) reparent to this program, not
@@ -437,9 +458,9 @@ try:
     if late:
         emit('not_run', 'the suite hit the %d s deadline' % DEADLINE, None, True, counts(text, runner(argv)))
     # 9.0.19 (#259 item 3): a run that did not start in the copy is no record, whatever its summary says
-    kind = runner(argv)
-    got = counts(text, kind)
-    if did_not_start(text, code, kind):
+    got = counts(text, runner(argv))
+    direct = direct_runner(argv)
+    if did_not_start(text, code, direct):
         emit('not_run', NOT_STARTED, code)
     emit('ran', 'exit %d' % code, code, False, got)
 finally:

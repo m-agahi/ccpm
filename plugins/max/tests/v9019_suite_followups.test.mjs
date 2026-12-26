@@ -123,7 +123,7 @@ test("9.0.19 #259 item 3: did_not_start: exit 126 or 127, or a fixed missing-mod
     ["", 5, false, "exit 5"],
     ["", null, false, "no exit code"],
   ];
-  const got = py(cases.map((c) => ["did_not_start", c[0], c[1], c[4] === undefined ? "node" : c[4]]));
+  const got = py(cases.map((c) => ["did_not_start", c[0], c[1], c[4] === undefined ? true : !!c[4]]));
   cases.forEach((c, i) => assert.equal(got[i], c[2], c[3]));
 });
 
@@ -133,7 +133,7 @@ test("9.0.19 #259 item 3: the program's not-started reason is fixed text: no mod
   assert.match(reason, /did not start in the copy/);
   assert.doesNotMatch(reason, /%|\{|\+/);
   // the program emits it from did_not_start(), before the counts decide anything
-  const at = TEXT.indexOf("if did_not_start(text, code, kind)");
+  const at = TEXT.indexOf("if did_not_start(text, code, direct)");
   assert.ok(at > 0 && at < TEXT.indexOf("emit('ran', 'exit %d' % code"), "the check runs before the ran record");
   // the launcher turns a failed exec into exit 127 (no traceback)
   assert.match(TEXT, /except OSError:\\n"\n\s*"    os\._exit\(127\)\\n"/);
@@ -165,7 +165,7 @@ function prog(args) {
   return { code: r.status, out: r.stdout ? JSON.parse(r.stdout) : null, err: r.stderr };
 }
 
-test("9.0.19 #259 item 3: a copy without the ignored node_modules is not_run with the fixed reason (no summary printed)", { skip: !HAVE_PY || NO_NS }, () => {
+test("9.0.19 #259 item 3: the no-summary path: a direct node run that prints no runner summary and cannot load a module is not_run with the fixed reason", { skip: !HAVE_PY || NO_NS }, () => {
   const f = fixture("require('dep')\n");
   try {
     // the worktree runs it (node_modules is there); the copy has tracked files only
@@ -176,6 +176,24 @@ test("9.0.19 #259 item 3: a copy without the ignored node_modules is not_run wit
     assert.equal(r.out.reason, /NOT_STARTED = '([^'\n]+)'\n/.exec(TEXT)[1]);
     assert.ok(!JSON.stringify(r.out).includes("dep'"), "no module name in the record");
     assert.deepEqual([r.out.passed, r.out.failed, r.out.errors], N);
+  } finally {
+    rmSync(f.d, { recursive: true, force: true });
+  }
+});
+
+test("9.0.19 #259 item 3 (measured): a REAL node --test run in a copy without the ignored node_modules prints its summary: a red record, not not_run", { skip: !HAVE_PY || NO_NS }, async () => {
+  const f = fixture("require('dep'); require('node:test')('t', () => {});\n");
+  try {
+    // the worktree passes (node_modules is there); the copy has tracked files only
+    assert.equal(spawnSync("node", ["--test", "t.js"], { cwd: f.wt }).status, 0);
+    const o = prog([f.wt, f.tree, "node --test t.js", "{}"]).out;
+    assert.deepEqual([o.status, o.exit_code, o.passed, o.failed], ["ran", 1, 0, 1], JSON.stringify(o));
+    // the workflow takes it as a red record
+    const over = { status: o.status, reason: o.reason, exit_code: o.exit_code, timed_out: o.timed_out, passed: o.passed, failed: o.failed, errors: o.errors };
+    const s = retry(happy({ script: { [SUITE(1)]: relay(over), [SUITE("1s")]: relay() } }));
+    const out = await run(s, ARGS);
+    assert.equal(out.result.status, "ok", out.result.reason);
+    assert.ok(out.logs.some((l) => /suite record r1: ran \(exit 1\) -> red: the coder runs once more/.test(l)), out.logs.join(LF));
   } finally {
     rmSync(f.d, { recursive: true, force: true });
   }
@@ -325,9 +343,48 @@ test("9.0.19 #259 B1 (a), security review of c42e942: any runner summary in the 
     [line, 1, null, false, "an unknown runner and the module line"],
     [line, 1, "node", true, "a known runner, no summary: the residual (the judge decides)"],
   ];
+  const got = py(cases.map((c) => ["did_not_start", c[0], c[1], !!c[2]]));
+  cases.forEach((c, i) => assert.equal(got[i], c[3], c[4]));
+  assert.ok(TEXT.includes("if did_not_start(text, code, direct):"), "the program passes the direct-runner check");
+});
+
+// security review of 59d4304: ANSI colour, the pytest -q summary, and the module rule only for a direct node --test or
+// pytest run (no wrapper: npm, pnpm, yarn, make, bash -c, uv run go to the unknown-runner branch)
+test("9.0.19 #259 security review of 59d4304: ANSI is stripped, pytest -q counts as a summary, the module rule needs a direct runner", { skip: !HAVE_PY }, () => {
+  const E = String.fromCharCode(27);
+  const line = "\nError: Cannot find module 'x'";
+  const cases = [
+    [nodeSum(E + "[34mℹ" + E + "[39m", 4, 1).split("\n").map((l) => E + "[31m" + l + E + "[0m").join("\n") + line, 1, true, false, "an ANSI-coloured node summary and the module line"],
+    ["E   ModuleNotFoundError: No module named 'x'\n3 passed, 1 failed in 0.2s", 1, true, false, "a pytest -q summary and the module line"],
+    ["ModuleNotFoundError: No module named 'x'\n" + E + "[31m1 failed" + E + "[0m, " + E + "[32m3 passed" + E + "[0m in 0.2s", 1, true, false, "a coloured pytest -q summary"],
+    [line, 1, false, false, "npm test (a wrapper) and the module line: ran, red"],
+    [E + "[31mError: Cannot find module 'x'" + E + "[0m", 1, true, true, "a direct node --test, no summary, a coloured module line: the residual"],
+    ["", 127, false, true, "a wrapper with exit 127: did not start"],
+  ];
   const got = py(cases.map((c) => ["did_not_start", c[0], c[1], c[2]]));
   cases.forEach((c, i) => assert.equal(got[i], c[3], c[4]));
-  assert.ok(TEXT.includes("if did_not_start(text, code, kind):"), "the program passes the runner kind");
+  const argv = [
+    [["node", "--test"], true],
+    [["/usr/bin/node", "--test", "tests/"], true],
+    [["nodejs", "--test-reporter=tap", "--test"], true],
+    [["env", "A=1", "node", "--test"], true],
+    [["pytest", "-q"], true],
+    [["/usr/bin/pytest"], true],
+    [["python3", "-m", "pytest"], true],
+    [["python", "-m", "pytest", "-x"], true],
+    [["python3.12", "-m", "pytest"], true],
+    [["node", "t.js"], false],
+    [["npm", "test"], false],
+    [["pnpm", "test"], false],
+    [["yarn", "test"], false],
+    [["make", "test"], false],
+    [["bash", "-c", "pytest"], false],
+    [["uv", "run", "pytest"], false],
+    [["python3", "-m", "unittest"], false],
+    [["cargo", "test"], false],
+  ];
+  const d = py(argv.map((c) => ["direct_runner", c[0]]));
+  argv.forEach((c, i) => assert.equal(d[i], c[1], c[0].join(" ")));
 });
 
 const progCase = (js, cmd) => {
@@ -357,6 +414,27 @@ test("9.0.19 #259 B1 (a): the program keeps a red node run with passing tests an
     const r = prog([f.wt, f.tree, "node t.js --test", "{}"]);
     assert.equal(r.out.status, "ran", JSON.stringify(r.out));
     assert.deepEqual([r.out.exit_code, r.out.passed, r.out.failed], [1, 49, 1]);
+  } finally {
+    rmSync(f.d, { recursive: true, force: true });
+  }
+});
+
+test("9.0.19 #259 security review of 59d4304: the program: npm test with the module line and exit 1 is ran (a red record); a direct node run with no summary is not_run; the real node --test runner is ran", { skip: !HAVE_PY || NO_NS }, () => {
+  const f = fixture("console.log(\"Error: Cannot find module 'x'\"); process.exit(1)\n");
+  try {
+    writeFileSync(join(f.wt, "package.json"), JSON.stringify({ scripts: { test: "node t.js" } }));
+    g(f.wt, "add", "-A");
+    g(f.wt, "commit", "-qm", "pkg");
+    const tree = g(f.wt, "rev-parse", "HEAD^{tree}");
+    const o = prog([f.wt, tree, "npm test", "{}"]).out;
+    assert.equal(o.status, "ran", JSON.stringify(o));
+    assert.equal(o.exit_code, 1);
+    // a direct node run that prints no summary (the 9.0.16 fixture form) is the residual: not_run
+    const d = prog([f.wt, tree, "node t.js --test", "{}"]).out;
+    assert.equal(d.status, "not_run", JSON.stringify(d));
+    // the real node --test runner prints its own summary around a test file that cannot load: ran, a red record
+    const r = prog([f.wt, tree, "node --test t.js", "{}"]).out;
+    assert.deepEqual([r.status, r.exit_code, r.passed, r.failed], ["ran", 1, 0, 1], JSON.stringify(r));
   } finally {
     rmSync(f.d, { recursive: true, force: true });
   }
