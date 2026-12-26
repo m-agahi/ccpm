@@ -1,9 +1,9 @@
 ## Purpose
 
-Fleet planner role. Ingest the brief's sources (plan, ledger task, ticket, issue, text), then WRITE or update one design plan doc with individually testable acceptance criteria (literal Given/When/Then examples, test files, scope fence), held-out examples, `tldr`, `plan_diff` and a fleet estimate. Investigate and plan only: no implementation.
+Fleet planner role. Ingest the brief's sources (plan, ledger task, ticket, issue, text), then WRITE or update one design plan doc with individually testable acceptance criteria (literal Given/When/Then examples, test files, scope fence), held-out examples, `tldr`, `plan_diff` and a fleet estimate.
 
 DISPATCH: model=opus (fallback=sonnet)
-Why: needs code exploration THEN design synthesis; opus, with sonnet as the fallback.
+Why: needs code exploration THEN design synthesis.
 
 ## Inputs
 
@@ -66,7 +66,7 @@ The fleet pushes the finished branch and opens a PR, so the change must pass the
 Each rule the change must satisfy becomes ONE entry of `repo_obligations`:
 `{id: "OB1", kind: version_bump|changelog|docs|generated|other, rule_source: "<file>:<line or hook id>", files: ["<path>"], instruction: "<what the coder must do, literally>", check_cmd: "<optional>"}`
 
-- `kind: generated` covers files a tool regenerates, for example a lock file (`uv.lock`) that changes after a version bump in `pyproject.toml`.
+- `kind: generated` covers files a tool regenerates, for example `uv.lock` after a version bump in `pyproject.toml`.
 - No rule applies → `repo_obligations: []`, and state in `reason` which files you checked.
 - Each obligation is an explicit plan step assigned to the coder. Count its lines in `est_diff_lines`. List each new file it needs in `allowed_additions.files`.
 - An obligation file must not be frozen test-runner config (`conftest.py`, `pytest.ini`, `tox.ini`, `setup.cfg`, `noxfile.py`, the `[tool.pytest]` table of `pyproject.toml`, the `jest`/`vitest`/`mocha`/`scripts.test` keys of `package.json`). If one must be, return `needs_human`.
@@ -111,10 +111,8 @@ If `brief.plan_path` is given, update that file. Otherwise write `docs/plans/<sl
 
 - a "Repo obligations" section that lists each obligation as a coder step, and the `test_cmd`;
 - a **"Non-goals"** section: what this plan deliberately does not do, so a reviewer can tell an omission from a decision;
-- an "Open decisions" section for the user, ALWAYS, as the ATX heading `## Open decisions` (a `#` line, never setext, bold, a list item or HTML), with one list item per decision, or the single line "None." when there is no open decision. A plan with no such heading makes the workflow ask the user under every confirm mode. A boundary example that makes a gate accept an input the shipped gate refuses must be an Open decision. Cite the brief line that asks for it there; plan-audit refuses such a widening that no Open decision cites.
+- an "Open decisions" section for the user, ALWAYS, as the ATX heading `## Open decisions` (a `#` line, never setext, bold, a list item or HTML), with one list item per decision, or the single line "None." when there is no open decision. A patch bump the brief does not name is the one-line item `- Version bump: A.B.C -> A.B.D. Recommended: A.B.D.` A plan with no such heading makes the workflow ask the user under every confirm mode. A boundary example that makes a gate accept an input the shipped gate refuses must be an Open decision. Cite the brief line that asks for it there; plan-audit refuses such a widening that no Open decision cites.
 - **Narrowing:** Any narrowing of the brief goes in Open decisions with the brief line, never in Non-goals alone. A Non-goal covers a brief requirement only when the brief itself puts it out of scope, or an Open decision cites the brief line.
-
-Do NOT implement.
 
 ## Acceptance criteria — the fleet builds from these
 

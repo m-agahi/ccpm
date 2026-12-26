@@ -172,7 +172,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "9.0.22";
+const FLEET_VERSION = "9.0.23";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "max";
 // ONLY_ENGINE_BEGIN
@@ -2084,7 +2084,7 @@ const ROLE_SHA256 = {
   "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
   "plan-audit": "c6a8eb0d332ee24ac6c72d0f6d2e20eceac7ace36bdf79f4e23ba1edab6e104b",
   "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
-  "scope-and-plan": "1d4e2dd3fd812749d0e85399de0abb66d2570596a35f2d2deed94688947c8d8d"
+  "scope-and-plan": "814b803d76c2e12004108386482830d12e76f0ab7fd6a8ea84a3ec9c7d1085e5"
 };
 // ROLE_SHA256_END
 // ONLY_ENGINE_BEGIN
@@ -7971,8 +7971,9 @@ async function commitPlanAndRef(ctx) {
   // + 2: the PATH re-check before the commit and the verify step; + the first-round chunk writers
   // (6.3.4, 2176: their count depends on the message's length, which holds it; rewrite rounds are not counted)
   const sealAt = (writers) => {
-    // 8.10.21 (ADR-1761): the auto gates never run when an open decision forces the ask
-    const gates = odForces(stagedOd) ? 0 : ctx.gates || 0;
+    // 8.10.21 (ADR-1761): the auto gates never run when an open decision forces the ask; 9.0.23 (yaadgaar #265): the
+    // patch bump an unattended plan run decides forces none
+    const gates = odForces(stagedOd) && !(ctx.decideBump && versionBumpOnly(stagedOd, ctx.fields.planFacts.repo_obligations)) ? 0 : ctx.gates || 0;
     const history = Object.assign({}, ctx.fields.history, { agents: ctx.fields.history.agents + state.agents + ctx.after + gates + 2 + writers, audits: (ctx.fields.history.audits || 0) + (state.audits || 0) }, ctx.from && { resumed_from: ctx.from });
     return makePlanRef(Object.assign({}, ctx.fields, { planSha: stagedSha, history, planBase: ctx.planBase, heldOut }));
   };
@@ -8553,6 +8554,20 @@ function openDecisionsText(sec, note = true) {
     ? "the plan's Open decisions section is unknown (" + sec.open_decisions_unknown + ") (ADR-1762: a plan whose Open decisions section cannot be read, with no heading, an empty section or a mention outside the recognised sections, asks under every confirm mode)" + (note ? OD_BUILD_NOTE : "")
     : "the plan has " + sec.open_decisions_count + " open decision(s) (ADR-1761: a non-empty Open decisions section asks under every confirm mode)" + (note ? OD_BUILD_NOTE : "");
 }
+// 9.0.23 (yaadgaar #265): {from, to} when the sealed section is ONLY the one-line patch bump of the strict form (raw
+// ASCII, no leading zeros) and the plan has exactly one version_bump obligation, else null; unattended decides only this
+function versionBumpOnly(sec, obligations) {
+  if (!sec || sec.open_decisions_count !== 1 || sec.open_decisions_unknown !== null || sec.truncated !== false || typeof sec.open_decisions !== "string") return null;
+  const N = "(0|[1-9][0-9]{0,5})";
+  const m = new RegExp("^- Version bump: " + N + "\\." + N + "\\." + N + " -> " + N + "\\." + N + "\\." + N + "\\. Recommended: " + N + "\\." + N + "\\." + N + "\\.$").exec(sec.open_decisions);
+  if (!m || m[1] !== m[4] || m[2] !== m[5] || Number(m[6]) !== Number(m[3]) + 1 || m[4] !== m[7] || m[5] !== m[8] || m[6] !== m[9]) return null;
+  if (!Array.isArray(obligations) || obligations.filter((o) => o && typeof o === "object" && o.kind === "version_bump").length !== 1) return null;
+  return { from: m[1] + "." + m[2] + "." + m[3], to: m[4] + "." + m[5] + "." + m[6] };
+}
+// the reason of the auto_decisions entry
+function versionBumpReason(vb) {
+  return "the only open decision is the patch version bump " + vb.from + " -> " + vb.to + ", with one version_bump obligation (yaadgaar #265)";
+}
 // ONLY_ENGINE_BEGIN
 function odState(sec) {
   return sec.open_decisions_count === null ? "unknown (" + sec.open_decisions_unknown + ")" : sec.open_decisions_count + " open decision(s)";
@@ -8847,6 +8862,7 @@ async function planMode(input, date) {
       after: 1,
       // 8.10.21 (ADR-1761): the gate agents count into the seal unless an open decision forces the ask
       gates: runGates ? autoGateAgents(p.planFacts.commands) : 0,
+      decideBump: ua,
       planBase: scan.head,
       expectHead: scan.head,
       auditedSha: p.auditedSha,
@@ -8880,10 +8896,12 @@ async function planMode(input, date) {
   }
   const ls = ledgerSourceOf(brief, input.project);
   // 8.10.21 (ADR-1761): a non-empty Open decisions section in the sealed plan asks under every confirm mode
-  // that could build without asking; it is never decided, unattended included
+  // that could build without asking; 9.0.23 (yaadgaar #265): unattended decides only versionBumpOnly
   // 8.10.21 (ADR-1762): an unknown count (no Open decisions heading) asks too
   // 8.10.36 (yaadgaar #199): the CI advisory (ciAdv) is one more open decision: it asks the same way, never decided
-  const odWhy = (odForces(pc.sections) ? [openDecisionsText(pc.sections)] : []).concat(ciAdv ? [ciAdv] : []);
+  const vb = ua && !ciAdv ? versionBumpOnly(pc.sections, p.planFacts.repo_obligations) : null;
+  const odWhy = (odForces(pc.sections) && !vb ? [openDecisionsText(pc.sections)] : []).concat(ciAdv ? [ciAdv] : []);
+  if (vb) autoDecide("open_decisions", "pass", versionBumpReason(vb));
   const od = !!odWhy.length && confirm !== "ask";
   const ciX = ciAdv ? { ci_test_advisory: ciAdv } : {};
   if (od) {
@@ -9785,8 +9803,11 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
     // user's Build (build mode with no confirm "auto") builds this plan ref
     // 8.10.36 (yaadgaar #199): and a test_cmd runner the repo's CI never runs (read again at verify-plan)
     const ciAdv = ciTestAdvice(state.ciTests, planFacts.test_cmd, defaultBranch);
-    if (odForces(sections) || ciAdv) {
-      const why = (odForces(sections) ? [openDecisionsText(sections)] : []).concat(ciAdv ? [ciAdv] : []).join("; ");
+    // 9.0.23 (yaadgaar #265): unattended decides only versionBumpOnly
+    const vb = state.unattended && !ciAdv ? versionBumpOnly(sections, planFacts.repo_obligations) : null;
+    if (vb) autoDecide("open_decisions", "pass", versionBumpReason(vb));
+    if ((odForces(sections) && !vb) || ciAdv) {
+      const why = (odForces(sections) && !vb ? [openDecisionsText(sections)] : []).concat(ciAdv ? [ciAdv] : []).join("; ");
       gate("confirm auto: asking Max (" + why + ")");
       const cum = Object.assign({}, ref.history);
       delete cum.preflight;
@@ -12393,11 +12414,12 @@ async function replan(ctx) {
   else if (state.unattended && state.autoReplanned) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": the run already built one re-plan");
   else if (state.unattended && (state.gates.held_out || {}).seen) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": this build already ran the held-out gate");
   else if (state.unattended && iac.length) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": plan touches IaC path " + logPath(iac.join(", ")));
-  // 8.10.21 (ADR-1761)
-  else if (state.unattended && odForces(pc.sections)) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": " + openDecisionsText(pc.sections, false));
+  // 8.10.21 (ADR-1761); 9.0.23 (yaadgaar #265): unattended decides only versionBumpOnly (the advisory still asks)
+  else if (state.unattended && odForces(pc.sections) && (ciAdv || !versionBumpOnly(pc.sections, p.planFacts.repo_obligations))) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": " + openDecisionsText(pc.sections, false));
   // 8.10.36 (yaadgaar #199): a re-plan whose test_cmd runner the repo's CI never runs asks too
   else if (state.unattended && ciAdv) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": the CI test_cmd advisory (yaadgaar #199)");
   else if (state.unattended) {
+    if (odForces(pc.sections)) autoDecide("open_decisions", "pass", versionBumpReason(versionBumpOnly(pc.sections, p.planFacts.repo_obligations)));
     state.autoReplanned = true;
     autoDecide("plan_wrong", "build", who + " re-plan " + n + ": the auto gates, then the build in this run" + (prHead ? "; the PR is open: the new commits go on its head " + prHead + ", never force-pushed" : ""));
     reserve(autoGateAgents(p.planFacts.commands), "the re-plan's auto gates");
@@ -13009,7 +13031,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "cec7029d325c1e9e822c1d9dafa7057344b0ba44fb81abc3df5e582bddb0c3e3";
+const RUN_SHA256 = "a599e5d9693141d244cbc9ce14108597b4b385b045f767fd880184cbf813ad30";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

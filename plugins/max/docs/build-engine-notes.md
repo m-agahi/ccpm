@@ -5163,3 +5163,16 @@ Wrong fixtures: state.gates.tool_probe failed, return {code, plan, ids}; else fe
 ran. The caller: a plan finding takes edge replan.judge then planWrong("tool-probe"); a code finding is fix_code
 (lastRoundGate tool_probe, edge code.fix). GATE_DEFAULTS gains tool_probe (TOOL_PROBE_NOT_RUN). MAX_TEST_ROUNDS 2.
 ```
+
+### 9.0.23 (yaadgaar #265)
+
+```text
+versionBumpOnly(sec, obligations) (shared region) returns {from, to} or null: count 1, unknown null, truncated false,
+the raw section text full-matches "^- Version bump: N.N.N -> N.N.N\. Recommended: N.N.N\.$" with N = (0|[1-9][0-9]{0,5}),
+same major and minor, patch + 1, Recommended equal to the target; exactly one obligation of kind version_bump.
+Plan mode: vb = ua && !ciAdv ? versionBumpOnly(pc.sections, p.planFacts.repo_obligations) : null; vb drops the open
+decisions text from odWhy and autoDecide("open_decisions", "pass", versionBumpReason(vb)). commitPlanAndRef takes
+ctx.decideBump (plan mode passes ua): sealAt counts ctx.gates when the staged section passes. Build mode rerunGates:
+the same check under state.unattended && !ciAdv before the ask. replan(): the open-decisions ask is skipped when the
+check passes and ciAdv is null (the ciAdv branch still asks); the unattended build branch records the decision.
+```

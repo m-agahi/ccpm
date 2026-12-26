@@ -109,7 +109,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.22";
+const FLEET_VERSION="9.0.23";
 const PLUGIN_NAME="max";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -1601,7 +1601,7 @@ const ROLE_SHA256 = {
 "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
 "plan-audit": "c6a8eb0d332ee24ac6c72d0f6d2e20eceac7ace36bdf79f4e23ba1edab6e104b",
 "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
-"scope-and-plan": "1d4e2dd3fd812749d0e85399de0abb66d2570596a35f2d2deed94688947c8d8d"
+"scope-and-plan": "814b803d76c2e12004108386482830d12e76f0ab7fd6a8ea84a3ec9c7d1085e5"
 };
 // ROLE_SHA256_END
 // SHARED_SHA256_BEGIN
@@ -5218,6 +5218,17 @@ return sec.open_decisions_count===null
 ?"the plan's Open decisions section is unknown ("+sec.open_decisions_unknown+") (ADR-1762: a plan whose Open decisions section cannot be read, with no heading, an empty section or a mention outside the recognised sections, asks under every confirm mode)"+(note?OD_BUILD_NOTE:"")
 :"the plan has "+sec.open_decisions_count+" open decision(s) (ADR-1761: a non-empty Open decisions section asks under every confirm mode)"+(note?OD_BUILD_NOTE:"");
 }
+function versionBumpOnly(sec,obligations){
+if(!sec||sec.open_decisions_count!==1||sec.open_decisions_unknown!==null||sec.truncated!==false||typeof sec.open_decisions!=="string")return null;
+const N="(0|[1-9][0-9]{0,5})";
+const m=new RegExp("^- Version bump: "+N+"\\."+N+"\\."+N+" -> "+N+"\\."+N+"\\."+N+"\\. Recommended: "+N+"\\."+N+"\\."+N+"\\.$").exec(sec.open_decisions);
+if(!m||m[1]!==m[4]||m[2]!==m[5]||Number(m[6])!==Number(m[3])+1||m[4]!==m[7]||m[5]!==m[8]||m[6]!==m[9])return null;
+if(!Array.isArray(obligations)||obligations.filter((o)=>o&&typeof o==="object"&&o.kind==="version_bump").length!==1)return null;
+return{from:m[1]+"."+m[2]+"."+m[3],to:m[4]+"."+m[5]+"."+m[6]};
+}
+function versionBumpReason(vb){
+return"the only open decision is the patch version bump "+vb.from+" -> "+vb.to+", with one version_bump obligation (yaadgaar #265)";
+}
 function relayDecision(it,tag,input,phase){
 const r=it.relay;
 const again="; re-launch the workflow once in a turn whose latest human message is the build request";
@@ -5905,8 +5916,10 @@ let intent=resume?resume.intent||null:opt.intent;
 if(opt.rerunGates&&!resume){
 phase("Auto-confirm");
 const ciAdv=ciTestAdvice(state.ciTests,planFacts.test_cmd,defaultBranch);
-if(odForces(sections)||ciAdv){
-const why=(odForces(sections)?[openDecisionsText(sections)]:[]).concat(ciAdv?[ciAdv]:[]).join("; ");
+const vb=state.unattended&&!ciAdv?versionBumpOnly(sections,planFacts.repo_obligations):null;
+if(vb)autoDecide("open_decisions","pass",versionBumpReason(vb));
+if((odForces(sections)&&!vb)||ciAdv){
+const why=(odForces(sections)&&!vb?[openDecisionsText(sections)]:[]).concat(ciAdv?[ciAdv]:[]).join("; ");
 gate("confirm auto: asking Max ("+why+")");
 const cum=Object.assign({},ref.history);
 delete cum.preflight;
@@ -8451,7 +8464,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "cec7029d325c1e9e822c1d9dafa7057344b0ba44fb81abc3df5e582bddb0c3e3";
+const RUN_SHA256 = "a599e5d9693141d244cbc9ce14108597b4b385b045f767fd880184cbf813ad30";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

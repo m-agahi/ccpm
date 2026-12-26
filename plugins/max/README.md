@@ -37,6 +37,10 @@ Every `awaiting_confirmation` result and auto-confirm stop carries `open_decisio
 unknown), `open_decisions_unknown`, `open_decisions`, `non_goals` (verbatim, at most 4000
 characters each) and `sections_truncated`; the skill shows both sections before the Build
 question.
+One exception (9.0.23, yaadgaar #265): an unattended run decides a section whose only content is
+the one line `- Version bump: A.B.C -> A.B.D. Recommended: A.B.D.` (a patch bump, `D = C + 1`) when
+the plan has exactly one `version_bump` repo obligation and no CI `test_cmd` advisory. It records
+`open_decisions: pass` in `auto_decisions`. Any other text, and every attended run, still asks.
 
 The input is any of: a yaadgaar task id (when that MCP server is present; every project keeps its
 tasks in yaadgaar since 7.0.0), a Jira key, a GitHub or Codeberg issue or PR URL, a plan path, or
@@ -1334,7 +1338,7 @@ the 100-agent cap (like path checks); CI-fix coder rounds still count.
   apply-on-merge or hook-surface sign. `pr_state.py merge` checks the forge's repo name and owner,
   re-reads the checks itself (non-empty, all passed or skipped), then merges directly with the
   repo's method, `--match-head-commit <sha>` and `--delete-branch`; only when that is refused, and
-  only when the REST field `allow_auto_merge` of the repo is `true` (9.0.22: gh has no repo field for
+  only when the REST field `allow_auto_merge` of the repo is `true` (9.0.23: gh has no repo field for
   it; an error or any other value is no), it enables native auto-merge (the forge merges later,
   without the fleet). Behind with
   `update_branch: once`: the forge's update-branch once per run (the new head must change only PR files against the base tip and be a merge of
@@ -2016,8 +2020,8 @@ real auto-mode probe (`/max:build-task probe`) on 9.0.15 shows the hook line in 
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.22/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.22/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.23/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.23/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/max/*/scripts`). A `*` there can
