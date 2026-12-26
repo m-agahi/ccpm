@@ -116,7 +116,8 @@ SECTION_CAP = 4000
 # 8.10.32 (#215): hyphen, soft hyphen, Unicode Pd forms, minus, small and fullwidth hyphens; applied before AND after
 # norm(), because NFKC turns the fullwidth and small forms into a dash
 _DASHES = r'[\-\u00ad\u2010-\u2015\u2212\ufe58\ufe63\uff0d]'
-_FENCE = re.compile(r' {0,3}(`{3,}|~{3,})')
+# 9.0.23 (second security review of #265): a backtick line whose info string holds a backtick is no fence (CommonMark)
+_FENCE = re.compile(r' {0,3}(`{3,}(?=[^`]*$)|~{3,})')
 _HEAD = re.compile(r' {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$')
 _ITEM = re.compile(r'([ \t]*)(?:[-*+]|[0-9]+[.)])[ \t]+')
 def norm(t):
@@ -134,16 +135,23 @@ def _kind(t):
     if re.match(r'non[- ]goals(?![a-z0-9])', t):
         return 'non_goals'
     return None
+def _names_od(ln):
+    # a dash maps to a space on the raw line (before norm() strips the soft hyphen) and again after norm() (NFKC)
+    return 'open decision' in ' '.join(re.sub(r'[*_`]', '', re.sub(_DASHES, ' ', norm(re.sub(_DASHES, ' ', ln)))).casefold().split())
 def sections(text):
     # {kind: [body lines]}: the lines after a matching heading up to the next heading of
     # the same or a higher level; a heading inside a code fence is no heading
     lines = text.replace('\r\n', '\n').replace('\r', '\n').split('\n')
-    out = {'open_decisions': [], 'non_goals': [], 'mention': False}
+    out = {'open_decisions': [], 'non_goals': [], 'mention': False, 'mention_any': False}
     cur = None
     fence = None
     for ln in lines:
         nl = norm(ln)
         fm = _FENCE.match(nl)
+        # 9.0.23 (second security review of #265): mention_any (open_decisions_mention) is fail-closed: a fence line
+        # (opener, body or closer) that names open decisions outside a recognised Open decisions section sets it too
+        if (fence is not None or fm) and _names_od(ln) and not (cur and cur[2] == 'open_decisions'):
+            out['mention_any'] = True
         if fence is not None:
             if fm and fm.group(1)[0] == fence[0] and len(fm.group(1)) >= len(fence) and nl.strip() == fm.group(1):
                 fence = None
@@ -163,10 +171,9 @@ def sections(text):
         # dashes and a soft hyphen read as a space, and a singular matches too.
         inside = bool(cur and cur[2] == 'open_decisions' and not (hm and len(hm.group(1)) <= cur[0]))
         recognised = bool(hm and _kind(hm.group(2)) == 'open_decisions')
-        # a dash maps to a space on the raw line (before norm() strips the soft hyphen) and again after norm() (NFKC)
-        if 'open decision' in ' '.join(re.sub(r'[*_`]', '', re.sub(_DASHES, ' ', norm(re.sub(_DASHES, ' ', ln)))).casefold().split()) \
-                and not recognised and not inside:
+        if _names_od(ln) and not recognised and not inside:
             out['mention'] = True
+            out['mention_any'] = True
         if hm:
             level = len(hm.group(1))
             if cur and level > cur[0]:
@@ -180,6 +187,9 @@ def sections(text):
             continue
         if cur:
             cur[1].append(ln)
+    # a fence still open at the end of the file hides the rest from the parser
+    if fence is not None:
+        out['mention_any'] = True
     return out
 def _trim(body):
     while body and not body[0].strip():
@@ -215,6 +225,45 @@ def count_of(bodies):
         top = sum(1 for i in items if i == min(items)) if items else 0
         n += max(1, top)
     return n
+# 9.0.23 (third security review of #265): the auto-decide precondition is a whole-file check on the RAW bytes, with no
+# fence or section parsing; the parser above stays as it is for the attended count
+_OD_ANY = re.compile(r'open[\s_-]*decision', re.I)
+_V = r'(0|[1-9][0-9]{0,5})'
+_VB_LINE = re.compile(r'- Version bump: ' + r'\.'.join([_V] * 3) + ' -> ' + r'\.'.join([_V] * 3) + r'\. Recommended: ' + r'\.'.join([_V] * 3) + r'\.')
+def version_bump_only(d):
+    # (eligible, from, to): pure ASCII with no control byte but tab and LF; "open decision" (any case, spaces, _ or -
+    # between) matches exactly once, on the line "## Open decisions"; the non-blank lines after it up to the next line
+    # starting with '#' (or EOF) are exactly one canonical patch-bump line; no fence line (``` or ~~~ after leading
+    # spaces) at or after the heading, and an even number of fence lines in the file
+    no = (False, None, None)
+    if any(b >= 0x80 or (b < 0x20 and b not in (0x09, 0x0a)) for b in d):
+        return no
+    text = d.decode('ascii')
+    hits = list(_OD_ANY.finditer(text))
+    if len(hits) != 1:
+        return no
+    lines = text.split('\n')
+    at = text.count('\n', 0, hits[0].start())
+    if lines[at] != '## Open decisions':
+        return no
+    fences = [i for i, ln in enumerate(lines) if ln.lstrip(' ').startswith(('```', '~~~'))]
+    if len(fences) % 2 or any(i >= at for i in fences):
+        return no
+    body = []
+    for ln in lines[at + 1:]:
+        if ln.startswith('#'):
+            break
+        if ln.strip():
+            body.append(ln)
+    if len(body) != 1:
+        return no
+    m = _VB_LINE.fullmatch(body[0])
+    if not m:
+        return no
+    g = m.groups()
+    if g[0] != g[3] or g[1] != g[4] or int(g[5]) != int(g[2]) + 1 or g[3:6] != g[6:9]:
+        return no
+    return (True, '.'.join(g[0:3]), '.'.join(g[3:6]))
 def confined(wt, rel):
     # security review (6.0.0): <wt>/<rel> with no '..', NUL, backslash or symlinked component, inside wt
     if not re.fullmatch(r'[A-Za-z0-9._/-]+', rel) or rel.startswith('/') or '..' in rel.split('/'):
@@ -246,6 +295,11 @@ if mode == 'sections':
     # ADR-1762: no Open decisions heading is unknown (null), never 0: a mention outside a fence
     # (a heading form the rule misses) is unparsed_mention, else missing_heading
     mention = secs.pop('mention')
+    # 9.0.23 (security review of #265): the mention flag (fail-closed: fenced text and an unclosed fence too) and the
+    # recognised heading count, apart from the count
+    out['open_decisions_mention'] = secs.pop('mention_any')
+    out['open_decisions_headings'] = len(secs['open_decisions'])
+    out['version_bump_only_eligible'], out['version_bump_from'], out['version_bump_to'] = version_bump_only(d)
     out['open_decisions_unknown'] = None
     if not secs['open_decisions']:
         out['open_decisions_count'] = None

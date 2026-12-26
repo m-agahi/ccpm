@@ -1,5 +1,38 @@
 # Changelog
 
+## [9.0.23] - 2026-12-26
+
+### Changed
+
+- Unattended runs decide one open decision: the routine patch version bump (yaadgaar `#265`, Max's ruling "(b)
+  Unattended decides it"). `versionBumpOnly` (script code in the engine) passes only when the sealed plan's Open
+  decisions section counts exactly 1, is known and not truncated, its whole text is the one line
+  `- Version bump: A.B.C -> A.B.D. Recommended: A.B.D.` (ASCII, no leading zeros, `D = C + 1`), under exactly one
+  recognised Open decisions heading with no mention outside it, and the plan has exactly one `version_bump` repo
+  obligation whose whole `instruction` is `Bump the version A.B.C -> A.B.D.` (a lower-case `b` and no final period
+  are allowed; the captures must equal the decided versions, in that order; target files go in `files`). The run then records `open_decisions: pass` in `auto_decisions` and
+  runs the auto gates. Plan mode, a build-mode confirm `auto` relaunch and an unattended `plan_wrong` re-plan use the
+  same check; the seal counts the auto gate agents. Anything else still asks under every confirm mode (ADR-1761,
+  ADR-1762): free prose, a second decision, a minor or major bump, an unknown or truncated section, no or two
+  `version_bump` obligations, a CI `test_cmd` advisory, and every attended run.
+- `scripts/plan_hash.py` sections mode also prints `open_decisions_mention` (a mention outside the recognised
+  sections, fail-closed: a fenced line that names open decisions, and a fence still open at the end of the file,
+  set it too) and `open_decisions_headings` (the recognised heading count), in its digest; the engine types and
+  requires both. A backtick line whose info string holds a backtick is no fence (CommonMark), in the section
+  parser and in the count. Other count rules do not change (security reviews: a canonical line plus a second Open
+  decisions block kept the count at 1).
+- The auto-decide precondition is a whole-file check on the raw plan bytes, with no markdown parsing (third security
+  review: each parser rule had a differential). `plan_hash.py` sections mode prints `version_bump_only_eligible` with
+  `version_bump_from` / `version_bump_to` in its digest. It is true only when all of these hold: the file is ASCII
+  with no control byte but tab and LF; `open[\s_-]*decision` (any case) matches exactly once, on the line
+  `## Open decisions` (nothing else on it); the non-blank lines after it, up to the next line that starts with `#` or
+  the end, are exactly the one canonical patch-bump line; no fence line (` ``` ` or `~~~`) at or after the heading,
+  and an even number of fence lines in the file. `versionBumpOnly` requires it, with the same from and to. The
+  parser and the attended count do not change.
+- `roles/scope-and-plan.md`: a patch bump the brief does not name is the one-line Open decisions item above, and a
+  `version_bump` instruction is exactly `Bump the version A.B.C -> A.B.D.` (equal text cut elsewhere in the role;
+  34,937 characters).
+
 ## [9.0.22] - 2026-12-26
 
 ### Fixed

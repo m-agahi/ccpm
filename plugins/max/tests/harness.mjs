@@ -1590,7 +1590,7 @@ export function verifyStub(store) {
 // script's own check (its PROGRAM_SHA256 table entry, 4.0.1) meets the file's. A stub that
 // names a program, or a __raw stub, is left alone.
 export const SCRIPTS_SRC = join(HERE, "..", "scripts");
-export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/max/9.0.22/scripts";
+export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/max/9.0.23/scripts";
 const GEN = await import(join(SCRIPTS_SRC, "gen.mjs"));
 // [[program name, sha256 the workflow's PROGRAM_SHA256 table holds]] (4.0.1)
 export const PROGRAMS = Object.entries(GEN.programs(SOURCE));
@@ -1927,7 +1927,8 @@ export function fillPrograms(label, r, prompt) {
   if (/^infra:(stage-plan|verify-plan-commit|verify-plan$)/.test(label) && r.plan_hash && typeof r.plan_hash === "object" && !("open_decisions_count" in r.plan_hash) && !("digest" in r.plan_hash)) {
     const sec = CUR_SCRIPT.s && CUR_SCRIPT.s.__sections;
     const o = typeof sec === "function" ? sec(label) : sec;
-    Object.assign(r.plan_hash, o || { open_decisions_count: 0, open_decisions_unknown: null, open_decisions: "None.", non_goals: null, truncated: false });
+    // 9.0.23 (security review of #265): a scenario's sections with no mention flag or heading count get the defaults
+    Object.assign(r.plan_hash, { open_decisions_mention: false, open_decisions_headings: 1, version_bump_only_eligible: false, version_bump_from: null, version_bump_to: null }, o || { open_decisions_count: 0, open_decisions_unknown: null, open_decisions: "None.", non_goals: null, truncated: false });
   }
   if (/^infra:verify-plan$/.test(label)) {
   }

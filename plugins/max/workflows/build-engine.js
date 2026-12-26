@@ -110,7 +110,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.22";
+const FLEET_VERSION="9.0.23";
 const PLUGIN_NAME="max";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -1458,7 +1458,7 @@ const PROGRAM_SHA256 = {
 "path_check": "6a4b0802e16d87850763935068826f1c9c4671ca458a93165c997721921658d7",
 "plan_dsn": "33394c10417545129c5c056cd2a4dd075198f3c786b123c8b3ad8226cf37d11b",
 "plan_files": "0a2a09d284dbecea8b92b08c6118eb332008b234cc6299dd1740fba063659d58",
-"plan_hash": "41c288b4cae98c2a480faff5d187d889faab721538548a9265159c3bca7a6100",
+"plan_hash": "1579fea5b3337b83282b643f1c1a5a43c9150e0f10a2f59c71291669e5dfbea5",
 "plan_ref": "b6ad6a9261ec5aab23ec8ca6f9a1d5a512c0754139a1ad9bc8b2d98b58d4ff7f",
 "plan_ref_write": "60d8101f7a0d2da42822c2a18a6735f70343c0bd030e6a5f8cbc98a2fa4bda1d",
 "policy": "cc6e2915dfb969338e46d0dc114c870739727db275e513d63b2c0e71c49dae43",
@@ -1507,7 +1507,7 @@ const ROLE_SHA256 = {
 "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
 "plan-audit": "c6a8eb0d332ee24ac6c72d0f6d2e20eceac7ace36bdf79f4e23ba1edab6e104b",
 "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
-"scope-and-plan": "1d4e2dd3fd812749d0e85399de0abb66d2570596a35f2d2deed94688947c8d8d"
+"scope-and-plan": "880a8e7f3ec634eed53d9d6c15b5dbe3b61f39452c7aa12da5c44efe34f03a28"
 };
 // ROLE_SHA256_END
 // ROLE_DISPATCH_BEGIN
@@ -1657,7 +1657,7 @@ const PROGRAM_KEYS={
 "exclude_add":["added","exclude","args"],
 "purge":["purged","args"],
 "plan_hash":["plan_sha256","blob","args"],
-"plan_hash:sections":["plan_sha256","blob","args","open_decisions_count","open_decisions_unknown","open_decisions","non_goals","truncated"],
+"plan_hash:sections":["plan_sha256","blob","args","open_decisions_count","open_decisions_unknown","open_decisions","non_goals","truncated","open_decisions_mention","open_decisions_headings","version_bump_only_eligible","version_bump_from","version_bump_to"],
 "format_files":["ran","note","runs","stable","files","changed","refused","purged","purged_paths","frozen_changed","frozen_map","hook_failed","hook_failures","hook_head","hook_sha256","hook_timeout","fix_timeout","unknown_hooks","base_red","checked_hooks","default_hooks","check_notes"],
 "plan_ref_write":["plan_commit","plan_base","tag_sha","reused","plan_file","dirty"],
 "plan_files":["head","commit","parent","files","args","dsn_paths"],
@@ -1807,7 +1807,7 @@ marker:STR,
 args:STRS,
 digest:STR,
 },
-plan_hash:{plan_sha256:STR,blob:STR_OR_NULL,args:STRS,open_decisions_count:INT_OR_NULL,open_decisions_unknown:STR_OR_NULL,open_decisions:STR_OR_NULL,non_goals:STR_OR_NULL,truncated:BOOL,digest:STR},
+plan_hash:{plan_sha256:STR,blob:STR_OR_NULL,args:STRS,open_decisions_count:INT_OR_NULL,open_decisions_unknown:STR_OR_NULL,open_decisions:STR_OR_NULL,non_goals:STR_OR_NULL,truncated:BOOL,open_decisions_mention:BOOL,open_decisions_headings:INT,version_bump_only_eligible:BOOL,version_bump_from:STR_OR_NULL,version_bump_to:STR_OR_NULL,digest:STR},
 fleet_branch:{slugs:STRS,owned:STRS,args:STRS,digest:STR},
 exclude_add:{added:STRS,exclude:STR,args:STRS,digest:STR},
 purge:{purged:INT,args:STRS,digest:STR},
@@ -5605,7 +5605,7 @@ const stagedOd=sectionsOf(st.plan_hash);
 if(stagedSha!==ctx.auditedSha)halt("s","needs_human",stLabel+": plan doc changed after audit: "+stagedSha+", audited "+ctx.auditedSha,"scope");
 const heldOut=(state.heldMeta=ctx.held!==undefined?ctx.held:await heldOutWrite(ctx,stagedSha));
 const sealAt=(writers)=>{
-const gates=odForces(stagedOd)?0:ctx.gates||0;
+const gates=odForces(stagedOd)&&!(ctx.decideBump&&versionBumpOnly(stagedOd,ctx.fields.planFacts.repo_obligations))?0:ctx.gates||0;
 const history=Object.assign({},ctx.fields.history,{agents:ctx.fields.history.agents+state.agents+ctx.after+gates+2+writers,audits:(ctx.fields.history.audits||0)+(state.audits||0)},ctx.from&&{resumed_from:ctx.from});
 return makePlanRef(Object.assign({},ctx.fields,{planSha:stagedSha,history,planBase:ctx.planBase,heldOut}));
 };
@@ -6086,10 +6086,14 @@ if(n===null?OD_UNKNOWN.indexOf(u)<0:!Number.isInteger(n)||n<0||u!==null)
 return"no usable open_decisions_count and open_decisions_unknown ("+JSON.stringify([n===undefined?null:n,u===undefined?null:u])+")";
 for(const k of["open_decisions","non_goals"])if(ph[k]!==null&&typeof ph[k]!=="string")return"no usable "+k;
 if(typeof ph.truncated!=="boolean")return"no usable truncated";
+if(typeof ph.open_decisions_mention!=="boolean")return"no usable open_decisions_mention";
+if(!Number.isInteger(ph.open_decisions_headings)||ph.open_decisions_headings<0)return"no usable open_decisions_headings";
+if(typeof ph.version_bump_only_eligible!=="boolean")return"no usable version_bump_only_eligible";
+for(const k of["version_bump_from","version_bump_to"])if(ph[k]!==null&&typeof ph[k]!=="string")return"no usable "+k;
 return null;
 }
 function sectionsOf(ph){
-return{open_decisions_count:ph.open_decisions_count,open_decisions_unknown:ph.open_decisions_unknown,open_decisions:ph.open_decisions,non_goals:ph.non_goals,truncated:ph.truncated};
+return{open_decisions_count:ph.open_decisions_count,open_decisions_unknown:ph.open_decisions_unknown,open_decisions:ph.open_decisions,non_goals:ph.non_goals,truncated:ph.truncated,open_decisions_mention:ph.open_decisions_mention,open_decisions_headings:ph.open_decisions_headings,version_bump_only_eligible:ph.version_bump_only_eligible,version_bump_from:ph.version_bump_from,version_bump_to:ph.version_bump_to};
 }
 function sectionsFields(sec){
 return{open_decisions_count:sec.open_decisions_count,open_decisions_unknown:sec.open_decisions_unknown,open_decisions:sec.open_decisions,non_goals:sec.non_goals,sections_truncated:sec.truncated};
@@ -6102,6 +6106,26 @@ function openDecisionsText(sec,note=true){
 return sec.open_decisions_count===null
 ?"the plan's Open decisions section is unknown ("+sec.open_decisions_unknown+") (ADR-1762: a plan whose Open decisions section cannot be read, with no heading, an empty section or a mention outside the recognised sections, asks under every confirm mode)"+(note?OD_BUILD_NOTE:"")
 :"the plan has "+sec.open_decisions_count+" open decision(s) (ADR-1761: a non-empty Open decisions section asks under every confirm mode)"+(note?OD_BUILD_NOTE:"");
+}
+function versionBumpOnly(sec,obligations){
+if(!sec||sec.open_decisions_count!==1||sec.open_decisions_unknown!==null||sec.truncated!==false||typeof sec.open_decisions!=="string")return null;
+if(sec.open_decisions_mention!==false||sec.open_decisions_headings!==1)return null;
+const N="(0|[1-9][0-9]{0,5})";
+const m=new RegExp("^- Version bump: "+N+"\\."+N+"\\."+N+" -> "+N+"\\."+N+"\\."+N+"\\. Recommended: "+N+"\\."+N+"\\."+N+"\\.$").exec(sec.open_decisions);
+if(!m||m[1]!==m[4]||m[2]!==m[5]||Number(m[6])!==Number(m[3])+1||m[4]!==m[7]||m[5]!==m[8]||m[6]!==m[9])return null;
+const from=m[1]+"."+m[2]+"."+m[3];
+const to=m[4]+"."+m[5]+"."+m[6];
+if(sec.version_bump_only_eligible!==true||sec.version_bump_from!==from||sec.version_bump_to!==to)return null;
+if(!Array.isArray(obligations))return null;
+const vbs=obligations.filter((o)=>o&&typeof o==="object"&&o.kind==="version_bump");
+if(vbs.length!==1||typeof vbs[0].instruction!=="string")return null;
+const V="((?:0|[1-9][0-9]{0,5})\\.(?:0|[1-9][0-9]{0,5})\\.(?:0|[1-9][0-9]{0,5}))";
+const im=new RegExp("^[Bb]ump the version "+V+" -> "+V+"\\.?$").exec(vbs[0].instruction);
+if(!im||im[1]!==from||im[2]!==to)return null;
+return{from,to};
+}
+function versionBumpReason(vb){
+return"the only open decision is the patch version bump "+vb.from+" -> "+vb.to+", with one version_bump obligation (yaadgaar #265)";
 }
 function odState(sec){
 return sec.open_decisions_count===null?"unknown ("+sec.open_decisions_unknown+")":sec.open_decisions_count+" open decision(s)";
@@ -6359,6 +6383,7 @@ branch:lay.branch,
 phaseName:"Plan",
 after:1,
 gates:runGates?autoGateAgents(p.planFacts.commands):0,
+decideBump:ua,
 planBase:scan.head,
 expectHead:scan.head,
 auditedSha:p.auditedSha,
@@ -6388,7 +6413,9 @@ state.sealedRelaxed=p.relaxed.slice();
 await parkOnStop(e);
 }
 const ls=ledgerSourceOf(brief,input.project);
-const odWhy=(odForces(pc.sections)?[openDecisionsText(pc.sections)]:[]).concat(ciAdv?[ciAdv]:[]);
+const vb=ua&&!ciAdv?versionBumpOnly(pc.sections,p.planFacts.repo_obligations):null;
+const odWhy=(odForces(pc.sections)&&!vb?[openDecisionsText(pc.sections)]:[]).concat(ciAdv?[ciAdv]:[]);
+if(vb)autoDecide("open_decisions","pass",versionBumpReason(vb));
 const od=!!odWhy.length&&confirm!=="ask";
 const ciX=ciAdv?{ci_test_advisory:ciAdv}:{};
 if(od){
@@ -6643,9 +6670,10 @@ if(state.unattended&&ctx.testConflict)autoDecide("plan_wrong","ask",who+" re-pla
 else if(state.unattended&&state.autoReplanned)autoDecide("plan_wrong","ask",who+" re-plan "+n+": the run already built one re-plan");
 else if(state.unattended&&(state.gates.held_out||{}).seen)autoDecide("plan_wrong","ask",who+" re-plan "+n+": this build already ran the held-out gate");
 else if(state.unattended&&iac.length)autoDecide("plan_wrong","ask",who+" re-plan "+n+": plan touches IaC path "+logPath(iac.join(", ")));
-else if(state.unattended&&odForces(pc.sections))autoDecide("plan_wrong","ask",who+" re-plan "+n+": "+openDecisionsText(pc.sections,false));
+else if(state.unattended&&odForces(pc.sections)&&(ciAdv||!versionBumpOnly(pc.sections,p.planFacts.repo_obligations)))autoDecide("plan_wrong","ask",who+" re-plan "+n+": "+openDecisionsText(pc.sections,false));
 else if(state.unattended&&ciAdv)autoDecide("plan_wrong","ask",who+" re-plan "+n+": the CI test_cmd advisory (yaadgaar #199)");
 else if(state.unattended){
+if(odForces(pc.sections))autoDecide("open_decisions","pass",versionBumpReason(versionBumpOnly(pc.sections,p.planFacts.repo_obligations)));
 state.autoReplanned=true;
 autoDecide("plan_wrong","build",who+" re-plan "+n+": the auto gates, then the build in this run"+(prHead?"; the PR is open: the new commits go on its head "+prHead+", never force-pushed":""));
 reserve(autoGateAgents(p.planFacts.commands),"the re-plan's auto gates");
@@ -6945,7 +6973,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "cec7029d325c1e9e822c1d9dafa7057344b0ba44fb81abc3df5e582bddb0c3e3";
+const RUN_SHA256 = "1eef32c983b48d530bfa5a2199e7d9af58558ccbf1a2c223f92823739cf5668e";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
