@@ -187,19 +187,18 @@ test("6.2.2 2107 / review L3: a listed hook failing on one writer's file sends a
 test("6.2.2 2107: a listed hook still failing in the last test round stops for a human; no judge, no freeze", async () => {
   const s = happy({
     script: Object.assign(
-      { "infra:policy": policyWith(["cargo-fmt"]), "infra:format-tests:r1": failing, "infra:format-tests:r2": failing, "infra:format-tests:r3": failing },
+      { "infra:policy": policyWith(["cargo-fmt"]), "infra:format-tests:r1": failing, "infra:format-tests:r2": failing },
       round(2, ["AC1"]),
-      round(3, ["AC1"]),
     ),
   });
   // 9.0.6 (yaadgaar #126 car 6): each round's writers leave a new tree (an unchanged tree is a no-progress stop), so
-  // the hook failure runs to the last round
-  for (const n of [2, 3]) s["hasher:post-writers:r" + n].fingerprint = { head: FP_TESTS.head, tree: "TW" + n };
+  // the hook failure runs to the last round (9.0.20, #252: round 2 of 2)
+  for (const n of [2]) s["hasher:post-writers:r" + n].fingerprint = { head: FP_TESTS.head, tree: "TW" + n };
   const out = await run(s, ARGS);
   noUnscripted(out);
   assert.equal(out.result.status, "needs_human");
   assert.equal(out.result.stop_gate, "rounds");
-  assert.match(out.result.reason, /pre-freeze checks still fail after 3 test round\(s\): tests\/test_a\.py \(cargo-fmt\)/);
+  assert.match(out.result.reason, /pre-freeze checks still fail after 2 test round\(s\): tests\/test_a\.py \(cargo-fmt\)/);
   assert.ok(out.result.reason.includes("Diff in tests/test_a.py at line 13"), out.result.reason);
   assert.match(out.result.reason, /never frozen/);
   assert.ok(!out.labels.some((x) => /^role:fleet-test-judge:/.test(x)), "no judge ran");

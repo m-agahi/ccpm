@@ -1,5 +1,40 @@
 # Changelog
 
+## [9.0.20] - 2026-12-26
+
+max 9.0.20 (yaadgaar `#252`): the real-tool probe, the plan-audit over-refusal check, and fewer test rounds. No gate,
+freeze, hash, digest or stop gets weaker: the probe can only add red, and a probe that cannot run is `not_run`.
+
+### Added
+
+- Part 1, the real-tool probe. The scope-and-plan schema gains the optional `wraps_tools: [{tool, program}]` (at most
+  4, a plain tool name, a relative program path; `wrapsToolsProblem` stops the plan at gate `commands` otherwise; a
+  terraform-family name is accepted at plan time). It is sealed in `plan_facts.wraps_tools` (null: none) and is in
+  `DELTA_SET`. A plan round or a build-mode re-plan that drops a wrapped tool is a relaxed re-plan
+  (`wraps_tools dropped <tool>`, sealed in `relaxed`).
+- The new role `fleet-tool-probe` (`max:judge`, opus with a sonnet fallback) runs after the code judge's approve has
+  passed every converter (suite, held-out, coverage, security, mutation, obligations) and the hook gate, before the
+  commit. Its fp-post hasher is compared with the code judge's post state: a changed worktree stops (`fingerprint`).
+  The probe and its hasher count in `roundNeed` and the round reserve (+2). Not run, with a `tool_probe` entry in
+  `gates_not_run`: no `wraps_tools` (or a ref sealed before 9.0.20), a code round after update-branch, a
+  terraform-family tool (before any agent), an absent tool, or fewer than 3 fixtures that ran (a timed-out fixture is
+  that fixture's `not_run`). A `wrong` fixture with target `plan` takes `planWrong("tool-probe")`; target `code` is
+  `fix_code` (`lastRoundGate` `tool_probe`, edge `code.fix`). The engine logs fixed text, fixture ids and shapes only.
+- `scratch_copy.py` gains `put <worktree> <tmp> <file> <data b64>` (a new file under `.fleet-probe/` of the copy:
+  no dot segment, no symlink or file on the way, never an existing file, at most 64 KiB, at most 32 files) and
+  `which <worktree> <names json>` (1 to 4 plain names: whether each resolves on the run PATH, with a digest over
+  `{program, tools, args}` that the workflow checks with the program pin and the exact args).
+- Part 2: `plan-audit.md` gates an over-refusal (a refusal rule that hits a common legitimate input with no stated
+  intent) and a changed program that runs an external executable the plan does not list in `wraps_tools`, both
+  `plan_defect`. `scope-and-plan.md` asks for `wraps_tools` and for the intent of every refusal.
+
+### Changed
+
+- Part 3: `MAX_TEST_ROUNDS` 3 -> 2 per test-loop entry (the edge `tests.fix` cap too). The saved test round (at least
+  `pending + 5` capped agents per entry) pays for the probe (2 capped agents). A run that needed a third test round in
+  one entry now stops at `needs_human` one round earlier.
+- 13 role files (`ROLE_COUNT`), the `scratch_copy` program pin, the three plan/build snapshot pins (probe unchanged).
+
 ## [9.0.19] - 2026-12-25
 
 max 9.0.19 (yaadgaar `#259` items 1, 2, 3 and the cheap half of 5): suite record follow-ups after 9.0.16. No gate,

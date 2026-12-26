@@ -319,8 +319,10 @@ const buildArgs = (plan) => {
   return b;
 };
 
-test("9.0.9 #237: test round 4 after the writers changed frozen tests is not checked; the run stops at the PUSH entry, whose run-state resumes", async () => {
-  // code judge r1 fix_tests; the judge-first round 2 and the writers' round 3 revise; round 4 approves; re-freeze f2
+// 9.0.20 (#252): MAX_TEST_ROUNDS is 2, so the re-entry's rounds are the judge-first round 2 and the writers' round 3;
+// a budget spent in round 3 (after the writers changed frozen tests) still stops only at the PUSH entry
+test("9.0.9 #237: after the writers changed frozen tests no later test or code round is checked; the run stops at the PUSH entry, whose run-state resumes", async () => {
+  // code judge r1 fix_tests; the judge-first round 2 revises; the writers' round 3 approves; re-freeze f2
   const s = happy({
     script: {
       "role:fleet-code-judge:r1": { status: "ok", verdict: "fix_tests", routed_findings: [testFinding] },
@@ -328,13 +330,9 @@ test("9.0.9 #237: test round 4 after the writers changed frozen tests is not che
       "hasher:fp-post:test-judge:r2": { status: "ok", fingerprint: { head: PB, tree: "K1" } },
       "role:fleet-test-writer:AC1:r3": { status: "ok", criterion_id: "AC1" },
       "hasher:post-writers:r3": { status: "ok", fingerprint: { head: PB, tree: "M3" }, changed: ["tests/test_a.py"], hashes: HASHES },
-      "role:fleet-test-judge:r3": { status: "ok", verdict: "revise", routed_findings: [{ target: "tests", criterion: "AC1", finding: "still the wrong expectation for 0" }] },
+      "role:fleet-test-judge:r3": { status: "ok", verdict: "approve", routed_findings: [] },
       "hasher:fp-post:test-judge:r3": { status: "ok", fingerprint: { head: PB, tree: "M3" } },
-      "role:fleet-test-writer:AC1:r4": { status: "ok", criterion_id: "AC1" },
-      "hasher:post-writers:r4": { status: "ok", fingerprint: { head: PB, tree: "M4" }, changed: ["tests/test_a.py"], hashes: HASHES },
-      "role:fleet-test-judge:r4": { status: "ok", verdict: "approve", routed_findings: [] },
-      "hasher:fp-post:test-judge:r4": { status: "ok", fingerprint: { head: PB, tree: "M4" } },
-      "hasher:freeze:f2": { status: "ok", fingerprint: { head: PB, tree: "M4" }, hashes: HASHES },
+      "hasher:freeze:f2": { status: "ok", fingerprint: { head: PB, tree: "M3" }, hashes: HASHES },
       "role:fleet-coder:r2": { status: "ok", changed_paths: ["src/x.py"] },
       "hasher:post-coder:r2": { status: "ok", fingerprint: FP_K2, hashes: HASHES },
       "role:fleet-code-judge:r2": { status: "ok", verdict: "approve", routed_findings: [] },
@@ -347,10 +345,10 @@ test("9.0.9 #237: test round 4 after the writers changed frozen tests is not che
   spendAt(s, "role:fleet-test-judge:r3", 1600000);
   const out = await runOne(s, buildArgs(plan));
   // 9.0.8: "... spent before test round 4", with the f1 freeze_digest a frozen resume refuses (the writers changed frozen tests)
-  assert.doesNotMatch(out.result.reason, /before test round 4/);
+  assert.doesNotMatch(out.result.reason, /before (test|code) round/);
   assert.equal(out.result.stop_gate, "budget", out.result.reason);
   assert.match(out.result.reason, /^run budget: 1600000 output tokens of 1500000 spent before the PUSH state$/);
-  assert.ok(out.labels.includes("role:fleet-test-writer:AC1:r4") && out.labels.includes("infra:commit:r2"), out.labels.join(", "));
+  assert.ok(out.labels.includes("role:fleet-test-writer:AC1:r3") && out.labels.includes("infra:commit:r2"), out.labels.join(", "));
   // the handle: the committed run-state; the re-run (budget lifted) resumes at the push (v907's PUSH-entry proof)
   const st = committed[0];
   assert.equal(st.last_gate, "committed");

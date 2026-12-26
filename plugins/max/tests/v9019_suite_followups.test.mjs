@@ -545,7 +545,8 @@ test("9.0.19 #259 item 1: no retry for the test-only pass, a test conflict or a 
 });
 
 test("9.0.19 #259 item 2: roundNeed, the retry pass's headroom, is the code round's own reserve sum", () => {
-  const sum = "11 + (planFacts.changed_symbols ? 1 : 0) + (scriptPathsOf(planFacts.repo_obligations).length ? 1 : 0)";
+  // 9.0.20 (#252): + the real-tool probe and its hasher when it runs
+  const sum = "11 + (planFacts.changed_symbols ? 1 : 0) + (scriptPathsOf(planFacts.repo_obligations).length ? 1 : 0) + (wrapsTools && !updRound ? 2 : 0)";
   assert.ok(SOURCE.includes("const roundNeed = " + sum + ";"), "roundNeed");
   assert.ok(SOURCE.includes("reserve(" + sum + ", \"code round \" + m);"), "the round's reserve");
 });

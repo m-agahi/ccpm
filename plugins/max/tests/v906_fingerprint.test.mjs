@@ -281,7 +281,7 @@ test("9.0.6 #126 car 6 code.fix: A-B-A: round 3 back on round 1's tree stops (ev
   assert.equal(out.result.rounds.code, 3);
 });
 
-test("9.0.6 #126 car 6 tests.fix: an unchanged tree with reworded test-judge findings stops at round 2: the test rounds' stop; a changed tree goes on", async () => {
+test("9.0.6 #126 car 6 tests.fix: an unchanged tree with reworded test-judge findings stops at round 2: the test rounds' stop (9.0.20: a changed tree too, round 2 is the last)", async () => {
   const revise = (t) => ({ status: "ok", verdict: "revise", routed_findings: [{ target: "tests", criterion: "AC1", finding: t }] });
   const rounds = (trees) => {
     const s = happy();
@@ -294,15 +294,17 @@ test("9.0.6 #126 car 6 tests.fix: an unchanged tree with reworded test-judge fin
     });
     return s;
   };
+  // 9.0.20 (#252): MAX_TEST_ROUNDS is 2, so round 2 is the last round: the rounds stop comes there, at the same
+  // round the no-progress stop came before, for an unchanged and a changed tree alike (the same class, gate, options)
   const out = await run(rounds(["T1", "T1", "T3"]), ARGS);
-  assert.equal(out.result.reason, "test rounds exhausted (no progress: round 2 repeats round 1 (the same script facts)) without test-judge approval");
+  assert.equal(out.result.reason, "test rounds exhausted (2) without test-judge approval");
   assert.equal(out.result.stop_class, "judgment");
   assert.equal(out.result.stop_gate, "rounds");
   assert.deepEqual(out.result.options, J_BUILD_OPTS);
   assert.equal(out.result.rounds.tests, 2);
   const on = await run(rounds(["T1", "T2", "T3"]), ARGS);
-  assert.equal(on.result.reason, "test rounds exhausted (3) without test-judge approval");
-  assert.equal(on.result.rounds.tests, 3);
+  assert.equal(on.result.reason, "test rounds exhausted (2) without test-judge approval");
+  assert.equal(on.result.rounds.tests, 2);
 });
 
 test("9.0.6 #126 car 6 commit.hook: a commit hook that rejects the same tree twice stops at round 2 (the hook output is no fingerprint)", async () => {

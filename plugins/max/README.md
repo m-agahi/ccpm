@@ -79,10 +79,11 @@ plan step again with `/max:build-task`. The `fleet` names listed below stay unch
 ## Requirements
 
 - Claude Code with the Workflow tool (dynamic workflows) enabled.
-- Nothing for the role prompts (5.0.0, R1): the twelve role prompts ship in the plugin as
+- Nothing for the role prompts (5.0.0, R1): the thirteen role prompts ship in the plugin as
   `roles/<role>.md`: `scope-and-plan`, `plan-audit`, `fleet-test-writer`, `fleet-test-judge`,
   `fleet-coder`, `fleet-code-judge`, `fleet-pr-opener`, `fleet-intent-judge`, `pr-review`,
-  `gate-change-nonweakening-sweep`, `fleet-ci-classifier` and `fleet-held-out-runner` (8.0.0).
+  `gate-change-nonweakening-sweep`, `fleet-ci-classifier`, `fleet-held-out-runner` (8.0.0) and
+  `fleet-tool-probe` (9.0.20).
   See "Role files" below.
 - No MCP server is required (5.0.0, R2). Optional: `yaadgaar` (task ids of every project, 7.0.0;
   the yadgar ledger is retired), the Atlassian MCP (Jira input and comments), `gh` /
@@ -1824,7 +1825,7 @@ build past its commit) wins over `freeze_digest`.
 
 ### Role files (5.0.0, R1, ledger 1999)
 
-The twelve role prompts ship as `plugins/max/roles/<role>.md`, and the shared prompt files as
+The thirteen role prompts ship as `plugins/max/roles/<role>.md`, and the shared prompt files as
 `plugins/max/roles/_shared/<name>.md` (5.0.0 R3: one, `test-cmd-allowlist.md`), under the same
 trust model as the shipped programs. `scripts/gen.mjs` writes three tables into the workflow source
 from the files: `ROLE_SHA256` (the sha256 of each role file's exact bytes), `ROLE_DISPATCH`
@@ -2013,8 +2014,8 @@ real auto-mode probe (`/max:build-task probe`) on 9.0.15 shows the hook line in 
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.19/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.19/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.20/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.20/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/max/*/scripts`). A `*` there can
@@ -2274,6 +2275,23 @@ make) is `not_run` only on exit 126 or 127. Known cost: the copy holds tracked f
 `npm test` or pytest run prints its summary even when a test file cannot load a module. So a repo whose tests need
 ignored `node_modules` or `.venv` gets a RED record from the copy, not `not_run` (the fail-closed trade-off, ADR-1822).
 
+**Real-tool probe (9.0.20, yaadgaar #252).** A plan may declare `wraps_tools: [{tool, program}]` (at most 4): the
+external tools its changed program runs. The plan ref seals it in `plan_facts`; dropping a tool in a re-plan is a
+relaxed re-plan. After the code judge approves and every scripted gate and the hook gate pass, and before the commit,
+one read-only agent, `fleet-tool-probe` (`max:judge`, 2 capped agents with its fp-post hasher), runs the changed
+program with the real tools on 3 to 5 scratch fixtures of ordinary shapes the criteria do not cover (`empty`,
+`declaration_only`, `alt_config`, `large`, `other`). It writes them with `scratch_copy.py put` (under `.fleet-probe/`
+of a scratch copy only, at most 64 KiB and 32 files) and runs them with `scratch_copy.py sandbox-run` under a 300 s
+deadline the workflow sets. Tool presence comes from `scratch_copy.py which`, digest-checked by the workflow, never
+from the agent. A `wrong` fixture with target `plan` is `plan_wrong` (the re-plan path); with target `code` it is
+`fix_code` (gate `tool_probe`, edge `code.fix`, the code round cap). An absent tool, a terraform-family tool (nothing
+runs), fewer than 3 fixtures that ran (a timed-out fixture did not run), no `wraps_tools`, or a round after
+update-branch is `not_run` in `gates_not_run`, and the commit goes on. The probe reads output of the code under test,
+as the held-out runner and the code judge do; ADR-1826 binds relay agents, and none of its text reaches a relay
+prompt, a digest, the gate log or the PR body (its findings reach the coder or the planner, as code-judge findings
+do). It can only add red. Known limit: the trigger is the planner's declaration, which plan-audit checks; an
+undeclared tool is not probed. The test rounds per test-loop entry drop from 3 to 2 (`MAX_TEST_ROUNDS`) to pay for it.
+
 - **Coverage** (gate 5): the added lines of the changed production `.py` files that no test ran,
   under the sealed pytest `test_cmd` and the coverage module, with the fleet's own rcfile (no
   omit list, no pragma). No numeric stop: the judge rules each line.
@@ -2378,7 +2396,7 @@ the 8.3.5 canary (`max:judge`) showed none of them with the field set. `agentT`,
 
 | agent type            | runs                                                                                                                                                                                                                                          | denies                          |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| `max:judge`           | the judges, `plan-audit`, `fleet-ci-classifier`, `fleet-held-out-runner`, and every read-only infra step (preflight, intake, hasher, reads, scans, gates, `pr_state` view and logs)                                                           | Write, Edit, NotebookEdit       |
+| `max:judge`           | the judges, `plan-audit`, `fleet-ci-classifier`, `fleet-held-out-runner`, `fleet-tool-probe`, and every read-only infra step (preflight, intake, hasher, reads, scans, gates, `pr_state` view and logs)                                       | Write, Edit, NotebookEdit       |
 | `max:builder`         | `scope-and-plan` (the plan doc), `fleet-test-writer`, `fleet-coder`                                                                                                                                                                           | NotebookEdit                    |
 | `max:infra-writer`    | `fleet-pr-opener` (gh, its body file) and every infra write step (workspace, run lock, build dirs, format, plan commit, chunk writers, state and freeze refs, held-out store, commit, push, PR state changes, re-plan, test DB, comment post) | Edit, NotebookEdit              |
 | `max:yaadgaar-writer` | `infra:yaadgaar-writeback`                                                                                                                                                                                                                    | Bash, Write, Edit, NotebookEdit |

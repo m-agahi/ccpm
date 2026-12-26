@@ -173,6 +173,7 @@ const PARSED_PARK = "parsed: a parked findings.json (JSON.parse of digest-checke
 const PARSED_ROUND = "parsed: the script's round snapshot (or a parked findings.json)";
 const PARSED_ARGS = "parsed: the workflow args";
 const PARSED_LOCAL = "parsed: a script-built value";
+const TC = "parsed: scratch_copy.py which output, read only after relayDigestOk, the program pin and the exact args";
 const PARSED_LOOP = "parsed: a loop record (run-state, plan checkpoint or sealed ref history), checked by its codec";
 // 8.10.0 (#113): the engine split seam
 const PARSED_SEAM = "parsed: the other workflow file's envelope or answer (a JSON clone of script-built values)";
@@ -317,6 +318,17 @@ const READS = {
   testPathArg: { "x string-re": PARSED_TOKEN },
   testArgsProblem: { "x string-re": PARSED_TOKEN },
   splitTestCmd: { "cmd string-re": SP + "test_cmd.command", "expr string-re": PARSED_TOKEN },
+  // 9.0.20 (#252): the planner's wraps_tools (also the sealed plan_facts copy, the same shape)
+  wrapsToolsProblem: { "w array": SP + "wraps_tools", "e object": SP + "wraps_tools[]", "e array": "parsed: a guard that refuses an array entry (the schema types it object)", "e.tool string": SP + "wraps_tools[].tool", "e.tool string-re": SP + "wraps_tools[].tool", "e.program string": SP + "wraps_tools[].program" },
+  wrapsToolsOf: { "w array": SP + "wraps_tools" },
+  wrapsDropped: { "before array": "parsed: a sealed plan_facts.wraps_tools or a round snapshot (wrapsToolsOf output)", "after array": "parsed: wrapsToolsOf output", "x string": PARSED_LOCAL },
+  // 9.0.20 (#252): the real-tool probe's answer; tool_check.tools is read only after its digest, pin and args check
+  toolProbe: {
+    "n string-re": PARSED_LOCAL,
+    "tc object": "role:fleet-tool-probe:tool_check", "tc array": "parsed: a guard that refuses an array tool_check (the schema types it object)",
+    "tc.tools object": TC, "tc.tools array": TC, "tc.tools[n] boolean": [TC, 2],
+    "fx array": "role:fleet-tool-probe:fixtures", "f object": "role:fleet-tool-probe:fixtures[]", "f.id string": "role:fleet-tool-probe:fixtures[].id", "f.finding string": "role:fleet-tool-probe:fixtures[].finding",
+  },
   testCmdProblem: {
     "cmd string": SP + "test_cmd.command",
     "cmd string-re": SP + "test_cmd.command",
@@ -1675,7 +1687,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.19\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.19\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.20\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.20\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);

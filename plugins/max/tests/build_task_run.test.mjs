@@ -212,7 +212,7 @@ test("5.0.0 R1 (was preflight unreachable yadgar): a missing roles dir stops in 
   s.preflight = { scripts_probe: scriptsProbe({ hits: [{ hit: SCRIPTS_DIR, roles_real: "" }] }), scripts_dir: SCRIPTS_DIR };
   const out = await run(s, ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /roles dir .* resolves to "".*install max 9\.0\.19 from the marketplace/);
+  assert.match(out.result.reason, /roles dir .* resolves to "".*install max 9\.0\.20 from the marketplace/);
   assert.deepEqual(out.labels, ["preflight"]);
 });
 
@@ -399,7 +399,8 @@ test("test-judge revise routes only the listed criteria back to their writers", 
   assert.equal(out.result.rounds.tests, 2);
 });
 
-test("three revise rounds end in needs_human without freezing", async () => {
+// 9.0.20 (#252): MAX_TEST_ROUNDS is 2 (was 3)
+test("two revise rounds end in needs_human without freezing", async () => {
   // 9.0.6 (yaadgaar #126 car 6): each round a new tree and new findings, so the rounds make progress and run to the
   // cap (a repeat of either is a no-progress stop: v906_fingerprint)
   const revise = (n) => ({
@@ -408,7 +409,7 @@ test("three revise rounds end in needs_human without freezing", async () => {
     routed_findings: [{ target: "tests", criterion: "AC1", finding: "x" + n }],
   });
   const extra = {};
-  for (const n of [1, 2, 3]) {
+  for (const n of [1, 2]) {
     const fp = { head: FP_PLAN.head, tree: "TW" + n };
     extra["role:fleet-test-judge:r" + n] = revise(n);
     extra["hasher:post-writers:r" + n] = { status: "ok", fingerprint: fp };
@@ -419,7 +420,7 @@ test("three revise rounds end in needs_human without freezing", async () => {
   noUnscripted(out);
   assert.equal(out.result.status, "needs_human");
   assert.match(out.result.reason, /test rounds/);
-  assert.equal(out.result.rounds.tests, 3);
+  assert.equal(out.result.rounds.tests, 2);
   assert.ok(!out.labels.includes("hasher:freeze:f1"));
 });
 
@@ -616,7 +617,8 @@ test("a dead agent (null result) fails the run instead of passing a gate", async
 // ---------------------------------------------------------------- agent cap
 
 test("agent cap stops the run with needs_human before exceeding 100 agents", async () => {
-  const crit = criteria(15);
+  // 9.0.20 (#252): 30 criteria (was 15), so the cap still binds before the 2 test rounds per entry (was 3) run out
+  const crit = criteria(30);
   // 9.0.6 (yaadgaar #126 car 6): each test round new findings on a new tree (progress), so the rounds go on to the cap
   const reviseAll = (n) => ({
     status: "ok",
@@ -625,23 +627,21 @@ test("agent cap stops the run with needs_human before exceeding 100 agents", asy
   });
   const extra = {
     "role:fleet-test-judge:r1": reviseAll(1),
-    "role:fleet-test-judge:r2": reviseAll(2),
-    "role:fleet-test-judge:r3": { status: "ok", verdict: "approve", routed_findings: [] },
+    "role:fleet-test-judge:r2": { status: "ok", verdict: "approve", routed_findings: [] },
     "role:fleet-code-judge:r1": {
       status: "ok",
       verdict: "fix_tests",
       routed_findings: [{ target: "tests", criterion: "AC1", finding: "y" }],
     },
+    "role:fleet-test-judge:r3": reviseAll(3),
     "role:fleet-test-judge:r4": reviseAll(4),
-    "role:fleet-test-judge:r5": reviseAll(5),
-    "role:fleet-test-judge:r6": reviseAll(6),
   };
-  for (let n = 1; n <= 6; n++) {
-    // r3 approves: the freeze hashes its tree
-    const fp = n === 3 ? FP_PLAN : { head: FP_PLAN.head, tree: "TW" + n };
+  for (let n = 1; n <= 4; n++) {
+    // r2 approves: the freeze hashes its tree
+    const fp = n === 2 ? FP_PLAN : { head: FP_PLAN.head, tree: "TW" + n };
     extra["hasher:post-writers:r" + n] = { status: "ok", fingerprint: fp };
-    // r4 is the judge-first re-entry round: it judges the code judge's state
-    extra["hasher:fp-post:test-judge:r" + n] = { status: "ok", fingerprint: n === 4 ? FP_K1 : fp };
+    // r3 is the judge-first re-entry round: it judges the code judge's state
+    extra["hasher:fp-post:test-judge:r" + n] = { status: "ok", fingerprint: n === 3 ? FP_K1 : fp };
     for (const c of crit)
       extra["role:fleet-test-writer:" + c.id + ":r" + n] = { status: "ok", criterion_id: c.id };
   }
@@ -930,12 +930,13 @@ test("approve without a gates_not_run list: script builds it for the PR and the 
   noUnscripted(out);
   const pr = inputsOf(call(out, "role:fleet-pr-opener").prompt);
   const gates = pr.gates_not_run.map((g) => g.gate).sort();
-  assert.deepEqual(gates, ["coverage", "held_out", "mutation", "security_scan"]);
+  // 9.0.20 (#252): + tool_probe (the plan declares no wrapped tool)
+  assert.deepEqual(gates, ["coverage", "held_out", "mutation", "security_scan", "tool_probe"]);
   // 8.0.0 (G2): coverage carries its gate's own not_run reason (the harness default: no coverage tool)
   // 8.0.0 (G4): held_out carries the runner's own not_run reason (the harness default: no store file)
   // 8.0.0 (G5): mutation carries its gate's own not_run reason (the harness default: no mutation run)
   // 8.0.0 (G7): security_scan carries its gate's own reason (the harness default: no runtime, partial)
-  for (const g of pr.gates_not_run) assert.match(g.reason, g.gate === "coverage" ? /^no coverage tool: / : g.gate === "held_out" ? /^store file missing on this machine$/ : g.gate === "mutation" ? /^tool absent: no mutation run$/ : g.gate === "security_scan" ? /^container scan not run: no container runtime/ : NOT_RUN);
+  for (const g of pr.gates_not_run) assert.match(g.reason, g.gate === "coverage" ? /^no coverage tool: / : g.gate === "held_out" ? /^store file missing on this machine$/ : g.gate === "mutation" ? /^tool absent: no mutation run$/ : g.gate === "security_scan" ? /^container scan not run: no container runtime/ : g.gate === "tool_probe" ? /^the plan declares no wrapped tool$/ : NOT_RUN);
   assert.deepEqual(out.result.gates_not_run, pr.gates_not_run);
 });
 
@@ -962,6 +963,8 @@ test("approve with a gates_not_run list: the code-judge list plus every script d
     { gate: "mutation", reason: inputsOf(call(out, "role:fleet-code-judge:r1").prompt).script_findings.mutation.reason },
     // 8.0.0 (G7): the security gate's own reason (the harness default: partial, no runtime)
     { gate: "security_scan", reason: inputsOf(call(out, "role:fleet-code-judge:r1").prompt).script_findings.security.reason },
+    // 9.0.20 (#252): the real-tool probe (no wraps_tools in the plan)
+    { gate: "tool_probe", reason: "the plan declares no wrapped tool" },
   ]);
   assert.deepEqual(inputsOf(call(out, "role:fleet-pr-opener").prompt).gates_not_run, want);
   assert.deepEqual(out.result.gates_not_run, want);
@@ -1449,8 +1452,8 @@ test("5.0.0 R1 (was S-8 higher version recorded): the result records the ROLE_SH
   assert.equal(out.result.status, "ok");
   assert.deepEqual(Object.keys(out.result.role_sha256).sort(), ROLE_NAMES.slice().sort());
   for (const r of ROLE_NAMES) assert.match(out.result.role_sha256[r], /^[0-9a-f]{64}$/);
-  // 6.0.0 (ledger 2034): + fleet-ci-classifier; 8.0.0 (G4): + fleet-held-out-runner
-  assert.ok(out.result.gate_log.some((l) => /all 12 role files at their ROLE_SHA256 pins/.test(l)));
+  // 6.0.0 (ledger 2034): + fleet-ci-classifier; 8.0.0 (G4): + fleet-held-out-runner; 9.0.20 (#252): + fleet-tool-probe
+  assert.ok(out.result.gate_log.some((l) => /all 13 role files at their ROLE_SHA256 pins/.test(l)));
 });
 
 // was "a role runner that loaded a different version than preflight is discarded"
@@ -4773,7 +4776,8 @@ test("2.1.0 review skipped when no PR exists: listed in gates_not_run (7.3.0: a 
 // 5.0.0 (R1): was "preflight loads ten roles; fleet-v2 pages halt"
 test("5.0.0 R1 (was 2.1.0 contract): preflight pins twelve role files (6.0.0: + fleet-ci-classifier; 8.0.0: + fleet-held-out-runner); a changed one halts", async () => {
   let out = await run(happy(), ARGS);
-  assert.equal(Object.keys(out.result.role_sha256).length, 12);
+  // 9.0.20 (#252): + fleet-tool-probe
+  assert.equal(Object.keys(out.result.role_sha256).length, 13);
   out = await runOne(offPin(happy(), "pr-review"), ARGS);
   assert.equal(out.result.status, "needs_human");
   assert.match(out.result.reason, /pr-review\.md hashes/);
@@ -5659,6 +5663,8 @@ function schemaAt(by, spec) {
 // undeclared field came back as the string "[]").
 const PARSED_SEALED_TYPES = "parsed: the sealed plan ref (sha256-checked tag message), re-filtered to plain words";
 const ARRAY_SITES = {
+  // 9.0.20 (#252): the probe's tool_check (an untyped object, scratch_copy.py which output): a guard that refuses an array
+  "tc.tools @ toolProbe": "parsed: a guard (tool_check.tools is read only after its digest, pin and args check; an array is refused)",
   // 9.0.19 (#259 item 1): an optional key of the judge's suite_result; a non-array is no claim
   "x.preexisting_failures @ suitePreFail": "parsed: an optional key of the code judge's suite_result; Array.isArray only refuses a non-array, and each entry is string-checked",
   // 9.0.10 (#21): the sample names of another run's refs
@@ -6395,7 +6401,7 @@ test("5.0.0 R1 (was 2.1.5 contract mismatch reload hint): an unusable scripts or
   const out = await runOne(s, ARGS);
   assert.equal(out.result.status, "needs_human");
   assert.match(out.result.reason, /roles dir .* resolves to ""/);
-  assert.match(out.result.reason, /this workflow is max 9\.0\.19; if the plugin was updated after this session started, run \/reload-plugins or start a new session/);
+  assert.match(out.result.reason, /this workflow is max 9\.0\.20; if the plugin was updated after this session started, run \/reload-plugins or start a new session/);
 });
 
 // 2.1.4 trial bug #7: a criterion about NBSP was written with a raw or
@@ -7108,7 +7114,7 @@ test("2.1.6 review: a symbol over the cap stays flagged; narrower symbols only i
 test("5.0.0 R1 (was 2.1.6 page below pin): a role file off its pin names the file, the hashes and the install", async () => {
   const out = await runOne(offPin(happy(), "scope-and-plan"), ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /the shipped fleet role files were changed: \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.19\/roles\/scope-and-plan\.md hashes 1{64}, not [0-9a-f]{64}; install max 9\.0\.19 from the marketplace/);
+  assert.match(out.result.reason, /the shipped fleet role files were changed: \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.20\/roles\/scope-and-plan\.md hashes 1{64}, not [0-9a-f]{64}; install max 9\.0\.20 from the marketplace/);
 });
 
 test("2.1.6 review: a ref sealed before 2.1.6 still builds, and the run says it has no caller coverage", async () => {
@@ -8823,7 +8829,7 @@ test("5.0.0 R1 (was 4.0.0 pins): ROLE_SHA256 holds the sha256 of every shipped r
 test("5.0.0 R1 (was 4.0.0 pins deploy order): a role file off its pin names the install, not a deploy order", async () => {
   const out = await runOne(offPin(happy(), "fleet-code-judge"), ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /fleet-code-judge\.md hashes .*install max 9\.0\.19/);
+  assert.match(out.result.reason, /fleet-code-judge\.md hashes .*install max 9\.0\.20/);
   assert.doesNotMatch(out.result.reason, /deploy order|agent_prompt_get/);
 });
 

@@ -120,10 +120,21 @@ import base64, hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile
 #     exit non-zero with "sandbox unavailable: ..." and nothing run.
 #   patch <worktree> <tmp> <file> <old b64> <new b64>: replace the one occurrence of old by new
 #     in <tmp>/<file> (a regular file). Prints {patched, args}. The judges have no Edit tool.
+#   put <worktree> <tmp> <file> <data b64>: 9.0.20 (#252), a NEW file <tmp>/<file>, <file> under .fleet-probe/
+#     (no dot segment, no symlink or file on the way, never an existing file, at most 64 KiB, at most 32 files).
+#     Prints {put, args}. The real-tool probe's fixtures.
+#   which <worktree> <names json>: 9.0.20 (#252), for 1 to 4 plain tool names, whether each resolves on the PATH a
+#     run child starts with (no env PATH). Prints {tools: {name: bool}, args, program, digest}; the digest is the
+#     sha256 of the canonical {program, tools, args}, which the workflow checks.
 #   remove <worktree> <tmp>: worktree remove --force, then prune. Prints {removed, args}.
 # 7.3.0 review (M1): run, patch and remove act only on a <tmp> that is a direct child
 # copy-* of the derived scratch dir AND a worktree <worktree> registers.
 TAIL = 6000
+# 9.0.20 (#252): put writes the real-tool probe's fixtures under <tmp>/.fleet-probe/ only, each at most 64 KiB (an argv string stays under 128 KiB), at
+# most 32 files; large inputs are built at run time by a driver script inside the sandbox
+PUT_DIR = '.fleet-probe'
+PUT_MAX = 64 * 1024
+PUT_FILES = 32
 G = ['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotePath=false']
 # no terraform-family program anywhere in argv (a wrapper such as timeout or env is no way
 # around it), and no shell given a command string
@@ -379,5 +390,52 @@ elif mode == 'remove' and len(args) == 2:
     shutil.rmtree(tmp, ignore_errors=True)
     git(wt, 'worktree', 'prune', check=False)
     emit({'removed': not os.path.lexists(tmp), 'args': args})
+elif mode == 'put' and len(args) == 4:
+    # 9.0.20 (#252): a new fixture file of the real-tool probe, under <tmp>/.fleet-probe/ only
+    tmp = copy_of(args[0], args[1])
+    rel = args[2]
+    segs = rel.split('/')
+    if os.path.isabs(rel) or len(segs) < 2 or segs[0] != PUT_DIR:
+        sys.exit('refusing a fixture path that is not under ' + PUT_DIR + '/: ' + rel)
+    if any(x in ('', '.', '..') for x in segs):
+        sys.exit('refusing a fixture path with an empty or dot segment: ' + rel)
+    try:
+        data = base64.b64decode(args[3], validate=True)
+    except ValueError:
+        sys.exit('data must be base64')
+    if len(data) > PUT_MAX:
+        sys.exit('refusing a fixture over %d bytes: %s' % (PUT_MAX, rel))
+    at = tmp
+    for x in segs[:-1]:
+        at = os.path.join(at, x)
+        if os.path.islink(at) or (os.path.lexists(at) and not os.path.isdir(at)):
+            sys.exit('refusing a fixture path through a symlink or a file: ' + rel)
+    f = os.path.join(tmp, rel)
+    if os.path.lexists(f):
+        sys.exit('refusing a fixture that exists: ' + rel)
+    pd = os.path.join(tmp, PUT_DIR)
+    n = sum(len(fs) for _, _, fs in os.walk(pd)) if os.path.isdir(pd) else 0
+    if n >= PUT_FILES:
+        sys.exit('refusing a fixture: %d files under %s/ already' % (n, PUT_DIR))
+    os.makedirs(os.path.dirname(f), exist_ok=True)
+    if not os.path.realpath(os.path.dirname(f)).startswith(os.path.realpath(pd) + os.sep) and os.path.realpath(os.path.dirname(f)) != os.path.realpath(pd):
+        sys.exit('refusing a fixture path through a symlink or a file: ' + rel)
+    with open(f, 'xb') as fh:
+        fh.write(data)
+    emit({'put': rel, 'args': args[:3]})
+elif mode == 'which' and len(args) == 2:
+    # 9.0.20 (#252): is each tool name on the PATH a sandbox-run child starts with (no env PATH); the workflow
+    # checks the digest, so the probe agent's word never decides whether a tool is there
+    scratch_of(args[0])
+    try:
+        want = json.loads(args[1])
+    except ValueError:
+        want = None
+    if not isinstance(want, list) or not 1 <= len(want) <= 4 or not all(isinstance(x, str) and re.match(r'^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$', x) for x in want):
+        sys.exit('names must be a JSON list of 1 to 4 plain tool names')
+    out = {'tools': {n: shutil.which(n, path=_RAW_PATH) is not None for n in want}, 'args': args, 'program': _PROG}
+    out['digest'] = hashlib.sha256(json.dumps({'program': _PROG, 'tools': out['tools'], 'args': args}, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
+    print(json.dumps(out, ensure_ascii=False))
+    sys.exit(0)
 else:
-    sys.exit('usage: make <worktree> [<rev>] | run <worktree> <tmp> <argv json> [<env json>] | patch <worktree> <tmp> <file> <old b64> <new b64> | remove <worktree> <tmp>')
+    sys.exit('usage: make <worktree> [<rev>] | run <worktree> <tmp> <argv json> [<env json>] | patch <worktree> <tmp> <file> <old b64> <new b64> | put <worktree> <tmp> <file> <data b64> | which <worktree> <names json> | remove <worktree> <tmp>')

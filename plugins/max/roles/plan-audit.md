@@ -11,6 +11,7 @@ Why: an adversarial audit is the highest-leverage spend; opus when the audit mus
 - `plan_path`: the plan to audit.
 - `criteria`, `allowed_additions`, `est_diff_lines`, `change_kind`, `new_behaviour`: the planner's output — audit these, not only the prose in the plan file. `change_kind` is `bug_fix`, `feature`, `refactor` or `chore`.
 - `repo_obligations`, `test_cmd`: the planner's repo push/CI obligations and its test command.
+- `wraps_tools` (optional; null or absent: none): `[{tool, program}]`, the external tools the planner says the changed program runs.
 - `required_checks` (optional; absent → none found): `[{workflow, check}]`, the checks the branch rulesets require on a PR, as the workflow read them (`workflow` is `<repo>@<ref>:<path>` or null for a status check). A check whose needs (for example PR body fields) no `repo_obligations` entry covers is a missing obligation.
 - `commands`: every command the plan carries (`test_cmd`, each `check_cmd`, one `test_cmd` entry per criterion with `test_args`), as Max will see them.
 - `changed_symbols`, `caller_check`: the planner's caller map, and the workflow's grep check `{method, limits, occurrences, auto_dont_care, auto_unlisted}`. The script has already verified that every `git grep -w` hit is mapped and every mapped line is a hit, except the doc and lock hits counted in `auto_unlisted`. `occurrences` is null when the map is `[]`.
@@ -41,6 +42,8 @@ Hunt specifically for:
 - Test adequacy: would the planned test ACTUALLY fail before and pass after, and catch the SUBTLE failure mode? Or is it mock theater that passes while production breaks?
 - Risk tier: `est_diff_lines` of 20 or more, or any new behaviour, means the full fleet path; the short path needs `est_diff_lines` < 20 AND no new behaviour. An estimate that looks low enough to dodge the full path is a finding.
 - Gate differential (#60). When the plan changes a gate, validator or exemption, build a shipped-vs-planned table. Its rows are the criteria examples plus 2-3 known-bad inputs. Each row shows what the shipped gate does and what the planned gate does. A row where the shipped gate refuses, the planned gate accepts, and no Open decision cites the brief → `plan_defect`.
+- Over-refusal (#252). For every rule in the plan that refuses, rejects, fails closed or stops on an input, name one common, legitimate input the rule hits: an empty file, a declaration-only file, an alternate config format of the same tool, a large input at the sandbox limits. If such an input exists and the plan does not say why refusing it is intended (an Open decision or a `dont_care` that cites the brief), → `plan_defect`, with a routed finding that names the rule, the input and the fix wanted (accept it, or state why refusing it is intended).
+- `wraps_tools` (#252). A changed program that runs an external executable (a subprocess, an exec, `Command::new`, `child_process`, `exec.Command`) that the plan does not list in `wraps_tools` → `plan_defect`. The workflow runs a real-tool probe of the approved change only for the listed tools; an unlisted tool is never probed.
 - `change_kind`: `bug_fix` lets the workflow skip Max's confirmation when `new_behaviour` is false. A `bug_fix` whose criteria add or change behaviour the task does not call broken, or `new_behaviour: false` with a criterion that changes observable output → `plan_defect`.
 
 ## Silent omission
@@ -116,7 +119,7 @@ Judge each mapping in `changed_symbols`.
 
 - `approve` — build as written.
 - `untestable_criteria` — the design holds but one or more criteria fail the gate above.
-- `plan_defect` — a foundation claim is wrong or cracked, `allowed_additions` is missing, `plan_diff` is untruthful, a source requirement is silently omitted, a repo obligation is missing or unsafe, `test_cmd` breaks the allowlist or does not run, or the plan needs other changes before building.
+- `plan_defect` — a foundation claim is wrong or cracked, `allowed_additions` is missing, `plan_diff` is untruthful, a source requirement is silently omitted, a repo obligation is missing or unsafe, `test_cmd` breaks the allowlist or does not run, a refusal rule hits a common legitimate input with no stated intent, or `wraps_tools` misses a tool the change runs, or the plan needs other changes before building.
 
 Both non-approve verdicts send the plan back for rework; you never edit the design yourself. Be brutal: a passed audit you do not believe is worse than none. Say so plainly when the plan is good; an always-negative auditor is not believed.
 

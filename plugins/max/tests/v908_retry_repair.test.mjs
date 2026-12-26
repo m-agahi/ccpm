@@ -154,7 +154,9 @@ const J_BUILD_OPTS = ["finish the change by hand on branch fleet/y42-add-thing, 
 const decisions = (out) => (out.result.auto_decisions || []).map((d) => d.gate + ": " + d.decision + " (" + d.reason + ")");
 const REPAIR_EDGE = /^edge repair\.judgment round 1: \S+ -> REPLAN$/;
 const revise = (t) => ({ status: "ok", verdict: "revise", routed_findings: [{ target: "tests", criterion: "AC1", finding: t }] });
-const NO_PROGRESS = "test rounds exhausted (no progress: round 2 repeats round 1 (the same script facts)) without test-judge approval";
+// 9.0.20 (#252): MAX_TEST_ROUNDS is 2, so round 2 is the last test round: the rounds stop itself, before the
+// no-progress check of a third round (the same rounds-exhausted J_BUILD_R stop the repair takes)
+const NO_PROGRESS = "test rounds exhausted (2) without test-judge approval";
 // happy, the auto gates and the re-plan's steps (v903's stubs); the build's test rounds 1 and 2 revise on the same
 // tree (a J_BUILD stop at round 2: no progress), the rebuilt build's test round 1 approves
 function stubs(over) {

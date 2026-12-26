@@ -38,6 +38,8 @@ const FOUR = [
   { gate: "security_scan", reason: "fleet v2: mutation/coverage/scan gates are not run yet" },
   // 8.0.0 (G4): the default before a code round's runner result (was "fleet v2: held-out execution is not run yet")
   { gate: "held_out", reason: "runs in the code rounds only" },
+  // 9.0.20 (#252): the real-tool probe
+  { gate: "tool_probe", reason: "the plan declares no wrapped tool" },
 ];
 
 // gate_tools.py on a temp repo with marker files, PATH = a dir of stub scripts only.
@@ -201,7 +203,7 @@ test("8.0.0 G1-3 (non-weakening): with no gate result, gates_not_run is exactly 
   const own = { coverage: "no coverage tool: coverage is not on PATH", held_out: "store file missing on this machine", mutation: "tool absent: no mutation run", security_scan: "container scan not run: no container runtime (podman or docker); always-on checks only" };
   assert.deepEqual(out.result.gates_not_run, FOUR.map((x) => (own[x.gate] ? { gate: x.gate, reason: own[x.gate] } : x)));
   // the derived function: no state.gates entry, an earlier round's ran, a partial, the judge list
-  const src = [grabConst("HELD_OUT_NOT_RUN"), grabConst("SCRIPT_FINDINGS_NOT_RUN"), grabConst("GATE_DEFAULTS"), grabFn("gatesNotRun")].join("\n");
+  const src = [grabConst("HELD_OUT_NOT_RUN"), grabConst("SCRIPT_FINDINGS_NOT_RUN"), grabConst("TOOL_PROBE_NOT_RUN"), grabConst("GATE_DEFAULTS"), grabFn("gatesNotRun")].join("\n");
   const make = (state) => new Function("state", src + "\nreturn gatesNotRun;")(state);
   assert.deepEqual(make({ gates: {}, rounds: { code: 1 } })(undefined), FOUR);
   assert.deepEqual(make({ gates: {}, rounds: { code: 1 } })(null), FOUR);
@@ -212,10 +214,11 @@ test("8.0.0 G1-3 (non-weakening): with no gate result, gates_not_run is exactly 
     { gate: "mutation", reason: "3 of 9 not run" },
     { gate: "security_scan", reason: "no runtime" },
     FOUR[3],
+    FOUR[4],
   ]);
   // the union with the judge's list, as before
   const j = [{ gate: "coverage", reason: "judge" }, "x", null];
-  assert.deepEqual(make({ gates: {}, rounds: { code: 1 } })(j), [{ gate: "coverage", reason: "judge" }, FOUR[0], FOUR[2], FOUR[3]]);
+  assert.deepEqual(make({ gates: {}, rounds: { code: 1 } })(j), [{ gate: "coverage", reason: "judge" }, FOUR[0], FOUR[2], FOUR[3], FOUR[4]]);
 });
 
 // the census relay, broken in each way G1-4 names

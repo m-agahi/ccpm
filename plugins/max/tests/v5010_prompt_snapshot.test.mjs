@@ -193,10 +193,15 @@ const SCENARIOS = {
 // agentType mapped back to its WANT_AGENT type, every scenario gives the 9.0.17 pins. Review of #216: the write
 // relays leave SLIM_LABELS (they run as max:infra-writer again): the three plan/build pins move, probe unchanged; the
 // same mapping check still gives the 9.0.17 pins
+// 9.0.20 (yaadgaar #252): the scope-and-plan schema gains the optional wraps_tools; the plan ref seals
+// plan_facts.wraps_tools (null here: the commit-plan chunks and the plan-audit inputs carry it); gates_not_run gains
+// tool_probe (the code judge's script_findings stay, the pr-opener and result lists grow); the plan-audit and
+// scope-and-plan role shas and the scratch_copy program pin move (masked). No default scenario declares wraps_tools,
+// so no probe agent runs: same call counts: the three plan/build pins move, probe unchanged
 const PINS = {
-  "plan then build (confirm ask)": { calls: 94, sha256: "41daa5961cbb0ec1e13439b4fa4a85e4eacf7c5aae9f6507c1b2adf3a19cc545" },
-  "confirm auto (gates, then build in one run)": { calls: 93, sha256: "966e458a8937d161e497dfb0be7dd2f859b3ab3cef301f9dc008ce3da0efe03b" },
-  "short path (one test writer)": { calls: 93, sha256: "97243770fc5b5a72d6423563d70709bbc4791a537c6a282effda0b9db42fd2a8" },
+  "plan then build (confirm ask)": { calls: 94, sha256: "595233a0c9ae8c1cfee5b56e0a39b535849adde371bf4b2d8b479cef69bf8272" },
+  "confirm auto (gates, then build in one run)": { calls: 93, sha256: "01c737d06d9985891ddce321857d120a3614634da5db3204e2331d22f87bdfc0" },
+  "short path (one test writer)": { calls: 93, sha256: "0645ea463ccac1341b0c17476beb147828daa295300b12a2d9736744dea52ae7" },
   "probe": { calls: 3, sha256: "f83cb896b9e18f141129dca80c61a22bae6351910e410a9b1757227316868249" },
 };
 
