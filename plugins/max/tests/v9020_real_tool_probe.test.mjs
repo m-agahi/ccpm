@@ -332,7 +332,10 @@ test("9.0.20 #252: scratch_copy put writes a new fixture under .fleet-probe/ of 
     const w = py("which", repo, JSON.stringify(["git", "no-such-tool-9020"]));
     assert.equal(w.status, 0, w.stderr);
     const wo = JSON.parse(w.stdout);
-    const sbx = !!(spawnSync("sh", ["-c", "command -v bwrap"], { encoding: "utf8" }).stdout || "").trim();
+    // a bwrap on PATH that passes the sandbox's self-check flags (no bwrap, or a policy that refuses user namespaces: false)
+    const bw = (spawnSync("sh", ["-c", "command -v bwrap"], { encoding: "utf8" }).stdout || "").trim();
+    const pyx = spawnSync("python3", ["-I", "-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).stdout.trim();
+    const sbx = !!bw && spawnSync(bw, ["--unshare-all", "--die-with-parent", "--new-session", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--", pyx, "-I", "-S", "-c", ""]).status === 0;
     assert.deepEqual(wo.tools, { git: sbx, "no-such-tool-9020": false });
     assert.deepEqual(wo.args, [repo, JSON.stringify(["git", "no-such-tool-9020"])]);
     assert.equal(wo.program.name, "scratch_copy");

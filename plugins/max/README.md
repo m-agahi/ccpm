@@ -2311,7 +2311,9 @@ fixture and shape). Known exposure (9.0.25): the re-planner and its plan-audit r
 re-plan after a probe finding the engine withholds the audit's and the sweep's finding text from every gate line and
 halt message (counts and the plan's own criterion ids only), but the re-plan's own `tldr`, `plan_diff`, criteria
 text, plan doc and `memory_notes` are planner text: they reach the run result, the confirm ask and the PR as in any
-re-plan. The same holds for a code-judge `plan_wrong`. It can only add red. Known limit: the trigger is the planner's declaration, which plan-audit checks; an
+re-plan. The planner fields the engine logs or quotes in a stop (the `test_cmd` command, `plan_path`, scope paths,
+`component`, criterion ids) can carry it too. The planner's and plan-audit's own `reason` on a not-ok reply is
+withheld. The same holds for a code-judge `plan_wrong`. It can only add red. Known limit: the trigger is the planner's declaration, which plan-audit checks; an
 undeclared tool is not probed. The test rounds per test-loop entry drop from 3 to 2 (`MAX_TEST_ROUNDS`) to pay for it.
 
 - **Coverage** (gate 5): the added lines of the changed production `.py` files that no test ran,

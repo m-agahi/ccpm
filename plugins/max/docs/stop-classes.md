@@ -81,7 +81,7 @@ three stops that return without `halt` are listed after the table.
 | 41 | `retryOnDrift` | - | transient / safety | "agent " + rl + " returned no result" | a null role result: transient for a judge-type role (read only), after its one retry.read (9.0.8, one tier up); safety for a writer or coder (its attempt may have written) |
 | 42 | `checkRole` | role | safety | roleStatusText(role, r) + " (also: " + drift + ")" | a role or step reported a stop, or its output is unusable; cause unknown |
 | 43 | `checkRole` | contract | safety | drift | a role, program or agent identity or contract mismatch |
-| 44 | `requireOk` | role | safety | who + " returned " + r.status + ": " + (r.reason \|\| "no reason") | a role or step reported a stop, or its output is unusable; cause unknown |
+| 44 | `requireOk` | role | safety | who + " returned " + r.status + ": " + (note \|\| r.reason \|\| "no reason") | a role or step reported a stop, or its output is unusable; cause unknown |
 | 45 | `hasher` | relay-size | safety | "hasher " + label + ": the hasher output is over the 65536-byte relay cap" + (m ? " (largest: " + m[1] + ")" : | the hasher output is over the relay cap: paging needs a hasher.py change, and a re-run would overflow again |
 | 46 | `hasher` | - | safety | "hasher " + label + " failed: " + (r.reason \|\| "incomplete output") | the hasher view is unusable (hash rule) |
 | 47 | `hasher` | - | safety | "hasher " + label + " failed: the relayed maps do not match the program's digest (a key was dropped or changed | the hasher view is unusable (hash rule) |

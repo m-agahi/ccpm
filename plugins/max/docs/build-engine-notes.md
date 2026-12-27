@@ -5222,7 +5222,8 @@ wrapsDropped(before, after): per old entry "wraps_tools dropped <tool>" or, when
 replan() passes withheld: who === "tool-probe" to planAndAudit; ctx.withheld: planFindingsStop halts with
 withheldText(findings, plan) (count, the plan's own criterion ids, WITHHELD_NOTE) and no named options; the audit
 advisory lines become one withheldText line; the off-verdict halt gives the verdict (or "off the schema") and
-withheldText; the plan-sweep warnings give WITHHELD_NOTE.
+withheldText; the plan-sweep warnings give WITHHELD_NOTE. requireOk(who, r, note): note stands in for r.reason;
+plannerOut and the plan-audit call pass WITHHELD_NOTE when ctx.withheld.
 buildFromRef: probeNa = !wrapsTools && "wraps_tools" in pf; then state.gates.tool_probe status PROBE_NA ("n/a",
 not in GATE_STATUS) and gate "gate tool_probe: n/a (...)"; gatesNotRun skips a gate whose round status is n/a.
 fleetSize.est_agents += 2 * (max(0, floor(est_rounds)) + 1) when planFacts.wraps_tools (est_rounds not a number: 1).

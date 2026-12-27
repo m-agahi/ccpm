@@ -3676,9 +3676,9 @@ if(m)return m;
 }
 return null;
 }
-function requireOk(who,r){
+function requireOk(who,r,note){
 if(r.status==="ok")return r;
-halt("s",r.status==="failed"?"failed":"needs_human",who+" returned "+r.status+": "+(r.reason||"no reason"),"role");
+halt("s",r.status==="failed"?"failed":"needs_human",who+" returned "+r.status+": "+(note||r.reason||"no reason"),"role");
 }
 async function hasher(label,worktree,testFiles,phaseName,baseTree){
 const inputs={worktree,test_files:testFiles,scratch_dir:scratchOf(worktree),own_refs:state.ownRefs||null};
@@ -4645,14 +4645,15 @@ return{plan:out};
 async function plannerOut(ctx,plannerIn,sfx){
 const role="scope-and-plan";
 const label="role:"+role+sfx;
-if(!plannerIn.output_mode)return requireOk(role,await callRole(role,label,plannerIn,"Plan"));
+const hide=ctx.withheld?WITHHELD_NOTE:undefined;
+if(!plannerIn.output_mode)return requireOk(role,await callRole(role,label,plannerIn,"Plan"),hide);
 const r=await callRole(role,label,plannerIn,"Plan",null,true,true,null,PLANNER_DELTA_SCHEMA);
-if(r.status!=="ok")return requireOk(role,checkRole(role,r));
+if(r.status!=="ok")return requireOk(role,checkRole(role,r),hide);
 if(!("delta"in r)){
 const r2=await retryOnDrift(role,label,rolePrompt(role,plannerIn),{schema:SCHEMAS[role],phase:"Plan"},r);
 checkRole(role,r2);
 collect(role,r2);
-return requireOk(role,r2);
+return requireOk(role,r2,hide);
 }
 const m=applyPlannerDelta(ctx.deltaBase,r);
 const why=m.why||contractProblem(role,m.plan);
@@ -4666,7 +4667,7 @@ const full=Object.assign({},plannerIn,{delta_refused:String(why).slice(0,500)});
 delete full.output_mode;
 delete full.delta_base;
 delete full.delta_rules;
-return requireOk(role,await callRole(role,label+":full",full,"Plan",null,false,true));
+return requireOk(role,await callRole(role,label+":full",full,"Plan",null,false,true),hide);
 }
 function roundSnapshot(plan){
 const crit=plan&&Array.isArray(plan.criteria)?plan.criteria:[];
@@ -5544,6 +5545,7 @@ prior_round:priorRoundView(prior),
 },planRs.checks.length?{required_checks:planRs.checks}:{},aEnv),
 "Plan",
 ),
+ctx.withheld?WITHHELD_NOTE:undefined,
 );
 const refusal=audit.verdict==="plan_defect"||audit.verdict==="untestable_criteria";
 if(refusal)
@@ -6991,7 +6993,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "7d3e697dc01b73e4dbc057d275ac75b68ad9e9fde500d6c60cf75e6690ff6cd1";
+const RUN_SHA256 = "f5f462f6ce458d2f103ddbd90ec3a286296def5a2c6b7742ec7d43f7f80a9ad2";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

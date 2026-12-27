@@ -3631,9 +3631,9 @@ if(m)return m;
 }
 return null;
 }
-function requireOk(who,r){
+function requireOk(who,r,note){
 if(r.status==="ok")return r;
-halt("s",r.status==="failed"?"failed":"needs_human",who+" returned "+r.status+": "+(r.reason||"no reason"),"role");
+halt("s",r.status==="failed"?"failed":"needs_human",who+" returned "+r.status+": "+(note||r.reason||"no reason"),"role");
 }
 async function hasher(label,worktree,testFiles,phaseName,baseTree){
 const inputs={worktree,test_files:testFiles,scratch_dir:scratchOf(worktree),own_refs:state.ownRefs||null};
@@ -8497,7 +8497,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "7d3e697dc01b73e4dbc057d275ac75b68ad9e9fde500d6c60cf75e6690ff6cd1";
+const RUN_SHA256 = "f5f462f6ce458d2f103ddbd90ec3a286296def5a2c6b7742ec7d43f7f80a9ad2";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

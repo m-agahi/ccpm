@@ -11,10 +11,12 @@ weaker (ADR-1822): the probe still only adds loop-backs, and a probe that cannot
   their schema) never reach the gate log, the result (`proposed_plan_change`, `plan_findings`) or another prompt.
 - N2: after a probe-caused re-plan (`withheld`), the re-plan's plan-audit and plan-sweep text is never put into a
   gate line or a halt message: the advisory lines, the refusal stop and the sweep warnings give a finding count and
-  the plan's own criterion ids only. Verdicts and stops do not change. The 9.0.20 claim that a plan finding's text
+  the plan's own criterion ids only, and a not-ok planner or plan-audit reply stops with fixed text in place of its
+  `reason` (`requireOk` takes the note). Verdicts and stops do not change. The 9.0.20 claim that a plan finding's text
   reaches "the re-planner and its audit only" was not accurate: the README now names what stays exposed (the
   re-plan's `tldr`, `plan_diff`, criteria text, plan doc and `memory_notes`, which reach the result, the confirm ask
-  and the PR as in any re-plan; the same holds for a code-judge `plan_wrong`).
+  and the PR as in any re-plan, and the planner fields the engine logs or quotes in a stop: the `test_cmd` command,
+  `plan_path`, scope paths, `component`, criterion ids; the same holds for a code-judge `plan_wrong`).
 - N3: `scratch_copy.py which` resolves each tool inside the sandbox a `sandbox-run` child gets (`sandbox.py` at its
   pin, the same spec fields, `PATH` the program's own). A tool that only a PATH dir the sandbox hides or drops holds
   is `false`. `sandbox.py` off its pin, no bwrap, a failed self-check, a timeout or an answer off its shape gives

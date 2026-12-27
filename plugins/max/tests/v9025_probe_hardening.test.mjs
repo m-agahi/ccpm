@@ -118,6 +118,22 @@ test("9.0.25 #264 N2: a probe re-plan's refusing audit still stops; the halt mes
     assert.deepEqual(where(out, PLAN_T).filter((w) => w === "logs" || w === "result"), [], verdict + ": " + out.result.reason);
     assert.match(out.result.reason, /2 finding\(s\) \(AC1\); text withheld/, verdict);
   }
+  // an off-schema verdict and a role that does not return ok stop as before; neither echoes the text
+  for (const audit of [{ status: "ok", reason: PLAN_T, verdict: "bogus", routed_findings: [{ criterion: "AC1", finding: PLAN_T }] }, { status: "needs_human", reason: PLAN_T }, { status: "failed", reason: PLAN_T }]) {
+    const out = await run(probeReplan(audit), ARGS);
+    assert.notEqual(out.result.status, "ok", JSON.stringify(audit));
+    assert.notEqual(out.result.status, "awaiting_confirmation", JSON.stringify(audit));
+    assert.deepEqual(where(out, PLAN_T).filter((w) => w === "logs" || w === "result"), [], JSON.stringify(audit) + ": " + out.result.reason);
+  }
+});
+
+test("9.0.25 #264 N2: a probe re-planner that does not return ok stops; its reason is not in the halt message", async () => {
+  const p = probeReplan({ status: "ok", reason: "fine", verdict: "approve", routed_findings: [] });
+  p["role:scope-and-plan:replan"] = { status: "needs_human", reason: PLAN_T };
+  const out = await run(p, ARGS);
+  assert.equal(out.result.status, "needs_human", out.result.reason);
+  assert.deepEqual(where(out, PLAN_T).filter((w) => w === "logs" || w === "result"), [], out.result.reason);
+  assert.match(out.result.reason, /scope-and-plan returned needs_human: text withheld/);
 });
 
 test("9.0.25 #264 N2: the README and notes no longer claim the text reaches the coder or the re-planner only", () => {
@@ -186,7 +202,9 @@ test("9.0.25 #264 N8: fleet_size.est_agents adds 2 per code round for a plan wit
 
 const PY = join(SCRIPTS_SRC, "scratch_copy.py");
 const PY3 = (spawnSync("sh", ["-c", "command -v python3"], { encoding: "utf8" }).stdout || "").trim();
-const BWRAP = (spawnSync("sh", ["-c", "command -v bwrap"], { encoding: "utf8" }).stdout || "").trim();
+const BWRAP0 = (spawnSync("sh", ["-c", "command -v bwrap"], { encoding: "utf8" }).stdout || "").trim();
+// a bwrap on PATH that also passes the sandbox's own self-check flags (a policy that refuses user namespaces fails)
+const BWRAP = BWRAP0 && spawnSync(BWRAP0, ["--unshare-all", "--die-with-parent", "--new-session", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--", PY3, "-I", "-S", "-c", ""]).status === 0 ? BWRAP0 : "";
 
 test("9.0.25 #264 N3: which says false for a tool only a sandbox-hidden PATH dir holds (fail closed without a sandbox)", () => {
   const root = mkdtempSync(join(tmpdir(), "fleet-9025-"));
