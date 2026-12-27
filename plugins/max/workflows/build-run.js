@@ -3508,6 +3508,7 @@ const WITHHELD_TOKEN="(withheld)";
 function withheldReply(role,r,note){
 if(!note||!r||typeof r!=="object"||Array.isArray(r))return r;
 const o=Object.assign({},r,{reason:note});
+if("memory_notes"in r)o.memory_notes=[];
 if(["ok","failed","needs_human"].indexOf(r.status)<0)o.status=WITHHELD_TOKEN;
 if(VERDICTS[role]&&"verdict"in r&&VERDICTS[role].indexOf(r.verdict)<0)o.verdict=WITHHELD_TOKEN;
 const strict=STRICT[role]||{};
@@ -3829,13 +3830,13 @@ if(x.map==="ignored"&&(x.expanded||x.unavailable))last=i;
 if(last>=0)names[last]+=BUILD_ENV_HINT;
 return names;
 }
-async function infra(label,prompt,phaseName,agentType,digest,args,route){
+async function infra(label,prompt,phaseName,agentType,digest,args,route,note){
 const opts={schema:INFRA_SCHEMA,phase:phaseName};
 if(agentType)opts.agentType=agentType;
 if(digest)opts.digest=digest;
 if(args)opts.args=args;
 const r=await dispatch(label,prompt,opts);
-if(r.status!=="ok"&&!programErrorRelay(r,digest||route,args))halt("s",r.status==="failed"?"failed":"needs_human",label+" returned "+r.status+": "+(r.reason||"no reason"));
+if(r.status!=="ok"&&!programErrorRelay(r,digest||route,args))halt("s",r.status==="failed"?"failed":"needs_human",label+" returned "+(note&&["failed","needs_human"].indexOf(r.status)<0?"(withheld)":r.status)+": "+(note||r.reason||"no reason"));
 if(r.status!=="ok"){
 gate(label+": the agent returned "+r.status+" for the program's own error; its error branch decides");
 return Object.assign({},r,{status:"ok"});
@@ -4844,7 +4845,7 @@ if(/\/$/.test(s)?p.indexOf(s)===0:p===s)return true;
 }
 return false;
 }
-function hookGate(what,paths,surface,rs){
+function hookGate(what,paths,surface,rs,counts){
 const all=surface.concat(rs?rs.surface:[]);
 const ps=Array.from(new Set(paths.map((x)=>normPath(String(x))).filter(Boolean)));
 const why=(p)=>{
@@ -4854,7 +4855,7 @@ return logPath(p)+hit.slice(0,2).map((x)=>" ("+(x.ruleset_id===null?"named by "+
 const hooks=ps.filter((p)=>isHookPath(p,all));
 const other=ps.filter((p)=>!isHookPath(p,all));
 if(hooks.length&&other.length)
-halt("s","needs_human","hook changes must be a separate PR (Max's rule): "+what+" touches "+hooks.map(why).join(", ")+" and "+other.map(logPath).join(", "),"hooks");
+halt("s","needs_human","hook changes must be a separate PR (Max's rule): "+what+" touches "+hooks.map(why).join(", ")+" and "+(counts?other.length+" other path(s)":other.map(logPath).join(", ")),"hooks");
 if(hooks.length)halt("s","needs_human","hook change needs Max's confirmation: "+what+" touches "+hooks.map(why).join(", "),"hooks");
 gate(what+": no hook-surface path (read: hook config, CI and hook-manager files"+(rs?"; "+rs.read.concat(rs.unreadable).join("; "):"")+")");
 }
@@ -8514,7 +8515,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "f6f529404aaf22be74532cfbbd8d0cc6af792d91e584cfeb524d6c85411f9ade";
+const RUN_SHA256 = "3ae315c5ade23ea8f388492bab7d77417c8103311effadb4a22051db243dca79";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

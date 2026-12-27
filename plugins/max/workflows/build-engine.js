@@ -3553,6 +3553,7 @@ const WITHHELD_TOKEN="(withheld)";
 function withheldReply(role,r,note){
 if(!note||!r||typeof r!=="object"||Array.isArray(r))return r;
 const o=Object.assign({},r,{reason:note});
+if("memory_notes"in r)o.memory_notes=[];
 if(["ok","failed","needs_human"].indexOf(r.status)<0)o.status=WITHHELD_TOKEN;
 if(VERDICTS[role]&&"verdict"in r&&VERDICTS[role].indexOf(r.verdict)<0)o.verdict=WITHHELD_TOKEN;
 const strict=STRICT[role]||{};
@@ -3874,13 +3875,13 @@ if(x.map==="ignored"&&(x.expanded||x.unavailable))last=i;
 if(last>=0)names[last]+=BUILD_ENV_HINT;
 return names;
 }
-async function infra(label,prompt,phaseName,agentType,digest,args,route){
+async function infra(label,prompt,phaseName,agentType,digest,args,route,note){
 const opts={schema:INFRA_SCHEMA,phase:phaseName};
 if(agentType)opts.agentType=agentType;
 if(digest)opts.digest=digest;
 if(args)opts.args=args;
 const r=await dispatch(label,prompt,opts);
-if(r.status!=="ok"&&!programErrorRelay(r,digest||route,args))halt("s",r.status==="failed"?"failed":"needs_human",label+" returned "+r.status+": "+(r.reason||"no reason"));
+if(r.status!=="ok"&&!programErrorRelay(r,digest||route,args))halt("s",r.status==="failed"?"failed":"needs_human",label+" returned "+(note&&["failed","needs_human"].indexOf(r.status)<0?"(withheld)":r.status)+": "+(note||r.reason||"no reason"));
 if(r.status!=="ok"){
 gate(label+": the agent returned "+r.status+" for the program's own error; its error branch decides");
 return Object.assign({},r,{status:"ok"});
@@ -5211,7 +5212,7 @@ if(/\/$/.test(s)?p.indexOf(s)===0:p===s)return true;
 }
 return false;
 }
-function hookGate(what,paths,surface,rs){
+function hookGate(what,paths,surface,rs,counts){
 const all=surface.concat(rs?rs.surface:[]);
 const ps=Array.from(new Set(paths.map((x)=>normPath(String(x))).filter(Boolean)));
 const why=(p)=>{
@@ -5221,7 +5222,7 @@ return logPath(p)+hit.slice(0,2).map((x)=>" ("+(x.ruleset_id===null?"named by "+
 const hooks=ps.filter((p)=>isHookPath(p,all));
 const other=ps.filter((p)=>!isHookPath(p,all));
 if(hooks.length&&other.length)
-halt("s","needs_human","hook changes must be a separate PR (Max's rule): "+what+" touches "+hooks.map(why).join(", ")+" and "+other.map(logPath).join(", "),"hooks");
+halt("s","needs_human","hook changes must be a separate PR (Max's rule): "+what+" touches "+hooks.map(why).join(", ")+" and "+(counts?other.length+" other path(s)":other.map(logPath).join(", ")),"hooks");
 if(hooks.length)halt("s","needs_human","hook change needs Max's confirmation: "+what+" touches "+hooks.map(why).join(", "),"hooks");
 gate(what+": no hook-surface path (read: hook config, CI and hook-manager files"+(rs?"; "+rs.read.concat(rs.unreadable).join("; "):"")+")");
 }
@@ -5361,8 +5362,9 @@ const plan=rs?JSON.parse(rs.plan):await plannerOut(ctx,plannerIn,sfx);
 const outSnap=rs?null:jclone(plan);
 if(typeof plan.plan_path!=="string"||!normPath(plan.plan_path)||!Array.isArray(plan.criteria))
 halt("s","failed","scope-and-plan returned no plan_path/criteria");
+const wh=ctx.withheld?WITHHELD_NOTE:null;
 const ppBad=planPathProblem(plan.plan_path);
-if(ppBad)halt("s","needs_human","scope-and-plan plan_path "+JSON.stringify(plan.plan_path)+" "+ppBad);
+if(ppBad)halt("s","needs_human","scope-and-plan plan_path "+(wh?"("+wh+")":JSON.stringify(plan.plan_path))+" "+ppBad);
 if(ctx.onPlanPath)ctx.onPlanPath(normPath(plan.plan_path));
 const drift=[];
 const dr=(m)=>drift.push({criterion:null,finding:m});
@@ -5378,6 +5380,7 @@ const raw=JSON.stringify(stripHeldOut(plan));
 const factsProblem=planFactsProblem(plan.test_cmd,plan.repo_obligations);
 if(factsProblem)dr(factsProblem.msg.replace(/^role scope-and-plan contract drift: /,""));
 const planPath=normPath(plan.plan_path);
+if(ctx.brief.plan_path&&planPath!==ctx.brief.plan_path&&wh)halt("s","needs_human","planner wrote another path than the ingested plan "+ctx.brief.plan_path+" ("+wh+")");
 if(ctx.brief.plan_path&&planPath!==ctx.brief.plan_path)
 halt("s","needs_human","planner wrote "+planPath+" but the ingested plan is "+ctx.brief.plan_path+" (an existing plan is updated in place)");
 if(!Array.isArray(plan.changed_symbols))dr("changed_symbols must be an array");
@@ -5393,12 +5396,12 @@ ctx=Object.assign({},ctx,{relaxed:rx});
 ctx=Object.assign({},ctx,{validatedOut:drift.length?null:outSnap});
 const tc0=plan.test_cmd&&typeof plan.test_cmd==="object"&&typeof plan.test_cmd.command==="string"&&plan.test_cmd.command.trim()?plan.test_cmd:null;
 const tcProblem=tc0?testCmdProblem(tc0):null;
-if(tcProblem)halt("s","needs_human","test_cmd refused: "+tcProblem+": "+JSON.stringify(tc0.command),"commands");
+if(tcProblem)halt("s","needs_human","test_cmd refused: "+(wh?wh:tcProblem+": "+JSON.stringify(tc0.command)),"commands");
 const wtProblem=wrapsToolsProblem(plan.wraps_tools);
 if(wtProblem)halt("s","needs_human","wraps_tools refused: "+wtProblem,"commands");
 for(const c of plan.criteria){
 const ta=criterionTestArgsProblem(tc0,c);
-if(ta)halt("s","needs_human","criterion "+String((c&&c.id)||"")+" "+ta,"commands");
+if(ta)halt("s","needs_human",wh?"a criterion's test args refused: "+wh:"criterion "+String((c&&c.id)||"")+" "+ta,"commands");
 }
 const aaX=plan.allowed_additions&&Array.isArray(plan.allowed_additions.files)?plan.allowed_additions.files.filter((f)=>typeof f!=="string").map(String):[];
 const SEC_W={"secret-like path":["secret-like path","drop it or pick a path outside the secret-like shapes of your role"],"has a . or .. segment":["dot segment","drop it or name the path with no . or .. segment"],"has a backtick or a control character":["backtick or control character","drop it or name the path with no backtick or control character"]};
@@ -5406,7 +5409,7 @@ const secWhy=(p)=>[fencePathProblem(p)].filter((w)=>w in SEC_W)[0];
 const secP=planScopePaths(plan,plan.criteria).concat(aaX).filter(secWhy);
 const sec=secP.map((p)=>"path "+JSON.stringify(p)+": "+secWhy(p));
 if(sec.length){
-if(ctx.secretRound||(ctx.auditRound||0)>=ctx.maxRounds)halt("s","needs_human","scope check failed: "+sec.join("; "),"scope");
+if(ctx.secretRound||(ctx.auditRound||0)>=ctx.maxRounds)halt("s","needs_human",wh?"scope check failed: "+sec.length+" path(s); "+wh:"scope check failed: "+sec.join("; "),"scope");
 const secK=Object.keys(SEC_W).filter((w)=>secP.some((p)=>secWhy(p)===w))[0];
 return planFindingsStop("s",Object.assign({},ctx,{secretRound:true}),planPath,SEC_W[secK][0]+" in the plan scope",secP.map((p,i)=>({criterion:null,finding:sec[i]+"; the scope gate refuses it: "+SEC_W[secWhy(p)][1]})),plan.changed_symbols,plan,"scope",null,"plan.secret");
 }
@@ -5441,18 +5444,18 @@ merge_after:typeof plan.merge_after==="string"&&plan.merge_after.trim()?plan.mer
 wraps_tools:wrapsToolsOf(plan.wraps_tools),
 };
 gate(
-"plan: test_cmd "+JSON.stringify(plan.test_cmd.command)+", "+obligations.length+" repo obligation(s)"+
-(obligations.length?" ("+obligations.map((o)=>o.id+":"+o.kind).join(", ")+")":""),
+"plan: test_cmd "+(wh?"("+wh+")":JSON.stringify(plan.test_cmd.command))+", "+obligations.length+" repo obligation(s)"+
+(obligations.length&&!wh?" ("+obligations.map((o)=>o.id+":"+o.kind).join(", ")+")":""),
 );
 if(plan.criteria.some((c)=>c&&c[HELD_OUT_KEY]))gate("held-out: a criterion's own list is dropped");
-gate("plan: "+planPath+", "+criteria.length+" criteria, test files disjoint");
+gate("plan: "+(wh?"("+wh+")":planPath)+", "+criteria.length+" criteria, test files disjoint");
 const wouldBeShort=isShortPath(planFacts);
 state.path=wouldBeShort?"short":"full";
 gate(
 "risk tier (short = est_diff_lines < 20 AND new_behaviour false): est_diff_lines="+
-plan.est_diff_lines+
+(wh?planFacts.est_diff_lines:plan.est_diff_lines)+
 ", new_behaviour="+
-plan.new_behaviour+
+(wh?planFacts.new_behaviour:plan.new_behaviour)+
 " -> "+
 (wouldBeShort?"short (one test writer for every criterion, at most "+MAX_SHORT_TEST_ROUNDS+" test rounds; every gate runs)":"full"),
 );
@@ -5472,7 +5475,7 @@ surfL,
 const planHs=await hookSurface(surfL+" hook_surface",ctx.common.worktree,"HEAD",planT,"Plan",planGot);
 const planRs=await rulesetSurface(surfL+" ruleset_surface",ctx.common.worktree,ctx.remoteSlug,ctx.common.default_branch,"Plan",planGot);
 ctx.planRs=planRs;
-hookGate("the plan scope",planScopePaths(planFacts,criteria),planHs.surface,planRs);
+hookGate("the plan scope",planScopePaths(planFacts,criteria),planHs.surface,planRs,!!wh);
 const ed=planGot("plan_dsn");
 requireProgram(ed,"plan_dsn",surfL);
 if(typeof ed.holds!=="boolean"||!Array.isArray(ed.lines)||!relayDigestOk(ed,progKeys("plan_dsn"),"plan_dsn")||canonical(ed.args)!==canonical([ctx.common.worktree,planPath]))
@@ -5510,24 +5513,24 @@ return add.length?{symbol:s.symbol,occurrences:s.occurrences.concat(add)}:s;
 });
 const nAuto=symbolMap.reduce((a,s,i)=>a+s.occurrences.length-cs.clean[i].occurrences.length,0);
 const nUnl=Object.keys(cc.unlisted).reduce((a,k)=>a+cc.unlisted[k],0);
-gate("callers: "+cs.clean.map((s)=>s.symbol+" "+s.occurrences.length).join(", ")+" occurrence(s) mapped; git grep -w agrees"+(nAuto?"; "+nAuto+" doc or lock hit(s) mapped "+JSON.stringify(AUTO_DONT_CARE):"")+(nUnl?"; "+nUnl+" doc or lock hit(s) left to auto dont_care by count and hash (not listed)":""));
+gate("callers: "+(wh?cs.clean.length+" symbol(s) ("+wh+")":cs.clean.map((s)=>s.symbol+" "+s.occurrences.length).join(", "))+" occurrence(s) mapped; git grep -w agrees"+(nAuto?"; "+nAuto+" doc or lock hit(s) mapped "+JSON.stringify(AUTO_DONT_CARE):"")+(nUnl?"; "+nUnl+" doc or lock hit(s) left to auto dont_care by count and hash (not listed)":""));
 }
 planFacts.changed_symbols=symbolMap;
 const fb=slugify(String(ctx.remoteSlug||"").split("/").pop(),20);
 const component=COMPONENT_RE.test(String(plan.component))?plan.component:COMPONENT_RE.test(fb)?fb:"repo";
-if(component!==plan.component)gate("planner component "+JSON.stringify(plan.component===undefined?null:plan.component)+" unusable; component "+component);
+if(component!==plan.component)gate("planner component "+(wh?"("+wh+")":JSON.stringify(plan.component===undefined?null:plan.component))+" unusable; component "+component);
 const fmtLabel="infra:format-plan"+sfx;
 await pathRecheck("format-plan"+sfx,"Plan");
-const fmt=await infra(fmtLabel,formatPlanPrompt({worktree:ctx.common.worktree,plan_path:planPath,scratch_dir:ctx.common.scratch_dir}),"Plan",INFRA_AGENT);
+const fmt=await infra(fmtLabel,formatPlanPrompt({worktree:ctx.common.worktree,plan_path:planPath,scratch_dir:ctx.common.scratch_dir}),"Plan",INFRA_AGENT,undefined,undefined,undefined,wh||undefined);
 if(!Array.isArray(fmt.changed_paths))halt("s","failed",fmtLabel+" returned no changed_paths list");
 const ff=fmt.format;
 requireProgram(ff,"format_files",fmtLabel);
 if(!relayDigestOk(ff,progKeys("format_files"),"format_files")||!strsOf(ff.files)||!Array.isArray(ff.hook_failures)||!strsOf(ff.base_red))
 halt("s","failed",fmtLabel+": the relayed format result"+NOT_DIGEST,"contract");
-if(ff.refused.length)halt("s","needs_human",fmtLabel+": hook config, a hook entry or a symlinked path differs from HEAD: "+logPath(ff.refused.join(", "))+" ("+ff.note+")","hooks");
+if(ff.refused.length)halt("s","needs_human",fmtLabel+": hook config, a hook entry or a symlinked path differs from HEAD: "+logPath(ff.refused.join(", "))+" ("+(wh||ff.note)+")","hooks");
 if(ff.note==="pre-commit is not installed")halt("s","needs_human",fmtLabel+": pre-commit is not installed; the plan doc cannot run the repo's hooks","hooks");
 if(ff.fix_timeout||!ff.stable||ff.hook_failed)
-halt("s","needs_human",fmtLabel+": the repo's hooks "+(ff.fix_timeout?"ran out of time":!ff.stable?"still rewrite the plan after 3 runs":"fail on the plan doc")+" ("+ff.runs+" run(s)): "+ff.hook_head,"hooks");
+halt("s","needs_human",fmtLabel+": the repo's hooks "+(ff.fix_timeout?"ran out of time":!ff.stable?"still rewrite the plan after 3 runs":"fail on the plan doc")+" ("+ff.runs+" run(s)): "+(wh||ff.hook_head),"hooks");
 if(ff.base_red.length)gate("warning: hooks red at the plan base, not caused by the plan doc: "+ff.base_red.join(", "));
 const fmtOther=fmt.changed_paths.map((x)=>normPath(String(x))).filter((x)=>x!==planPath);
 if(fmtOther.length)
@@ -5590,7 +5593,7 @@ for(const f of audit.routed_findings||[])
 if(!ctx.withheld&&f&&typeof f.finding==="string")gate("plan-audit advisory finding (approve): "+(f.criterion||"-")+": "+f.finding);
 const gt=planScopePaths(planFacts,criteria).filter((p)=>GATE_PATH_RE.test(p));
 if(plan.touches_gate===true||gt.length){
-gate("plan sweep triggered ("+(plan.touches_gate===true?"touches_gate":"")+(gt.length?" paths "+logPath(gt.join(", ")):"")+")");
+gate("plan sweep triggered ("+(plan.touches_gate===true?"touches_gate":"")+(gt.length?" paths "+(wh?gt.length+" ("+wh+")":logPath(gt.join(", "))):"")+")");
 await pathRecheck("sweep:plan"+sfx,"Plan");
 const sw=await callRole("gate-change-nonweakening-sweep","role:gate-change-nonweakening-sweep:plan"+sfx,Object.assign({},ctx.common,{mode:"plan",base_ref:ctx.baseRef,criteria,plan_path:planPath,brief:ctx.brief},aEnv),"Plan",null,false,false,null,null,ctx.withheld?WITHHELD_NOTE:undefined);
 const um=sw&&sw.status==="ok"&&Array.isArray(sw.units)?sw.units.find((u)=>!u||typeof u!=="object"||u.shipped_refuses==null||u.new_refuses==null):null;
@@ -5636,7 +5639,7 @@ const sfx=ctx.suffix||"";
 const refName=planRefName(ctx.fields.taskId);
 const base={worktree:ctx.worktree,branch:ctx.branch,plan_path:ctx.fields.planPath};
 const stLabel="infra:stage-plan"+sfx;
-const st=await infra(stLabel,stagePlanPrompt(base),ctx.phaseName,INFRA_AGENT);
+const st=await infra(stLabel,stagePlanPrompt(base),ctx.phaseName,INFRA_AGENT,undefined,undefined,undefined,ctx.withheld?WITHHELD_NOTE:undefined);
 requireProgram(st.plan_hash,"plan_hash",stLabel);
 const stagedSha=st.plan_hash.plan_sha256;
 if(!relayDigestOk(st.plan_hash,progKeys("plan_hash:sections"),"plan_hash")||canonical(st.plan_hash.args)!==canonical([ctx.worktree,"",ctx.fields.planPath,"sections"]))
@@ -5675,11 +5678,11 @@ return dispatch(lbl,commitPlanPrompt(cpInputs,c),{schema:INFRA_SCHEMA,agentType:
 "plan ref","nothing was sealed","commit",
 );
 if(ctx.onRefWrite&&r&&r.status==="ok")ctx.onRefWrite();
-if(r.status!=="ok")halt("s",r.status==="failed"?"failed":"needs_human",label+" returned "+r.status+": "+(r.reason||"no reason"));
+if(r.status!=="ok")halt("s",r.status==="failed"?"failed":"needs_human",label+" returned "+r.status+": "+((ctx.withheld&&WITHHELD_NOTE)||r.reason||"no reason"));
 requireProgram(r,"plan_ref_write",label,"failed","commit");
 if(typeof r.plan_commit!=="string"||!SHA_RE.test(r.plan_commit)||r.plan_base!==ctx.planBase||typeof r.tag_sha!=="string"||!SHA_RE.test(r.tag_sha)||!Array.isArray(r.dirty)||!relayDigestOk(r,progKeys("plan_ref_write"),"plan_ref_write"))
 halt("s","failed",label+": the relayed plan commit, base and tag object do not match the program's digest ("+JSON.stringify(r.plan_commit===undefined?null:r.plan_commit)+")","commit");
-if(r.dirty.length)halt("s","needs_human",label+": the worktree is not clean after the plan doc left it: "+logPath(r.dirty.join(", ")),"scope");
+if(r.dirty.length)halt("s","needs_human",label+": the worktree is not clean after the plan doc left it: "+(ctx.withheld?r.dirty.length+" path(s) ("+WITHHELD_NOTE+")":logPath(r.dirty.join(", "))),"scope");
 if(r.reused===true)gate("reused plan commit "+r.plan_commit+": the plan doc is unchanged; no new commit");
 if(ctx.retire){
 const rt=r.retire;
@@ -5693,7 +5696,7 @@ const sections=sectionsOf(v.plan_hash);
 if(odState(sections)!==odState(stagedOd))
 halt("s","failed","infra:verify-plan-commit"+sfx+": the sealed plan's open decisions are "+odState(sections)+", the staged plan's "+odState(stagedOd));
 if(ctx.onRefs)ctx.onRefs(v.plan_ref.refs);
-gate("plan sealed locally at "+r.plan_commit+" on "+r.plan_base+", off the branch ("+full.plan_path+" sha256 "+full.plan_sha256+"); sealed ref at "+refName+" (sha256 "+msgSha+"); not pushed");
+gate("plan sealed locally at "+r.plan_commit+" on "+r.plan_base+", off the branch ("+(ctx.withheld?"("+WITHHELD_NOTE+")":full.plan_path)+" sha256 "+full.plan_sha256+"); sealed ref at "+refName+" (sha256 "+msgSha+"); not pushed");
 return{full,tiny,sections};
 }
 async function verifyPlanCommit(ctx,sfx,w,full,stagedSha,msgSha,tiny){
@@ -6658,6 +6661,7 @@ worktree:replanWt,
 branch:null,
 phaseName:"Re-plan",
 suffix:":replan",
+withheld:who==="tool-probe",
 after:2,
 onRefs:ctx.onPlanRefs,
 onRefWrite:()=>(state.pendingReplanRef=state.pendingReplanRef||{plan_ref:planRefName(names.taskId)}),
@@ -6712,7 +6716,7 @@ const ciAdv=ciTestAdvice(state.ciTests,p.planFacts.test_cmd,common.default_branc
 if(state.unattended&&ctx.testConflict)autoDecide("plan_wrong","ask",who+" re-plan "+n+": the plan_wrong started from a coder test conflict");
 else if(state.unattended&&state.autoReplanned)autoDecide("plan_wrong","ask",who+" re-plan "+n+": the run already built one re-plan");
 else if(state.unattended&&(state.gates.held_out||{}).seen)autoDecide("plan_wrong","ask",who+" re-plan "+n+": this build already ran the held-out gate");
-else if(state.unattended&&iac.length)autoDecide("plan_wrong","ask",who+" re-plan "+n+": plan touches IaC path "+logPath(iac.join(", ")));
+else if(state.unattended&&iac.length)autoDecide("plan_wrong","ask",who+" re-plan "+n+": plan touches IaC path "+(who==="tool-probe"?iac.length+" path(s) ("+WITHHELD_NOTE+")":logPath(iac.join(", "))));
 else if(state.unattended&&odForces(pc.sections)&&(ciAdv||!versionBumpOnly(pc.sections,p.planFacts.repo_obligations)))autoDecide("plan_wrong","ask",who+" re-plan "+n+": "+openDecisionsText(pc.sections,false));
 else if(state.unattended&&ciAdv)autoDecide("plan_wrong","ask",who+" re-plan "+n+": the CI test_cmd advisory (yaadgaar #199)");
 else if(state.unattended){
@@ -7016,7 +7020,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "f6f529404aaf22be74532cfbbd8d0cc6af792d91e584cfeb524d6c85411f9ade";
+const RUN_SHA256 = "3ae315c5ade23ea8f388492bab7d77417c8103311effadb4a22051db243dca79";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

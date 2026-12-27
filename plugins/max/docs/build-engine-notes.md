@@ -5232,6 +5232,13 @@ outside ok/failed/needs_human, a verdict off VERDICTS[role], a REQUIRED_ON_OK en
 role_file/shared_file name or sha256 off its pin become WITHHELD_TOKEN "(withheld)"; a non-object ref becomes null.
 plannerOut, the plan-audit call and the plan sweep pass the note under ctx.withheld; the format-plan gate line and the
 delta-refused gate line give WITHHELD_NOTE.
+Second security review of #223: withheldReply sets memory_notes to [] when present. infra(..., route, note): a
+not-ok halt gives the note (and "(withheld)" for a status off failed/needs_human). planAndAudit wh (the note or null):
+the plan_path, planner-wrote, test_cmd, criterion test-args and scope halts, the plan/test_cmd, plan path, risk tier
+(planFacts values), callers, component and sweep-trigger gate lines, ff.refused's note and ff.hook_head give wh or a
+count; format-plan's infra gets the note; hookGate(what, paths, surface, rs, counts) names other paths by count.
+commitPlanAndRef ctx.withheld (replan passes who === "tool-probe"): stage-plan's infra note, the commit-plan halt
+reason, the dirty paths and the sealed line's plan_path. replan()'s IaC autoDecide names a count.
 buildFromRef: probeNa = !wrapsTools && "wraps_tools" in pf; then state.gates.tool_probe status PROBE_NA ("n/a",
 not in GATE_STATUS) and gate "gate tool_probe: n/a (...)"; gatesNotRun skips a gate whose round status is n/a.
 fleetSize.est_agents += 2 * (max(0, floor(est_rounds)) + 1) when planFacts.wraps_tools (est_rounds not a number: 1).

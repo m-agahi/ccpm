@@ -176,6 +176,37 @@ test("9.0.25 #264 N2 (security review of #223): outside a withheld re-plan, the 
   assert.match(out.result.reason, /PLAINMARK9025/);
 });
 
+// second security review of #223: memory_notes, the format-plan hook head and a non-ok format-plan reason
+test("9.0.25 #264 N2 (second review of #223): no planner, plan-audit or plan-sweep memory_notes leave a withheld re-plan", async () => {
+  const p = probeReplan({ status: "ok", reason: "fine", verdict: "approve", routed_findings: [], memory_notes: [MARK + " audit"] }, { touches_gate: true, memory_notes: [MARK + " planner"] });
+  p["role:gate-change-nonweakening-sweep:plan:replan"] = { status: "ok", reason: "0 loosened", verdict: "non_weakening", units: [{ unit: "planned gate", mutation: "the shipped gate at base", shipped_refuses: true, new_refuses: true }], findings: [], memory_notes: [MARK + " sweep"] };
+  const out = await run(p, ARGS);
+  assert.equal(out.result.status, "awaiting_confirmation", out.result.reason);
+  assert.ok(out.labels.includes("role:gate-change-nonweakening-sweep:plan:replan"), "the sweep ran");
+  noMark(out, "memory_notes");
+  // outside a withheld re-plan a planner's notes still reach the result (no change)
+  const s = happy();
+  s["role:scope-and-plan"] = Object.assign({}, s["role:scope-and-plan"], { memory_notes: ["PLAINNOTE9025"] });
+  const o2 = await run(s, ARGS);
+  assert.ok(JSON.stringify(o2.planResult).includes("PLAINNOTE9025") || JSON.stringify(o2.result).includes("PLAINNOTE9025"), "notes outside a withheld re-plan are kept");
+});
+
+test("9.0.25 #264 N2 (second review of #223): a failing hook or a failed format-plan reply in a withheld re-plan stops, quoting no marker", async () => {
+  const hookFail = (prompt) => {
+    const i = inputsOf(prompt);
+    return { status: "ok", reason: MARK, changed_paths: [], format: { ran: true, note: "ran", runs: 1, stable: true, files: [i.plan_path], changed: [], refused: [], purged: 0, purged_paths: [], frozen_changed: [], frozen_map: null, hook_failed: true, hook_failures: [[i.plan_path, "no-todo"]], hook_head: MARK + " no-todo Failed", hook_sha256: "a".repeat(64), hook_timeout: [], fix_timeout: false, unknown_hooks: [], base_red: [], checked_hooks: [], default_hooks: [], check_notes: [] } };
+  };
+  for (const [what, stub, gate] of [["a failing hook", hookFail, "hooks"], ["a failed reply", { status: "failed", reason: MARK }, null], ["a needs_human reply", { status: "needs_human", reason: MARK }, null]]) {
+    const p = probeReplan({ status: "ok", reason: "fine", verdict: "approve", routed_findings: [] });
+    p["infra:format-plan:replan"] = stub;
+    const out = await run(p, ARGS);
+    assert.ok(out.result.status === "needs_human" || out.result.status === "failed", what + ": " + out.result.status);
+    if (gate) assert.equal(out.result.stop_gate, gate, what);
+    assert.ok(!out.labels.includes("role:plan-audit:replan"), what + ": the stop fires before the audit");
+    noMark(out, what);
+  }
+});
+
 test("9.0.25 #264 N2: the README and notes no longer claim the text reaches the coder or the re-planner only", () => {
   const readme = readFileSync(join(HERE, "..", "README.md"), "utf8");
   assert.ok(!readme.includes("a plan finding's text the re-planner and its audit only"), "the inaccurate claim is gone");

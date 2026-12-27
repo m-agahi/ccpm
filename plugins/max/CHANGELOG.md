@@ -17,11 +17,14 @@ weaker (ADR-1822): the probe still only adds loop-backs, and a probe that cannot
   `withheldReply` before any check: `reason` becomes the note, and a status, verdict, enum value or role/shared file
   ref off its list becomes `(withheld)`. So `checkRole`, `roleFileProblem`, `driftOf` and `contractProblem` stop as
   before and quote no role-supplied value. The format step's reason and a refused planner delta's reason are withheld
-  too. Verdicts and stops do not change. The 9.0.20 claim that a plan finding's text
+  too. Second security review of #223: `withheldReply` also drops every role's `memory_notes`; `infra()` takes a note
+  (format-plan, stage-plan), the commit-plan stop and the hook output head (`hook_head`) are withheld; the planner
+  values the engine quoted in gate lines and stops (`test_cmd`, `plan_path`, scope, IaC and hook-gate paths,
+  `component`, symbols, test args, the raw estimates) give counts or fixed text. Verdicts and stops do not change. The 9.0.20 claim that a plan finding's text
   reaches "the re-planner and its audit only" was not accurate: the README now names what stays exposed (the
-  re-plan's `tldr`, `plan_diff`, criteria text, plan doc and `memory_notes`, which reach the result, the confirm ask
-  and the PR as in any re-plan, and the planner fields the engine logs or quotes in a stop: the `test_cmd` command,
-  `plan_path`, scope paths, `component`, criterion ids; the same holds for a code-judge `plan_wrong`).
+  re-plan's own plan content, which reach the result, the confirm ask and the PR as in any re-plan: `tldr`,
+  `plan_diff`, the criteria, the plan doc, `plan_path`, `test_cmd`, the scope paths and the sealed ref; the same class
+  holds for a code-judge `plan_wrong`).
 - N3: `scratch_copy.py which` resolves each tool inside the sandbox a `sandbox-run` child gets (`sandbox.py` at its
   pin, the same spec fields, `PATH` the program's own). A tool that only a PATH dir the sandbox hides or drops holds
   is `false`. `sandbox.py` off its pin, no bwrap, a failed self-check, a timeout or an answer off its shape gives

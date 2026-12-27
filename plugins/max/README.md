@@ -2307,13 +2307,16 @@ as `n/a` (9.0.25): not applicable, not in `gates_not_run`. The probe reads outpu
 as the held-out runner and the code judge do; ADR-1826 binds relay agents. The engine itself puts none of its text
 into a relay prompt, a digest, the gate log, the run result or the PR body: a code finding's text goes to the coder
 (the next judge gets fixed text), a plan finding's text into the re-plan brief (the log and the result name the
-fixture and shape). Known exposure (9.0.25): the re-planner and its plan-audit read that brief and can echo it. In a
-re-plan after a probe finding the engine withholds the audit's and the sweep's finding text from every gate line and
-halt message (counts and the plan's own criterion ids only), but the re-plan's own `tldr`, `plan_diff`, criteria
-text, plan doc and `memory_notes` are planner text: they reach the run result, the confirm ask and the PR as in any
-re-plan. The planner fields the engine logs or quotes in a stop (the `test_cmd` command, `plan_path`, scope paths,
-`component`, criterion ids) can carry it too. The planner's and plan-audit's own `reason` on a not-ok reply is
-withheld. The same holds for a code-judge `plan_wrong`. It can only add red. Known limit: the trigger is the planner's declaration, which plan-audit checks; an
+fixture and shape). Known exposure (9.0.25): the re-planner, its plan-audit and the plan sweep read that brief and can
+echo it. In a re-plan after a probe finding the engine withholds text from every gate line and halt message:
+each planner, plan-audit and plan-sweep reply is rewritten as it arrives (its `reason` and `memory_notes` dropped, an
+off-list status, verdict, enum value or role file ref replaced by `(withheld)`); finding text gives counts and the
+plan's own criterion ids only; planner values the engine used to quote (`test_cmd`, `plan_path`, scope and IaC paths,
+`component`, symbols, test args, estimates) give counts or fixed text; the format, stage and commit steps' reasons and
+the hook output head are withheld. Accepted exposure: the re-plan's own plan content, which the user confirms and the
+PR shows as in any re-plan: `tldr`, `plan_diff`, the criteria, the plan doc (its Open decisions included), `plan_path`,
+`test_cmd`, the scope paths and the sealed plan ref; and the ruleset names, hook ids and hook-surface paths the engine
+reads from the repo itself. The same class holds for a code-judge `plan_wrong`, which this filter does not cover. It can only add red. Known limit: the trigger is the planner's declaration, which plan-audit checks; an
 undeclared tool is not probed. The test rounds per test-loop entry drop from 3 to 2 (`MAX_TEST_ROUNDS`) to pay for it.
 
 - **Coverage** (gate 5): the added lines of the changed production `.py` files that no test ran,
