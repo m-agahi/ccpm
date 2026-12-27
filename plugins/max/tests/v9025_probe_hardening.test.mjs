@@ -14,7 +14,7 @@
 // dont_care: the exact wording of the withheld-text notes beyond the asserted prefixes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, chmodSync, symlinkSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, chmodSync, symlinkSync, statSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HERE, SOURCE, ARGS, PB, commitStub, happy, run, inputsOf, call, spawnSync, programSha, sha256, canon, SCRIPTS_SRC } from "./harness.mjs";
@@ -136,6 +136,46 @@ test("9.0.25 #264 N2: a probe re-planner that does not return ok stops; its reas
   assert.match(out.result.reason, /scope-and-plan returned needs_human: text withheld/);
 });
 
+// security review of #223: the withholding happens where a reply enters (withheldReply in callRole and retryOnDrift),
+// so callRole's own checks (checkRole, roleFileProblem, driftOf, contractProblem) quote no role-supplied value
+const MARK = "INJECTED-ENTRY-9025";
+const noMark = (out, what) => assert.deepEqual(where(out, MARK).filter((w) => w === "logs" || w === "result"), [], what + ": " + out.result.reason);
+test("9.0.25 #264 N2 (security review of #223): a withheld re-plan's replies with a wrong role_file or an off-list verdict stop, quoting no marker", async () => {
+  const bad = { name: MARK, sha256: MARK };
+  const cases = [
+    // plan-audit: not ok with a wrong role_file, not ok with no role_file, needs_human with a wrong role_file
+    ["role:plan-audit:replan", { status: "failed", reason: MARK, role_file: bad }],
+    ["role:plan-audit:replan", { status: "failed", reason: MARK, role_file: null }],
+    ["role:plan-audit:replan", { status: "needs_human", reason: MARK, role_file: bad }],
+    // plan-audit: an off-list verdict carrying the marker (the drift retry gets the same reply), and a wrong role_file on ok
+    ["role:plan-audit:replan", { status: "ok", reason: MARK, verdict: MARK, routed_findings: [] }],
+    ["role:plan-audit:replan", { status: "ok", reason: MARK, verdict: "approve", routed_findings: [], role_file: bad }],
+    // the planner: not ok with a wrong role_file, ok with a wrong role_file
+    ["role:scope-and-plan:replan", { status: "needs_human", reason: MARK, role_file: bad }],
+    ["role:scope-and-plan:replan", { status: "ok", reason: MARK, role_file: bad }],
+  ];
+  for (const [label, reply] of cases) {
+    const p = probeReplan({ status: "ok", reason: "fine", verdict: "approve", routed_findings: [] });
+    const r = label === "role:scope-and-plan:replan" && reply.status === "ok" ? Object.assign({}, p[label], reply) : reply;
+    p[label] = r;
+    p[label + ":retry"] = r;
+    const out = await run(p, ARGS);
+    const what = label + " " + JSON.stringify(reply);
+    assert.ok(out.result.status === "needs_human" || out.result.status === "failed", what + ": " + out.result.status);
+    assert.ok(!out.labels.includes("infra:commit-plan:replan"), what + ": the stop fires before the seal");
+    noMark(out, what);
+  }
+});
+
+test("9.0.25 #264 N2 (security review of #223): outside a withheld re-plan, the same off-list verdict is still quoted (no change)", async () => {
+  const s = happy();
+  s["role:plan-audit"] = { status: "ok", reason: "r", verdict: "PLAINMARK9025", routed_findings: [] };
+  s["role:plan-audit:retry"] = s["role:plan-audit"];
+  const out = await run(s, ARGS);
+  assert.equal(out.result.stop_gate, "contract", out.result.reason);
+  assert.match(out.result.reason, /PLAINMARK9025/);
+});
+
 test("9.0.25 #264 N2: the README and notes no longer claim the text reaches the coder or the re-planner only", () => {
   const readme = readFileSync(join(HERE, "..", "README.md"), "utf8");
   assert.ok(!readme.includes("a plan finding's text the re-planner and its audit only"), "the inaccurate claim is gone");
@@ -173,6 +213,36 @@ test("9.0.25 #264 N7: put walks with dir fds and O_NOFOLLOW; no makedirs in the 
   assert.match(put, /O_NOFOLLOW/);
   assert.match(put, /dir_fd=/);
   assert.match(put, /O_EXCL/);
+});
+
+test("9.0.25 #264 N7: put makes dirs 0755 and files 0644 under the umask; a write error is reported as one and leaves no file", () => {
+  const root = mkdtempSync(join(tmpdir(), "fleet-9025p-"));
+  const repo = join(root, "main");
+  mkdirSync(repo);
+  try {
+    const git = (...a) => assert.equal(spawnSync("git", ["-C", repo, ...a], { encoding: "utf8" }).status, 0, a.join(" "));
+    git("init", "-q", "-b", "main");
+    writeFileSync(join(repo, "a.txt"), "a\n");
+    git("add", "-A");
+    git("-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "-m", "init");
+    const PYS = join(SCRIPTS_SRC, "scratch_copy.py");
+    const o = JSON.parse(spawnSync("python3", ["-I", PYS, "make", repo], { encoding: "utf8" }).stdout);
+    const sh = (cmd, args) => spawnSync("sh", ["-c", cmd + ' "$@"', "sh", ...args], { encoding: "utf8" });
+    const ok = sh("umask 022; exec python3 -I", [PYS, "put", repo, o.tmp, ".fleet-probe/f1/d/x.txt", Buffer.from("hi\n").toString("base64")]);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.equal(statSync(join(o.tmp, ".fleet-probe/f1/d")).mode & 0o777, 0o755);
+    assert.equal(statSync(join(o.tmp, ".fleet-probe/f1/d/x.txt")).mode & 0o777, 0o644);
+    // a file size limit of 1 block: the write fails (EFBIG; python ignores SIGXFSZ)
+    const big = Buffer.alloc(8192, 120).toString("base64");
+    const bad = sh("ulimit -f 1; exec python3 -I", [PYS, "put", repo, o.tmp, ".fleet-probe/f2/big.txt", big]);
+    assert.notEqual(bad.status, 0);
+    assert.match(bad.stderr, /fixture write failed: \.fleet-probe\/f2\/big\.txt: /);
+    assert.ok(!/symlink or a file/.test(bad.stderr), bad.stderr);
+    assert.ok(!existsSync(join(o.tmp, ".fleet-probe/f2/big.txt")), "the partial file is gone");
+    spawnSync("python3", ["-I", PYS, "remove", repo, o.tmp]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 // ---------------------------------------------------------------- N6

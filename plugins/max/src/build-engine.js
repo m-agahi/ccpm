@@ -2063,7 +2063,7 @@ const PROGRAM_SHA256 = {
   "runner_cfg": "b93b83358a0b701eb365a3123f1538477eed10e55187cf9f770da12b0a7d5657",
   "runtime_docs": "b92a6e5a65ecfce2bb791ac7c72123fc1fab30241e2e2b3808ffb96c0b052708",
   "sandbox": "4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b",
-  "scratch_copy": "50e08ef45647c422293c2250d8f27118601e096f1817c477ef3239da6930cec9",
+  "scratch_copy": "d099558553089abfbede6e33215632943e21de091fc38100e32e84587344b008",
   "script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
   "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
   "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
@@ -5019,8 +5019,28 @@ function followUpsOf(r) {
     .map((x) => ({ summary: x.summary, path: typeof x.path === "string" ? x.path : null }));
 }
 // ONLY_RUN_END
+// 9.0.25 (yaadgaar #264 N2, security review of #223): a reply in a withheld re-plan, as the engine sees it from the moment
+// it arrives: reason is the note, and a status, verdict, enum value or role/shared file ref off its list becomes a fixed
+// token. Every check runs on this copy, so a contract stop or a halt fires as before and quotes no role-supplied value
+const WITHHELD_TOKEN = "(withheld)";
+function withheldReply(role, r, note) {
+  if (!note || !r || typeof r !== "object" || Array.isArray(r)) return r;
+  const o = Object.assign({}, r, { reason: note });
+  if (["ok", "failed", "needs_human"].indexOf(r.status) < 0) o.status = WITHHELD_TOKEN;
+  if (VERDICTS[role] && "verdict" in r && VERDICTS[role].indexOf(r.verdict) < 0) o.verdict = WITHHELD_TOKEN;
+  const strict = STRICT[role] || {};
+  for (const k of REQUIRED_ON_OK[role] || []) {
+    const en = strict[k] && strict[k].enum;
+    if (en && k !== "verdict" && k in r && r[k] !== null && en.indexOf(r[k]) < 0) o[k] = WITHHELD_TOKEN;
+  }
+  const ref = (f, name, sha) => (f && typeof f === "object" && !Array.isArray(f) ? { name: f.name === name ? name : WITHHELD_TOKEN, sha256: f.sha256 === sha ? sha : WITHHELD_TOKEN } : f === undefined ? undefined : null);
+  if ("role_file" in r) o.role_file = ref(r.role_file, role, ROLE_SHA256[role]);
+  if ("shared_file" in r) o.shared_file = ref(r.shared_file, SHARED_FOR[role], SHARED_SHA256[SHARED_FOR[role]]);
+  return o;
+}
 // 9.0.17 (yaadgaar #258): schema, a fix round's planner delta schema in place of SCHEMAS[role] (plannerOut)
-async function callRole(role, label, inputs, phaseName, agentType, deferCheck, noRetry, buildKeys, schema) {
+// 9.0.25 (yaadgaar #264 N2): note, a withheld re-plan's note (withheldReply on every reply before any check)
+async function callRole(role, label, inputs, phaseName, agentType, deferCheck, noRetry, buildKeys, schema, note) {
   const opts = { schema: schema || SCHEMAS[role], phase: phaseName };
   if (agentType) opts.agentType = agentType;
   if (TAIL_RE.test(label)) state.tail++;
@@ -5030,7 +5050,8 @@ async function callRole(role, label, inputs, phaseName, agentType, deferCheck, n
   let r = await roleAgent(role, label, prompt, opts);
   if (r == null) r = await roleRetry(role, label, prompt, opts);
   if (r == null) halt(ROLE_AGENT[role] === JUDGE_AGENT ? "t" : "s", "failed", "agent " + label + " returned no result");
-  if (!noRetry) r = await retryOnDrift(role, label, prompt, opts, r, buildKeys);
+  r = withheldReply(role, r, note);
+  if (!noRetry) r = await retryOnDrift(role, label, prompt, opts, r, buildKeys, note);
   if (deferCheck) return r;
   checkRole(role, r);
   collect(role, r);
@@ -5090,7 +5111,7 @@ function driftOf(role, r) {
   return null;
 }
 // 7.4.0 (#18): buildKeys, the role's own build dirs, emptied before the retry
-async function retryOnDrift(role, label, prompt, opts, r, buildKeys) {
+async function retryOnDrift(role, label, prompt, opts, r, buildKeys, note) {
   if (r == null || r.status !== "ok") return r;
   const fp = roleFileProblem(role, r);
   const sp = fp ? null : sharedFileProblem(role, r);
@@ -5107,7 +5128,7 @@ async function retryOnDrift(role, label, prompt, opts, r, buildKeys) {
   if (r2 == null) r2 = await roleRetry(role, rl, p2, opts);
   if (r2 == null) halt(ROLE_AGENT[role] === JUDGE_AGENT ? "t" : "s", "failed", "agent " + rl + " returned no result");
   gate(role + ": contract drift (" + d.detail + "); retried once");
-  return r2;
+  return withheldReply(role, r2, note);
 }
 function roleStatusText(role, r) {
   return role + " returned " + r.status + ": " + (r.reason || "no reason");
@@ -6733,14 +6754,14 @@ async function plannerOut(ctx, plannerIn, sfx) {
   const label = "role:" + role + sfx;
   // 9.0.25 (yaadgaar #264 N2): a withheld re-plan's planner reason is never put into the halt message
   const hide = ctx.withheld ? WITHHELD_NOTE : undefined;
-  if (!plannerIn.output_mode) return requireOk(role, await callRole(role, label, plannerIn, "Plan"), hide);
-  const r = await callRole(role, label, plannerIn, "Plan", null, true, true, null, PLANNER_DELTA_SCHEMA);
+  if (!plannerIn.output_mode) return requireOk(role, await callRole(role, label, plannerIn, "Plan", null, false, false, null, null, hide), hide);
+  const r = await callRole(role, label, plannerIn, "Plan", null, true, true, null, PLANNER_DELTA_SCHEMA, hide);
   if (r.status !== "ok") return requireOk(role, checkRole(role, r), hide);
   if (!("delta" in r)) {
     // a full reply: today's path, its one drift retry included (the tool validated its keys against the same
     // property schemas)
     // review of #215 (nit 2): the retry asks for the full object under the full schema (never a delta)
-    const r2 = await retryOnDrift(role, label, rolePrompt(role, plannerIn), { schema: SCHEMAS[role], phase: "Plan" }, r);
+    const r2 = await retryOnDrift(role, label, rolePrompt(role, plannerIn), { schema: SCHEMAS[role], phase: "Plan" }, r, null, hide);
     checkRole(role, r2);
     collect(role, r2);
     return requireOk(role, r2, hide);
@@ -6753,12 +6774,12 @@ async function plannerOut(ctx, plannerIn, sfx) {
     return m.plan;
   }
   // one full re-emission in the same round; its drift stops on the contract (it is the round's one retry)
-  gate(label + ": delta refused (" + why + "); one full re-emission");
+  gate(label + ": delta refused (" + (hide || why) + "); one full re-emission");
   const full = Object.assign({}, plannerIn, { delta_refused: String(why).slice(0, 500) });
   delete full.output_mode;
   delete full.delta_base;
   delete full.delta_rules;
-  return requireOk(role, await callRole(role, label + ":full", full, "Plan", null, false, true), hide);
+  return requireOk(role, await callRole(role, label + ":full", full, "Plan", null, false, true, null, null, hide), hide);
 }
 function roundSnapshot(plan) {
   const crit = plan && Array.isArray(plan.criteria) ? plan.criteria : [];
@@ -7882,7 +7903,7 @@ async function planAndAudit(ctx0) {
   const fmtOther = fmt.changed_paths.map((x) => normPath(String(x))).filter((x) => x !== planPath);
   if (fmtOther.length)
     halt("s", "needs_human", fmtLabel + ": the hooks changed paths other than the plan: " + logPath(fmtOther.join(", ")) + " (never committed; clean the worktree)", "scope");
-  gate(fmtLabel + ": " + (fmt.reason || "hooks run on " + planPath));
+  gate(fmtLabel + ": " + (ctx.withheld ? WITHHELD_NOTE : fmt.reason || "hooks run on " + planPath));
   const dc = fmt.dsn_check;
   requireProgram(dc, "plan_dsn", fmtLabel);
   if (typeof dc.holds !== "boolean" || !Array.isArray(dc.lines) || !(dc.holds || SHA256_RE.test(dc.plan_sha256)) || !relayDigestOk(dc, progKeys("plan_dsn"), "plan_dsn"))
@@ -7916,6 +7937,12 @@ async function planAndAudit(ctx0) {
         prior_round: priorRoundView(prior),
       }, planRs.checks.length ? { required_checks: planRs.checks } : {}, aEnv),
       "Plan",
+      null,
+      false,
+      false,
+      null,
+      null,
+      ctx.withheld ? WITHHELD_NOTE : undefined,
     ),
     ctx.withheld ? WITHHELD_NOTE : undefined,
   );
@@ -7945,7 +7972,7 @@ async function planAndAudit(ctx0) {
   if (plan.touches_gate === true || gt.length) {
     gate("plan sweep triggered (" + (plan.touches_gate === true ? "touches_gate" : "") + (gt.length ? " paths " + logPath(gt.join(", ")) : "") + ")");
     await pathRecheck("sweep:plan" + sfx, "Plan");
-    const sw = await callRole("gate-change-nonweakening-sweep", "role:gate-change-nonweakening-sweep:plan" + sfx, Object.assign({}, ctx.common, { mode: "plan", base_ref: ctx.baseRef, criteria, plan_path: planPath, brief: ctx.brief }, aEnv), "Plan");
+    const sw = await callRole("gate-change-nonweakening-sweep", "role:gate-change-nonweakening-sweep:plan" + sfx, Object.assign({}, ctx.common, { mode: "plan", base_ref: ctx.baseRef, criteria, plan_path: planPath, brief: ctx.brief }, aEnv), "Plan", null, false, false, null, null, ctx.withheld ? WITHHELD_NOTE : undefined);
     // review B-M3: a sweep that did not finish, or an unmeasured unit, is a warning (the post-PR sweep decides), never a plan halt
     const um = sw && sw.status === "ok" && Array.isArray(sw.units) ? sw.units.find((u) => !u || typeof u !== "object" || u.shipped_refuses == null || u.new_refuses == null) : null;
     if (!sw || sw.status !== "ok" || !Array.isArray(sw.units)) gate("warning: plan sweep did not finish (" + (ctx.withheld ? WITHHELD_NOTE : logPath((sw && sw.reason) || "no result")) + "); the post-PR sweep decides");
@@ -13120,7 +13147,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "f5f462f6ce458d2f103ddbd90ec3a286296def5a2c6b7742ec7d43f7f80a9ad2";
+const RUN_SHA256 = "f6f529404aaf22be74532cfbbd8d0cc6af792d91e584cfeb524d6c85411f9ade";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

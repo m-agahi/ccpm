@@ -5216,7 +5216,9 @@ scratch_copy.py which: tools all false; with sandbox.py at SANDBOX_SHA256, a spe
 sandbox.py run (timeout 120 s, lift); tools come from the last stdout line only when started is true, exit 0 and the
 object holds exactly the names with booleans. Keys and digest unchanged.
 put: dir fds from <tmp> (O_DIRECTORY|O_NOFOLLOW), mkdir(dir_fd) then open(dir_fd) per segment, the file
-O_CREAT|O_EXCL|O_NOFOLLOW; any OSError is the symlink-or-file refusal, an existing file the exists refusal.
+O_CREAT|O_EXCL|O_NOFOLLOW (modes 0755 and 0644 under the umask); an OSError on the walk or the open is the
+symlink-or-file refusal, an existing file the exists refusal; an OSError on the write unlinks the file (dir_fd) and
+exits "fixture write failed: <file>: <strerror>".
 wrapsDropped(before, after): per old entry "wraps_tools dropped <tool>" or, when kept with another program,
 "wraps_tools moved <tool>" (relaxedReasons and replan()).
 replan() passes withheld: who === "tool-probe" to planAndAudit; ctx.withheld: planFindingsStop halts with
@@ -5224,6 +5226,12 @@ withheldText(findings, plan) (count, the plan's own criterion ids, WITHHELD_NOTE
 advisory lines become one withheldText line; the off-verdict halt gives the verdict (or "off the schema") and
 withheldText; the plan-sweep warnings give WITHHELD_NOTE. requireOk(who, r, note): note stands in for r.reason;
 plannerOut and the plan-audit call pass WITHHELD_NOTE when ctx.withheld.
+Security review of #223: callRole(..., schema, note) and retryOnDrift(..., buildKeys, note) apply
+withheldReply(role, r, note) to each reply as it arrives (before retryOnDrift and checkRole): reason = note; a status
+outside ok/failed/needs_human, a verdict off VERDICTS[role], a REQUIRED_ON_OK enum value off its list, and a
+role_file/shared_file name or sha256 off its pin become WITHHELD_TOKEN "(withheld)"; a non-object ref becomes null.
+plannerOut, the plan-audit call and the plan sweep pass the note under ctx.withheld; the format-plan gate line and the
+delta-refused gate line give WITHHELD_NOTE.
 buildFromRef: probeNa = !wrapsTools && "wraps_tools" in pf; then state.gates.tool_probe status PROBE_NA ("n/a",
 not in GATE_STATUS) and gate "gate tool_probe: n/a (...)"; gatesNotRun skips a gate whose round status is n/a.
 fleetSize.est_agents += 2 * (max(0, floor(est_rounds)) + 1) when planFacts.wraps_tools (est_rounds not a number: 1).

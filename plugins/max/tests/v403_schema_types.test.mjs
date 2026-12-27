@@ -326,6 +326,8 @@ const READS = {
   // 9.0.25 (#264 N4): each old entry by tool, and its program against the kept entry's
   wrapsDropped: { "before array": "parsed: a sealed plan_facts.wraps_tools or a round snapshot (wrapsToolsOf output)", "after array": "parsed: wrapsToolsOf output", "e object": "parsed: wrapsToolsOf output", "e.tool string": "parsed: a sealed plan_facts.wraps_tools or a round snapshot (wrapsToolsOf output)" },
   // 9.0.25 (#264 N2): the plan's own criterion ids, the only text a withheld stop names
+  // 9.0.25 (security review of #223): a role reply as it arrives, and its role_file / shared_file refs
+  withheldReply: { "r object": "parsed: a role reply as the agent tool returned it", "r array": "parsed: a role reply as the agent tool returned it", "f object": "parsed: the reply's role_file or shared_file", "f array": "parsed: the reply's role_file or shared_file" },
   withheldText: { "plan.criteria array": SP + "criteria", "x string": "parsed: a plan criterion id, checked here", "x string-re": "parsed: a plan criterion id, checked here" },
   // 9.0.20 (#252): the real-tool probe's answer; tool_check.tools is read only after its digest, pin and args check
   toolProbe: {

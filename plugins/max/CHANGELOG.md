@@ -12,7 +12,12 @@ weaker (ADR-1822): the probe still only adds loop-backs, and a probe that cannot
 - N2: after a probe-caused re-plan (`withheld`), the re-plan's plan-audit and plan-sweep text is never put into a
   gate line or a halt message: the advisory lines, the refusal stop and the sweep warnings give a finding count and
   the plan's own criterion ids only, and a not-ok planner or plan-audit reply stops with fixed text in place of its
-  `reason` (`requireOk` takes the note). Verdicts and stops do not change. The 9.0.20 claim that a plan finding's text
+  `reason` (`requireOk` takes the note). Security review of #223: the withholding happens where a reply enters.
+  `callRole` and `retryOnDrift` take the note and pass every planner, plan-audit and plan-sweep reply through
+  `withheldReply` before any check: `reason` becomes the note, and a status, verdict, enum value or role/shared file
+  ref off its list becomes `(withheld)`. So `checkRole`, `roleFileProblem`, `driftOf` and `contractProblem` stop as
+  before and quote no role-supplied value. The format step's reason and a refused planner delta's reason are withheld
+  too. Verdicts and stops do not change. The 9.0.20 claim that a plan finding's text
   reaches "the re-planner and its audit only" was not accurate: the README now names what stays exposed (the
   re-plan's `tldr`, `plan_diff`, criteria text, plan doc and `memory_notes`, which reach the result, the confirm ask
   and the PR as in any re-plan, and the planner fields the engine logs or quotes in a stop: the `test_cmd` command,
@@ -29,7 +34,9 @@ weaker (ADR-1822): the probe still only adds loop-backs, and a probe that cannot
   `GATE_STATUS`) and leaves it out of `gates_not_run`, so the `GATES_PREFIX` warning no longer fires for it. A ref
   sealed before 9.0.20 (no key) and a round after update-branch stay `not_run`.
 - N7: `scratch_copy.py put` creates the fixture dirs and the file through dir fds opened with `O_NOFOLLOW`
-  (`O_CREAT|O_EXCL` for the file), with no `makedirs` before a check.
+  (`O_CREAT|O_EXCL` for the file), with no `makedirs` before a check. The modes stay 0755 for dirs and 0644 for the
+  file under the umask (a wrapped tool that runs as another uid can still read the fixtures). A write error (ENOSPC,
+  EFBIG) stops with "fixture write failed" and removes the partial file.
 - N8: the plan's `fleet_size.est_agents` adds the probe and its hasher (2) per code round (`est_rounds + 1`) when
   `wraps_tools` is set.
 - The root README counts thirteen role prompts (it said eleven); the plugin README's preflight text says thirteen

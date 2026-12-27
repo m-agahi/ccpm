@@ -414,7 +414,7 @@ elif mode == 'put' and len(args) == 4:
         walk.append(fd)
         for x in segs[:-1]:
             try:
-                os.mkdir(x, 0o700, dir_fd=fd)
+                os.mkdir(x, 0o755, dir_fd=fd)
             except FileExistsError:
                 pass
             fd = os.open(x, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
@@ -424,11 +424,20 @@ elif mode == 'put' and len(args) == 4:
         if n >= PUT_FILES:
             sys.exit('refusing a fixture: %d files under %s/ already' % (n, PUT_DIR))
         try:
-            ffd = os.open(segs[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+            ffd = os.open(segs[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=fd)
         except FileExistsError:
             sys.exit('refusing a fixture that exists: ' + rel)
-        with os.fdopen(ffd, 'wb') as fh:
-            fh.write(data)
+        # the modes are 0755 and 0644 under the umask, as before: a wrapped tool that runs as another uid can read them.
+        # A write error (ENOSPC, EFBIG) is reported as one, and the partial file goes
+        try:
+            with os.fdopen(ffd, 'wb') as fh:
+                fh.write(data)
+        except OSError as e:
+            try:
+                os.unlink(segs[-1], dir_fd=fd)
+            except OSError:
+                pass
+            sys.exit('fixture write failed: %s: %s' % (rel, e.strerror or e))
     except OSError:
         sys.exit('refusing a fixture path through a symlink or a file: ' + rel)
     finally:

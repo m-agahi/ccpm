@@ -204,10 +204,9 @@ const SCENARIOS = {
 // PROGRAM_KEYS "plan_hash:sections" and the plan_hash schema, every scenario gives the 9.0.22 pins. Third review:
 // version_bump_only_eligible, version_bump_from and version_bump_to join both; the three plan/build pins move again
 // (checked the same way: without the three keys, the pins of the second review come back)
-// 9.0.25 (yaadgaar #264): scratch_copy.py changed (which in the sandbox, put with dir fds), so its pinned sha256 in the
-// prompts moved, and tool_probe is n/a with no wraps_tools, so the PR opener's gates_not_run lost that entry. Same call
-// counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with the 9.0.24 scratch_copy.py
-// and probeNa false, every scenario gives the 9.0.24 pins.
+// 9.0.25 (yaadgaar #264 N6): tool_probe is n/a with no wraps_tools, so the PR opener's gates_not_run lost that entry.
+// Same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with probeNa false
+// (every other 9.0.25 change kept, scratch_copy.py included), every scenario gives the 9.0.24 pins.
 const PINS = {
   "plan then build (confirm ask)": { calls: 94, sha256: "19b93ad208938fe97762ae59f828d7b699d20718b981893f789095816f800980" },
   "confirm auto (gates, then build in one run)": { calls: 93, sha256: "fbfcf01af88a47da305c0da5c1a3ffb4692c3bbea00c7e9123c555ca9283a078" },
