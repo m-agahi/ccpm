@@ -5663,6 +5663,8 @@ function schemaAt(by, spec) {
 // undeclared field came back as the string "[]").
 const PARSED_SEALED_TYPES = "parsed: the sealed plan ref (sha256-checked tag message), re-filtered to plain words";
 const ARRAY_SITES = {
+  // 9.0.26 (#260): the dep dir baseline's dirs (typed in PROGRAM_OUT suite_run), read only after the digest, args and tree checks
+  "x.dirs @ suiteBaseRelay": "parsed: suite_run baseline dirs, digest-checked against PROGRAM_KEYS suite_run:baseline first; a non-array is an empty baseline",
   // 9.0.20 (#252): the probe's tool_check (an untyped object, scratch_copy.py which output): a guard that refuses an array
   "tc.tools @ toolProbe": "parsed: a guard (tool_check.tools is read only after its digest, pin and args check; an array is refused)",
   // 9.0.19 (#259 item 1): an optional key of the judge's suite_result; a non-array is no claim

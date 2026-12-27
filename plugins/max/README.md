@@ -2295,15 +2295,19 @@ dependency dirs read-only into the copy. The candidates are `node_modules`, `.ve
 each package root (a dir of the judged tree with a `package.json` or `pyproject.toml`; more than 64 roots: no mounts).
 A candidate is mounted only when no path of the judged tree is it or under it, no component of its path is a
 symlink (a `.venv -> /elsewhere` is skipped), it is a real dir inside the worktree, `git check-ignore` reports it
-ignored, its digest is bounded, and its mount point in the copy is safe. The run's init binds each dir onto its
-mount point and onto its own worktree path, read-only, before it drops its capabilities: a test cannot write into
-it. If a self-check with the mounts fails, nothing is mounted and the run is as before. The record prints `deps`:
-`{digest, mounted: [{path, digest}], skipped: [{path, reason}]}`, inside the record digest. A dir's digest is bounded:
-the package root's lockfiles, the dir's `.package-lock.json` and `pyvenv.cfg`, and a listing of names, types, sizes
-and mtimes of the dir, of its `@scope` dirs and `lib/python*/site-packages` (each listed package's `package.json`
-size and mtime too); over 20000 entries, the dir is skipped. An install moves the digest; an edit deep inside one
-package dir with no install does not. A dep change is a different record, and a held red record with a mounted dir
-never takes the 9.0.24 unchanged-tree skip (an `npm install` changes no tree).
+ignored, its mount point in the copy is safe, and its full digest equals the baseline. The baseline: once per run,
+before the first test writer (never on a ship resume), the relay `infra:suite-base` runs `suite_run.py baseline`,
+which prints the full digest of each eligible dir; the suite relay passes `{path: digest}` as the 5th arg (bound in
+the record's args). The full digest is sha256 over a sorted walk (no symlink followed) of each entry's relative path,
+mode bits, and file bytes or symlink target; mtime is not in it (measured: about 8700 entries, 117 MiB, in 0.3 to
+0.4 s with a warm cache). A dir that an agent changed after the baseline (an edit, an added or removed file, a mode
+change) is skipped as `changed_since_baseline`; a dir with no baseline entry as `no_baseline`; either way the run is
+as before 9.0.26. The run's init binds each dir onto its mount point and onto its own worktree path, read-only,
+before it drops its capabilities: a test cannot write into it. If a self-check with the mounts fails, nothing is
+mounted. The record prints `deps`: `{digest, mounted: [{path, digest}], skipped: [{path, reason}]}`, inside the record
+digest, and a held red record with a mounted dir never takes the 9.0.24 unchanged-tree skip. Known limit: a fresh
+fleet worktree has no ignored dirs at build start, so a dir that a test writer or the coder installs during the run
+has no baseline and is never mounted; a reused worktree carries what earlier runs left in it.
 
 **Real-tool probe (9.0.20, yaadgaar #252).** A plan may declare `wraps_tools: [{tool, program}]` (at most 4): the
 external tools its changed program runs. The plan ref seals it in `plan_facts`; dropping a tool in a re-plan is a

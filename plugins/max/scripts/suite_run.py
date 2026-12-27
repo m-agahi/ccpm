@@ -104,6 +104,7 @@ def fleet_git_c(cwd):
     return ['-C', cwd]
 # FLEET_GITDIR_END
 # max 9.0.16 (yaadgaar #256): the suite record of a code round. Args: <worktree> <tree> <test_cmd> <env json>.
+# 9.0.26 (#260): an optional 5th arg, the dep dir baseline JSON; `baseline <worktree> <tree>` is the baseline mode (DEPS_BEGIN).
 # The workflow runs it in its own relay (infra:suite:r<m>), after the gates step and before the code judge, on the judged tree; the code
 # judge reads its digest-checked record instead of running the full suite itself. The workflow (never an agent)
 # checks the record against the exact judged tree, command and env: a green record (exit 0, parsed counts, passed > 0)
@@ -313,76 +314,64 @@ def did_not_start(text, code, direct):
 #   with a fixed reason: no path of the judged tree is it or under it (tracked); no component of its path below the
 #   worktree is a symlink (symlink), so a .venv -> /elsewhere is never mounted; it is a real dir whose realpath is its
 #   path under the worktree's realpath (not_dir); `git check-ignore` in the worktree reports it ignored (exit 0;
-#   not_ignored on exit 1, unclear on any other exit); its digest is bounded (too_large); and in the copy its parent
-#   is a real dir with no symlink on the path and it does not exist yet (target)
-# - the digest of a dir (bounded on purpose: a full hash of a large node_modules costs more than the suite): sha256
-#   over the package root's lockfiles (DEP_LOCKS, regular files: their bytes), the dir's own .package-lock.json and
-#   pyvenv.cfg, and a listing of (name, type, size, mtime_ns, link text) of the dir, of each @scope dir and each
-#   lib/python*/site-packages dir in it (one level), plus each listed dir's package.json (size, mtime_ns); more than
-#   DEP_ENTRIES_MAX entries -> too_large. An install, an uninstall or a version change moves it (the lockfiles,
-#   .package-lock.json, the listings, a dist-info name); an edit deep inside one package dir with no install does
-#   not (the accepted bound). The digest is taken before the run, on the host
-# - deps.digest: sha256 over the canonical {mounted, skipped}. deps is a digest key of the record, so the workflow binds
-#   the record to it (with the tree, command, env and program sha), and a dep change is a different record
+#   not_ignored on exit 1, unclear on any other exit); its full digest can be taken (too_large); the workflow's
+#   baseline names it (no_baseline) with the same digest (changed_since_baseline); and in the copy its parent is a real
+#   dir with no symlink on the path and it does not exist yet (target)
+# - the baseline (security review of the first 9.0.26 commit, ADR-1822): the coder and the test writers are agents with
+#   Bash as the same uid, and the tree hash does not cover ignored files, so a patched package in node_modules could
+#   turn a red suite green. `suite_run.py baseline <worktree> <tree>` prints the full digest of each eligible dir; the
+#   workflow runs it before any test writer of the run and passes {path: digest} as the run's 5th arg (digest-bound in
+#   args). A dir is mounted only when its digest at suite time equals the baseline. No 5th arg is an empty baseline
+# - the full digest of a dir: sha256 over a sorted walk (no symlink followed) of every entry: its path relative to the
+#   dir, its st_mode (type and mode bits), and for a regular file the sha256 of its bytes, for a symlink its target as
+#   text. More than DEP_ENTRIES_MAX entries, or any error -> None (too_large). mtime is not in it: a touch with the same
+#   bytes keeps the digest, an edit, an added or removed file or a mode change moves it. Measured 2026-12-27: about
+#   8700 entries (117 MiB) in 0.3 to 0.4 s, 6000 entries (118 MiB) in 1.5 s, warm cache
+# - deps.digest: sha256 over the canonical {mounted, skipped}. deps is a digest key of the record
 # The run's init (LAUNCH) bind-mounts each dir onto its empty mount point in the copy, then onto its own worktree path,
 # and remounts both read-only (keeping the mount's locked flags), before it drops its capabilities: a test of the run
-# cannot write into the dep dirs by either path (EROFS). A second namespace self-check with the same mounts runs first;
-# if it fails while the plain one passed, nothing is mounted (skipped: mount_failed) and the run behaves as before
-# 9.0.26. A mount that fails in the real run is not_run (the launcher reports success on a pipe it closes before exec).
+# cannot write into the dep dirs by either path (EROFS). Each path is checked again there (no link, realpath equal)
+# before its bind. A second namespace self-check with the same mounts runs first; if it fails while the plain one
+# passed, nothing is mounted (skipped: mount_failed) and the run behaves as before 9.0.26. A mount that fails in the
+# real run is not_run (the launcher reports success on a pipe it closes before exec).
 DEP_NAMES = ('.venv', 'node_modules', 'venv')
 DEP_ROOT_FILES = ('package.json', 'pyproject.toml')
-DEP_LOCKS = ('package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb', 'uv.lock', 'poetry.lock', 'Pipfile.lock')
 DEP_ROOTS_MAX = 64
-DEP_ENTRIES_MAX = 20000
+DEP_ENTRIES_MAX = 200000
 DEP_PATH_RE = re.compile(r'^(?:[A-Za-z0-9_@+-][A-Za-z0-9._@+-]{0,99}/){0,8}(?:\.venv|node_modules|venv)$')
-def dep_sha(path):
-    h = hashlib.sha256()
-    with open(path, 'rb') as fh:
-        for b in iter(lambda: fh.read(1 << 20), b''):
-            h.update(b)
-    return h.hexdigest()
-def dep_digest(src, base):
-    # the bounded digest of one dep dir (src, a checked real dir) and its package root (base); None over the cap
+HEX64 = re.compile(r'^[0-9a-f]{64}$')
+def dep_digest(src):
+    # the full digest of one dep dir (src, a checked real dir); None over the cap or on any error
     import stat as st
     h = hashlib.sha256()
-    add = lambda *a: h.update(json.dumps(a, ensure_ascii=False).encode('utf-8', 'surrogateescape') + b'\n')
-    reg = lambda p: os.path.isfile(p) and not os.path.islink(p)
-    for n in DEP_LOCKS:
-        if reg(os.path.join(base, n)):
-            add('lock', n, dep_sha(os.path.join(base, n)))
-    for n in ('.package-lock.json', 'pyvenv.cfg'):
-        if reg(os.path.join(src, n)):
-            add('meta', n, dep_sha(os.path.join(src, n)))
-    dirs, seen = [''], 0
+    seen = 0
     try:
-        for x in sorted(os.listdir(src)):
-            if x.startswith('@') and os.path.isdir(os.path.join(src, x)) and not os.path.islink(os.path.join(src, x)):
-                dirs.append(x)
-        for lib in ('lib', 'lib64'):
-            lp = os.path.join(src, lib)
-            if os.path.isdir(lp) and not os.path.islink(lp):
-                for x in sorted(os.listdir(lp)):
-                    sp = os.path.join(lp, x, 'site-packages')
-                    if x.startswith('python') and os.path.isdir(sp) and not os.path.islink(sp):
-                        dirs.append(lib + '/' + x + '/site-packages')
-        for d in dirs:
-            for x in sorted(os.listdir(os.path.join(src, d))):
+        for dp, dns, fns in os.walk(src, followlinks=False, onerror=lambda e: (_ for _ in ()).throw(e)):
+            dns.sort()
+            rel = os.path.relpath(dp, src)
+            for x in sorted(dns + fns):
                 seen += 1
                 if seen > DEP_ENTRIES_MAX:
                     return None
-                p = os.path.join(src, d, x)
+                p = os.path.join(dp, x)
                 s = os.lstat(p)
-                kind = 'l' if st.S_ISLNK(s.st_mode) else 'd' if st.S_ISDIR(s.st_mode) else 'f' if st.S_ISREG(s.st_mode) else 'o'
-                add('e', d, x, kind, s.st_size, s.st_mtime_ns, os.readlink(p) if kind == 'l' else None)
-                pj = os.path.join(p, 'package.json')
-                if kind == 'd' and reg(pj):
-                    q = os.lstat(pj)
-                    add('p', d, x, q.st_size, q.st_mtime_ns)
-    except OSError:
+                if st.S_ISREG(s.st_mode):
+                    fh = hashlib.sha256()
+                    with open(p, 'rb') as f:
+                        for c in iter(lambda: f.read(1 << 20), b''):
+                            fh.update(c)
+                    extra = fh.hexdigest()
+                elif st.S_ISLNK(s.st_mode):
+                    extra = os.readlink(p)
+                else:
+                    extra = None
+                h.update(json.dumps([rel, x, s.st_mode, extra], ensure_ascii=False).encode('utf-8', 'surrogateescape') + b'\n')
+    except (OSError, ValueError):
         return None
     return h.hexdigest()
-def dep_dirs(wt, tree):
-    # [(rel, worktree path)] to mount, and the mounted and skipped records (see DEPS_BEGIN)
+def dep_dirs(wt, tree, base):
+    # [(rel, worktree path)] to mount, and the mounted and skipped records (see DEPS_BEGIN); base None: the baseline
+    # mode (every eligible dir with its digest, no compare)
     names = [x for x in git(wt, 'ls-tree', '-r', '-z', '--name-only', '--full-tree', tree).split('\0') if x]
     tracked = set(names)
     for x in names:
@@ -414,9 +403,11 @@ def dep_dirs(wt, tree):
             else:
                 ci = subprocess.run(G + fleet_git_c(wt) + ['check-ignore', '-q', '--', rel], capture_output=True, stdin=subprocess.DEVNULL)
                 why = None if ci.returncode == 0 else 'not_ignored' if ci.returncode == 1 else 'unclear'
-            dg = None if why else dep_digest(os.path.join(real, rel), os.path.join(real, root))
+            dg = None if why else dep_digest(os.path.join(real, rel))
             if not why and dg is None:
                 why = 'too_large'
+            if not why and base is not None:
+                why = 'no_baseline' if rel not in base else 'changed_since_baseline' if base[rel] != dg else None
             if why:
                 skipped.append({'path': rel, 'reason': why})
             else:
@@ -486,9 +477,31 @@ def lift():
     # the repo's own commands are not bound by this program's caps
     for k in (_r.RLIMIT_AS, _r.RLIMIT_CPU):
         _r.setrlimit(k, (_r.getrlimit(k)[1],) * 2)
-if len(sys.argv) != 5:
-    sys.exit('usage: suite_run.py <worktree> <tree> <test_cmd> <env json>')
+# 9.0.26 (#260): the baseline mode: the full digest of each eligible dep dir, before any test writer runs
+if len(sys.argv) == 4 and sys.argv[1] == 'baseline':
+    wt, tree = sys.argv[2], sys.argv[3]
+    if not os.path.isabs(wt) or not os.path.isdir(wt) or not HEX.match(tree):
+        sys.exit('bad worktree or tree')
+    fleet_gitdir(wt)
+    def emit_base(status, reason, dirs, skipped):
+        out = {'status': status, 'reason': reason, 'tree': tree, 'dirs': dirs, 'skipped': sorted(skipped, key=lambda x: (x['path'], x['reason'])), 'args': sys.argv[1:], 'program': _PROG}
+        out['digest'] = hashlib.sha256(json.dumps(out, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
+        print(json.dumps(out, ensure_ascii=False))
+        sys.exit(0)
+    if subprocess.run(G + fleet_git_c(wt) + ['cat-file', '-t', tree], capture_output=True, stdin=subprocess.DEVNULL).stdout.strip() != b'tree':
+        emit_base('not_run', 'tree ' + tree + ' is not a tree object of the worktree', [], [])
+    _p, _m, _s = dep_dirs(wt, tree, None)
+    emit_base('ok', '%d dep dir(s) with a digest' % len(_m), _m, _s)
+if len(sys.argv) not in (5, 6):
+    sys.exit('usage: suite_run.py <worktree> <tree> <test_cmd> <env json> [<baseline json>] | suite_run.py baseline <worktree> <tree>')
 wt, tree, cmd = sys.argv[1], sys.argv[2], sys.argv[3]
+# 9.0.26 (#260): the baseline {path: full digest} the workflow took before any test writer ran; none: empty
+try:
+    BASE = json.loads(sys.argv[5]) if len(sys.argv) == 6 else {}
+except ValueError:
+    BASE = None
+if not isinstance(BASE, dict) or not all(isinstance(k, str) and DEP_PATH_RE.match(k) and isinstance(v, str) and HEX64.match(v) for k, v in BASE.items()):
+    sys.exit('baseline is not a JSON object of dep paths to sha256 digests')
 try:
     env_in = json.loads(sys.argv[4])
 except ValueError:
@@ -509,7 +522,7 @@ if any(os.path.basename(x) in REFUSED for x in argv):
 if subprocess.run(G + fleet_git_c(wt) + ['cat-file', '-t', tree], capture_output=True, stdin=subprocess.DEVNULL).stdout.strip() != b'tree':
     emit('not_run', 'tree ' + tree + ' is not a tree object of the worktree')
 # 9.0.26 (#260): the ignored dep dirs to mount (none is mounted before the copy's checks below)
-PICKS, _mounted, _skipped = dep_dirs(wt, tree)
+PICKS, _mounted, _skipped = dep_dirs(wt, tree, BASE)
 scratch = os.path.join(os.path.realpath(os.path.dirname(os.path.realpath(wt))), 'scratch')
 path = clean_path((wt, scratch))
 # B1: unshare from the trusted PATH only (before any env PATH entry is added)
@@ -531,6 +544,8 @@ LAUNCH = (
     "fd, ms = int(sys.argv[1]), json.loads(sys.argv[2])\n"
     "for src, dst in ms:\n"
     "    for t in (dst, src):\n"
+    "        if os.path.islink(t) or os.path.realpath(t) != t or not os.path.isdir(t):\n"
+    "            die('mount path changed: ' + t)\n"
     "        if libc.mount(src.encode(), t.encode(), None, 4096, None) != 0:\n"
     "            die('bind ' + t)\n"
     "        f = os.statvfs(t).f_flag\n"

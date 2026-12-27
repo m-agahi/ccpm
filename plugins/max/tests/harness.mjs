@@ -615,6 +615,8 @@ async function runOneCore(script, args0, sink) {
     if (!(label in script) && /^infra:gates:/.test(label)) return { status: "ok", reason: "ran", coverage: coverOut(prompt), mutation: mutOut(prompt), security_scan: secOut(prompt) };
     // 9.0.16 (#256): an unscripted suite relay relays null (the program erred: no record, the judge runs the suite)
     if (!(label in script) && /^infra:suite:/.test(label)) return { status: "ok", reason: "ran", suite: null };
+    // 9.0.26 (#260): an unscripted dep dir baseline relays null (an empty baseline: no dir is mounted)
+    if (!(label in script) && /^infra:suite-base$/.test(label)) return { status: "ok", reason: "ran", base: null };
     // 8.9.22 (#150): an unscripted narrow-edit check finds every change on a cited line
     if (!(label in script) && /^infra:clippy-lines:/.test(label)) return { status: "ok", reason: "checked", lines: clippyOut(prompt, { status: "ran", reason: "" }) };
     // 8.9.38 (#181): an unscripted dirty-tree check of a frozen resume finds no augmentation file
@@ -1780,6 +1782,8 @@ export const PROGRAM_LABELS = [
   [/^infra:gates:/, [["coverage", "cover_diff", PROGRAM_KEYS["cover_diff"] || null], ["mutation", "mutants", PROGRAM_KEYS["mutants"] || null], ["security_scan", "sec_scan", PROGRAM_KEYS["sec_scan"] || null]]],
   // 9.0.16 (#256): the suite record's own relay (read lazily)
   [/^infra:suite:/, [["suite", "suite_run", PROGRAM_KEYS["suite_run"] || null]]],
+  // 9.0.26 (#260): the dep dir baseline (read lazily)
+  [/^infra:suite-base$/, [["base", "suite_run", PROGRAM_KEYS["suite_run:baseline"] || null]]],
   [/^infra:path-check:/, [[null, "path_check", K("path_check")]]],
   // 8.9.11 (#125): preflight's census retry relays gate_tools in its own slot; 8.9.20 (#142): so does the census step
   [/^infra:gate-tools:/, [["gate_tools", "gate_tools", K("gate_tools")]]],

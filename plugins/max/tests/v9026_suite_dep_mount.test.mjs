@@ -9,7 +9,7 @@
 // the workflow binds the record to deps.digest, and a held red record with a mounted dir never skips the re-run.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync, readdirSync, symlinkSync, mkdirSync, existsSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, readdirSync, symlinkSync, mkdirSync, readFileSync, chmodSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HERE, HAVE_PY, SOURCE, ARGS, happy, run, inputsOf, call, spawnSync, suiteOut } from "./harness.mjs";
@@ -58,12 +58,19 @@ function fixture(o = {}) {
   return { d, wt, tree: g(wt, "rev-parse", "HEAD^{tree}") };
 }
 const clean = (f) => rmSync(f.d, { recursive: true, force: true });
+// the baseline the workflow takes before any test writer runs: {path: full digest}
+function baseline(f) {
+  const r = prog(["baseline", f.wt, f.tree]);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.out.status, "ok", JSON.stringify(r.out));
+  return JSON.stringify(Object.fromEntries(r.out.dirs.map((x) => [x.path, x.digest])));
+}
 const CMD = "node --test <paths> t.test.js";
 
 test("9.0.26 #260: a node --test file that imports a package from an ignored node_modules is a GREEN record in the copy", { skip: SKIP }, () => {
   const f = fixture();
   try {
-    const r = prog([f.wt, f.tree, CMD, "{}"]);
+    const r = prog([f.wt, f.tree, CMD, "{}", baseline(f)]);
     assert.equal(r.code, 0, r.err);
     const o = r.out;
     assert.equal(o.status, "ran", JSON.stringify(o));
@@ -84,7 +91,7 @@ test("9.0.26 #260: a node --test file that imports a package from an ignored nod
 test("9.0.26 #260: a package root's ignored node_modules (a dir with a tracked package.json) is mounted too", { skip: SKIP }, () => {
   const f = fixture({ root: "packages/a", files: { "t.test.js": "", "packages/a/package.json": "{}\n", "packages/a/t.test.js": TEST_JS } });
   try {
-    const o = prog([f.wt, f.tree, "node --test packages/a/t.test.js", "{}"]).out;
+    const o = prog([f.wt, f.tree, "node --test packages/a/t.test.js", "{}", baseline(f)]).out;
     assert.equal(o.exit_code, 0, JSON.stringify(o));
     assert.deepEqual(o.deps.mounted.map((m) => m.path), ["packages/a/node_modules"]);
   } finally {
@@ -95,7 +102,7 @@ test("9.0.26 #260: a package root's ignored node_modules (a dir with a tracked p
 test("9.0.26 #260 (negative): a TRACKED dir named node_modules is not mounted (the copy holds it already)", { skip: SKIP }, () => {
   const f = fixture({ track: true });
   try {
-    const o = prog([f.wt, f.tree, CMD, "{}"]).out;
+    const o = prog([f.wt, f.tree, CMD, "{}", baseline(f)]).out;
     assert.equal(o.exit_code, 0, JSON.stringify(o));
     assert.deepEqual(o.deps.mounted, []);
     assert.deepEqual(o.deps.skipped, [{ path: "node_modules", reason: "tracked" }]);
@@ -112,7 +119,7 @@ test("9.0.26 #260 (negative): a dep dir that is a symlink (to outside the worktr
     writeFileSync(join(out, "dep", "index.js"), DEP);
     symlinkSync(out, join(f.wt, "node_modules"));
     symlinkSync(out, join(f.wt, ".venv"));
-    const o = prog([f.wt, f.tree, CMD, "{}"]).out;
+    const o = prog([f.wt, f.tree, CMD, "{}", baseline(f)]).out;
     assert.deepEqual(o.deps.mounted, []);
     assert.deepEqual(o.deps.skipped, [{ path: ".venv", reason: "symlink" }, { path: "node_modules", reason: "symlink" }]);
     // as before 9.0.26: the copy lacks the package, so the run is red
@@ -129,7 +136,7 @@ test("9.0.26 #260 (negative): a dir that git does not report as ignored is not m
   try {
     mkdirSync(join(f.wt, "node_modules", "dep"), { recursive: true });
     writeFileSync(join(f.wt, "node_modules", "dep", "index.js"), DEP);
-    const o = prog([f.wt, f.tree, CMD, "{}"]).out;
+    const o = prog([f.wt, f.tree, CMD, "{}", baseline(f)]).out;
     assert.deepEqual(o.deps.mounted, []);
     assert.deepEqual(o.deps.skipped, [{ path: "node_modules", reason: "not_ignored" }]);
   } finally {
@@ -143,7 +150,7 @@ test("9.0.26 #260 (negative): a test cannot write into the mounted dir, by the c
     "    assert.throws(() => fs.writeFileSync(p, 'x'), (e) => e.code === 'EROFS', p);\n  }\n  assert.throws(() => fs.unlinkSync(path.join('node_modules', 'dep', 'index.js')), (e) => e.code === 'EROFS');\n});\n";
   const f = fixture({ files: { "t.test.js": W } });
   try {
-    const o = prog([f.wt, f.tree, CMD, JSON.stringify({ WT: f.wt })]).out;
+    const o = prog([f.wt, f.tree, CMD, JSON.stringify({ WT: f.wt }), baseline(f)]).out;
     assert.equal(o.exit_code, 0, JSON.stringify(o));
     assert.deepEqual([o.passed, o.failed], [1, 0]);
     assert.deepEqual(readdirSync(join(f.wt, "node_modules")), ["dep"]);
@@ -154,23 +161,81 @@ test("9.0.26 #260 (negative): a test cannot write into the mounted dir, by the c
   }
 });
 
-test("9.0.26 #260: a change in a dep dir changes deps.digest and so the record digest; the same dirs give the same deps.digest", { skip: SKIP }, () => {
+// security review of the first 9.0.26 commit (ADR-1822): an agent with Bash can edit the ignored dirs; only a dir whose
+// full digest at suite time equals the baseline is mounted
+function changed(why, edit, mounts) {
+  test("9.0.26 #260 (baseline): " + why, { skip: SKIP }, () => {
+    const f = fixture();
+    try {
+      const b = baseline(f);
+      edit(f);
+      const o = prog([f.wt, f.tree, CMD, "{}", b]).out;
+      if (mounts) {
+        assert.deepEqual(o.deps.mounted.map((m) => m.path), ["node_modules"], JSON.stringify(o.deps));
+        assert.equal(o.exit_code, 0, JSON.stringify(o));
+      } else {
+        assert.deepEqual(o.deps.mounted, []);
+        assert.deepEqual(o.deps.skipped, [{ path: "node_modules", reason: "changed_since_baseline" }]);
+        // the run is as before 9.0.26: the copy lacks the package, a red record
+        assert.equal(o.status, "ran");
+        assert.notEqual(o.exit_code, 0);
+      }
+    } finally {
+      clean(f);
+    }
+  });
+}
+const IDX = (f) => join(f.wt, "node_modules", "dep", "index.js");
+changed("an agent-style edit to a file (same size) after the baseline: not mounted", (f) => writeFileSync(IDX(f), "module.exports = 43\n"), false);
+changed("a mode change after the baseline: not mounted", (f) => chmodSync(IDX(f), 0o755), false);
+changed("an added file after the baseline: not mounted", (f) => writeFileSync(join(f.wt, "node_modules", "dep", "extra.js"), ""), false);
+changed("a removed file after the baseline: not mounted", (f) => rmSync(IDX(f)), false);
+changed("a symlink added inside after the baseline: not mounted", (f) => symlinkSync("/etc", join(f.wt, "node_modules", "dep", "l")), false);
+changed("a touched mtime with the same bytes still mounts", (f) => utimesSync(IDX(f), new Date(2001, 1, 1), new Date(2001, 1, 1)), true);
+
+test("9.0.26 #260 (baseline): no baseline (no 5th arg, or an empty one) mounts nothing: no_baseline", { skip: SKIP }, () => {
   const f = fixture();
   try {
-    const a = prog([f.wt, f.tree, CMD, "{}"]).out;
-    const b = prog([f.wt, f.tree, CMD, "{}"]).out;
-    assert.equal(a.deps.digest, b.deps.digest);
-    mkdirSync(join(f.wt, "node_modules", "other"));
-    writeFileSync(join(f.wt, "node_modules", "other", "index.js"), "module.exports = 1\n");
-    const c = prog([f.wt, f.tree, CMD, "{}"]).out;
-    assert.equal(c.exit_code, 0);
-    assert.notEqual(c.deps.digest, a.deps.digest);
-    assert.notEqual(c.deps.mounted[0].digest, a.deps.mounted[0].digest);
-    assert.notEqual(c.digest, a.digest);
-    // a lockfile change too
-    writeFileSync(join(f.wt, "package-lock.json"), "{\"v\": 2}\n");
-    const e = prog([f.wt, f.tree, CMD, "{}"]).out;
-    assert.notEqual(e.deps.mounted[0].digest, c.deps.mounted[0].digest);
+    for (const extra of [[], ["{}"]]) {
+      const o = prog([f.wt, f.tree, CMD, "{}"].concat(extra)).out;
+      assert.deepEqual(o.deps.mounted, []);
+      assert.deepEqual(o.deps.skipped, [{ path: "node_modules", reason: "no_baseline" }]);
+      assert.notEqual(o.exit_code, 0);
+    }
+  } finally {
+    clean(f);
+  }
+});
+
+test("9.0.26 #260 (baseline): a malformed baseline arg exits non-zero, nothing runs", { skip: !HAVE_PY }, () => {
+  const f = fixture();
+  try {
+    for (const b of ["[]", "x", JSON.stringify({ node_modules: "zz" }), JSON.stringify({ "../x/node_modules": "a".repeat(64) }), JSON.stringify({ etc: "a".repeat(64) })]) {
+      const r = prog([f.wt, f.tree, CMD, "{}", b]);
+      assert.notEqual(r.code, 0, b);
+      assert.equal(r.out, null, b);
+    }
+  } finally {
+    clean(f);
+  }
+});
+
+test("9.0.26 #260 (baseline): the baseline mode prints each eligible dir's full digest, digest-covered by PROGRAM_KEYS", { skip: !HAVE_PY }, () => {
+  const f = fixture();
+  try {
+    const o = prog(["baseline", f.wt, f.tree]).out;
+    assert.equal(o.status, "ok");
+    assert.equal(o.tree, f.tree);
+    assert.deepEqual(o.dirs.map((x) => x.path), ["node_modules"]);
+    assert.match(o.dirs[0].digest, HEX64);
+    assert.deepEqual(o.args, ["baseline", f.wt, f.tree]);
+    const ks = JSON.parse(/"suite_run:baseline": (\[[^\]]*\])/.exec(SOURCE)[1]);
+    assert.deepEqual(Object.keys(o).filter((k) => k !== "program" && k !== "digest").sort(), ks.slice().sort());
+    // the same bytes give the same digest; a tree the worktree lacks is not_run with no dirs
+    assert.equal(prog(["baseline", f.wt, f.tree]).out.dirs[0].digest, o.dirs[0].digest);
+    const n = prog(["baseline", f.wt, "0".repeat(40)]).out;
+    assert.equal(n.status, "not_run");
+    assert.deepEqual(n.dirs, []);
   } finally {
     clean(f);
   }
@@ -258,4 +323,50 @@ test("9.0.26 #260 (unit): suiteRecord carries deps (digest, mount count); null d
   assert.equal(same(H({ dep_mounts: 1 }), "K1", 1), false);
   assert.equal(same(H({ dep_mounts: null }), "K1", 1), false);
   assert.equal(same(H({}), "K1", 1), false);
+});
+
+// ---------------------------------------------------------------- the baseline relay (security review)
+
+const baseArgsOf = (prompt) => {
+  const m = /suite_run\.py'((?: '(?:[^']|'\\'')*')+)/.exec(prompt);
+  return m ? [...m[1].matchAll(/'((?:[^']|'\\'')*)'/g)].map((x) => x[1].replace(/'\\''/g, "'")) : [];
+};
+const baseRelay = (over) => (prompt) => {
+  const a = baseArgsOf(prompt);
+  return { status: "ok", reason: "ran", base: Object.assign({ status: "ok", reason: "1 dep dir(s) with a digest", tree: a[2], dirs: [{ path: "node_modules", digest: "d".repeat(64) }], skipped: [], args: a }, over) };
+};
+const suiteArg = (out) => baseArgsOf(call(out, SUITE(1)).prompt)[4];
+
+test("9.0.26 #260 (baseline relay): it runs once, before the first test writer, and its dirs reach the suite run as the 5th arg", async () => {
+  const out = await run(happy({ script: { "infra:suite-base": baseRelay() } }), ARGS);
+  assert.equal(out.result.status, "ok", out.result.reason);
+  const L = out.labels;
+  assert.equal(L.filter((l) => l === "infra:suite-base").length, 1, L.join(", "));
+  const w = L.findIndex((l) => /^role:fleet-test-writer/.test(l));
+  assert.ok(L.indexOf("infra:suite-base") >= 0 && L.indexOf("infra:suite-base") < w, L.join(", "));
+  const a = baseArgsOf(call(out, "infra:suite-base").prompt);
+  assert.equal(a[0], "baseline");
+  assert.equal(call(out, "infra:suite-base").opts.agentType, "max:judge");
+  assert.equal(suiteArg(out), JSON.stringify({ node_modules: "d".repeat(64) }));
+  assert.ok(out.logs.some((l) => l === "infra:suite-base: 1 dep dir(s) in the baseline (node_modules)"), out.logs.join(LF));
+});
+
+test("9.0.26 #260 (baseline relay, fail closed): a null, not ok, other-tree, other-args or malformed relay is an empty baseline, never a stop", async () => {
+  for (const [why, fn] of [
+    ["null", () => ({ status: "ok", reason: "ran", base: null })],
+    ["failed agent", () => ({ status: "failed", reason: "x" })],
+    ["not_run", baseRelay({ status: "not_run" })],
+    ["another tree", baseRelay({ tree: "ZZ" })],
+    ["other args", baseRelay({ args: ["baseline", "/x", "P0"] })],
+    ["a bad digest entry", baseRelay({ dirs: [{ path: "node_modules", digest: "nothex" }] })],
+  ]) {
+    const out = await run(happy({ script: { "infra:suite-base": fn } }), ARGS);
+    assert.equal(out.result.status, "ok", why + ": " + out.result.reason);
+    assert.equal(suiteArg(out), "{}", why);
+  }
+});
+
+test("9.0.26 #260 (source): the baseline is taken once per run, before the first writer, never on a ship resume", () => {
+  assert.match(SOURCE, /if \(!depBaseTaken && !resume\) \{\n      depBaseTaken = true;\n      depBase = await suiteBaseRelay\("infra:suite-base", \["baseline", mainWt, pre\.fingerprint\.tree\], "Tests"\);/);
+  assert.match(SOURCE, /JSON\.stringify\(depBase \|\| \{\}\)\];/);
 });

@@ -89,6 +89,7 @@ const INFRA_TIER = [
 ["infra:surfaces:", "sonnet"],
 ["infra:gates:", "sonnet"],
 ["infra:suite:", "sonnet"],
+["infra:suite-base", "sonnet"],
 ["infra:uv-warm", "sonnet"],
 ["infra:clippy-lines:", "sonnet"],
 ["infra:replan-", "sonnet"],
@@ -1576,7 +1577,7 @@ const PROGRAM_SHA256 = {
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
 "state_write": "16a7acb9755f646396e0d4d3646a3bb82e65a2d3d6b82da67d540f3298aad637",
-"suite_run": "452068c1335fd09432602442b33e3ad9fadcdd56d23c9f7324c8fd69b1767524",
+"suite_run": "c900a1e5e5d4f8faaec20912c897300273955986185f859b323bcfbfa56de8e8",
 "test_db_decl": "ef9f162cdef75a138e7e7b38d72162cac7eaae245d3e1a4c296c6fc9a96696d9",
 "tf_gate": "247b64e4a6232cad1547e5a3e59d3c93239ad95f639d53926ef66191c779c431",
 "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -1689,6 +1690,7 @@ const PROGRAM_SLOTS=[
 [/^infra:surfaces:/,[["hook_surface","hook_surface"],["ruleset_surface","ruleset_surface"],["pr_convention","pr_convention"],["changed_defs","changed_defs"],["plan_dsn","plan_dsn"],["runner_cfg","runner_cfg"]]],
 [/^infra:gates:/,[["coverage","cover_diff"],["mutation","mutants"],["security_scan","sec_scan"]]],
 [/^infra:suite:/,[["suite","suite_run"]]],
+[/^infra:suite-base$/,[["base","suite_run"]]],
 [/^infra:held-out:write/,[[null,"held_out"]]],
 [/^infra:review-paths:/,[[null,"review_paths"]]],
 [/^infra:precommit-ids/,[[null,"precommit_ids"]]],
@@ -1711,6 +1713,7 @@ const PROGRAM_KEYS={
 "sec_scan":["status","reason","findings","args"],
 "clippy_check":["status","reason","findings","args"],
 "suite_run":["status","reason","tree","exit_code","timed_out","passed","failed","errors","deps","args"],
+"suite_run:baseline":["status","reason","tree","dirs","skipped","args"],
 "held_out:write":["sha256","count","per_criterion","dropped","args"],
 "held_out:show":["examples","sha256","store_digest","args"],
 "scratch_copy:which":["tools","args"],
@@ -1816,7 +1819,7 @@ digest:STR,
 },
 held_out:{store_digest:STR,sha256:STR_OR_NULL,count:INT,per_criterion:{type:"object",additionalProperties:INT},dropped:{type:"array",items:{type:"object",properties:{criterion:STR_OR_NULL,index:INT,why:STR}}},examples:{type:"array",items:{type:"object",properties:{criterion_id:STR,given:STR,when:STR,then:STR}}},args:STRS,digest:STR},
 cover_diff:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT}}}},args:STRS,digest:STR},
-suite_run:{status:STR,reason:STR,tree:STR_OR_NULL,exit_code:INT_OR_NULL,timed_out:BOOL,passed:INT_OR_NULL,failed:INT_OR_NULL,errors:INT_OR_NULL,deps:{type:["object","null"],properties:{digest:STR_OR_NULL,mounted:{type:"array",items:{type:"object",properties:{path:STR,digest:STR},required:["path","digest"]}},skipped:{type:"array",items:{type:"object",properties:{path:STR,reason:STR},required:["path","reason"]}}}},args:STRS,digest:STR},
+suite_run:{status:STR,reason:STR,tree:STR_OR_NULL,exit_code:INT_OR_NULL,timed_out:BOOL,passed:INT_OR_NULL,failed:INT_OR_NULL,errors:INT_OR_NULL,deps:{type:["object","null"],properties:{digest:STR_OR_NULL,mounted:{type:"array",items:{type:"object",properties:{path:STR,digest:STR},required:["path","digest"]}},skipped:{type:"array",items:{type:"object",properties:{path:STR,reason:STR},required:["path","reason"]}}}},dirs:{type:"array",items:{type:"object",properties:{path:STR,digest:STR},required:["path","digest"]}},skipped:{type:"array",items:{type:"object",properties:{path:STR,reason:STR},required:["path","reason"]}},args:STRS,digest:STR},
 clippy_check:{status:STR,reason:STR,findings:{type:"array",items:{type:"object",properties:{path:STR,line:INT,lint:STR}}},args:STRS,digest:STR},
 sec_scan:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT},rule:STR,kind:STR}}},args:STRS,digest:STR},
 mutants:{status:STR,reason:STR_OR_NULL,killed:INT,survived:{type:"array",items:{type:"object",properties:{id:STR,path:STR,line:INT,op:STR,site:STR}}},not_run:INT,budget_hit:BOOL,args:STRS,digest:STR},
@@ -3994,6 +3997,24 @@ state.suites++;
 const r=await agentT(ic.prompt,agentOpts(ic.opts,label,relayModel(label)));
 const x=r&&r.status==="ok"?r.suite:null;
 return x&&relayDigestOk(x,progKeys("suite_run"),"suite_run")&&canonical(x.args)===canonical(args)&&GATE_STATUS.indexOf(x.status)>=0?x:null;
+}
+async function suiteBaseRelay(label,args,phase){
+const ic=infraCall(
+label,
+INFRA_STEP+"run the fleet suite program once in its baseline mode, as one Bash call with timeout 600000 ms, never in the background. Read only; change no file. Run nothing else.\n"+
+inputsLine({program:"suite_run"})+
+RUN_EXACT+progCmd("suite_run",args)+"\n"+PRINTS_ONE+printsKeys("suite_run:baseline")+": "+relayAs("base")+". Non-zero exit -> base null.\n"+
+"Return {status: \"ok\", reason, base}.",
+{schema:INFRA_SCHEMA,agentType:JUDGE_AGENT,phase},
+);
+state.agents++;
+state.suites++;
+const r=await agentT(ic.prompt,agentOpts(ic.opts,label,relayModel(label)));
+const x=r&&r.status==="ok"?r.base:null;
+if(!x||!relayDigestOk(x,progKeys("suite_run:baseline"),"suite_run")||canonical(x.args)!==canonical(args)||x.status!=="ok"||x.tree!==args[2]||!Array.isArray(x.dirs))return{};
+const o={};
+for(const d of x.dirs)if(d&&typeof d.path==="string"&&typeof d.digest==="string"&&SHA256_RE.test(d.digest))o[d.path]=d.digest;
+return o;
 }
 function suiteRecord(x,args,tree){
 if(!x||x.status!=="ran"||x.timed_out!==false||!Number.isInteger(x.exit_code))return null;
@@ -6999,8 +7020,15 @@ let codeTree=null;
 function writerKey(c,n){
 return"w-"+(c?safeName(c.id):"short")+"-r"+n;
 }
+let depBase=null;
+let depBaseTaken=false;
 async function writerRound(n,pending,codeFindings){
 const pre=last||(await hasher("hasher:pre-writers:r"+n,mainWt,hashedFiles,"Tests"));
+if(!depBaseTaken&&!resume){
+depBaseTaken=true;
+depBase=await suiteBaseRelay("infra:suite-base",["baseline",mainWt,pre.fingerprint.tree],"Tests");
+gate("infra:suite-base: "+Object.keys(depBase).length+" dep dir(s) in the baseline"+(Object.keys(depBase).length?" ("+Object.keys(depBase).sort().join(", ")+")":""));
+}
 const hookBad=pre.hashes.suspicious.filter((x)=>x.indexOf("unresolvable local hook ")===0);
 if(hookBad.length)
 halt("s","needs_human","hasher:pre-writers:r"+n+": local hook findings before any test writer runs (the freeze would refuse them): "+logPath(hookBad.join(", ")),"hash");
@@ -7623,7 +7651,7 @@ else{
 await resetBuild("gates:r"+rk,["gates-r"+rk],"Code");
 const ga=[mainWt,updRound?upd.base:planBase,h.fingerprint.tree,tc0.command,JSON.stringify(Object.assign({},tc0.env,testEnvFor("gates","gates-r"+rk))),JSON.stringify(frozenFiles)];
 await runGate("infra:gates:r"+rk,[["security_scan","sec_scan",[mainWt,ga[1],ga[2],ga[5],String(planFacts.est_diff_lines),AUDIT_IMAGE]],["coverage","cover_diff",ga.concat([censusCoverTier()])],["mutation","mutants",ga]],"Code");
-const sa=[mainWt,h.fingerprint.tree,String(tc0.command),JSON.stringify(Object.assign({},tc0.env,testEnvFor("cjudge","cjudge-r"+rk)))];
+const sa=[mainWt,h.fingerprint.tree,String(tc0.command),JSON.stringify(Object.assign({},tc0.env,testEnvFor("cjudge","cjudge-r"+rk))),JSON.stringify(depBase||{})];
 sx=await suiteRelay("infra:suite:r"+rk,sa,"Code");
 sRec=suiteRecord(sx,sa,h.fingerprint.tree);
 }
@@ -8493,7 +8521,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "49ad26dc1f534ac144cea1d176859a89eb133769254f3624a560db4bf50eaee4";
+const RUN_SHA256 = "7eb7993a1c34367c77d70ea011de0511852f57fb1262a24d61400f15cff546d0";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

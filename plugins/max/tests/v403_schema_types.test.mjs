@@ -290,6 +290,13 @@ const READS = {
     "x.deps.digest string": "prog:suite_run:deps.digest",
     "x.deps.mounted array": "prog:suite_run:deps.mounted",
   },
+  // 9.0.26 (#260): the dep dir baseline relay (digest-, args- and tree-checked before these reads)
+  suiteBaseRelay: {
+    "x.dirs array": "prog:suite_run:dirs",
+    "d.path string": "prog:suite_run:dirs[].path",
+    "d.digest string": "prog:suite_run:dirs[].digest",
+    "d.digest string-re": "prog:suite_run:dirs[].digest",
+  },
   // 9.0.24 (#261): the retry pass's post-coder tree against the held red record's (suiteHeld: script-built)
   // 9.0.26 (#260): the held record's dep mount count (suiteRecord: script-built)
   suiteRetrySame: { "tree string": PARSED_LOCAL, "held.tree string": PARSED_LOCAL, "held.rec.red boolean": PARSED_LOCAL, "held.rec.dep_mounts number-literal": PARSED_LOCAL },

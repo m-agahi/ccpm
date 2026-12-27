@@ -5209,30 +5209,44 @@ record whose env differs from the retry pass's only in that build dir name; tree
 ### 9.0.26 (yaadgaar #260)
 
 ```text
-suite_run.py DEPS_BEGIN..DEPS_END. dep_dirs(wt, tree), after the tree check: names = git ls-tree -r -z --name-only
---full-tree <tree>; tracked = names and every parent dir of them; roots = {''} plus the dir of each name whose basename
-is package.json or pyproject.toml and whose dir path has no .venv/node_modules/venv/.git component; more than 64 roots
--> no picks, skipped [{".", too_many_roots}]. For each root (sorted) and each of .venv, node_modules, venv: rel must
-match DEP_PATH_RE (<= 8 dir components of [A-Za-z0-9._@+-], not starting with '.', then the name) and exist
-(lexists) under realpath(wt), else it is not listed. Skip reasons, in order: tracked (rel in tracked), symlink (any
-component of rel under realpath(wt) is a link), not_dir (not a dir, or its realpath is not realpath(wt)/rel),
-not_ignored / unclear (git check-ignore -q -- rel exits 1 / other), too_large (dep_digest None). dep_digest: sha256
-over JSON lines: each DEP_LOCKS file of the root that is a regular file (its sha256), the dir's .package-lock.json and
-pyvenv.cfg (sha256), then for '', each @scope dir and each lib|lib64/python*/site-packages dir (no links): each entry
-sorted by name (name, l|d|f|o, size, mtime_ns, readlink text for a link), plus a dir entry's package.json (size,
-mtime_ns); more than 20000 entries or an OSError -> None. After write-tree == tree: dep_targets makes each mount point
+suite_run.py DEPS_BEGIN..DEPS_END. dep_dirs(wt, tree, base), after the tree check: names = git ls-tree -r -z
+--name-only --full-tree <tree>; tracked = names and every parent dir of them; roots = {''} plus the dir of each name
+whose basename is package.json or pyproject.toml and whose dir path has no .venv/node_modules/venv/.git component; more
+than 64 roots -> no picks, skipped [{".", too_many_roots}]. For each root (sorted) and each of .venv, node_modules,
+venv: rel must match DEP_PATH_RE (<= 8 dir components of [A-Za-z0-9._@+-], not starting with '.', then the name) and
+exist (lexists) under realpath(wt), else it is not listed. Skip reasons, in order: tracked (rel in tracked), symlink
+(any component of rel under realpath(wt) is a link), not_dir (not a dir, or its realpath is not realpath(wt)/rel),
+not_ignored / unclear (git check-ignore -q -- rel exits 1 / other), too_large (dep_digest None), then, in the run mode
+only, no_baseline (rel not in base) and changed_since_baseline (base[rel] != digest). dep_digest (full): os.walk, no
+link followed, dirs and names sorted; per entry a JSON line [dir relative to src, name, st_mode, sha256 of the bytes
+(regular file) | readlink text (link) | null]; more than 200000 entries, or an OSError (onerror raises) -> None.
+Baseline mode: argv `baseline <wt> <tree>` (exactly 4): fleet_gitdir, the tree check (not_run, dirs []), then
+dep_dirs(wt, tree, None); prints {status ok|not_run, reason, tree, dirs [{path, digest}], skipped, args, program,
+digest}; PROGRAM_KEYS "suite_run:baseline". Run mode: an optional 5th arg, a JSON object of DEP_PATH_RE paths to
+64-hex digests (anything else exits 1); none is {}. After write-tree == tree: dep_targets makes each mount point
 (os.mkdir 0700) only when every parent component in the copy is a real dir (no link), the target does not lexist and
 realpath(parent) == parent; else skipped target. Then a self-check WRAP([python -I -S -c ''], mounts) in the copy;
-a non-zero exit, OSError or timeout -> every mount skipped mount_failed, no mounts. DEPS = dep_record(mounted,
-skipped): {mounted, skipped (sorted), digest: sha256 of the canonical {mounted, skipped}}; before that DEPS is
-{digest: null, mounted: [], skipped: []} (every early emit). LAUNCH argv: <ready fd> <JSON [[src, dst], ...]> <argv...>;
-for each pair, dst then src: mount(src, t, MS_BIND); remount MS_BIND|MS_REMOUNT|MS_RDONLY plus the statvfs flags
-nosuid, nodev, noexec, noatime, nodiratime, relatime (locked flags kept); a failure dies 125. Then one byte on the
-ready fd (pass_fds; closed before capset and exec; the parent closes its copy after Popen). Mounts and no byte read
-after the run -> not_run "a read-only dep mount failed in the run". deps is in PROGRAM_KEYS.suite_run (digest key)
-and typed in PROGRAM_OUT. suiteRecord adds deps (x.deps.digest) and dep_mounts (x.deps.mounted.length), both null
-unless x.deps is an object with a string digest and a mounted array. suiteRetrySame also needs held.rec.dep_mounts
-=== 0. The judge's suite_record input is unchanged. Residuals: the digest is taken before the run (a concurrent
-writer in the worktree is not covered); a symlink inside a mounted dir is followed by the test as on the host; an
-edit deep inside a package dir with no install does not move the digest.
+a non-zero exit, OSError or timeout -> every mount skipped mount_failed. DEPS = dep_record(mounted, skipped);
+before that {digest: null, mounted: [], skipped: []} (every early emit). LAUNCH argv: <ready fd> <JSON [[src, dst],
+...]> <argv...>; for each pair, dst then src: refuse (die 125) a link, a realpath != path or a non-dir; mount(src, t,
+MS_BIND); remount MS_BIND|MS_REMOUNT|MS_RDONLY plus the statvfs flags nosuid, nodev, noexec, noatime, nodiratime,
+relatime; a failure dies 125. Then one byte on the ready fd (pass_fds; closed before capset and exec; the parent
+closes its copy after Popen). Mounts and no byte read after the run -> not_run "a read-only dep mount failed in the run".
+Engine: suiteBaseRelay("infra:suite-base", ["baseline", mainWt, pre.fingerprint.tree], "Tests") runs in writerRound
+when !depBaseTaken && !resume (once per run, after the pre-writers hasher, before the writers' build reset); outside
+the agent cap (state.agents++, state.suites++); the result is {} unless the relay is ok, digest-checked against
+PROGRAM_KEYS "suite_run:baseline", its args equal, status ok, tree = args[2] and dirs an array; each entry with a
+string path and a 64-hex digest is kept. The suite relay's args gain JSON.stringify(depBase || {}). deps is in
+PROGRAM_KEYS.suite_run and typed in PROGRAM_OUT (dirs and skipped too). suiteRecord adds deps (x.deps.digest) and
+dep_mounts (x.deps.mounted.length), both null unless x.deps is an object with a string digest and a mounted array.
+suiteRetrySame also needs held.rec.dep_mounts === 0. The judge's suite_record input is unchanged.
+Measured 2026-12-27 (dep_digest, warm cache): npm install of jest, typescript, eslint, vite and @babel/core: 8660
+entries, 117 MiB, 0.31 to 0.39 s; another project's node_modules: 6029 entries, 118 MiB, 1.47 s. A synced uv .venv
+mounted read-only over itself: `uv run pytest`, `uv run --frozen pytest` and `.venv/bin/pytest` pass (uv writes nothing
+into a synced .venv).
+Residuals: a fresh fleet worktree has no ignored dirs at build start, so a dir a role installs during the run has no
+baseline and is never mounted (the run is as before 9.0.26); a reused worktree's baseline covers what earlier runs
+left; the plan-mode agents of a confirm-auto run run before the baseline; between the suite-time digest and the bind
+the dir is not re-hashed (no role agent runs then; the relay agent is read-only by prompt); a symlink inside a mounted
+dir is followed by the test as on the host.
 ```

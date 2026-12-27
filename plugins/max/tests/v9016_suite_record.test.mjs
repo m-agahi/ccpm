@@ -393,7 +393,9 @@ function blockOf(out) {
 test("9.0.16 #256: its own relay (infra:suite) runs suite_run.py on the judged tree with the sealed test_cmd and the code judge's own env", async () => {
   const out = await build({});
   const a = suiteArgsOf(call(out, SUITE_L).prompt);
-  assert.equal(a.length, 4, call(out, SUITE_L).prompt);
+  // 9.0.26 (#260): a 5th arg, the dep dir baseline (an unscripted baseline relay: none, {})
+  assert.equal(a.length, 5, call(out, SUITE_L).prompt);
+  assert.equal(a[4], "{}");
   // its own read-only relay, after the gates step and the held-out runner's reset, before the code judge's reset
   const L = out.labels;
   assert.ok(L.indexOf("infra:gates:r1") < L.indexOf(SUITE_L) && L.indexOf(SUITE_L) < L.indexOf("infra:build-reset:code-judge:r1"), L.join(", "));

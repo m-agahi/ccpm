@@ -13,10 +13,17 @@
   inside the worktree. The run's init bind-mounts each one read-only onto its mount point in the copy and onto its
   own worktree path, before it drops its capabilities. A symlinked, tracked, unignored or too large dir is skipped
   with a fixed reason; a failed mount self-check mounts nothing (the run is as before 9.0.26).
-- The program prints `deps` (`digest`, `mounted` paths with a bounded digest each, `skipped` paths with a reason), a
-  new digest key of `suite_run`. The engine's suite record carries `deps.digest` and the mount count, and the 9.0.24
-  unchanged-tree skip applies only to a held red record with no mounted dir (an `npm install` in the retry pass
-  changes no tree). Red and green semantics and ADR-1838 are unchanged; no gate is weakened (ADR-1822).
+- A dir is mounted only when its full-content digest at suite time equals a baseline taken before the first test
+  writer of the run (security review: an agent with Bash could patch a package in an ignored dir and turn a red
+  suite green; the tree hash does not cover ignored files). The new relay `infra:suite-base` runs
+  `suite_run.py baseline <worktree> <tree>` (new digest keys `suite_run:baseline`); the suite relay passes its
+  `{path: digest}` as the 5th arg, so the record binds to it. The full digest covers each entry's path, mode bits
+  and bytes or symlink target (mtime is not in it). A changed dir is skipped as `changed_since_baseline`, a dir with
+  no entry as `no_baseline`.
+- The program prints `deps` (`digest`, `mounted` paths with their digest, `skipped` paths with a reason), a new
+  digest key of `suite_run`. The engine's suite record carries `deps.digest` and the mount count, and the 9.0.24
+  unchanged-tree skip applies only to a held red record with no mounted dir. Red and green semantics and ADR-1838
+  are unchanged; no gate is weakened (ADR-1822).
 
 ## [9.0.24] - 2026-12-27
 

@@ -206,11 +206,14 @@ const SCENARIOS = {
 // (checked the same way: without the three keys, the pins of the second review come back)
 // 9.0.26 (#260): suite_run prints deps; the suite relay's printed keys and its schema grow by it. Same call counts:
 // the three plan/build pins move, probe unchanged (checked the same way: without deps in PROGRAM_KEYS "suite_run" and
-// PROGRAM_OUT, every scenario gives the 9.0.24 pins)
+// PROGRAM_OUT, every scenario gives the 9.0.24 pins). Security review of that commit: the dep dir baseline relay
+// (infra:suite-base) runs once before the first test writer, and the suite relay gets its result as a 5th arg: one
+// more call in each of the three plan/build scenarios (its schema requires file_sha256 at the base slot, PROGRAM_SLOTS),
+// and the three pins move again; probe unchanged
 const PINS = {
-  "plan then build (confirm ask)": { calls: 94, sha256: "641f70de31bba51c956af313522e4e2b45f06cd2072453a6b959929f5cdadee8" },
-  "confirm auto (gates, then build in one run)": { calls: 93, sha256: "b46c939551135e576dec6252c106ece20ab3e689b1ea7db8c90b92642b1742c2" },
-  "short path (one test writer)": { calls: 93, sha256: "bac7e86e1dcf494e8bea7b3db8ee2db8df7f4979e36fa4f742a086d644ad240c" },
+  "plan then build (confirm ask)": { calls: 95, sha256: "69714b498dca7e1d588f3275764cb0cd20ec96cff91ab7cd9c91728ca2f8211c" },
+  "confirm auto (gates, then build in one run)": { calls: 94, sha256: "554fc52976ec80fb3de5960e8bd2458dc7da405951e87d05d3bfa0458142f87d" },
+  "short path (one test writer)": { calls: 94, sha256: "3b2de24e0533b41953ba9f574f3ba05827d3aeed198921e818fa0e6891469156" },
   "probe": { calls: 3, sha256: "f83cb896b9e18f141129dca80c61a22bae6351910e410a9b1757227316868249" },
 };
 

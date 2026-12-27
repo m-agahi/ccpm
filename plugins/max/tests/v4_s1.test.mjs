@@ -341,6 +341,12 @@ test("4.0.0 1993: a wrong program at every program-running step stops the run (t
       assert.ok(out.logs.some((l) => /^suite record r1: .* -> the code judge runs the suite$/.test(l)), label);
       continue;
     }
+    if (/^infra:suite-base$/.test(label) && path === "base") {
+      // 9.0.26 (#260): the dep dir baseline is soft: no digest-checked relay is an empty baseline (no dir is mounted)
+      assert.ok(okish, label + ": " + out.result.reason);
+      assert.ok(out.logs.includes("infra:suite-base: 0 dep dir(s) in the baseline"), label);
+      continue;
+    }
     if (/^infra:load-parked$/.test(label)) {
       // 4.0.0 (1986, S4): the parked-run read is soft: its data is ignored, never used
       assert.ok(out.logs.some((l) => /parked draft ignored \(did not run the shipped program parked/.test(l)), label);
