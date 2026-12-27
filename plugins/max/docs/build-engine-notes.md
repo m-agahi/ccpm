@@ -5188,3 +5188,20 @@ count other than 1 (the canonical line's "->").
 Security review of 18bc0a3: also not eligible when the text holds '[', ']' or '~', or when the fold
 re.sub('[^a-z]', '', text.lower()) holds "opendecision" other than exactly once.
 ````
+
+### 9.0.24 (yaadgaar #261)
+
+```text
+suiteRetrySame(held, tree, m) (engine) is true only when held.round === m, held.tree and tree are non-empty strings,
+held.rec.tree === held.tree, held.rec.red === true and tree === held.tree. The sRetry branch sets suiteHeld = {round:
+m, tree: h.fingerprint.tree, rec: sRec} (the post-coder hasher's tree of the pass whose record was red). The next
+pass reads same = sr && suiteRetrySame(suiteHeld, h.fingerprint.tree, m) after checkScripts (h: the retry pass's own
+post-coder hasher, digest-checked) and clears suiteHeld. same: no gates reset, no runGate, no suiteRelay; sRec is the
+held red record; state.gates keeps the results of the same tree (round m); the gate log line "suite record r<m>s: tree
+<t> is unchanged since the red record of r<m> -> the gates and the suite are not run again; the held red record (...)
+-> the code judge reads it (red)". sRetry is false (suiteRetryAt === m); the held-out runner and the judge run as
+before, and judged() sets suite_result from the red record. No auto_decisions entry (that list holds unattended
+decisions only). Not same (another tree, a non-string tree, no held record): the full gates and suite run.
+The held record's env (its args[3]) names the judge build dir of r<m> (cjudge-r<m>), not r<m>s: the skip reuses a
+record whose env differs from the retry pass's only in that build dir name; tree, command and program sha are equal.
+```

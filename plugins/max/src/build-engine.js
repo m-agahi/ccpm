@@ -172,7 +172,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "9.0.23";
+const FLEET_VERSION = "9.0.24";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "max";
 // ONLY_ENGINE_BEGIN
@@ -5859,6 +5859,14 @@ function suitePreFail(x) {
 function suiteRedText(r) {
   if (!Number.isInteger(r.passed) || !Number.isInteger(r.failed)) return "exit " + r.exit_code + ", counts not parsed";
   return "exit " + r.exit_code + ", " + r.passed + " passed, " + r.failed + " failed, " + (r.errors === null ? "errors not reported" : r.errors + " errors");
+}
+// 9.0.24 (yaadgaar #261): is the retry pass's post-coder tree the tree of the red record that sent it (held: {round,
+// tree, rec}, set where the retry is sent)? Both trees come from the post-coder hasher (a digest-checked program
+// result), never from an agent. Fail closed: a held value of another round, a tree that is not a non-empty string on
+// either side, or a record not bound to the held tree or not red is false (the gates and the suite run again)
+function suiteRetrySame(held, tree, m) {
+  if (!held || held.round !== m || typeof held.tree !== "string" || !held.tree || typeof tree !== "string" || !tree) return false;
+  return !!held.rec && held.rec.tree === held.tree && held.rec.red === true && tree === held.tree;
 }
 // 8.0.0 (G1, ADR-1316): the findings no ruling covers; a ruling names the finding's id and gives a reason
 function unruled(findings, rulings) {
@@ -11611,6 +11619,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   // 9.0.19 (#259 item 2): the code round whose red suite record sent the coder back once (r<m>s)
   let suiteRetryAt = 0;
   let suiteRetry = false;
+  // 9.0.24 (yaadgaar #261): the red record that sent the coder back, with its round and post-coder tree
+  let suiteHeld = null;
   // review of #217: a code judge of this build named pre-existing suite failures: no later suite retry. It only skips
   // work (the red record still goes to the judge, and an approve on it still stops); it never leads to a commit
   let preNamed = false;
@@ -11794,30 +11804,43 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       }
       // re-check check_cmd scripts in the tree the judge sees
       const judgeObligations = await checkScripts("infra:check-scripts:r" + rk, planFacts.repo_obligations, mainWt, "Code");
-      // 8.0.0 (G2, ADR-1316): the coverage gate on the judged tree, in a copy at the base, after its own reset and PATH check
-      await resetBuild("gates:r" + rk, ["gates-r" + rk], "Code");
       const tc0 = planFacts.test_cmd;
-      // 8.0.0 (G5): the mutation gate, the same args, a 2nd Bash call of the same agent (no new agent or reset)
-      const ga = [mainWt, updRound ? upd.base : planBase, h.fingerprint.tree, tc0.command, JSON.stringify(Object.assign({}, tc0.env, testEnvFor("gates", "gates-r" + rk))), JSON.stringify(frozenFiles)];
-      // 8.0.0 (G7, ADR-1315): the security gate, a 3rd Bash call
-      // car F (A-M5): sec_scan first, before code under test runs (it can rewrite a later scan dir)
-      // 8.9.7 (#110): cover_diff's 7th arg, the census python coverage tier (the uv tier runs a bare pytest through uv)
-      await runGate("infra:gates:r" + rk, [["security_scan", "sec_scan", [mainWt, ga[1], ga[2], ga[5], String(planFacts.est_diff_lines), AUDIT_IMAGE]], ["coverage", "cover_diff", ga.concat([censusCoverTier()])], ["mutation", "mutants", ga]], "Code");
-      // 9.0.16 (#256): the suite record, after the gates step, in its own relay (suiteRelay: text the code under test
-      // writes never reaches the gates relay; its worst case is a forged record, the judge's own exposure before 9.0.16):
-      // the full test_cmd once on the judged tree, with the code judge's own env (test_cmd.env, then its test_env: the
-      // judge's build dir, reset before the judge)
-      const sa = [mainWt, h.fingerprint.tree, String(tc0.command), JSON.stringify(Object.assign({}, tc0.env, testEnvFor("cjudge", "cjudge-r" + rk)))];
-      const sx = await suiteRelay("infra:suite:r" + rk, sa, "Code");
-      const sRec = suiteRecord(sx, sa, h.fingerprint.tree);
+      // 9.0.24 (yaadgaar #261): the retry pass left the tree of its red record unchanged (both trees from the post-coder
+      // hasher): the gates and the suite are not run again on the same tree. The round goes on with the red record it
+      // holds (bound to that tree, command, env and program sha) and the gate results of that tree: no new verdict,
+      // nothing cleared. Any doubt runs both in full, as before
+      const same = sr && suiteRetrySame(suiteHeld, h.fingerprint.tree, m);
+      const held = same ? suiteHeld.rec : null;
+      suiteHeld = null;
+      let sx = null;
+      let sRec = held;
+      if (same) gate("suite record r" + rk + ": tree " + h.fingerprint.tree + " is unchanged since the red record of r" + m + " -> the gates and the suite are not run again; the held red record (" + suiteRedText(held) + ") -> the code judge reads it (red)");
+      else {
+        // 8.0.0 (G2, ADR-1316): the coverage gate on the judged tree, in a copy at the base, after its own reset and PATH check
+        await resetBuild("gates:r" + rk, ["gates-r" + rk], "Code");
+        // 8.0.0 (G5): the mutation gate, the same args, a 2nd Bash call of the same agent (no new agent or reset)
+        const ga = [mainWt, updRound ? upd.base : planBase, h.fingerprint.tree, tc0.command, JSON.stringify(Object.assign({}, tc0.env, testEnvFor("gates", "gates-r" + rk))), JSON.stringify(frozenFiles)];
+        // 8.0.0 (G7, ADR-1315): the security gate, a 3rd Bash call
+        // car F (A-M5): sec_scan first, before code under test runs (it can rewrite a later scan dir)
+        // 8.9.7 (#110): cover_diff's 7th arg, the census python coverage tier (the uv tier runs a bare pytest through uv)
+        await runGate("infra:gates:r" + rk, [["security_scan", "sec_scan", [mainWt, ga[1], ga[2], ga[5], String(planFacts.est_diff_lines), AUDIT_IMAGE]], ["coverage", "cover_diff", ga.concat([censusCoverTier()])], ["mutation", "mutants", ga]], "Code");
+        // 9.0.16 (#256): the suite record, after the gates step, in its own relay (suiteRelay: text the code under test
+        // writes never reaches the gates relay; its worst case is a forged record, the judge's own exposure before 9.0.16):
+        // the full test_cmd once on the judged tree, with the code judge's own env (test_cmd.env, then its test_env: the
+        // judge's build dir, reset before the judge)
+        const sa = [mainWt, h.fingerprint.tree, String(tc0.command), JSON.stringify(Object.assign({}, tc0.env, testEnvFor("cjudge", "cjudge-r" + rk)))];
+        sx = await suiteRelay("infra:suite:r" + rk, sa, "Code");
+        sRec = suiteRecord(sx, sa, h.fingerprint.tree);
+      }
       // 9.0.19 (#259 item 2): a red record sends the coder back once in this round, before the held-out runner and the
       // judge: an ok coder, not the test-only pass, no test conflict, once per round, and the headroom for the retry
       // pass's reserve (the retry never adds a cap stop); else the red record goes to the judge
       const sRetry = !!sRec && sRec.red && !ex && !tc && coder.status === "ok" && suiteRetryAt !== m && !preNamed && capped() + roundNeed <= MAX_AGENTS;
-      gate("suite record r" + rk + ": " + (sx ? sx.status + " (" + sx.reason + ")" : "no digest-checked relay") + (sRetry ? " -> red: the coder runs once more in code round " + m + " (r" + m + "s)" : sRec ? " -> the code judge reads it" + (sRec.red ? " (red)" : "") : " -> the code judge runs the suite"));
+      if (!same) gate("suite record r" + rk + ": " + (sx ? sx.status + " (" + sx.reason + ")" : "no digest-checked relay") + (sRetry ? " -> red: the coder runs once more in code round " + m + " (r" + m + "s)" : sRec ? " -> the code judge reads it" + (sRec.red ? " (red)" : "") : " -> the code judge runs the suite"));
       if (sRetry) {
         suiteRetryAt = m;
         suiteRetry = true;
+        suiteHeld = { round: m, tree: h.fingerprint.tree, rec: sRec };
         // the counts only (ADR-1826); the findings the coder had this round stay
         coderFindings = coderFindings.concat([{ target: "code", criterion: null, finding: "suite record: the workflow's full test run on your tree is red: " + suiteRedText(sRec) + ". A test outside the frozen tests fails, or the suite exits non-zero: find the regression and fix production code. Its output is not relayed: run the repo's full test command once yourself (foreground, timeout-wrapped, output to a file) to see which tests fail." }]);
         edge("code.suite", m);
@@ -13051,7 +13074,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "f4d157801c85252a8b386a2a82fb0346589a04401a27808196a7ae703eb817eb";
+const RUN_SHA256 = "ad473284a87b701710d87a4dbe44d2aae37e5823728da20b7c8530d91f1941cd";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

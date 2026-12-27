@@ -109,7 +109,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.23";
+const FLEET_VERSION="9.0.24";
 const PLUGIN_NAME="max";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -4011,6 +4011,10 @@ function suiteRedText(r){
 if(!Number.isInteger(r.passed)||!Number.isInteger(r.failed))return"exit "+r.exit_code+", counts not parsed";
 return"exit "+r.exit_code+", "+r.passed+" passed, "+r.failed+" failed, "+(r.errors===null?"errors not reported":r.errors+" errors");
 }
+function suiteRetrySame(held,tree,m){
+if(!held||held.round!==m||typeof held.tree!=="string"||!held.tree||typeof tree!=="string"||!tree)return false;
+return!!held.rec&&held.rec.tree===held.tree&&held.rec.red===true&&tree===held.tree;
+}
 function unruled(findings,rulings){
 const ok=(Array.isArray(rulings)?rulings:[]).filter((x)=>x&&typeof x.id==="string"&&typeof x.reason==="string"&&x.reason.trim()).map((x)=>x.id);
 return(Array.isArray(findings)?findings:[]).filter((f)=>!f||ok.indexOf(f.id)<0);
@@ -7447,6 +7451,7 @@ updRound?"review":"rounds",
 const fpCode=(h,f,n)=>({hard:n===null?null:[h.fingerprint.tree,n||lastRoundGate||"fix_code"],findings:f,stop:codeOut});
 let suiteRetryAt=0;
 let suiteRetry=false;
+let suiteHeld=null;
 let preNamed=false;
 const roundNeed=11+(planFacts.changed_symbols?1:0)+(scriptPathsOf(planFacts.repo_obligations).length?1:0)+(wrapsTools&&!updRound?2:0);
 try{
@@ -7605,18 +7610,27 @@ continue;
 }
 }
 const judgeObligations=await checkScripts("infra:check-scripts:r"+rk,planFacts.repo_obligations,mainWt,"Code");
-await resetBuild("gates:r"+rk,["gates-r"+rk],"Code");
 const tc0=planFacts.test_cmd;
+const same=sr&&suiteRetrySame(suiteHeld,h.fingerprint.tree,m);
+const held=same?suiteHeld.rec:null;
+suiteHeld=null;
+let sx=null;
+let sRec=held;
+if(same)gate("suite record r"+rk+": tree "+h.fingerprint.tree+" is unchanged since the red record of r"+m+" -> the gates and the suite are not run again; the held red record ("+suiteRedText(held)+") -> the code judge reads it (red)");
+else{
+await resetBuild("gates:r"+rk,["gates-r"+rk],"Code");
 const ga=[mainWt,updRound?upd.base:planBase,h.fingerprint.tree,tc0.command,JSON.stringify(Object.assign({},tc0.env,testEnvFor("gates","gates-r"+rk))),JSON.stringify(frozenFiles)];
 await runGate("infra:gates:r"+rk,[["security_scan","sec_scan",[mainWt,ga[1],ga[2],ga[5],String(planFacts.est_diff_lines),AUDIT_IMAGE]],["coverage","cover_diff",ga.concat([censusCoverTier()])],["mutation","mutants",ga]],"Code");
 const sa=[mainWt,h.fingerprint.tree,String(tc0.command),JSON.stringify(Object.assign({},tc0.env,testEnvFor("cjudge","cjudge-r"+rk)))];
-const sx=await suiteRelay("infra:suite:r"+rk,sa,"Code");
-const sRec=suiteRecord(sx,sa,h.fingerprint.tree);
+sx=await suiteRelay("infra:suite:r"+rk,sa,"Code");
+sRec=suiteRecord(sx,sa,h.fingerprint.tree);
+}
 const sRetry=!!sRec&&sRec.red&&!ex&&!tc&&coder.status==="ok"&&suiteRetryAt!==m&&!preNamed&&capped()+roundNeed<=MAX_AGENTS;
-gate("suite record r"+rk+": "+(sx?sx.status+" ("+sx.reason+")":"no digest-checked relay")+(sRetry?" -> red: the coder runs once more in code round "+m+" (r"+m+"s)":sRec?" -> the code judge reads it"+(sRec.red?" (red)":""):" -> the code judge runs the suite"));
+if(!same)gate("suite record r"+rk+": "+(sx?sx.status+" ("+sx.reason+")":"no digest-checked relay")+(sRetry?" -> red: the coder runs once more in code round "+m+" (r"+m+"s)":sRec?" -> the code judge reads it"+(sRec.red?" (red)":""):" -> the code judge runs the suite"));
 if(sRetry){
 suiteRetryAt=m;
 suiteRetry=true;
+suiteHeld={round:m,tree:h.fingerprint.tree,rec:sRec};
 coderFindings=coderFindings.concat([{target:"code",criterion:null,finding:"suite record: the workflow's full test run on your tree is red: "+suiteRedText(sRec)+". A test outside the frozen tests fails, or the suite exits non-zero: find the regression and fix production code. Its output is not relayed: run the repo's full test command once yourself (foreground, timeout-wrapped, output to a file) to see which tests fail."}]);
 edge("code.suite",m);
 continue;
@@ -8477,7 +8491,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "f4d157801c85252a8b386a2a82fb0346589a04401a27808196a7ae703eb817eb";
+const RUN_SHA256 = "ad473284a87b701710d87a4dbe44d2aae37e5823728da20b7c8530d91f1941cd";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
