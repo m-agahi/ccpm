@@ -139,9 +139,12 @@ NOT_STARTED = 'the test command did not start in the copy (exit 126 or 127, or a
 REFUSED = {'terraform', 'tofu', 'tfp', 'terragrunt', 'digger', 'atlantis'}
 HEX = re.compile(r'^(?:[0-9a-f]{40}|[0-9a-f]{64})$')
 os.environ['GIT_TERMINAL_PROMPT'] = '0'
+# 9.0.26 (#260): what the run reads read-only from the worktree's ignored dependency dirs (see DEPS_BEGIN); no mounts
+# until the copy is checked
+DEPS = {'digest': None, 'mounted': [], 'skipped': []}
 def emit(status, reason, exit_code=None, timed_out=False, counts=(None, None, None)):
     out = {'status': status, 'reason': reason, 'tree': sys.argv[2] if len(sys.argv) > 2 else None, 'exit_code': exit_code, 'timed_out': timed_out,
-           'passed': counts[0], 'failed': counts[1], 'errors': counts[2], 'args': sys.argv[1:], 'program': _PROG}
+           'passed': counts[0], 'failed': counts[1], 'errors': counts[2], 'deps': DEPS, 'args': sys.argv[1:], 'program': _PROG}
     out['digest'] = hashlib.sha256(json.dumps(out, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
     print(json.dumps(out, ensure_ascii=False))
     sys.exit(0)
@@ -242,9 +245,10 @@ def counts(text, kind):
 # max 9.0.19 (yaadgaar #259 item 3): did the test command start in the copy? Exit 126 or 127 (the launcher's exec
 # failed, or a shell found no command) with no runner summary, or a direct run's missing-module line with no runner
 # summary, did not start: not_run with the fixed reason NOT_STARTED. Only a bool leaves this check, never the matched
-# text. It does NOT handle a copy that lacks ignored dependencies (node_modules, .venv) in general: a real node --test
-# run prints its summary around a test file that cannot load (measured: tests 1, pass 0, fail 1, exit 1), and pytest
-# prints one after a collection error, so those runs are red records (the fail-closed trade-off, ADR-1822).
+# text. It does NOT handle a copy that lacks a module: a real node --test run prints its summary around a test file
+# that cannot load (measured: tests 1, pass 0, fail 1, exit 1), and pytest prints one after a collection error, so
+# those runs are red records (the fail-closed trade-off, ADR-1822). Since 9.0.26 (#260) the copy reads the worktree's
+# ignored dep dirs read-only (DEPS_BEGIN), so only a dep dir that is not mounted still gives such a red record.
 # (measured 2026-12-25 on node --test (spec and tap reporters), npm test and pytest: the tap reporter puts "# " before
 # the subprocess's stderr lines)
 NOT_STARTED_RE = re.compile(r"^(?:E\s+)?ModuleNotFoundError: No module named |^(?:#\s*)?\s*Error: Cannot find module '|\bcode: 'MODULE_NOT_FOUND'|\[ERR_MODULE_NOT_FOUND\]: Cannot find (?:module|package) '", re.M)
@@ -297,6 +301,153 @@ def did_not_start(text, code, direct):
         return False
     return code in (126, 127) or (bool(direct) and bool(NOT_STARTED_RE.search(t)))
 # COUNTS_END
+# DEPS_BEGIN
+# max 9.0.26 (yaadgaar #260, Max's ruling: option (b), a read-only dep mount). The copy holds the tracked files only,
+# so a test that imports a package from an ignored node_modules or .venv failed there (a red record) while it is green
+# in the worktree. This program (never an agent) picks the dirs the run reads read-only from the worktree:
+# - candidates: the names in DEP_NAMES at the repo root and in each package root (the dir of a package.json or
+#   pyproject.toml in the judged tree, no DEP_NAMES or .git component on its path); more than DEP_ROOTS_MAX roots ->
+#   no mounts at all (skipped ".": too_many_roots). Only a path in the strict DEP_PATH_RE form is ever looked at or
+#   printed (a package root's path is a name the code under test chose; ADR-1826: no free text of the run is printed)
+# - a candidate that does not exist is not listed; one that does is mounted only when all hold, else it is skipped
+#   with a fixed reason: no path of the judged tree is it or under it (tracked); no component of its path below the
+#   worktree is a symlink (symlink), so a .venv -> /elsewhere is never mounted; it is a real dir whose realpath is its
+#   path under the worktree's realpath (not_dir); `git check-ignore` in the worktree reports it ignored (exit 0;
+#   not_ignored on exit 1, unclear on any other exit); its digest is bounded (too_large); and in the copy its parent
+#   is a real dir with no symlink on the path and it does not exist yet (target)
+# - the digest of a dir (bounded on purpose: a full hash of a large node_modules costs more than the suite): sha256
+#   over the package root's lockfiles (DEP_LOCKS, regular files: their bytes), the dir's own .package-lock.json and
+#   pyvenv.cfg, and a listing of (name, type, size, mtime_ns, link text) of the dir, of each @scope dir and each
+#   lib/python*/site-packages dir in it (one level), plus each listed dir's package.json (size, mtime_ns); more than
+#   DEP_ENTRIES_MAX entries -> too_large. An install, an uninstall or a version change moves it (the lockfiles,
+#   .package-lock.json, the listings, a dist-info name); an edit deep inside one package dir with no install does
+#   not (the accepted bound). The digest is taken before the run, on the host
+# - deps.digest: sha256 over the canonical {mounted, skipped}. deps is a digest key of the record, so the workflow binds
+#   the record to it (with the tree, command, env and program sha), and a dep change is a different record
+# The run's init (LAUNCH) bind-mounts each dir onto its empty mount point in the copy, then onto its own worktree path,
+# and remounts both read-only (keeping the mount's locked flags), before it drops its capabilities: a test of the run
+# cannot write into the dep dirs by either path (EROFS). A second namespace self-check with the same mounts runs first;
+# if it fails while the plain one passed, nothing is mounted (skipped: mount_failed) and the run behaves as before
+# 9.0.26. A mount that fails in the real run is not_run (the launcher reports success on a pipe it closes before exec).
+DEP_NAMES = ('.venv', 'node_modules', 'venv')
+DEP_ROOT_FILES = ('package.json', 'pyproject.toml')
+DEP_LOCKS = ('package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb', 'uv.lock', 'poetry.lock', 'Pipfile.lock')
+DEP_ROOTS_MAX = 64
+DEP_ENTRIES_MAX = 20000
+DEP_PATH_RE = re.compile(r'^(?:[A-Za-z0-9_@+-][A-Za-z0-9._@+-]{0,99}/){0,8}(?:\.venv|node_modules|venv)$')
+def dep_sha(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as fh:
+        for b in iter(lambda: fh.read(1 << 20), b''):
+            h.update(b)
+    return h.hexdigest()
+def dep_digest(src, base):
+    # the bounded digest of one dep dir (src, a checked real dir) and its package root (base); None over the cap
+    import stat as st
+    h = hashlib.sha256()
+    add = lambda *a: h.update(json.dumps(a, ensure_ascii=False).encode('utf-8', 'surrogateescape') + b'\n')
+    reg = lambda p: os.path.isfile(p) and not os.path.islink(p)
+    for n in DEP_LOCKS:
+        if reg(os.path.join(base, n)):
+            add('lock', n, dep_sha(os.path.join(base, n)))
+    for n in ('.package-lock.json', 'pyvenv.cfg'):
+        if reg(os.path.join(src, n)):
+            add('meta', n, dep_sha(os.path.join(src, n)))
+    dirs, seen = [''], 0
+    try:
+        for x in sorted(os.listdir(src)):
+            if x.startswith('@') and os.path.isdir(os.path.join(src, x)) and not os.path.islink(os.path.join(src, x)):
+                dirs.append(x)
+        for lib in ('lib', 'lib64'):
+            lp = os.path.join(src, lib)
+            if os.path.isdir(lp) and not os.path.islink(lp):
+                for x in sorted(os.listdir(lp)):
+                    sp = os.path.join(lp, x, 'site-packages')
+                    if x.startswith('python') and os.path.isdir(sp) and not os.path.islink(sp):
+                        dirs.append(lib + '/' + x + '/site-packages')
+        for d in dirs:
+            for x in sorted(os.listdir(os.path.join(src, d))):
+                seen += 1
+                if seen > DEP_ENTRIES_MAX:
+                    return None
+                p = os.path.join(src, d, x)
+                s = os.lstat(p)
+                kind = 'l' if st.S_ISLNK(s.st_mode) else 'd' if st.S_ISDIR(s.st_mode) else 'f' if st.S_ISREG(s.st_mode) else 'o'
+                add('e', d, x, kind, s.st_size, s.st_mtime_ns, os.readlink(p) if kind == 'l' else None)
+                pj = os.path.join(p, 'package.json')
+                if kind == 'd' and reg(pj):
+                    q = os.lstat(pj)
+                    add('p', d, x, q.st_size, q.st_mtime_ns)
+    except OSError:
+        return None
+    return h.hexdigest()
+def dep_dirs(wt, tree):
+    # [(rel, worktree path)] to mount, and the mounted and skipped records (see DEPS_BEGIN)
+    names = [x for x in git(wt, 'ls-tree', '-r', '-z', '--name-only', '--full-tree', tree).split('\0') if x]
+    tracked = set(names)
+    for x in names:
+        parts = x.split('/')
+        for i in range(1, len(parts)):
+            tracked.add('/'.join(parts[:i]))
+    roots = {''}
+    for x in names:
+        parts = x.split('/')
+        if parts[-1] in DEP_ROOT_FILES and not any(c in DEP_NAMES or c == '.git' for c in parts[:-1]):
+            roots.add('/'.join(parts[:-1]))
+    if len(roots) > DEP_ROOTS_MAX:
+        return [], [], [{'path': '.', 'reason': 'too_many_roots'}]
+    real = os.path.realpath(wt)
+    out, mounted, skipped = [], [], []
+    for root in sorted(roots):
+        for n in DEP_NAMES:
+            rel = root + '/' + n if root else n
+            if not DEP_PATH_RE.match(rel) or not os.path.lexists(os.path.join(real, rel)):
+                continue
+            parts = rel.split('/')
+            why = None
+            if rel in tracked:
+                why = 'tracked'
+            elif any(os.path.islink(os.path.join(real, *parts[:i])) for i in range(1, len(parts) + 1)):
+                why = 'symlink'
+            elif not os.path.isdir(os.path.join(real, rel)) or os.path.realpath(os.path.join(real, rel)) != os.path.join(real, rel):
+                why = 'not_dir'
+            else:
+                ci = subprocess.run(G + fleet_git_c(wt) + ['check-ignore', '-q', '--', rel], capture_output=True, stdin=subprocess.DEVNULL)
+                why = None if ci.returncode == 0 else 'not_ignored' if ci.returncode == 1 else 'unclear'
+            dg = None if why else dep_digest(os.path.join(real, rel), os.path.join(real, root))
+            if not why and dg is None:
+                why = 'too_large'
+            if why:
+                skipped.append({'path': rel, 'reason': why})
+            else:
+                out.append((rel, os.path.join(real, rel)))
+                mounted.append({'path': rel, 'digest': dg})
+    return out, mounted, skipped
+def dep_targets(copy, picks, mounted, skipped):
+    # the mount points in the copy: an empty dir each, made here; a pick whose target is not safe is skipped (target)
+    keep, km = [], []
+    for (rel, src), m in zip(picks, mounted):
+        parts = rel.split('/')
+        ok = all(os.path.isdir(os.path.join(copy, *parts[:i])) and not os.path.islink(os.path.join(copy, *parts[:i])) for i in range(1, len(parts)))
+        dst = os.path.join(copy, rel)
+        if ok and not os.path.lexists(dst) and os.path.realpath(os.path.dirname(dst)) == os.path.dirname(dst):
+            try:
+                os.mkdir(dst, 0o700)
+            except OSError:
+                ok = False
+        else:
+            ok = False
+        if ok:
+            keep.append([src, dst])
+            km.append(m)
+        else:
+            skipped.append({'path': rel, 'reason': 'target'})
+    return keep, km, skipped
+def dep_record(mounted, skipped):
+    skipped = sorted(skipped, key=lambda x: (x['path'], x['reason']))
+    body = {'mounted': mounted, 'skipped': skipped}
+    return dict(body, digest=hashlib.sha256(json.dumps(body, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest())
+# DEPS_END
 def subreaper():
     # B1 follow-up: orphans of the run (the namespace's processes once its init is gone) reparent to this program, not
     # to an ancestor that never reaps them (a test runner's pid 1 when this program itself runs inside one), so a
@@ -357,6 +508,8 @@ if any(os.path.basename(x) in REFUSED for x in argv):
     sys.exit('refusing a refused program name in test_cmd')
 if subprocess.run(G + fleet_git_c(wt) + ['cat-file', '-t', tree], capture_output=True, stdin=subprocess.DEVNULL).stdout.strip() != b'tree':
     emit('not_run', 'tree ' + tree + ' is not a tree object of the worktree')
+# 9.0.26 (#260): the ignored dep dirs to mount (none is mounted before the copy's checks below)
+PICKS, _mounted, _skipped = dep_dirs(wt, tree)
 scratch = os.path.join(os.path.realpath(os.path.dirname(os.path.realpath(wt))), 'scratch')
 path = clean_path((wt, scratch))
 # B1: unshare from the trusted PATH only (before any env PATH entry is added)
@@ -365,7 +518,7 @@ NS = ['--user', '--map-current-user', '--keep-caps', '--pid', '--fork', '--kill-
 # the run's init: an empty tmpfs over /run/user/<uid> (the host session's sockets: systemd --user, D-Bus), then every
 # capability of the user namespace dropped (ambient, effective, permitted, inheritable), then exec of the test command
 LAUNCH = (
-    "import ctypes, os, sys\n"
+    "import ctypes, json, os, sys\n"
     "libc = ctypes.CDLL(None, use_errno=True)\n"
     "def die(w):\n"
     "    sys.stderr.write('suite_run launcher: ' + w + ': ' + os.strerror(ctypes.get_errno()) + '\\n')\n"
@@ -373,6 +526,20 @@ LAUNCH = (
     "d = '/run/user/%d' % os.getuid()\n"
     "if os.path.isdir(d) and libc.mount(b'tmpfs', d.encode(), b'tmpfs', 0, b'mode=0700') != 0:\n"
     "    die('tmpfs over ' + d)\n"
+    # 9.0.26 (#260): argv[1] is the ready fd (-1: none), argv[2] the JSON list of [worktree dep dir, copy mount point];
+    # each is bound onto the mount point and onto itself, then remounted read-only with the mount's locked flags kept
+    "fd, ms = int(sys.argv[1]), json.loads(sys.argv[2])\n"
+    "for src, dst in ms:\n"
+    "    for t in (dst, src):\n"
+    "        if libc.mount(src.encode(), t.encode(), None, 4096, None) != 0:\n"
+    "            die('bind ' + t)\n"
+    "        f = os.statvfs(t).f_flag\n"
+    "        keep = sum(m for b, m in ((2, 2), (4, 4), (8, 8), (1024, 1024), (2048, 2048), (4096, 1 << 21)) if f & b)\n"
+    "        if libc.mount(None, t.encode(), None, 4096 | 32 | 1 | keep, None) != 0:\n"
+    "            die('read-only remount of ' + t)\n"
+    "if fd >= 0:\n"
+    "    os.write(fd, b'1')\n"
+    "    os.close(fd)\n"
     "libc.prctl(47, 4, 0, 0, 0)\n"
     "class H(ctypes.Structure):\n"
     "    _fields_ = [('v', ctypes.c_uint32), ('pid', ctypes.c_int)]\n"
@@ -381,11 +548,11 @@ LAUNCH = (
     "if libc.capset(ctypes.byref(H(0x20080522, 0)), (D * 2)()) != 0:\n"
     "    die('capset')\n"
     "try:\n"
-    "    os.execvp(sys.argv[1], sys.argv[1:])\n"
+    "    os.execvp(sys.argv[3], sys.argv[3:])\n"
     "except OSError:\n"
     "    os._exit(127)\n"
 )
-WRAP = lambda av: [UNSHARE] + NS + ['--', sys.executable, '-I', '-S', '-c', LAUNCH] + av
+WRAP = lambda av, ms=(), fd=-1: [UNSHARE] + NS + ['--', sys.executable, '-I', '-S', '-c', LAUNCH, str(fd), json.dumps(list(ms))] + av
 # design change B: no host session socket in the child env
 SCRUB = ('DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'SSH_AUTH_SOCK', 'DOCKER_HOST', 'TMUX')
 UNSHARE = shutil.which('unshare', path=path)
@@ -421,6 +588,17 @@ try:
     got = git(tmp, 'write-tree')
     if got != tree:
         emit('not_run', 'the copy holds tree ' + got + ', not ' + tree)
+    # 9.0.26 (#260): the mount points, then a self-check with the same mounts; a failed one mounts nothing
+    mounts, _mounted, _skipped = dep_targets(tmp, PICKS, _mounted, _skipped)
+    if mounts:
+        try:
+            _ok = subprocess.run(WRAP([sys.executable, '-I', '-S', '-c', ''], mounts), cwd=tmp, env={'PATH': path}, stdin=subprocess.DEVNULL, capture_output=True, timeout=60).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            _ok = False
+        if not _ok:
+            _skipped += [{'path': m['path'], 'reason': 'mount_failed'} for m in _mounted]
+            mounts, _mounted = [], []
+    DEPS = dep_record(_mounted, _skipped)
     for n in REFUSED:
         os.symlink(shutil.which(n, path=_RAW_PATH) or shutil.which('false', path=_RAW_PATH) or '/bin/false', os.path.join(guard, n))
     late, code = False, None
@@ -430,7 +608,12 @@ try:
             # leader is unshare; the run's init is its forked child, in the same process group
             subreaper()
             cenv = {k: v for k, v in dict(os.environ, **env_in, PATH=guard + ':' + path).items() if k not in SCRUB}
-            p = subprocess.Popen(WRAP(argv), cwd=tmp, env=cenv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, preexec_fn=lift, start_new_session=True)
+            # 9.0.26 (#260): the launcher writes one byte on this pipe once its mounts are done, and closes it before exec
+            rfd, wfd = os.pipe()
+            try:
+                p = subprocess.Popen(WRAP(argv, mounts, wfd), cwd=tmp, env=cenv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, preexec_fn=lift, start_new_session=True, pass_fds=(wfd,))
+            finally:
+                os.close(wfd)
         except OSError as e:
             emit('not_run', 'test_cmd did not start: ' + str(e)[:300])
         try:
@@ -467,6 +650,14 @@ try:
             time.sleep(0.1)
         out.seek(0)
         text = out.read().decode('utf-8', 'replace')
+        os.set_blocking(rfd, False)
+        try:
+            ready = os.read(rfd, 1)
+        except OSError:
+            ready = b''
+        os.close(rfd)
+    if mounts and ready != b'1':
+        emit('not_run', 'a read-only dep mount failed in the run', None, late)
     if gone is not True:
         emit('not_run', 'a process of the test command is still alive after the run, or its group cannot be checked', None, late)
     if late:

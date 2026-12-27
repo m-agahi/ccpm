@@ -204,10 +204,13 @@ const SCENARIOS = {
 // PROGRAM_KEYS "plan_hash:sections" and the plan_hash schema, every scenario gives the 9.0.22 pins. Third review:
 // version_bump_only_eligible, version_bump_from and version_bump_to join both; the three plan/build pins move again
 // (checked the same way: without the three keys, the pins of the second review come back)
+// 9.0.26 (#260): suite_run prints deps; the suite relay's printed keys and its schema grow by it. Same call counts:
+// the three plan/build pins move, probe unchanged (checked the same way: without deps in PROGRAM_KEYS "suite_run" and
+// PROGRAM_OUT, every scenario gives the 9.0.24 pins)
 const PINS = {
-  "plan then build (confirm ask)": { calls: 94, sha256: "e4f7f6c2cf5a25b667b0d74a67dd09b34fa272f64e641245195688117dfb49b2" },
-  "confirm auto (gates, then build in one run)": { calls: 93, sha256: "b32c31da0fc00bfe0fb6358cbe7af039fadf4ba4bf57c1caa246ebfd0af50f7c" },
-  "short path (one test writer)": { calls: 93, sha256: "8ceee922cfe190cd59b0211d63ed9ac5ec7a27e5075feea5b42540cf3104278c" },
+  "plan then build (confirm ask)": { calls: 94, sha256: "641f70de31bba51c956af313522e4e2b45f06cd2072453a6b959929f5cdadee8" },
+  "confirm auto (gates, then build in one run)": { calls: 93, sha256: "b46c939551135e576dec6252c106ece20ab3e689b1ea7db8c90b92642b1742c2" },
+  "short path (one test writer)": { calls: 93, sha256: "bac7e86e1dcf494e8bea7b3db8ee2db8df7f4979e36fa4f742a086d644ad240c" },
   "probe": { calls: 3, sha256: "f83cb896b9e18f141129dca80c61a22bae6351910e410a9b1757227316868249" },
 };
 

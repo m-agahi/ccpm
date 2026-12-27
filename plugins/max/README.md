@@ -2025,8 +2025,8 @@ real auto-mode probe (`/max:build-task probe`) on 9.0.15 shows the hook line in 
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.24/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.24/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.26/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.26/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/max/*/scripts`). A `*` there can
@@ -2285,9 +2285,25 @@ is converted to `fix_code`; an approve on a run of the judge's own that would cl
 pre-existing failures only) stops at `needs_human`. A run that did not start in the copy (exit 126
 or 127, or a missing-module line from a direct `node --test` or `pytest` run that printed no summary) is `not_run`
 with a fixed reason; any runner summary in the output keeps the run a red record, and a wrapped command (`npm test`,
-make) is `not_run` only on exit 126 or 127. Known cost: the copy holds tracked files only, and a real `node --test`,
-`npm test` or pytest run prints its summary even when a test file cannot load a module. So a repo whose tests need
-ignored `node_modules` or `.venv` gets a RED record from the copy, not `not_run` (the fail-closed trade-off, ADR-1822).
+make) is `not_run` only on exit 126 or 127. A real `node --test`, `npm test` or pytest run prints its summary even
+when a test file cannot load a module, so a module the copy lacks gives a RED record, not `not_run` (the fail-closed
+trade-off, ADR-1822).
+
+**Read-only dep mounts (9.0.26, yaadgaar #260).** The copy holds tracked files only. So that a repo whose tests need
+ignored `node_modules` or `.venv` gets a true record, `suite_run.py` (never an agent) mounts the worktree's ignored
+dependency dirs read-only into the copy. The candidates are `node_modules`, `.venv` and `venv` at the repo root and in
+each package root (a dir of the judged tree with a `package.json` or `pyproject.toml`; more than 64 roots: no mounts).
+A candidate is mounted only when no path of the judged tree is it or under it, no component of its path is a
+symlink (a `.venv -> /elsewhere` is skipped), it is a real dir inside the worktree, `git check-ignore` reports it
+ignored, its digest is bounded, and its mount point in the copy is safe. The run's init binds each dir onto its
+mount point and onto its own worktree path, read-only, before it drops its capabilities: a test cannot write into
+it. If a self-check with the mounts fails, nothing is mounted and the run is as before. The record prints `deps`:
+`{digest, mounted: [{path, digest}], skipped: [{path, reason}]}`, inside the record digest. A dir's digest is bounded:
+the package root's lockfiles, the dir's `.package-lock.json` and `pyvenv.cfg`, and a listing of names, types, sizes
+and mtimes of the dir, of its `@scope` dirs and `lib/python*/site-packages` (each listed package's `package.json`
+size and mtime too); over 20000 entries, the dir is skipped. An install moves the digest; an edit deep inside one
+package dir with no install does not. A dep change is a different record, and a held red record with a mounted dir
+never takes the 9.0.24 unchanged-tree skip (an `npm install` changes no tree).
 
 **Real-tool probe (9.0.20, yaadgaar #252).** A plan may declare `wraps_tools: [{tool, program}]` (at most 4): the
 external tools its changed program runs. The plan ref seals it in `plan_facts`; dropping a tool in a re-plan is a

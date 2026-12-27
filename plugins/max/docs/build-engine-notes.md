@@ -5205,3 +5205,34 @@ decisions only). Not same (another tree, a non-string tree, no held record): the
 The held record's env (its args[3]) names the judge build dir of r<m> (cjudge-r<m>), not r<m>s: the skip reuses a
 record whose env differs from the retry pass's only in that build dir name; tree, command and program sha are equal.
 ```
+
+### 9.0.26 (yaadgaar #260)
+
+```text
+suite_run.py DEPS_BEGIN..DEPS_END. dep_dirs(wt, tree), after the tree check: names = git ls-tree -r -z --name-only
+--full-tree <tree>; tracked = names and every parent dir of them; roots = {''} plus the dir of each name whose basename
+is package.json or pyproject.toml and whose dir path has no .venv/node_modules/venv/.git component; more than 64 roots
+-> no picks, skipped [{".", too_many_roots}]. For each root (sorted) and each of .venv, node_modules, venv: rel must
+match DEP_PATH_RE (<= 8 dir components of [A-Za-z0-9._@+-], not starting with '.', then the name) and exist
+(lexists) under realpath(wt), else it is not listed. Skip reasons, in order: tracked (rel in tracked), symlink (any
+component of rel under realpath(wt) is a link), not_dir (not a dir, or its realpath is not realpath(wt)/rel),
+not_ignored / unclear (git check-ignore -q -- rel exits 1 / other), too_large (dep_digest None). dep_digest: sha256
+over JSON lines: each DEP_LOCKS file of the root that is a regular file (its sha256), the dir's .package-lock.json and
+pyvenv.cfg (sha256), then for '', each @scope dir and each lib|lib64/python*/site-packages dir (no links): each entry
+sorted by name (name, l|d|f|o, size, mtime_ns, readlink text for a link), plus a dir entry's package.json (size,
+mtime_ns); more than 20000 entries or an OSError -> None. After write-tree == tree: dep_targets makes each mount point
+(os.mkdir 0700) only when every parent component in the copy is a real dir (no link), the target does not lexist and
+realpath(parent) == parent; else skipped target. Then a self-check WRAP([python -I -S -c ''], mounts) in the copy;
+a non-zero exit, OSError or timeout -> every mount skipped mount_failed, no mounts. DEPS = dep_record(mounted,
+skipped): {mounted, skipped (sorted), digest: sha256 of the canonical {mounted, skipped}}; before that DEPS is
+{digest: null, mounted: [], skipped: []} (every early emit). LAUNCH argv: <ready fd> <JSON [[src, dst], ...]> <argv...>;
+for each pair, dst then src: mount(src, t, MS_BIND); remount MS_BIND|MS_REMOUNT|MS_RDONLY plus the statvfs flags
+nosuid, nodev, noexec, noatime, nodiratime, relatime (locked flags kept); a failure dies 125. Then one byte on the
+ready fd (pass_fds; closed before capset and exec; the parent closes its copy after Popen). Mounts and no byte read
+after the run -> not_run "a read-only dep mount failed in the run". deps is in PROGRAM_KEYS.suite_run (digest key)
+and typed in PROGRAM_OUT. suiteRecord adds deps (x.deps.digest) and dep_mounts (x.deps.mounted.length), both null
+unless x.deps is an object with a string digest and a mounted array. suiteRetrySame also needs held.rec.dep_mounts
+=== 0. The judge's suite_record input is unchanged. Residuals: the digest is taken before the run (a concurrent
+writer in the worktree is not covered); a symlink inside a mounted dir is followed by the test as on the host; an
+edit deep inside a package dir with no install does not move the digest.
+```

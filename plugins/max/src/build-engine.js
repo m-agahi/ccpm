@@ -172,7 +172,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "9.0.24";
+const FLEET_VERSION = "9.0.26";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "max";
 // ONLY_ENGINE_BEGIN
@@ -2057,7 +2057,7 @@ const PROGRAM_SHA256 = {
   "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
   "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
   "state_write": "16a7acb9755f646396e0d4d3646a3bb82e65a2d3d6b82da67d540f3298aad637",
-  "suite_run": "c3f727b274917fefbc4848cbfde34265cf3aad0c69d76dbfb636a538d7a0c1f9",
+  "suite_run": "452068c1335fd09432602442b33e3ad9fadcdd56d23c9f7324c8fd69b1767524",
   "test_db_decl": "ef9f162cdef75a138e7e7b38d72162cac7eaae245d3e1a4c296c6fc9a96696d9",
   "tf_gate": "247b64e4a6232cad1547e5a3e59d3c93239ad95f639d53926ef66191c779c431",
   "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -2238,8 +2238,8 @@ const PROGRAM_KEYS = {
   "sec_scan": ["status", "reason", "findings", "args"],
   // 8.9.22 (#150)
   "clippy_check": ["status", "reason", "findings", "args"],
-  // 9.0.16 (#256)
-  "suite_run": ["status", "reason", "tree", "exit_code", "timed_out", "passed", "failed", "errors", "args"],
+  // 9.0.16 (#256); 9.0.26 (#260): deps, the read-only dep mounts of the run (digest-bound)
+  "suite_run": ["status", "reason", "tree", "exit_code", "timed_out", "passed", "failed", "errors", "deps", "args"],
   // 8.0.0 (G3): show runs in G4's runner role
   "held_out:write": ["sha256", "count", "per_criterion", "dropped", "args"],
   "held_out:show": ["examples", "sha256", "store_digest", "args"],
@@ -2371,7 +2371,7 @@ const PROGRAM_OUT = {
   },
   held_out: { store_digest: STR, sha256: STR_OR_NULL, count: INT, per_criterion: { type: "object", additionalProperties: INT }, dropped: { type: "array", items: { type: "object", properties: { criterion: STR_OR_NULL, index: INT, why: STR } } }, examples: { type: "array", items: { type: "object", properties: { criterion_id: STR, given: STR, when: STR, then: STR } } }, args: STRS, digest: STR },
   cover_diff: { status: STR, reason: STR_OR_NULL, findings: { type: "array", items: { type: "object", properties: { path: STR, lines: { type: "array", items: INT } } } }, args: STRS, digest: STR },
-  suite_run: { status: STR, reason: STR, tree: STR_OR_NULL, exit_code: INT_OR_NULL, timed_out: BOOL, passed: INT_OR_NULL, failed: INT_OR_NULL, errors: INT_OR_NULL, args: STRS, digest: STR },
+  suite_run: { status: STR, reason: STR, tree: STR_OR_NULL, exit_code: INT_OR_NULL, timed_out: BOOL, passed: INT_OR_NULL, failed: INT_OR_NULL, errors: INT_OR_NULL, deps: { type: ["object", "null"], properties: { digest: STR_OR_NULL, mounted: { type: "array", items: { type: "object", properties: { path: STR, digest: STR }, required: ["path", "digest"] } }, skipped: { type: "array", items: { type: "object", properties: { path: STR, reason: STR }, required: ["path", "reason"] } } } }, args: STRS, digest: STR },
   clippy_check: { status: STR, reason: STR, findings: { type: "array", items: { type: "object", properties: { path: STR, line: INT, lint: STR } } }, args: STRS, digest: STR },
   sec_scan: { status: STR, reason: STR_OR_NULL, findings: { type: "array", items: { type: "object", properties: { path: STR, lines: { type: "array", items: INT }, rule: STR, kind: STR } } }, args: STRS, digest: STR },
   mutants: { status: STR, reason: STR_OR_NULL, killed: INT, survived: { type: "array", items: { type: "object", properties: { id: STR, path: STR, line: INT, op: STR, site: STR } } }, not_run: INT, budget_hit: BOOL, args: STRS, digest: STR },
@@ -5840,14 +5840,18 @@ async function suiteRelay(label, args, phase) {
 // exit code, integer passed and failed counts (errors an integer or null), and exit != 0, failed > 0 or errors > 0.
 // Null or ambiguous counts are still no record. A red record can only lead to a fail: script code sets the judge's
 // suite_result from it (judged()) and turns an approve on it into fix_code (the suite gate)
+// 9.0.26 (#260): the record carries deps.digest (deps) and the number of read-only dep mounts (dep_mounts; null when
+// deps is not a well-formed object); suiteRetrySame re-runs any held record that is not known to have no mount
 function suiteRecord(x, args, tree) {
   if (!x || x.status !== "ran" || x.timed_out !== false || !Number.isInteger(x.exit_code)) return null;
   if (typeof tree !== "string" || x.tree !== tree || args[1] !== tree || canonical(x.args) !== canonical(args)) return null;
   const ints = Number.isInteger(x.passed) && x.passed >= 0 && Number.isInteger(x.failed) && x.failed >= 0 && (x.errors === null || (Number.isInteger(x.errors) && x.errors >= 0));
   // review of #217 (B1, fail-closed): a non-zero exit with counts that did not parse (a summary printed twice, no
   // summary) is a red record with null counts, never no record
-  if (!ints) return x.exit_code !== 0 ? { tree, exit_code: x.exit_code, passed: null, failed: null, errors: null, command: args[2], source: "suite_run", red: true } : null;
-  const rec = { tree, exit_code: x.exit_code, passed: x.passed, failed: x.failed, errors: x.errors, command: args[2], source: "suite_run" };
+  const d = x.deps && typeof x.deps === "object" && typeof x.deps.digest === "string" && Array.isArray(x.deps.mounted) ? x.deps : null;
+  const dep = { deps: d ? d.digest : null, dep_mounts: d ? d.mounted.length : null };
+  if (!ints) return x.exit_code !== 0 ? Object.assign({ tree, exit_code: x.exit_code, passed: null, failed: null, errors: null, command: args[2], source: "suite_run", red: true }, dep) : null;
+  const rec = Object.assign({ tree, exit_code: x.exit_code, passed: x.passed, failed: x.failed, errors: x.errors, command: args[2], source: "suite_run" }, dep);
   if (x.exit_code !== 0 || x.failed > 0 || x.errors > 0) return Object.assign(rec, { red: true });
   return x.passed > 0 ? Object.assign(rec, { red: false }) : null;
 }
@@ -5866,7 +5870,8 @@ function suiteRedText(r) {
 // either side, or a record not bound to the held tree or not red is false (the gates and the suite run again)
 function suiteRetrySame(held, tree, m) {
   if (!held || held.round !== m || typeof held.tree !== "string" || !held.tree || typeof tree !== "string" || !tree) return false;
-  return !!held.rec && held.rec.tree === held.tree && held.rec.red === true && tree === held.tree;
+  // 9.0.26 (#260): only a record with no dep mount; a dep change (npm install) leaves the tree unchanged
+  return !!held.rec && held.rec.tree === held.tree && held.rec.red === true && held.rec.dep_mounts === 0 && tree === held.tree;
 }
 // 8.0.0 (G1, ADR-1316): the findings no ruling covers; a ruling names the finding's id and gives a reason
 function unruled(findings, rulings) {
@@ -13074,7 +13079,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "ad473284a87b701710d87a4dbe44d2aae37e5823728da20b7c8530d91f1941cd";
+const RUN_SHA256 = "49ad26dc1f534ac144cea1d176859a89eb133769254f3624a560db4bf50eaee4";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

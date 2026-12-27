@@ -1590,7 +1590,7 @@ export function verifyStub(store) {
 // script's own check (its PROGRAM_SHA256 table entry, 4.0.1) meets the file's. A stub that
 // names a program, or a __raw stub, is left alone.
 export const SCRIPTS_SRC = join(HERE, "..", "scripts");
-export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/max/9.0.24/scripts";
+export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/max/9.0.26/scripts";
 const GEN = await import(join(SCRIPTS_SRC, "gen.mjs"));
 // [[program name, sha256 the workflow's PROGRAM_SHA256 table holds]] (4.0.1)
 export const PROGRAMS = Object.entries(GEN.programs(SOURCE));
@@ -2028,7 +2028,8 @@ export function suiteArgsOf(prompt) {
 }
 export function suiteOut(prompt, over) {
   const args = suiteArgsOf(prompt);
-  return Object.assign({ status: "ran", reason: "exit 0", tree: args[1] || null, exit_code: 0, timed_out: false, passed: 12, failed: 0, errors: null, args }, over);
+  // 9.0.26 (#260): no dep dir mounted by default
+  return Object.assign({ status: "ran", reason: "exit 0", tree: args[1] || null, exit_code: 0, timed_out: false, passed: 12, failed: 0, errors: null, deps: { digest: "0".repeat(64), mounted: [], skipped: [] }, args }, over);
 }
 // 8.9.22 (#150): the clippy_check.py slot; default: no clippy hook in the config, not_run
 export function clippyArgsOf(prompt) {

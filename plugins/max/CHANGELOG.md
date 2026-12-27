@@ -1,5 +1,23 @@
 # Changelog
 
+## [9.0.26] - 2026-12-27
+
+### Fixed
+
+- The suite record of a code round gets read-only access to the worktree's ignored dependency dirs (yaadgaar `#260`,
+  Max's ruling "(b) Read-only dep mount"). `scripts/suite_run.py` ran the full test command in a copy that holds
+  tracked files only, so a `node --test` file that imports a package from an ignored `node_modules` gave a red
+  record (tests 1, pass 0, fail 1) while the suite is green in the worktree. The program now picks `node_modules`,
+  `.venv` and `venv` at the repo root and in each package root of the judged tree, only when git reports the dir
+  ignored, no path of the judged tree is it or under it, no component of its path is a symlink, and it is a real dir
+  inside the worktree. The run's init bind-mounts each one read-only onto its mount point in the copy and onto its
+  own worktree path, before it drops its capabilities. A symlinked, tracked, unignored or too large dir is skipped
+  with a fixed reason; a failed mount self-check mounts nothing (the run is as before 9.0.26).
+- The program prints `deps` (`digest`, `mounted` paths with a bounded digest each, `skipped` paths with a reason), a
+  new digest key of `suite_run`. The engine's suite record carries `deps.digest` and the mount count, and the 9.0.24
+  unchanged-tree skip applies only to a held red record with no mounted dir (an `npm install` in the retry pass
+  changes no tree). Red and green semantics and ADR-1838 are unchanged; no gate is weakened (ADR-1822).
+
 ## [9.0.24] - 2026-12-27
 
 ### Changed
