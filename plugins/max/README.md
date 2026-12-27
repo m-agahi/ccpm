@@ -1343,7 +1343,7 @@ the 100-agent cap (like path checks); CI-fix coder rounds still count.
   apply-on-merge or hook-surface sign. `pr_state.py merge` checks the forge's repo name and owner,
   re-reads the checks itself (non-empty, all passed or skipped), then merges directly with the
   repo's method, `--match-head-commit <sha>` and `--delete-branch`; only when that is refused, and
-  only when the REST field `allow_auto_merge` of the repo is `true` (9.0.23: gh has no repo field for
+  only when the REST field `allow_auto_merge` of the repo is `true` (9.0.24: gh has no repo field for
   it; an error or any other value is no), it enables native auto-merge (the forge merges later,
   without the fleet). Behind with
   `update_branch: once`: the forge's update-branch once per run (the new head must change only PR files against the base tip and be a merge of
@@ -2025,8 +2025,8 @@ real auto-mode probe (`/max:build-task probe`) on 9.0.15 shows the hook line in 
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.23/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.23/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.24/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.24/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/max/*/scripts`). A `*` there can
@@ -2276,7 +2276,10 @@ frozen tests and is never a record. A suite relay that is missing, failed or bro
 
 **Red records (9.0.19, yaadgaar #259).** A red run (exit != 0 with counts parsed or not, or failed > 0 or errors >
 0), under the same binding, is a record too. It first sends the coder back once in the same code round (labels `r<n>s`, edge
-`code.suite`, no new round counted) with the counts only; the format, hash, gate and suite steps then run again. A red
+`code.suite`, no new round counted) with the counts only; the format, hash, gate and suite steps then run again. 9.0.24
+(yaadgaar #261): when the retry pass's post-coder hasher reports the same tree as the red record, the gates step and
+the suite are not run again; the round goes on with the held red record and the gate results of that tree (one
+`gate_log` line). A changed or unreadable tree runs both in full. A red
 record that is left goes to the judge, whose `suite_result` it then is (no agent report clears it). An approve on it
 is converted to `fix_code`; an approve on a run of the judge's own that would clear it (green with counts, or
 pre-existing failures only) stops at `needs_human`. A run that did not start in the copy (exit 126

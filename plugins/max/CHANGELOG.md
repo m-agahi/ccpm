@@ -1,5 +1,17 @@
 # Changelog
 
+## [9.0.24] - 2026-12-27
+
+### Changed
+
+- The suite retry pass (`r<m>s`, 9.0.19) skips a re-run on an unchanged tree (yaadgaar `#261`). When the retry
+  pass's post-coder hasher (a digest-checked program result) reports the same tree as the pass whose suite record
+  was red, the engine does not run the gates step and the suite again. The round goes on with the red record it
+  holds, which stays bound to that tree, command, env and program sha: the code judge reads it as a red
+  `suite_record`, an approve on it is still a `fix_code`, and a green self-report still stops. The skip is one line
+  in `gate_log`. A changed tree, or a tree that is not a non-empty string on either side, runs both in full, as
+  before. No gate is weakened (ADR-1822).
+
 ## [9.0.23] - 2026-12-26
 
 ### Changed
