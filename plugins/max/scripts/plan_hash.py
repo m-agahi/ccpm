@@ -246,6 +246,12 @@ def version_bump_only(d):
     hits = list(_OD_ANY.finditer(text))
     if len(hits) != 1:
         return no
+    # security review of 18bc0a3: inline markdown (emphasis, code spans, links) can split the words and still render
+    # "Open decisions"; on the fold (lower case, a-z only) "opendecision" is there exactly once too. Link, image,
+    # footnote and reference syntax can hide letters (a destination, a label, a definition title) between the words,
+    # past the fold, and strikethrough can strike one: no '[', ']' or '~' at all (a tilde fence included)
+    if any(c in text for c in '[]~') or re.sub(r'[^a-z]', '', text.lower()).count('opendecision') != 1:
+        return no
     lines = text.split('\n')
     at = text.count('\n', 0, hits[0].start())
     if lines[at] != '## Open decisions':

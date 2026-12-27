@@ -28,7 +28,11 @@
   `## Open decisions` (nothing else on it); the non-blank lines after it, up to the next line that starts with `#` or
   the end, are exactly the one canonical patch-bump line; no fence line (` ``` ` or `~~~`) at or after the heading,
   and an even number of fence lines in the file; no `&`, `<` or backslash anywhere and exactly one `>` (the canonical
-  line's `->`), so an HTML entity, tag or comment cannot write a second "Open decisions" (review of #221, B1).
+  line's `->`), so an HTML entity, tag or comment cannot write a second "Open decisions" (review of #221, B1); no
+  `[`, `]` or `~` anywhere (links, images, footnotes, reference definitions and strikethrough can hide letters or
+  text; a tilde fence is refused too); and on the fold (lower case, letters a-z only) `opendecision` appears exactly
+  once, so emphasis or a code span that splits the words is caught. Fail closed by design: a plan whose prose says
+  "reopen decisions", or holds a task box `- [ ]`, also asks.
   `versionBumpOnly` requires it, with the same from and to. The
   parser and the attended count do not change.
 - `roles/scope-and-plan.md`: a patch bump the brief does not name is the one-line Open decisions item above, and a

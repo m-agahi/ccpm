@@ -5185,4 +5185,6 @@ line starting with "#" are one _VB_LINE fullmatch with the patch rule. Keys vers
 version_bump_from / version_bump_to (STR_OR_NULL); versionBumpOnly requires true and equal from/to.
 Review of #221 (B1): version_bump_only also returns not eligible when the text holds '&', '<' or a backslash, or a '>'
 count other than 1 (the canonical line's "->").
+Security review of 18bc0a3: also not eligible when the text holds '[', ']' or '~', or when the fold
+re.sub('[^a-z]', '', text.lower()) holds "opendecision" other than exactly once.
 ````

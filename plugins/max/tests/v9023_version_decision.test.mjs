@@ -418,6 +418,50 @@ test("9.0.23 B1 (review of #221): an HTML-written second heading (entity, empty 
   }
 });
 
+test("9.0.23 F1 (security review of 18bc0a3): inline markdown that splits the words still renders a second heading: not eligible", () => {
+  const f = fnOf("versionBumpOnly");
+  const L2 = "- Version bump: 9.0.22 -> 9.0.23. Recommended: 9.0.23.";
+  const OB2 = [Object.assign({}, OB[0], { instruction: "Bump the version 9.0.22 -> 9.0.23." })];
+  const base = "# Plan\n\n## Goal\nx\n\n## Open decisions\n" + L2 + "\n\n## Non-goals\nNone.\n\n";
+  assert.equal(sectionsOf(base).version_bump_only_eligible, true);
+  for (const [name, tail] of [
+    ["inline link on decisions", "## Open [decisions](#x)\n- Pick DB: pg or mysql?\n"],
+    ["inline link on Open", "## [Open](#x) decisions\n- Pick DB: pg or mysql?\n"],
+    ["reference link", "## [Open decisions][r]\n- Pick DB: pg or mysql?\n\n[r]: #x\n"],
+    ["emphasis inside a word", "## Op*en* decisions\n- Pick DB: pg or mysql?\n"],
+    ["underscore emphasis", "## Open _decisions_\n- Pick DB: pg or mysql?\n"],
+    ["code span", "## Open `decisions`\n- Pick DB: pg or mysql?\n"],
+    // past the fold alone: a destination or a label puts letters between the words
+    ["a reference label between the words", "## [Open][r] decisions\n- Pick DB: pg or mysql?\n\n[r]: #x\n"],
+    ["a footnote between the words", "## Open[^n] decisions\n- Pick DB: pg or mysql?\n\n[^n]: x\n"],
+    ["an image between the words", "## Open![x](y) decisions\n- Pick DB: pg or mysql?\n"],
+    // re-review of 18bc0a3
+    ["a numbered footnote", "## Open[^1] decisions\n- Pick DB: pg or mysql?\n\n[^1]: x\n"],
+    ["strikethrough", "## Open ~~x~~decisions\n- Pick DB: pg or mysql?\n"],
+    ["a setext heading with a link", "Open [decisions](#x)\n==\n- Pick DB: pg or mysql?\n"],
+    ["link a", "## Ope[n decis](#x)ions\n- Pick DB: pg or mysql?\n"],
+    ["link b", "## Open[](#x) decisions\n- Pick DB: pg or mysql?\n"],
+    ["link c", "## Open decisio[ns](#x)\n- Pick DB: pg or mysql?\n"],
+    ["link d", "## O[pen decisi](#x)ons\n- Pick DB: pg or mysql?\n"],
+    ["a reference definition with a title", "[od]: #x \"Pick DB: pg or mysql?\"\n"],
+  ]) {
+    const o = sectionsOf(base + tail);
+    assert.equal(o.version_bump_only_eligible, false, name);
+    assert.equal(f(asSec(o), OB2), null, name);
+  }
+  // a body line with a link BEFORE the real heading
+  const body = sectionsOf("# Plan\n\n## Goal\n[Open](#x) decisions: pick db\n\n## Open decisions\n" + L2 + "\n");
+  assert.equal(body.version_bump_only_eligible, false);
+  assert.equal(f(asSec(body), OB2), null);
+  // a tilde anywhere (strikethrough, a tilde fence) is not eligible: fail closed
+  assert.equal(sectionsOf("# Plan\n\n~~~\ncode\n~~~\n\n## Open decisions\n" + L2 + "\n").version_bump_only_eligible, false);
+  // a bracket anywhere (a task list box here) is not eligible: fail closed
+  assert.equal(sectionsOf(base + "## Tasks\n- [ ] ship\n").version_bump_only_eligible, false);
+  // fail-closed false positive: a Goal that says "reopen decisions" asks too
+  const fp = sectionsOf("# Plan\n\n## Goal\nWe reopen decisions rarely.\n\n## Open decisions\n" + L2 + "\n");
+  assert.equal(fp.version_bump_only_eligible, false);
+});
+
 test("9.0.23 R (#265): the planner role names the canonical one-line form", () => {
   const sp = readFileSync(join(SCRIPTS_SRC, "..", "roles", "scope-and-plan.md"), "utf8");
   assert.ok(sp.includes("`- Version bump: A.B.C -> A.B.D. Recommended: A.B.D.`"), "the canonical form");
