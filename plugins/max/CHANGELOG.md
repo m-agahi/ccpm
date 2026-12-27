@@ -27,11 +27,18 @@
   with no control byte but tab and LF; `open[\s_-]*decision` (any case) matches exactly once, on the line
   `## Open decisions` (nothing else on it); the non-blank lines after it, up to the next line that starts with `#` or
   the end, are exactly the one canonical patch-bump line; no fence line (` ``` ` or `~~~`) at or after the heading,
-  and an even number of fence lines in the file. `versionBumpOnly` requires it, with the same from and to. The
+  and an even number of fence lines in the file; no `&`, `<` or backslash anywhere and exactly one `>` (the canonical
+  line's `->`), so an HTML entity, tag or comment cannot write a second "Open decisions" (review of #221, B1).
+  `versionBumpOnly` requires it, with the same from and to. The
   parser and the attended count do not change.
 - `roles/scope-and-plan.md`: a patch bump the brief does not name is the one-line Open decisions item above, and a
-  `version_bump` instruction is exactly `Bump the version A.B.C -> A.B.D.` (equal text cut elsewhere in the role;
-  34,937 characters).
+  `version_bump` instruction is exactly `Bump the version A.B.C -> A.B.D.`. To stay under the 35,000-character cap
+  (34,986), these words are cut: "Investigate and plan only: no implementation." in Purpose (Standing rules still say
+  "Investigate and plan only. No code edits"); "; opus, with sonnet as the fallback" after the DISPATCH line's Why;
+  "Default terse." in Standing rules; "a lock file (`uv.lock`) that changes" shortened to "`uv.lock`"; and "The
+  workflow checks the plan doc after the hooks and before the audit; ... and the plan commit refuses it" in the
+  `mysql://` rule (the re-plan finding sentence stays). "Do NOT implement." and "verify against real code and cite
+  file:line" are kept.
 
 ## [9.0.22] - 2026-12-26
 

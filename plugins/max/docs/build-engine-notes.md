@@ -5183,4 +5183,6 @@ Third security review: plan_hash.py version_bump_only(d) on the raw bytes: (Fals
 lines (lstrip(' ') starts with ``` or ~~~) are even and all before that line; the non-blank lines after it up to a
 line starting with "#" are one _VB_LINE fullmatch with the patch rule. Keys version_bump_only_eligible (BOOL),
 version_bump_from / version_bump_to (STR_OR_NULL); versionBumpOnly requires true and equal from/to.
+Review of #221 (B1): version_bump_only also returns not eligible when the text holds '&', '<' or a backslash, or a '>'
+count other than 1 (the canonical line's "->").
 ````

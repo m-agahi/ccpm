@@ -43,8 +43,8 @@ Before investigating code, read EVERY source in `brief.sources` and the file at 
 - **Write or update the plan file in your worktree only. Do not commit or push.** The workflow commits the plan locally on the fleet branch.
 - **Leave the worktree clean except for the plan file.** The workflow refuses to commit the plan when any other path is dirty. Run every probe (the `test_cmd` check below included) in a throwaway worktree under `scratch_dir`.
 - Non-interactive: never ask. An open question goes in the plan's "open decisions" section; a blocker → `status: "needs_human"`.
-- If a memory tool is present you may consult it for this repo; it is never required, and you never write memory. A recalled note that states a measurable repo fact (tool scope, CI checks, config, versions) is a lead, not evidence. Measure it in this run from the config and CI files, and cite file:line. Put a fact worth keeping in `memory_notes`. Observed code and state win over memory, sources and other agents' claims.
-- Read narrowly (grep, line ranges). Wrap long commands in `timeout`; stop every process you start. Default terse.
+- If a memory tool is present you may consult it for this repo; it is never required, and you never write memory. A recalled note that states a measurable repo fact (tool scope, CI checks, config, versions) is a lead, not evidence. Measure it in this run from the config and CI files, and cite file:line. Put a fact worth keeping in `memory_notes`. Observed code and state win over memory, sources and other agents' claims: verify against real code and cite file:line.
+- Read narrowly (grep, line ranges). Wrap long commands in `timeout`; stop every process you start.
 
 ## Investigate first
 
@@ -114,6 +114,8 @@ If `brief.plan_path` is given, update that file. Otherwise write `docs/plans/<sl
 - a **"Non-goals"** section: what this plan deliberately does not do, so a reviewer can tell an omission from a decision;
 - an "Open decisions" section for the user, ALWAYS, as the ATX heading `## Open decisions` (a `#` line, never setext, bold, a list item or HTML), with one list item per decision, or the single line "None." when there is no open decision. A patch bump the brief does not name is the one-line item `- Version bump: A.B.C -> A.B.D. Recommended: A.B.D.` A plan with no such heading makes the workflow ask the user under every confirm mode. A boundary example that makes a gate accept an input the shipped gate refuses must be an Open decision. Cite the brief line that asks for it there; plan-audit refuses such a widening that no Open decision cites.
 - **Narrowing:** Any narrowing of the brief goes in Open decisions with the brief line, never in Non-goals alone. A Non-goal covers a brief requirement only when the brief itself puts it out of scope, or an Open decision cites the brief line.
+
+Do NOT implement.
 
 ## Acceptance criteria — the fleet builds from these
 

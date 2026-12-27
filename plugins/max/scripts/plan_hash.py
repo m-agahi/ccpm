@@ -231,14 +231,18 @@ _OD_ANY = re.compile(r'open[\s_-]*decision', re.I)
 _V = r'(0|[1-9][0-9]{0,5})'
 _VB_LINE = re.compile(r'- Version bump: ' + r'\.'.join([_V] * 3) + ' -> ' + r'\.'.join([_V] * 3) + r'\. Recommended: ' + r'\.'.join([_V] * 3) + r'\.')
 def version_bump_only(d):
-    # (eligible, from, to): pure ASCII with no control byte but tab and LF; "open decision" (any case, spaces, _ or -
-    # between) matches exactly once, on the line "## Open decisions"; the non-blank lines after it up to the next line
+    # (eligible, from, to): pure ASCII with no control byte but tab and LF, no '&' '<' '\\' and one '>'; "open
+    # decision" (any case, spaces, _ or - between) matches exactly once, on the line "## Open decisions"; the non-blank lines after it up to the next line
     # starting with '#' (or EOF) are exactly one canonical patch-bump line; no fence line (``` or ~~~ after leading
     # spaces) at or after the heading, and an even number of fence lines in the file
     no = (False, None, None)
     if any(b >= 0x80 or (b < 0x20 and b not in (0x09, 0x0a)) for b in d):
         return no
     text = d.decode('ascii')
+    # review of #221 (B1): HTML entities, tags, comments and backslash escapes can render "Open decisions" without the
+    # literal text: no '&', '<' or '\\' at all, and one '>' only (the canonical line's "->", checked below)
+    if any(c in text for c in '&<\\') or text.count('>') != 1:
+        return no
     hits = list(_OD_ANY.finditer(text))
     if len(hits) != 1:
         return no

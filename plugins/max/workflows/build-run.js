@@ -1552,7 +1552,7 @@ const PROGRAM_SHA256 = {
 "path_check": "6a4b0802e16d87850763935068826f1c9c4671ca458a93165c997721921658d7",
 "plan_dsn": "33394c10417545129c5c056cd2a4dd075198f3c786b123c8b3ad8226cf37d11b",
 "plan_files": "0a2a09d284dbecea8b92b08c6118eb332008b234cc6299dd1740fba063659d58",
-"plan_hash": "1579fea5b3337b83282b643f1c1a5a43c9150e0f10a2f59c71291669e5dfbea5",
+"plan_hash": "771d15267609eb55170ac7afafec8b29b8403b026ec4d659dd3fb6662281d5bf",
 "plan_ref": "b6ad6a9261ec5aab23ec8ca6f9a1d5a512c0754139a1ad9bc8b2d98b58d4ff7f",
 "plan_ref_write": "60d8101f7a0d2da42822c2a18a6735f70343c0bd030e6a5f8cbc98a2fa4bda1d",
 "policy": "cc6e2915dfb969338e46d0dc114c870739727db275e513d63b2c0e71c49dae43",
@@ -1601,7 +1601,7 @@ const ROLE_SHA256 = {
 "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
 "plan-audit": "c6a8eb0d332ee24ac6c72d0f6d2e20eceac7ace36bdf79f4e23ba1edab6e104b",
 "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
-"scope-and-plan": "880a8e7f3ec634eed53d9d6c15b5dbe3b61f39452c7aa12da5c44efe34f03a28"
+"scope-and-plan": "bc5476227389c0a8f1ec187ba97267f952529559f949cc5f195e67ad7dc61b2c"
 };
 // ROLE_SHA256_END
 // SHARED_SHA256_BEGIN
@@ -8477,7 +8477,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "1eef32c983b48d530bfa5a2199e7d9af58558ccbf1a2c223f92823739cf5668e";
+const RUN_SHA256 = "25e91f37d11b522e6e7531e02d491e1b26c0cfd1583f2e7abe2c9ebe3184434c";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

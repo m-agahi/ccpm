@@ -395,6 +395,29 @@ test("9.0.23 W2 (third security review): every reported bypass, and a homoglyph,
     assert.equal(f(sec(over), OB), null, JSON.stringify(over));
 });
 
+test("9.0.23 B1 (review of #221): an HTML-written second heading (entity, empty tag, comment) is not eligible; any & < > or backslash asks", () => {
+  const f = fnOf("versionBumpOnly");
+  const L2 = "- Version bump: 9.0.22 -> 9.0.23. Recommended: 9.0.23.";
+  const OB2 = [Object.assign({}, OB[0], { instruction: "Bump the version 9.0.22 -> 9.0.23." })];
+  const base = "# Plan\n\n## Goal\nx\n\n## Open decisions\n" + L2 + "\n\n## Non-goals\nNone.\n\n";
+  // the base plan alone is eligible
+  const ok = sectionsOf(base);
+  assert.equal(ok.version_bump_only_eligible, true);
+  assert.deepEqual(f(asSec(ok), OB2), { from: "9.0.22", to: "9.0.23" });
+  for (const [name, tail] of [
+    ["05 entity", "## Open&#32;decisions\n- Pick DB: pg or mysql?\n"],
+    ["21 empty tag", "## Open deci<b></b>sions\n- Pick?\n"],
+    ["06 comment", "## Open<!-- -->decisions\n- Pick?\n"],
+    ["a backslash escape", "## Open\\ decisions\n- Pick?\n"],
+    ["a lone ampersand", "## Notes\nA & B\n"],
+    ["a lone angle bracket", "## Notes\na > b\n"],
+  ]) {
+    const o = sectionsOf(base + tail);
+    assert.equal(o.version_bump_only_eligible, false, name);
+    assert.equal(f(asSec(o), OB2), null, name);
+  }
+});
+
 test("9.0.23 R (#265): the planner role names the canonical one-line form", () => {
   const sp = readFileSync(join(SCRIPTS_SRC, "..", "roles", "scope-and-plan.md"), "utf8");
   assert.ok(sp.includes("`- Version bump: A.B.C -> A.B.D. Recommended: A.B.D.`"), "the canonical form");
