@@ -124,7 +124,8 @@ import base64, hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile
 #     (no dot segment, no symlink or file on the way, never an existing file, at most 64 KiB, at most 32 files).
 #     Prints {put, args}. The real-tool probe's fixtures.
 #   which <worktree> <names json>: 9.0.20 (#252), for 1 to 4 plain tool names, whether each resolves on the PATH a
-#     run child starts with (no env PATH). Prints {tools: {name: bool}, args, program, digest}; the digest is the
+#     sandbox-run child starts with (no env PATH); 9.0.25 (#264 N3): resolved inside that sandbox (sandbox.py at its
+#     pin), so a PATH dir the sandbox hides or drops never counts; no sandbox: every tool false. Prints {tools: {name: bool}, args, program, digest}; the digest is the
 #     sha256 of the canonical {program, tools, args}, which the workflow checks.
 #   remove <worktree> <tmp>: worktree remove --force, then prune. Prints {removed, args}.
 # 7.3.0 review (M1): run, patch and remove act only on a <tmp> that is a direct child
@@ -405,23 +406,34 @@ elif mode == 'put' and len(args) == 4:
         sys.exit('data must be base64')
     if len(data) > PUT_MAX:
         sys.exit('refusing a fixture over %d bytes: %s' % (PUT_MAX, rel))
-    at = tmp
-    for x in segs[:-1]:
-        at = os.path.join(at, x)
-        if os.path.islink(at) or (os.path.lexists(at) and not os.path.isdir(at)):
-            sys.exit('refusing a fixture path through a symlink or a file: ' + rel)
-    f = os.path.join(tmp, rel)
-    if os.path.lexists(f):
-        sys.exit('refusing a fixture that exists: ' + rel)
-    pd = os.path.join(tmp, PUT_DIR)
-    n = sum(len(fs) for _, _, fs in os.walk(pd)) if os.path.isdir(pd) else 0
-    if n >= PUT_FILES:
-        sys.exit('refusing a fixture: %d files under %s/ already' % (n, PUT_DIR))
-    os.makedirs(os.path.dirname(f), exist_ok=True)
-    if not os.path.realpath(os.path.dirname(f)).startswith(os.path.realpath(pd) + os.sep) and os.path.realpath(os.path.dirname(f)) != os.path.realpath(pd):
+    # 9.0.25 (#264 N7): every check and every mkdir goes through a dir fd opened with O_NOFOLLOW, from <tmp> down, so no
+    # dir is made or entered before it is checked, and a symlink swapped in on the way is refused (no TOCTOU window)
+    walk = []
+    try:
+        fd = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        walk.append(fd)
+        for x in segs[:-1]:
+            try:
+                os.mkdir(x, 0o700, dir_fd=fd)
+            except FileExistsError:
+                pass
+            fd = os.open(x, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            walk.append(fd)
+        pd = os.path.join(tmp, PUT_DIR)
+        n = sum(len(fs) for _, _, fs in os.walk(pd)) if os.path.isdir(pd) and not os.path.islink(pd) else 0
+        if n >= PUT_FILES:
+            sys.exit('refusing a fixture: %d files under %s/ already' % (n, PUT_DIR))
+        try:
+            ffd = os.open(segs[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+        except FileExistsError:
+            sys.exit('refusing a fixture that exists: ' + rel)
+        with os.fdopen(ffd, 'wb') as fh:
+            fh.write(data)
+    except OSError:
         sys.exit('refusing a fixture path through a symlink or a file: ' + rel)
-    with open(f, 'xb') as fh:
-        fh.write(data)
+    finally:
+        for x in walk:
+            os.close(x)
     emit({'put': rel, 'args': args[:3]})
 elif mode == 'which' and len(args) == 2:
     # 9.0.20 (#252): is each tool name on the PATH a sandbox-run child starts with (no env PATH); the workflow
@@ -433,7 +445,40 @@ elif mode == 'which' and len(args) == 2:
         want = None
     if not isinstance(want, list) or not 1 <= len(want) <= 4 or not all(isinstance(x, str) and re.match(r'^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$', x) for x in want):
         sys.exit('names must be a JSON list of 1 to 4 plain tool names')
-    out = {'tools': {n: shutil.which(n, path=_RAW_PATH) is not None for n in want}, 'args': args, 'program': _PROG}
+    # 9.0.25 (#264 N3): resolved INSIDE the sandbox a sandbox-run child gets (sandbox.py at its pin, the same spec fields,
+    # PATH = this program's PATH), so a dir sandbox.py hides or drops never counts. sandbox.py off its pin, no bwrap, a
+    # failed self-check, a timeout or any answer off its shape: every tool is false (fail closed: the probe is not_run)
+    out = {'tools': {n: False for n in want}, 'args': args, 'program': _PROG}
+    try:
+        with open(SBX, 'rb') as fh:
+            pinned = hashlib.sha256(fh.read()).hexdigest() == SANDBOX_SHA256
+    except OSError:
+        pinned = False
+    if pinned:
+        os.makedirs(scratch_of(args[0]), exist_ok=True)
+        sd = tempfile.mkdtemp(prefix='sbx-', dir=scratch_of(args[0]))
+        def lift():
+            # as sandbox-run: the sandbox and the child are not bound by this program's caps
+            for k in (_r.RLIMIT_AS, _r.RLIMIT_CPU):
+                _r.setrlimit(k, (_r.getrlimit(k)[1],) * 2)
+        try:
+            res = os.path.join(sd, 'res.json')
+            py = os.path.realpath(sys.executable)
+            # the snippet sees only the tool names; it prints one JSON object of booleans
+            snip = 'import json,shutil,sys\nprint(json.dumps({n: shutil.which(n) is not None for n in json.loads(sys.argv[1])}))'
+            with open(os.path.join(sd, 'spec.json'), 'w') as fh:
+                json.dump({'worktree': args[0], 'common': common_dir(args[0]), 'cwd': '/', 'argv': [py, '-I', '-S', '-c', snip, json.dumps(want)], 'env': dict(os.environ, PATH=_RAW_PATH), 'git': False, 'check': True, 'result': res}, fh)
+            p = subprocess.run([sys.executable, '-I', SBX, 'run', os.path.join(sd, 'spec.json')], cwd='/', stdin=subprocess.DEVNULL, capture_output=True, timeout=120, preexec_fn=lift)
+            with open(res) as fh:
+                r = json.load(fh)
+            lines = [x for x in p.stdout.decode('utf-8', 'replace').splitlines() if x.strip()]
+            got = json.loads(lines[-1]) if lines else None
+            if r.get('started') is True and r.get('exit') == 0 and isinstance(got, dict) and sorted(got) == sorted(want) and all(v is True or v is False for v in got.values()):
+                out['tools'] = {n: got[n] for n in want}
+        except (OSError, ValueError, subprocess.SubprocessError, SystemExit):
+            pass
+        finally:
+            shutil.rmtree(sd, ignore_errors=True)
     out['digest'] = hashlib.sha256(json.dumps({'program': _PROG, 'tools': out['tools'], 'args': args}, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
     print(json.dumps(out, ensure_ascii=False))
     sys.exit(0)

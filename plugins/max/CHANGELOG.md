@@ -1,5 +1,38 @@
 # Changelog
 
+## [9.0.25] - 2026-12-27
+
+### Fixed
+
+Real-tool probe hardening after the review of 9.0.20 (yaadgaar `#264`). No gate, freeze, hash, digest or stop gets
+weaker (ADR-1822): the probe still only adds loop-backs, and a probe that cannot run is still `not_run` (ADR-1843).
+
+- N1: the engine numbers the probe's fixtures `f1`..`fN` by index. The agent's own fixture ids (still checked against
+  their schema) never reach the gate log, the result (`proposed_plan_change`, `plan_findings`) or another prompt.
+- N2: after a probe-caused re-plan (`withheld`), the re-plan's plan-audit and plan-sweep text is never put into a
+  gate line or a halt message: the advisory lines, the refusal stop and the sweep warnings give a finding count and
+  the plan's own criterion ids only. Verdicts and stops do not change. The 9.0.20 claim that a plan finding's text
+  reaches "the re-planner and its audit only" was not accurate: the README now names what stays exposed (the
+  re-plan's `tldr`, `plan_diff`, criteria text, plan doc and `memory_notes`, which reach the result, the confirm ask
+  and the PR as in any re-plan; the same holds for a code-judge `plan_wrong`).
+- N3: `scratch_copy.py which` resolves each tool inside the sandbox a `sandbox-run` child gets (`sandbox.py` at its
+  pin, the same spec fields, `PATH` the program's own). A tool that only a PATH dir the sandbox hides or drops holds
+  is `false`. `sandbox.py` off its pin, no bwrap, a failed self-check, a timeout or an answer off its shape gives
+  `false` for every tool, so the probe is `not_run` ("tool absent or not visible in the sandbox"). The output keys
+  and the digest do not change.
+- N4: a re-plan that keeps a wrapped tool but moves its `program` is a relaxed re-plan (`wraps_tools moved <tool>`,
+  the old sealed tool name only), in a plan round and in a build-mode re-plan.
+- N5: the `roundNeed` comment says it is 2 high after update-branch (conservative), not "the same sum as reserve()".
+- N6: a plan whose sealed `wraps_tools` is null records `tool_probe` as `n/a` (an engine-only status, not in
+  `GATE_STATUS`) and leaves it out of `gates_not_run`, so the `GATES_PREFIX` warning no longer fires for it. A ref
+  sealed before 9.0.20 (no key) and a round after update-branch stay `not_run`.
+- N7: `scratch_copy.py put` creates the fixture dirs and the file through dir fds opened with `O_NOFOLLOW`
+  (`O_CREAT|O_EXCL` for the file), with no `makedirs` before a check.
+- N8: the plan's `fleet_size.est_agents` adds the probe and its hasher (2) per code round (`est_rounds + 1`) when
+  `wraps_tools` is set.
+- The root README counts thirteen role prompts (it said eleven); the plugin README's preflight text says thirteen
+  role files (it said twelve). A historical note in the plugin README names 9.0.22 again.
+
 ## [9.0.24] - 2026-12-27
 
 ### Changed

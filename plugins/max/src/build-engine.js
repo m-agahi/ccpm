@@ -172,7 +172,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "9.0.24";
+const FLEET_VERSION = "9.0.25";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "max";
 // ONLY_ENGINE_BEGIN
@@ -414,6 +414,8 @@ const SCRIPT_FINDINGS_GATES = { status: "not_run", reason: "fleet v2: the top le
 const TOOL_PROBE_NOT_RUN = { status: "not_run", reason: "the plan declares no wrapped tool" };
 const GATE_DEFAULTS = [["mutation", SCRIPT_FINDINGS_NOT_RUN], ["coverage", SCRIPT_FINDINGS_NOT_RUN], ["security_scan", SCRIPT_FINDINGS_NOT_RUN], ["held_out", HELD_OUT_NOT_RUN], ["tool_probe", TOOL_PROBE_NOT_RUN]];
 const GATE_STATUS = ["ran", "partial", "not_run"];
+// 9.0.25 (yaadgaar #264 N6): the engine's own status of a gate that does not apply (never a program's: not in GATE_STATUS)
+const PROBE_NA = "n/a";
 const GATES3 = ["coverage", "mutation", "security_scan"];
 // ONLY_RUN_END
 const MUTANT_TARGETS = ["tests", "code", "equivalent"];
@@ -1182,7 +1184,8 @@ function stripHeldOut(v) {
 // 8.0.0 (G1): derived from state.gates; a partial or not_run result of this round gives its own reason
 function gatesNotRun(judgeList) {
   const now = (g) => (state.gates[g] && state.gates[g].round === state.rounds.code ? state.gates[g] : null);
-  const defaults = GATE_DEFAULTS.filter(([g]) => !now(g) || now(g).status !== "ran").map(([g, d]) => ({ gate: g, reason: now(g) ? now(g).reason : d.reason }));
+  // 9.0.25 (yaadgaar #264 N6): a gate this round records as n/a (engine-only status) is not applicable: not listed
+  const defaults = GATE_DEFAULTS.filter(([g]) => !now(g) || (now(g).status !== "ran" && now(g).status !== PROBE_NA)).map(([g, d]) => ({ gate: g, reason: now(g) ? now(g).reason : d.reason }));
   // the union
   const list = Array.isArray(judgeList) ? judgeList.filter((g) => g && typeof g === "object") : [];
   return list.concat(defaults.filter((d) => !list.some((g) => g.gate === d.gate)));
@@ -1588,10 +1591,18 @@ function wrapsToolsOf(w) {
   return Array.isArray(w) && w.length && !wrapsToolsProblem(w) ? w.map((e) => ({ tool: e.tool, program: e.program })) : null;
 }
 // ONLY_ENGINE_BEGIN
-// the wrapped tools a later plan drops (each a relaxed re-plan)
+// the wrapped tools a later plan drops (each a relaxed re-plan). 9.0.25 (yaadgaar #264 N4): a kept tool whose program
+// moves is relaxed too ("wraps_tools moved <tool>"); only the old sealed tool name is named, never the new path (planner text)
 function wrapsDropped(before, after) {
-  const now = (Array.isArray(after) ? after : []).map((e) => e && e.tool);
-  return (Array.isArray(before) ? before : []).map((e) => e && e.tool).filter((x) => typeof x === "string" && now.indexOf(x) < 0).map((x) => "wraps_tools dropped " + x);
+  const now = (Array.isArray(after) ? after : []).filter((e) => e && typeof e === "object");
+  const out = [];
+  for (const e of Array.isArray(before) ? before : []) {
+    if (!e || typeof e.tool !== "string") continue;
+    const k = now.find((x) => x.tool === e.tool);
+    if (!k) out.push("wraps_tools dropped " + e.tool);
+    else if (k.program !== e.program) out.push("wraps_tools moved " + e.tool);
+  }
+  return out;
 }
 // ONLY_ENGINE_END
 function testCmdProblem(tc) {
@@ -2052,7 +2063,7 @@ const PROGRAM_SHA256 = {
   "runner_cfg": "b93b83358a0b701eb365a3123f1538477eed10e55187cf9f770da12b0a7d5657",
   "runtime_docs": "b92a6e5a65ecfce2bb791ac7c72123fc1fab30241e2e2b3808ffb96c0b052708",
   "sandbox": "4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b",
-  "scratch_copy": "d8c98177c1bdd8532531dbec336473ad582fbd8baf7291f4f71e6f3f1f3a1625",
+  "scratch_copy": "50e08ef45647c422293c2250d8f27118601e096f1817c477ef3239da6930cec9",
   "script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
   "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
   "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
@@ -6070,7 +6081,8 @@ async function toolProbe(tools, rk, inputs, pre, worktree, files) {
     !!tc.tools && typeof tc.tools === "object" && !Array.isArray(tc.tools) && canonical(Object.keys(tc.tools).sort()) === canonical(names) && names.every((n) => typeof tc.tools[n] === "boolean");
   if (!tcOk) bad("no digest-checked tool check (scratch_copy.py which on " + names.join(", ") + ")");
   const absent = names.filter((n) => tc.tools[n] !== true);
-  if (absent.length) return set("not_run", "tool absent: " + absent.join(", "));
+  // 9.0.25 (yaadgaar #264 N3): which resolves each tool inside the sandbox sandbox-run uses (all false when it cannot)
+  if (absent.length) return set("not_run", "tool absent or not visible in the sandbox: " + absent.join(", "));
   const fx = r.fixtures;
   if (!Array.isArray(fx) || fx.length > PROBE_MAX_FIXTURES) bad("fixtures must be a list of at most " + PROBE_MAX_FIXTURES);
   const ids = [];
@@ -6081,13 +6093,16 @@ async function toolProbe(tools, rk, inputs, pre, worktree, files) {
     if (!ok) bad("fixture " + i + " is off the schema");
     ids.push(f.id);
   });
+  // 9.0.25 (yaadgaar #264 N1): the engine numbers the fixtures f1..fN by index; the agent's own id (checked above) is
+  // never logged, returned or put into another prompt
+  const eid = (f) => "f" + (fx.indexOf(f) + 1);
   const wrong = fx.filter((f) => f.result === "wrong");
   const ran = fx.filter((f) => f.result !== "not_run");
   if (wrong.length) {
-    set("failed", wrong.length + " wrong fixture(s): " + wrong.map((f) => f.id + " (" + f.shape + ")").join(", "));
-    // fixture and shape (checked above) let replan() log and return fixed text only; finding goes to the coder or planner
-    const routed = (f) => ({ target: f.target, criterion: null, finding: "real-tool probe: fixture " + f.id + " (" + f.shape + "): " + f.finding.trim(), fixture: f.id, shape: f.shape });
-    return { code: wrong.filter((f) => f.target === "code").map(routed), plan: wrong.filter((f) => f.target === "plan").map(routed), ids: wrong.map((f) => f.id) };
+    set("failed", wrong.length + " wrong fixture(s): " + wrong.map((f) => eid(f) + " (" + f.shape + ")").join(", "));
+    // fixture and shape (engine id; shape checked above) let replan() log and return fixed text only
+    const routed = (f) => ({ target: f.target, criterion: null, finding: "real-tool probe: fixture " + eid(f) + " (" + f.shape + "): " + f.finding.trim(), fixture: eid(f), shape: f.shape });
+    return { code: wrong.filter((f) => f.target === "code").map(routed), plan: wrong.filter((f) => f.target === "plan").map(routed), ids: wrong.map(eid) };
   }
   if (ran.length < PROBE_MIN_RAN) return set("not_run", ran.length + " of " + fx.length + " fixture(s) ran (at least " + PROBE_MIN_RAN + " must)");
   set("ran", ran.length + " of " + fx.length + " fixture(s) ran: " + ran.map((f) => f.shape).join(", "));
@@ -7571,6 +7586,15 @@ function afterRounds(ctx) {
 // every plan-findings round ends here: a re-plan round, or a stop with options when a finding is
 // human_only (set by its script producer), the round repeats the one before, or the rounds are spent
 // 9.0.2 (#126 car 3): eid "plan.secret" for the secret-path round (ctx.secretRound stays set in later rounds)
+// 9.0.25 (yaadgaar #264 N2): a re-plan after a real-tool probe finding (ctx.withheld): the planner and plan-audit read
+// that finding, which may quote output of the code under test, and can echo it. A gate line or a halt message then
+// gets the count and the plan's own criterion ids only (the verdicts and stops do not change)
+const WITHHELD_NOTE = "text withheld (a re-plan after a real-tool probe finding)";
+function withheldText(findings, plan) {
+  const ids = (plan && Array.isArray(plan.criteria) ? plan.criteria : []).map((c) => c && c.id).filter((x) => typeof x === "string" && CRIT_ID_RE.test(x));
+  const named = Array.from(new Set(findings.map((f) => f && f.criterion).filter((x) => ids.indexOf(x) >= 0)));
+  return findings.length + " finding(s)" + (named.length ? " (" + named.join(", ") + ")" : "") + "; " + WITHHELD_NOTE;
+}
 function planFindingsStop(cls, ctx, planPath, what, findings, rawMap, plan, stopGate, fallback, eid) {
   const r = ctx.auditRound || 0;
   const fp = (state.planFp = findingsFp(what, findings.length ? findings : [{ finding: fallback || what }]));
@@ -7583,12 +7607,13 @@ function planFindingsStop(cls, ctx, planPath, what, findings, rawMap, plan, stop
     const shown = findings.slice(0, 10).map((f) => (f.criterion ? f.criterion + ": " : "") + f.finding);
     const syms = Array.from(new Set(human.map((f) => f.symbol).filter(Boolean)));
     // PR #110 review M3: only identifier-shaped names (a plan-audit finding is LLM text)
-    const named = Array.from(new Set(findings.map((f) => f.symbol || f.criterion).filter((x) => typeof x === "string" && (SYMBOL_RE.test(x) || CRIT_ID_RE.test(x))))).slice(0, 5);
+    const named = ctx.withheld ? [] : Array.from(new Set(findings.map((f) => f.symbol || f.criterion).filter((x) => typeof x === "string" && (SYMBOL_RE.test(x) || CRIT_ID_RE.test(x))))).slice(0, 5);
     state.options = [
       human.length ? "edit the task so the plan does not change " + (syms.join(", ") || "what the findings name") + " (narrower names or a smaller scope), then run plan again" : "edit the task text to settle these findings" + (named.length ? " (" + named.join(", ") + ")" : "") + ", then run plan again",
       "make the change outside the fleet, as a direct reviewed PR",
       "drop the task",
     ];
+    if (ctx.withheld) halt(cls, "needs_human", what + why + ": " + withheldText(findings, plan) + afterRounds(ctx), stopGate || "plan");
     halt(cls, "needs_human", what + why + ": " + (shown.join("; ") || fallback || what) + (findings.length > shown.length ? "; and " + (findings.length - shown.length) + " more" : "") + afterRounds(ctx), stopGate || "plan");
   };
   if (!human.length && !same && r < ctx.maxRounds) {
@@ -7896,17 +7921,20 @@ async function planAndAudit(ctx0) {
     return planFindingsStop("j", ctx, planPath, "plan-audit verdict " + audit.verdict, (audit.routed_findings || []).map(({ human_only, ...f }) => f), plan.changed_symbols, plan, "audit", audit.reason || audit.verdict);
   if (audit.verdict !== "approve") {
     const first = (audit.routed_findings || []).slice(0, 3).map((f) => (f.criterion || "-") + ": " + f.finding);
+    const vtext = ctx.withheld ? (VERDICTS["plan-audit"].indexOf(audit.verdict) >= 0 ? audit.verdict : "off the schema") + ": " + withheldText(audit.routed_findings || [], plan) : (audit.verdict || "missing") + (first.length ? ": " + first.join("; ") : "");
     halt(audit.verdict ? J_TASK : "s",
       audit.verdict ? "needs_human" : "failed",
-      "plan-audit verdict " + (audit.verdict || "missing") + (first.length ? ": " + first.join("; ") : "") + afterRounds(ctx),
+      "plan-audit verdict " + vtext + afterRounds(ctx),
       "audit",
     );
   }
   gate("plan-audit: approve" + (rs ? " (checkpoint of run " + rs.run + ")" : ""));
   // the audited checkpoint; the held-out examples and criteria stay in memory (parkOnStop stores the examples)
   state.audited = { plan: raw, sha: dc.plan_sha256, path: planPath, round: ctx.auditRound || 0, prior: ctx.priorRound || null, fp: ctx.lastFp || null, seen: ctx.seen, ex: plan[HELD_OUT_KEY] || [], criteria, held: rs ? rs.held : undefined };
+  const adv = (audit.routed_findings || []).filter((f) => f && typeof f.finding === "string");
+  if (ctx.withheld && adv.length) gate("plan-audit advisory finding (approve): " + withheldText(adv, plan));
   for (const f of audit.routed_findings || [])
-    if (f && typeof f.finding === "string") gate("plan-audit advisory finding (approve): " + (f.criterion || "-") + ": " + f.finding);
+    if (!ctx.withheld && f && typeof f.finding === "string") gate("plan-audit advisory finding (approve): " + (f.criterion || "-") + ": " + f.finding);
   // 7.4.0 (#60 step 3, Max Q3 (a)+(c)): a planned gate path or touches_gate: the sweep on the plan, before the seal
   // review B-M3: the planned paths only (files, test files, occurrences with a criterion), never a caller occurrence
   const gt = planScopePaths(planFacts, criteria).filter((p) => GATE_PATH_RE.test(p));
@@ -7916,12 +7944,12 @@ async function planAndAudit(ctx0) {
     const sw = await callRole("gate-change-nonweakening-sweep", "role:gate-change-nonweakening-sweep:plan" + sfx, Object.assign({}, ctx.common, { mode: "plan", base_ref: ctx.baseRef, criteria, plan_path: planPath, brief: ctx.brief }, aEnv), "Plan");
     // review B-M3: a sweep that did not finish, or an unmeasured unit, is a warning (the post-PR sweep decides), never a plan halt
     const um = sw && sw.status === "ok" && Array.isArray(sw.units) ? sw.units.find((u) => !u || typeof u !== "object" || u.shipped_refuses == null || u.new_refuses == null) : null;
-    if (!sw || sw.status !== "ok" || !Array.isArray(sw.units)) gate("warning: plan sweep did not finish (" + logPath((sw && sw.reason) || "no result") + "); the post-PR sweep decides");
+    if (!sw || sw.status !== "ok" || !Array.isArray(sw.units)) gate("warning: plan sweep did not finish (" + (ctx.withheld ? WITHHELD_NOTE : logPath((sw && sw.reason) || "no result")) + "); the post-PR sweep decides");
     else if (sw.verdict === "weakening") {
       const loose = sw.units.filter((u) => u && u.shipped_refuses === true && u.new_refuses === false);
       const fs = (loose.length ? loose : [{ unit: "(see the sweep units)", mutation: sw.reason }]).map((u) => ({ criterion: null, finding: "planned gate accepts " + u.unit + " (" + u.mutation + ") that the shipped gate refuses; make it an Open decision citing the brief, or keep the refusal" }));
       return planFindingsStop("s", ctx, planPath, "plan sweep verdict weakening", fs, plan.changed_symbols, plan, "intent");
-    } else if (um !== undefined) gate("warning: plan sweep unit " + logPath(um && um.unit != null ? um.unit : "?") + " not measured (" + logPath(um && um.mutation != null ? um.mutation : "no reason given") + "); the post-PR sweep decides");
+    } else if (um !== undefined) gate("warning: plan sweep unit " + (ctx.withheld ? "(" + WITHHELD_NOTE + ")" : logPath(um && um.unit != null ? um.unit : "?") + " not measured (" + logPath(um && um.mutation != null ? um.mutation : "no reason given") + ")") + "; the post-PR sweep decides");
     else gate("plan sweep: " + sw.verdict + " (" + sw.units.length + " unit(s))");
   }
   const testable = testableOf(criteria);
@@ -7943,7 +7971,9 @@ async function planAndAudit(ctx0) {
     tldr: plan.tldr.trim(),
     fleetSize: {
       criteria: testable.length,
-      est_agents: typeof est.agents === "number" ? est.agents : null,
+      // 9.0.25 (yaadgaar #264 N8): + the real-tool probe and its fp-post hasher (2) per code round (est_rounds fix
+      // rounds: est_rounds + 1 code rounds, 1 when not given) when wraps_tools is set
+      est_agents: typeof est.agents === "number" ? est.agents + (planFacts.wraps_tools ? 2 * ((typeof est.rounds === "number" && est.rounds >= 0 ? Math.floor(est.rounds) : 0) + 1) : 0) : null,
       est_rounds: typeof est.rounds === "number" ? est.rounds : null,
     },
     // how a re-plan round relaxed round 0 (empty: none)
@@ -9691,6 +9721,9 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   if (wrapsToolsProblem(pf.wraps_tools)) halt("s", "needs_human", "plan ref wraps_tools refused: " + wrapsToolsProblem(pf.wraps_tools), "commands");
   const wrapsTools = wrapsToolsOf(pf.wraps_tools);
   const probeOff = wrapsTools ? null : "wraps_tools" in pf ? TOOL_PROBE_NOT_RUN.reason : "a plan ref sealed with no wraps_tools key (before the probe)";
+  // 9.0.25 (yaadgaar #264 N6): a plan that declares no wrapped tool (plan-audit checked it): the probe is not applicable,
+  // n/a, never in gates_not_run. A ref sealed before 9.0.20 (no key, nothing checked) stays not_run (fail closed)
+  const probeNa = !wrapsTools && "wraps_tools" in pf;
   const shortPath = isShortPath(planFacts);
   state.path = shortPath ? "short" : "full";
   const maxTestRounds = shortPath ? MAX_SHORT_TEST_ROUNDS : MAX_TEST_ROUNDS;
@@ -11624,8 +11657,10 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   // review of #217: a code judge of this build named pre-existing suite failures: no later suite retry. It only skips
   // work (the red record still goes to the judge, and an approve on it still stops); it never leads to a commit
   let preNamed = false;
-  // the capped agents a code round reserves (the same sum as its reserve() call below; the retry pass checks it)
-  // 9.0.20 (yaadgaar #252): + the real-tool probe and its fp-post hasher (2) when it runs
+  // the capped agents a code round reserves (the retry pass checks it). It is the sum of the reserve() call below as the
+  // build starts; 9.0.20 (yaadgaar #252): + the real-tool probe and its fp-post hasher (2) when wraps_tools is set.
+  // 9.0.25 (yaadgaar #264 N5): it is computed once, so after update-branch (updRound, no probe) it is 2 high: the retry
+  // check then asks for more headroom than the round reserves (conservative, never less)
   const roundNeed = 11 + (planFacts.changed_symbols ? 1 : 0) + (scriptPathsOf(planFacts.repo_obligations).length ? 1 : 0) + (wrapsTools && !updRound ? 2 : 0);
   try {
     for (;;) {
@@ -12098,7 +12133,10 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       // 9.0.20 (yaadgaar #252): the real-tool probe of the approved tree, after every scripted gate and the hook gate
       // (nothing red reaches it), before the commit. It can only add red: a wrong fixture is plan_wrong (target plan,
       // first) or fix_code (target code) under the existing caps; a not_run never stops the commit
-      if (!wrapsTools || updRound) {
+      if (probeNa) {
+        state.gates.tool_probe = { status: PROBE_NA, reason: TOOL_PROBE_NOT_RUN.reason, findings: [], round: state.rounds.code };
+        gate("gate tool_probe: " + PROBE_NA + " (" + TOOL_PROBE_NOT_RUN.reason + ")");
+      } else if (!wrapsTools || updRound) {
         state.gates.tool_probe = { status: "not_run", reason: updRound ? "not run on the forge's merge after update-branch" : probeOff, findings: [], round: state.rounds.code };
       } else {
         const pr = await toolProbe(wrapsTools, rk, Object.assign({}, common, { criteria, test_cmd: planFacts.test_cmd, plan_commit: planBase, code_tree: codeTree }), jc.state, mainWt, hashedFiles);
@@ -12335,7 +12373,9 @@ async function replan(ctx) {
   const who = ctx.source || "code-judge";
   if (!ctx.findings.length) halt("s", "needs_human", who + " verdict plan_wrong without a plan finding");
   // 9.0.20 (yaadgaar #252, security review): a real-tool probe finding may quote output of the code under test: the
-  // gate log and the result get fixed text (fixture id, shape) only; the full text goes to the planner's brief only
+  // gate log and the result get fixed text (engine fixture id, shape) here. The full text goes into the re-plan brief,
+  // so the planner and plan-audit read it and can echo it: 9.0.25 (yaadgaar #264 N2) withholds their text from gate
+  // lines and halt messages (withheld); tldr, plan_diff, the criteria and the plan doc still reach the result and the PR
   const probeText = (f) => "real-tool probe: fixture " + f.fixture + " (" + f.shape + "): finding text withheld (it may quote output of the code under test); the re-plan's plan_diff says what changed";
   const proposed = who === "tool-probe" ? ctx.findings.map(probeText) : proposedChanges(ctx.findings, gate);
   gate(who + " verdict plan_wrong: " + proposed.join("; "));
@@ -12372,6 +12412,8 @@ async function replan(ctx) {
     // 8.9.14 (yaadgaar #119): the build's runtime-doc list (read at verify, before any role)
     runtimeDocs,
     suffix: ":replan",
+    // 9.0.25 (yaadgaar #264 N2): no probe finding text echoed into a gate line or a halt message
+    withheld: who === "tool-probe",
     maxRounds: 0,
   });
   // 9.0.20 (yaadgaar #252): a re-plan that drops a wrapped tool of the old ref is a relaxed re-plan (sealed below)
@@ -13074,7 +13116,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "ad473284a87b701710d87a4dbe44d2aae37e5823728da20b7c8530d91f1941cd";
+const RUN_SHA256 = "7d3e697dc01b73e4dbc057d275ac75b68ad9e9fde500d6c60cf75e6690ff6cd1";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

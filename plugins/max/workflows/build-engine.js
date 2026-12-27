@@ -110,7 +110,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.24";
+const FLEET_VERSION="9.0.25";
 const PLUGIN_NAME="max";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -1167,8 +1167,15 @@ function wrapsToolsOf(w){
 return Array.isArray(w)&&w.length&&!wrapsToolsProblem(w)?w.map((e)=>({tool:e.tool,program:e.program})):null;
 }
 function wrapsDropped(before,after){
-const now=(Array.isArray(after)?after:[]).map((e)=>e&&e.tool);
-return(Array.isArray(before)?before:[]).map((e)=>e&&e.tool).filter((x)=>typeof x==="string"&&now.indexOf(x)<0).map((x)=>"wraps_tools dropped "+x);
+const now=(Array.isArray(after)?after:[]).filter((e)=>e&&typeof e==="object");
+const out=[];
+for(const e of Array.isArray(before)?before:[]){
+if(!e||typeof e.tool!=="string")continue;
+const k=now.find((x)=>x.tool===e.tool);
+if(!k)out.push("wraps_tools dropped "+e.tool);
+else if(k.program!==e.program)out.push("wraps_tools moved "+e.tool);
+}
+return out;
 }
 function testCmdProblem(tc){
 const cmd=tc&&tc.command;
@@ -1477,7 +1484,7 @@ const PROGRAM_SHA256 = {
 "runner_cfg": "b93b83358a0b701eb365a3123f1538477eed10e55187cf9f770da12b0a7d5657",
 "runtime_docs": "b92a6e5a65ecfce2bb791ac7c72123fc1fab30241e2e2b3808ffb96c0b052708",
 "sandbox": "4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b",
-"scratch_copy": "d8c98177c1bdd8532531dbec336473ad582fbd8baf7291f4f71e6f3f1f3a1625",
+"scratch_copy": "50e08ef45647c422293c2250d8f27118601e096f1817c477ef3239da6930cec9",
 "script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
@@ -5268,6 +5275,12 @@ function afterRounds(ctx){
 const n=ctx.auditRound||0;
 return n?" (after "+n+" re-plan round"+(n===1?"":"s")+")":"";
 }
+const WITHHELD_NOTE="text withheld (a re-plan after a real-tool probe finding)";
+function withheldText(findings,plan){
+const ids=(plan&&Array.isArray(plan.criteria)?plan.criteria:[]).map((c)=>c&&c.id).filter((x)=>typeof x==="string"&&CRIT_ID_RE.test(x));
+const named=Array.from(new Set(findings.map((f)=>f&&f.criterion).filter((x)=>ids.indexOf(x)>=0)));
+return findings.length+" finding(s)"+(named.length?" ("+named.join(", ")+")":"")+"; "+WITHHELD_NOTE;
+}
 function planFindingsStop(cls,ctx,planPath,what,findings,rawMap,plan,stopGate,fallback,eid){
 const r=ctx.auditRound||0;
 const fp=(state.planFp=findingsFp(what,findings.length?findings:[{finding:fallback||what}]));
@@ -5279,12 +5292,13 @@ const end=(why)=>{
 noteRound(r,what,stripHeldOut(findings),roundSnapshot(plan),(ctx.priorRound&&ctx.priorRound.symbols)||[]);
 const shown=findings.slice(0,10).map((f)=>(f.criterion?f.criterion+": ":"")+f.finding);
 const syms=Array.from(new Set(human.map((f)=>f.symbol).filter(Boolean)));
-const named=Array.from(new Set(findings.map((f)=>f.symbol||f.criterion).filter((x)=>typeof x==="string"&&(SYMBOL_RE.test(x)||CRIT_ID_RE.test(x))))).slice(0,5);
+const named=ctx.withheld?[]:Array.from(new Set(findings.map((f)=>f.symbol||f.criterion).filter((x)=>typeof x==="string"&&(SYMBOL_RE.test(x)||CRIT_ID_RE.test(x))))).slice(0,5);
 state.options=[
 human.length?"edit the task so the plan does not change "+(syms.join(", ")||"what the findings name")+" (narrower names or a smaller scope), then run plan again":"edit the task text to settle these findings"+(named.length?" ("+named.join(", ")+")":"")+", then run plan again",
 "make the change outside the fleet, as a direct reviewed PR",
 "drop the task",
 ];
+if(ctx.withheld)halt(cls,"needs_human",what+why+": "+withheldText(findings,plan)+afterRounds(ctx),stopGate||"plan");
 halt(cls,"needs_human",what+why+": "+(shown.join("; ")||fallback||what)+(findings.length>shown.length?"; and "+(findings.length-shown.length)+" more":"")+afterRounds(ctx),stopGate||"plan");
 };
 if(!human.length&&!same&&r<ctx.maxRounds){
@@ -5536,28 +5550,31 @@ if(refusal)
 return planFindingsStop("j",ctx,planPath,"plan-audit verdict "+audit.verdict,(audit.routed_findings||[]).map(({human_only,...f})=>f),plan.changed_symbols,plan,"audit",audit.reason||audit.verdict);
 if(audit.verdict!=="approve"){
 const first=(audit.routed_findings||[]).slice(0,3).map((f)=>(f.criterion||"-")+": "+f.finding);
+const vtext=ctx.withheld?(VERDICTS["plan-audit"].indexOf(audit.verdict)>=0?audit.verdict:"off the schema")+": "+withheldText(audit.routed_findings||[],plan):(audit.verdict||"missing")+(first.length?": "+first.join("; "):"");
 halt(audit.verdict?J_TASK:"s",
 audit.verdict?"needs_human":"failed",
-"plan-audit verdict "+(audit.verdict||"missing")+(first.length?": "+first.join("; "):"")+afterRounds(ctx),
+"plan-audit verdict "+vtext+afterRounds(ctx),
 "audit",
 );
 }
 gate("plan-audit: approve"+(rs?" (checkpoint of run "+rs.run+")":""));
 state.audited={plan:raw,sha:dc.plan_sha256,path:planPath,round:ctx.auditRound||0,prior:ctx.priorRound||null,fp:ctx.lastFp||null,seen:ctx.seen,ex:plan[HELD_OUT_KEY]||[],criteria,held:rs?rs.held:undefined};
+const adv=(audit.routed_findings||[]).filter((f)=>f&&typeof f.finding==="string");
+if(ctx.withheld&&adv.length)gate("plan-audit advisory finding (approve): "+withheldText(adv,plan));
 for(const f of audit.routed_findings||[])
-if(f&&typeof f.finding==="string")gate("plan-audit advisory finding (approve): "+(f.criterion||"-")+": "+f.finding);
+if(!ctx.withheld&&f&&typeof f.finding==="string")gate("plan-audit advisory finding (approve): "+(f.criterion||"-")+": "+f.finding);
 const gt=planScopePaths(planFacts,criteria).filter((p)=>GATE_PATH_RE.test(p));
 if(plan.touches_gate===true||gt.length){
 gate("plan sweep triggered ("+(plan.touches_gate===true?"touches_gate":"")+(gt.length?" paths "+logPath(gt.join(", ")):"")+")");
 await pathRecheck("sweep:plan"+sfx,"Plan");
 const sw=await callRole("gate-change-nonweakening-sweep","role:gate-change-nonweakening-sweep:plan"+sfx,Object.assign({},ctx.common,{mode:"plan",base_ref:ctx.baseRef,criteria,plan_path:planPath,brief:ctx.brief},aEnv),"Plan");
 const um=sw&&sw.status==="ok"&&Array.isArray(sw.units)?sw.units.find((u)=>!u||typeof u!=="object"||u.shipped_refuses==null||u.new_refuses==null):null;
-if(!sw||sw.status!=="ok"||!Array.isArray(sw.units))gate("warning: plan sweep did not finish ("+logPath((sw&&sw.reason)||"no result")+"); the post-PR sweep decides");
+if(!sw||sw.status!=="ok"||!Array.isArray(sw.units))gate("warning: plan sweep did not finish ("+(ctx.withheld?WITHHELD_NOTE:logPath((sw&&sw.reason)||"no result"))+"); the post-PR sweep decides");
 else if(sw.verdict==="weakening"){
 const loose=sw.units.filter((u)=>u&&u.shipped_refuses===true&&u.new_refuses===false);
 const fs=(loose.length?loose:[{unit:"(see the sweep units)",mutation:sw.reason}]).map((u)=>({criterion:null,finding:"planned gate accepts "+u.unit+" ("+u.mutation+") that the shipped gate refuses; make it an Open decision citing the brief, or keep the refusal"}));
 return planFindingsStop("s",ctx,planPath,"plan sweep verdict weakening",fs,plan.changed_symbols,plan,"intent");
-}else if(um!==undefined)gate("warning: plan sweep unit "+logPath(um&&um.unit!=null?um.unit:"?")+" not measured ("+logPath(um&&um.mutation!=null?um.mutation:"no reason given")+"); the post-PR sweep decides");
+}else if(um!==undefined)gate("warning: plan sweep unit "+(ctx.withheld?"("+WITHHELD_NOTE+")":logPath(um&&um.unit!=null?um.unit:"?")+" not measured ("+logPath(um&&um.mutation!=null?um.mutation:"no reason given")+")")+"; the post-PR sweep decides");
 else gate("plan sweep: "+sw.verdict+" ("+sw.units.length+" unit(s))");
 }
 const testable=testableOf(criteria);
@@ -5577,7 +5594,7 @@ planDiff:plan.plan_diff.slice(),
 tldr:plan.tldr.trim(),
 fleetSize:{
 criteria:testable.length,
-est_agents:typeof est.agents==="number"?est.agents:null,
+est_agents:typeof est.agents==="number"?est.agents+(planFacts.wraps_tools?2*((typeof est.rounds==="number"&&est.rounds>=0?Math.floor(est.rounds):0)+1):0):null,
 est_rounds:typeof est.rounds==="number"?est.rounds:null,
 },
 relaxed:ctx.relaxed||[],
@@ -6601,6 +6618,7 @@ remoteSlug,
 remoteUrl,
 runtimeDocs,
 suffix:":replan",
+withheld:who==="tool-probe",
 maxRounds:0,
 });
 const wdr=wrapsDropped(ref.plan_facts.wraps_tools,p.planFacts.wraps_tools);
@@ -6973,7 +6991,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "ad473284a87b701710d87a4dbe44d2aae37e5823728da20b7c8530d91f1941cd";
+const RUN_SHA256 = "7d3e697dc01b73e4dbc057d275ac75b68ad9e9fde500d6c60cf75e6690ff6cd1";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

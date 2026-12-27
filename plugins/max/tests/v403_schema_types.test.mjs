@@ -323,7 +323,10 @@ const READS = {
   // 9.0.20 (#252): the planner's wraps_tools (also the sealed plan_facts copy, the same shape)
   wrapsToolsProblem: { "w array": SP + "wraps_tools", "e object": SP + "wraps_tools[]", "e array": "parsed: a guard that refuses an array entry (the schema types it object)", "e.tool string": SP + "wraps_tools[].tool", "e.tool string-re": SP + "wraps_tools[].tool", "e.program string": SP + "wraps_tools[].program" },
   wrapsToolsOf: { "w array": SP + "wraps_tools" },
-  wrapsDropped: { "before array": "parsed: a sealed plan_facts.wraps_tools or a round snapshot (wrapsToolsOf output)", "after array": "parsed: wrapsToolsOf output", "x string": PARSED_LOCAL },
+  // 9.0.25 (#264 N4): each old entry by tool, and its program against the kept entry's
+  wrapsDropped: { "before array": "parsed: a sealed plan_facts.wraps_tools or a round snapshot (wrapsToolsOf output)", "after array": "parsed: wrapsToolsOf output", "e object": "parsed: wrapsToolsOf output", "e.tool string": "parsed: a sealed plan_facts.wraps_tools or a round snapshot (wrapsToolsOf output)" },
+  // 9.0.25 (#264 N2): the plan's own criterion ids, the only text a withheld stop names
+  withheldText: { "plan.criteria array": SP + "criteria", "x string": "parsed: a plan criterion id, checked here", "x string-re": "parsed: a plan criterion id, checked here" },
   // 9.0.20 (#252): the real-tool probe's answer; tool_check.tools is read only after its digest, pin and args check
   toolProbe: {
     "n string-re": PARSED_LOCAL,
@@ -871,7 +874,7 @@ const READS = {
     // 6.0.0 (ledger 2042): the component fallback, a slug of the remote name
     "fb string-re": PARSED_LOCAL,
     // release review of #48: an approving audit's advisory findings go to the gate log
-    "f.finding string": "role:plan-audit:routed_findings[].finding",
+    "f.finding string": ["role:plan-audit:routed_findings[].finding", 2],
     "plan.plan_path string": SP + "plan_path",
     // 7.3.0 (#33)
     "plan.merge_after string": SP + "merge_after",
@@ -904,7 +907,8 @@ const READS = {
     "plan.fleet_estimate object": SP + "fleet_estimate",
     "est.criteria number": SP + "fleet_estimate.criteria",
     "est.agents number": SP + "fleet_estimate.agents",
-    "est.rounds number": SP + "fleet_estimate.rounds",
+    // 9.0.25 (#264 N8): also the probe's agents per code round
+    "est.rounds number": [SP + "fleet_estimate.rounds", 2],
   },
   isShortPath: { "pf.est_diff_lines number": SP + "est_diff_lines", "pf.new_behaviour boolean": SP + "new_behaviour" },
   commitPlanAndRef: {
@@ -1706,7 +1710,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.24\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.24\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.25\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.25\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);

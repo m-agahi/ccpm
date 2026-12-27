@@ -109,7 +109,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.24";
+const FLEET_VERSION="9.0.25";
 const PLUGIN_NAME="max";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -239,6 +239,7 @@ const SCRIPT_FINDINGS_GATES={status:"not_run",reason:"fleet v2: the top level is
 const TOOL_PROBE_NOT_RUN={status:"not_run",reason:"the plan declares no wrapped tool"};
 const GATE_DEFAULTS=[["mutation",SCRIPT_FINDINGS_NOT_RUN],["coverage",SCRIPT_FINDINGS_NOT_RUN],["security_scan",SCRIPT_FINDINGS_NOT_RUN],["held_out",HELD_OUT_NOT_RUN],["tool_probe",TOOL_PROBE_NOT_RUN]];
 const GATE_STATUS=["ran","partial","not_run"];
+const PROBE_NA="n/a";
 const GATES3=["coverage","mutation","security_scan"];
 const MUTANT_TARGETS=["tests","code","equivalent"];
 const PROBE_SHAPES=["empty","declaration_only","alt_config","large","other"];
@@ -881,7 +882,7 @@ return v;
 }
 function gatesNotRun(judgeList){
 const now=(g)=>(state.gates[g]&&state.gates[g].round===state.rounds.code?state.gates[g]:null);
-const defaults=GATE_DEFAULTS.filter(([g])=>!now(g)||now(g).status!=="ran").map(([g,d])=>({gate:g,reason:now(g)?now(g).reason:d.reason}));
+const defaults=GATE_DEFAULTS.filter(([g])=>!now(g)||(now(g).status!=="ran"&&now(g).status!==PROBE_NA)).map(([g,d])=>({gate:g,reason:now(g)?now(g).reason:d.reason}));
 const list=Array.isArray(judgeList)?judgeList.filter((g)=>g&&typeof g==="object"):[];
 return list.concat(defaults.filter((d)=>!list.some((g)=>g.gate===d.gate)));
 }
@@ -1571,7 +1572,7 @@ const PROGRAM_SHA256 = {
 "runner_cfg": "b93b83358a0b701eb365a3123f1538477eed10e55187cf9f770da12b0a7d5657",
 "runtime_docs": "b92a6e5a65ecfce2bb791ac7c72123fc1fab30241e2e2b3808ffb96c0b052708",
 "sandbox": "4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b",
-"scratch_copy": "d8c98177c1bdd8532531dbec336473ad582fbd8baf7291f4f71e6f3f1f3a1625",
+"scratch_copy": "50e08ef45647c422293c2250d8f27118601e096f1817c477ef3239da6930cec9",
 "script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
@@ -4160,7 +4161,7 @@ const tcOk=
 !!tc.tools&&typeof tc.tools==="object"&&!Array.isArray(tc.tools)&&canonical(Object.keys(tc.tools).sort())===canonical(names)&&names.every((n)=>typeof tc.tools[n]==="boolean");
 if(!tcOk)bad("no digest-checked tool check (scratch_copy.py which on "+names.join(", ")+")");
 const absent=names.filter((n)=>tc.tools[n]!==true);
-if(absent.length)return set("not_run","tool absent: "+absent.join(", "));
+if(absent.length)return set("not_run","tool absent or not visible in the sandbox: "+absent.join(", "));
 const fx=r.fixtures;
 if(!Array.isArray(fx)||fx.length>PROBE_MAX_FIXTURES)bad("fixtures must be a list of at most "+PROBE_MAX_FIXTURES);
 const ids=[];
@@ -4171,12 +4172,13 @@ const ok=
 if(!ok)bad("fixture "+i+" is off the schema");
 ids.push(f.id);
 });
+const eid=(f)=>"f"+(fx.indexOf(f)+1);
 const wrong=fx.filter((f)=>f.result==="wrong");
 const ran=fx.filter((f)=>f.result!=="not_run");
 if(wrong.length){
-set("failed",wrong.length+" wrong fixture(s): "+wrong.map((f)=>f.id+" ("+f.shape+")").join(", "));
-const routed=(f)=>({target:f.target,criterion:null,finding:"real-tool probe: fixture "+f.id+" ("+f.shape+"): "+f.finding.trim(),fixture:f.id,shape:f.shape});
-return{code:wrong.filter((f)=>f.target==="code").map(routed),plan:wrong.filter((f)=>f.target==="plan").map(routed),ids:wrong.map((f)=>f.id)};
+set("failed",wrong.length+" wrong fixture(s): "+wrong.map((f)=>eid(f)+" ("+f.shape+")").join(", "));
+const routed=(f)=>({target:f.target,criterion:null,finding:"real-tool probe: fixture "+eid(f)+" ("+f.shape+"): "+f.finding.trim(),fixture:eid(f),shape:f.shape});
+return{code:wrong.filter((f)=>f.target==="code").map(routed),plan:wrong.filter((f)=>f.target==="plan").map(routed),ids:wrong.map(eid)};
 }
 if(ran.length<PROBE_MIN_RAN)return set("not_run",ran.length+" of "+fx.length+" fixture(s) ran (at least "+PROBE_MIN_RAN+" must)");
 set("ran",ran.length+" of "+fx.length+" fixture(s) ran: "+ran.map((f)=>f.shape).join(", "));
@@ -5826,6 +5828,7 @@ gate("build caller check skipped: plan ref sealed before 2.1.6 (changed_symbols 
 if(wrapsToolsProblem(pf.wraps_tools))halt("s","needs_human","plan ref wraps_tools refused: "+wrapsToolsProblem(pf.wraps_tools),"commands");
 const wrapsTools=wrapsToolsOf(pf.wraps_tools);
 const probeOff=wrapsTools?null:"wraps_tools"in pf?TOOL_PROBE_NOT_RUN.reason:"a plan ref sealed with no wraps_tools key (before the probe)";
+const probeNa=!wrapsTools&&"wraps_tools"in pf;
 const shortPath=isShortPath(planFacts);
 state.path=shortPath?"short":"full";
 const maxTestRounds=shortPath?MAX_SHORT_TEST_ROUNDS:MAX_TEST_ROUNDS;
@@ -7848,7 +7851,10 @@ bc.unattributed.length+" module-level change(s), each in a file the plan names)"
 );
 }
 got.end();
-if(!wrapsTools||updRound){
+if(probeNa){
+state.gates.tool_probe={status:PROBE_NA,reason:TOOL_PROBE_NOT_RUN.reason,findings:[],round:state.rounds.code};
+gate("gate tool_probe: "+PROBE_NA+" ("+TOOL_PROBE_NOT_RUN.reason+")");
+}else if(!wrapsTools||updRound){
 state.gates.tool_probe={status:"not_run",reason:updRound?"not run on the forge's merge after update-branch":probeOff,findings:[],round:state.rounds.code};
 }else{
 const pr=await toolProbe(wrapsTools,rk,Object.assign({},common,{criteria,test_cmd:planFacts.test_cmd,plan_commit:planBase,code_tree:codeTree}),jc.state,mainWt,hashedFiles);
@@ -8491,7 +8497,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "ad473284a87b701710d87a4dbe44d2aae37e5823728da20b7c8530d91f1941cd";
+const RUN_SHA256 = "7d3e697dc01b73e4dbc057d275ac75b68ad9e9fde500d6c60cf75e6690ff6cd1";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

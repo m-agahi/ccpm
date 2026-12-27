@@ -5205,3 +5205,25 @@ decisions only). Not same (another tree, a non-string tree, no held record): the
 The held record's env (its args[3]) names the judge build dir of r<m> (cjudge-r<m>), not r<m>s: the skip reuses a
 record whose env differs from the retry pass's only in that build dir name; tree, command and program sha are equal.
 ```
+
+### 9.0.25 (yaadgaar #264)
+
+```text
+toolProbe: eid(f) = "f" + (index + 1); set("failed"), routed (finding prefix and fixture) and ids use it; the agent id
+keeps its schema check and is never used. Absent tool reason: "tool absent or not visible in the sandbox: <names>".
+scratch_copy.py which: tools all false; with sandbox.py at SANDBOX_SHA256, a spec {worktree, common, cwd "/", argv
+[py -I -S -c <snippet> <names json>], env os.environ + PATH=_RAW_PATH, git false, check true, result} runs through
+sandbox.py run (timeout 120 s, lift); tools come from the last stdout line only when started is true, exit 0 and the
+object holds exactly the names with booleans. Keys and digest unchanged.
+put: dir fds from <tmp> (O_DIRECTORY|O_NOFOLLOW), mkdir(dir_fd) then open(dir_fd) per segment, the file
+O_CREAT|O_EXCL|O_NOFOLLOW; any OSError is the symlink-or-file refusal, an existing file the exists refusal.
+wrapsDropped(before, after): per old entry "wraps_tools dropped <tool>" or, when kept with another program,
+"wraps_tools moved <tool>" (relaxedReasons and replan()).
+replan() passes withheld: who === "tool-probe" to planAndAudit; ctx.withheld: planFindingsStop halts with
+withheldText(findings, plan) (count, the plan's own criterion ids, WITHHELD_NOTE) and no named options; the audit
+advisory lines become one withheldText line; the off-verdict halt gives the verdict (or "off the schema") and
+withheldText; the plan-sweep warnings give WITHHELD_NOTE.
+buildFromRef: probeNa = !wrapsTools && "wraps_tools" in pf; then state.gates.tool_probe status PROBE_NA ("n/a",
+not in GATE_STATUS) and gate "gate tool_probe: n/a (...)"; gatesNotRun skips a gate whose round status is n/a.
+fleetSize.est_agents += 2 * (max(0, floor(est_rounds)) + 1) when planFacts.wraps_tools (est_rounds not a number: 1).
+```
