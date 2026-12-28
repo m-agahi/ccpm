@@ -2290,24 +2290,34 @@ when a test file cannot load a module, so a module the copy lacks gives a RED re
 trade-off, ADR-1822).
 
 **Read-only dep mounts (9.0.26, yaadgaar #260).** The copy holds tracked files only. So that a repo whose tests need
-ignored `node_modules` or `.venv` gets a true record, `suite_run.py` (never an agent) mounts the worktree's ignored
-dependency dirs read-only into the copy. The candidates are `node_modules`, `.venv` and `venv` at the repo root and in
-each package root (a dir of the judged tree with a `package.json` or `pyproject.toml`; more than 64 roots: no mounts).
-A candidate is mounted only when no path of the judged tree is it or under it, no component of its path is a
-symlink (a `.venv -> /elsewhere` is skipped), it is a real dir inside the worktree, `git check-ignore` reports it
-ignored, its mount point in the copy is safe, and its full digest equals the baseline. The baseline: once per run,
-before the first test writer (never on a ship resume), the relay `infra:suite-base` runs `suite_run.py baseline`,
-which prints the full digest of each eligible dir; the suite relay passes `{path: digest}` as the 5th arg (bound in
-the record's args). The full digest is sha256 over a sorted walk (no symlink followed) of each entry's relative path,
-mode bits, and file bytes or symlink target; mtime is not in it (measured: about 8700 entries, 117 MiB, in 0.3 to
-0.4 s with a warm cache). A dir that an agent changed after the baseline (an edit, an added or removed file, a mode
-change) is skipped as `changed_since_baseline`; a dir with no baseline entry as `no_baseline`; either way the run is
-as before 9.0.26. The run's init binds each dir onto its mount point and onto its own worktree path, read-only,
-before it drops its capabilities: a test cannot write into it. If a self-check with the mounts fails, nothing is
-mounted. The record prints `deps`: `{digest, mounted: [{path, digest}], skipped: [{path, reason}]}`, inside the record
-digest, and a held red record with a mounted dir never takes the 9.0.24 unchanged-tree skip. Known limit: a fresh
-fleet worktree has no ignored dirs at build start, so a dir that a test writer or the coder installs during the run
-has no baseline and is never mounted; a reused worktree carries what earlier runs left in it.
+ignored `node_modules` or `.venv` gets a true record, the dep dirs come from a trusted install step, and the copy reads
+them read-only. At the start of every build (first build, relaunch, resume or re-plan), before any role agent of the
+build, the relay `infra:suite-base` runs `suite_run.py baseline <worktree> <plan base>`:
+
+- it deletes every ignored `node_modules`, `.venv` or `venv` at the repo root and in each package root of the base tree
+  (a dir with a `package.json` or `pyproject.toml`), since an agent may have written it;
+- it installs them again from the lockfiles as they are in the plan base (git objects in a private work dir, never the
+  worktree files): `package-lock.json` gives `npm ci --ignore-scripts`, `uv.lock` gives
+  `uv sync --frozen --no-install-project --no-build` (counted only when uv's log shows the work dir as its root,
+  ADR-1433). Yarn, pnpm,
+  bun, poetry and pipenv lockfiles are `unsupported`. No lifecycle script or build backend runs. Each install runs in
+  the suite run's namespace (own user, PID and mount namespace, capabilities dropped, network shared: the bwrap
+  sandbox has none) with an env built from nothing, inside a 420 s deadline;
+- it prints, digest-covered, each install's dir, manager, argv, base lockfile sha256 values, exit code and status, and
+  the full-content digest of each dir installed ok (a sorted walk: path, mode bits, file bytes or symlink target; no
+  mtime). A symlink must resolve, component by component as the kernel does, inside the dir or only through paths
+  this uid cannot change (root-owned paths, `/nix/store`), else the dir is refused (`external_link`). A failed,
+  timed-out or unsupported install leaves no dir and no baseline entry; the build never stops for it.
+
+The suite relay passes `{path: digest}` as the 5th arg, so the record binds to it. In the run's own namespace each dir
+is copied onto a tmpfs, remounted read-only, digested again by re-reading the copy and compared with the baseline;
+only a matching copy is bound read-only into the copy and over the worktree path, so a test cannot write into it. A
+changed dir is skipped as `changed_since_baseline`, one with no entry as `no_baseline`, and the run is as before
+9.0.26. The record prints `deps`: `{digest, mounted: [{path, digest}], skipped: [{path, reason}]}`, inside the record
+digest, and a held red record with a mounted dir never takes the 9.0.24 unchanged-tree skip. Measured: `npm ci` of a
+433-package lockfile (jest, typescript, eslint, vite, @babel/core; 117 MiB) with an empty cache, plus its digest, in
+2.3 to 2.8 s; the in-namespace copy and digest in about 0.25 s. Limit: a dependency the PR itself adds is not in the
+base lockfile, so it is not installed and a test that imports it stays red, as before 9.0.26.
 
 **Real-tool probe (9.0.20, yaadgaar #252).** A plan may declare `wraps_tools: [{tool, program}]` (at most 4): the
 external tools its changed program runs. The plan ref seals it in `plan_facts`; dropping a tool in a re-plan is a

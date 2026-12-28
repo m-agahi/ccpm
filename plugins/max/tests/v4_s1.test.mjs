@@ -344,7 +344,7 @@ test("4.0.0 1993: a wrong program at every program-running step stops the run (t
     if (/^infra:suite-base$/.test(label) && path === "base") {
       // 9.0.26 (#260): the dep dir baseline is soft: no digest-checked relay is an empty baseline (no dir is mounted)
       assert.ok(okish, label + ": " + out.result.reason);
-      assert.ok(out.logs.includes("infra:suite-base: 0 dep dir(s) in the baseline"), label);
+      assert.ok(out.logs.includes("infra:suite-base: 0 dep dir(s) installed in the baseline"), label);
       continue;
     }
     if (/^infra:load-parked$/.test(label)) {

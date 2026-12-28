@@ -209,11 +209,13 @@ const SCENARIOS = {
 // PROGRAM_OUT, every scenario gives the 9.0.24 pins). Security review of that commit: the dep dir baseline relay
 // (infra:suite-base) runs once before the first test writer, and the suite relay gets its result as a 5th arg: one
 // more call in each of the three plan/build scenarios (its schema requires file_sha256 at the base slot, PROGRAM_SLOTS),
-// and the three pins move again; probe unchanged
+// and the three pins move again; probe unchanged. The trusted install step (Max's approval): the relay moves to right
+// after the build's policy step, its prompt says the program installs, and installs and removed join its keys: same
+// call counts, the three pins move again; probe unchanged
 const PINS = {
-  "plan then build (confirm ask)": { calls: 95, sha256: "69714b498dca7e1d588f3275764cb0cd20ec96cff91ab7cd9c91728ca2f8211c" },
-  "confirm auto (gates, then build in one run)": { calls: 94, sha256: "554fc52976ec80fb3de5960e8bd2458dc7da405951e87d05d3bfa0458142f87d" },
-  "short path (one test writer)": { calls: 94, sha256: "3b2de24e0533b41953ba9f574f3ba05827d3aeed198921e818fa0e6891469156" },
+  "plan then build (confirm ask)": { calls: 95, sha256: "f3cfcbefedeb54ee7ff4ac20a8aef329c109b6b90682ed789c3b9b58d1157510" },
+  "confirm auto (gates, then build in one run)": { calls: 94, sha256: "05ae9dbc0645fd49d1f1129a784050831a77aa7547acdce39c8be1c03c2299a1" },
+  "short path (one test writer)": { calls: 94, sha256: "e72304b94af659f613461a004d9954c85b3b453149144cc1d44b6e04435750e2" },
   "probe": { calls: 3, sha256: "f83cb896b9e18f141129dca80c61a22bae6351910e410a9b1757227316868249" },
 };
 

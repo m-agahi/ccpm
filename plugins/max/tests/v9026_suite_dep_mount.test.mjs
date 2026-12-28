@@ -1,18 +1,21 @@
-// max 9.0.26 (yaadgaar #260, option b): the suite copy gets read-only access to the worktree's ignored dependency
-// dirs. suite_run.py's copy holds the tracked files only, so a node --test file that imports a package from an ignored
-// node_modules failed there (tests 1, pass 0, fail 1: a red record) while it is green in the worktree. The program
-// (never an agent) picks the dirs: a fixed allowlist of names (node_modules, .venv, venv) at the repo root and in
-// package roots (a dir of the judged tree with a tracked package.json or pyproject.toml), each only when git reports it
-// ignored, it is untracked in the judged tree, a real dir (no symlink on its path) inside the worktree. The run's init
-// bind-mounts each one read-only into the copy (and over its own worktree path) before it drops its capabilities.
-// The program prints deps: {digest, mounted: [{path, digest}], skipped: [{path, reason}]}, inside the record digest;
-// the workflow binds the record to deps.digest, and a held red record with a mounted dir never skips the re-run.
+// max 9.0.26 (yaadgaar #260, option b and Max's trusted install step): the suite copy gets read-only access to the
+// worktree's ignored dependency dirs. suite_run.py's copy holds the tracked files only, so a node --test file that
+// imports a package from an ignored node_modules failed there (a red record) while it is green in the worktree.
+// - `suite_run.py baseline <worktree> <plan base>` (at the start of every build, before any role agent): deletes the
+//   ignored dep dirs an agent may have written, installs them from the plan base's lockfiles (npm ci --ignore-scripts,
+//   uv sync --frozen --no-install-project --no-build) in the suite run's namespace, and prints the full digest of each
+// - the suite run (5th arg: {path: digest}): in its own namespace each dir is copied onto a tmpfs, remounted
+//   read-only, digested again by re-reading, compared with the baseline, and only then bound read-only into the copy
+//   and over the worktree path. deps: {digest, mounted, skipped} is a digest key of the record
+// The tests of the mount and compare make the baseline digest offline with the program's own dep_walk (DEP_WALK
+// block); the install tests that need the npm registry skip cleanly without network.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, rmSync, readdirSync, symlinkSync, mkdirSync, readFileSync, chmodSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HERE, HAVE_PY, SOURCE, ARGS, happy, run, inputsOf, call, spawnSync, suiteOut } from "./harness.mjs";
+import { lstatSync, existsSync } from "node:fs";
 
 const PROG = join(HERE, "..", "scripts", "suite_run.py");
 const LF = String.fromCharCode(10);
@@ -58,12 +61,26 @@ function fixture(o = {}) {
   return { d, wt, tree: g(wt, "rev-parse", "HEAD^{tree}") };
 }
 const clean = (f) => rmSync(f.d, { recursive: true, force: true });
-// the baseline the workflow takes before any test writer runs: {path: full digest}
+// dep_walk(dir) of the program itself ([digest, reason]): its DEP_WALK block, exec'd alone
+const WALK_PY =
+  "import hashlib, json, os, stat as st, sys\nDEP_ENTRIES_MAX = 200000\nt = open(sys.argv[1], encoding='utf-8').read()\n" +
+  "exec(t[t.index('# DEP_WALK_BEGIN'):t.index('# DEP_WALK_END')])\nprint(json.dumps(dep_walk(sys.argv[2])))\n";
+function walk(dir) {
+  const r = spawnSync("python3", ["-I", "-c", WALK_PY, PROG, dir], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  return JSON.parse(r.stdout);
+}
+// the baseline the install step would print for the dirs as they are now: {path: full digest} of each real dir
 function baseline(f) {
-  const r = prog(["baseline", f.wt, f.tree]);
-  assert.equal(r.code, 0, r.err);
-  assert.equal(r.out.status, "ok", JSON.stringify(r.out));
-  return JSON.stringify(Object.fromEntries(r.out.dirs.map((x) => [x.path, x.digest])));
+  const o = {};
+  for (const rel of ["node_modules", "packages/a/node_modules"]) {
+    const p = join(f.wt, rel);
+    if (existsSync(p) && lstatSync(p).isDirectory() && !lstatSync(p).isSymbolicLink()) {
+      const [dg, why] = walk(p);
+      if (dg && !why) o[rel] = dg;
+    }
+  }
+  return JSON.stringify(o);
 }
 const CMD = "node --test <paths> t.test.js";
 
@@ -220,27 +237,6 @@ test("9.0.26 #260 (baseline): a malformed baseline arg exits non-zero, nothing r
   }
 });
 
-test("9.0.26 #260 (baseline): the baseline mode prints each eligible dir's full digest, digest-covered by PROGRAM_KEYS", { skip: !HAVE_PY }, () => {
-  const f = fixture();
-  try {
-    const o = prog(["baseline", f.wt, f.tree]).out;
-    assert.equal(o.status, "ok");
-    assert.equal(o.tree, f.tree);
-    assert.deepEqual(o.dirs.map((x) => x.path), ["node_modules"]);
-    assert.match(o.dirs[0].digest, HEX64);
-    assert.deepEqual(o.args, ["baseline", f.wt, f.tree]);
-    const ks = JSON.parse(/"suite_run:baseline": (\[[^\]]*\])/.exec(SOURCE)[1]);
-    assert.deepEqual(Object.keys(o).filter((k) => k !== "program" && k !== "digest").sort(), ks.slice().sort());
-    // the same bytes give the same digest; a tree the worktree lacks is not_run with no dirs
-    assert.equal(prog(["baseline", f.wt, f.tree]).out.dirs[0].digest, o.dirs[0].digest);
-    const n = prog(["baseline", f.wt, "0".repeat(40)]).out;
-    assert.equal(n.status, "not_run");
-    assert.deepEqual(n.dirs, []);
-  } finally {
-    clean(f);
-  }
-});
-
 test("9.0.26 #260: every output carries deps (a not_run before the copy: no mounts)", { skip: !HAVE_PY }, () => {
   const f = fixture();
   try {
@@ -333,22 +329,25 @@ const baseArgsOf = (prompt) => {
 };
 const baseRelay = (over) => (prompt) => {
   const a = baseArgsOf(prompt);
-  return { status: "ok", reason: "ran", base: Object.assign({ status: "ok", reason: "1 dep dir(s) with a digest", tree: a[2], dirs: [{ path: "node_modules", digest: "d".repeat(64) }], skipped: [], args: a }, over) };
+  return { status: "ok", reason: "ran", base: Object.assign({ status: "ok", reason: "1 dep dir(s) with a digest", tree: a[2], dirs: [{ path: "node_modules", digest: "d".repeat(64) }], skipped: [], installs: [], removed: [], args: a }, over) };
 };
 const suiteArg = (out) => baseArgsOf(call(out, SUITE(1)).prompt)[4];
-
-test("9.0.26 #260 (baseline relay): it runs once, before the first test writer, and its dirs reach the suite run as the 5th arg", async () => {
+test("9.0.26 #260 (baseline relay): it runs at the start of the build, before any role agent of the build, on the plan base; its dirs reach the suite run as the 5th arg", async () => {
   const out = await run(happy({ script: { "infra:suite-base": baseRelay() } }), ARGS);
   assert.equal(out.result.status, "ok", out.result.reason);
   const L = out.labels;
   assert.equal(L.filter((l) => l === "infra:suite-base").length, 1, L.join(", "));
-  const w = L.findIndex((l) => /^role:fleet-test-writer/.test(l));
-  assert.ok(L.indexOf("infra:suite-base") >= 0 && L.indexOf("infra:suite-base") < w, L.join(", "));
+  const at = L.indexOf("infra:suite-base");
+  // the build half starts at its own preflight; no role agent of the build runs before the install
+  const start = L.lastIndexOf("preflight", at);
+  assert.ok(start >= 0, L.join(", "));
+  assert.deepEqual(L.slice(start, at).filter((l) => /^role:/.test(l)), [], L.slice(start, at + 1).join(", "));
+  assert.ok(at < L.findIndex((l, i) => i > start && /^role:/.test(l)), L.join(", "));
   const a = baseArgsOf(call(out, "infra:suite-base").prompt);
   assert.equal(a[0], "baseline");
   assert.equal(call(out, "infra:suite-base").opts.agentType, "max:judge");
   assert.equal(suiteArg(out), JSON.stringify({ node_modules: "d".repeat(64) }));
-  assert.ok(out.logs.some((l) => l === "infra:suite-base: 1 dep dir(s) in the baseline (node_modules)"), out.logs.join(LF));
+  assert.ok(out.logs.some((l) => l === "infra:suite-base: 1 dep dir(s) installed in the baseline (node_modules)"), out.logs.join(LF));
 });
 
 test("9.0.26 #260 (baseline relay, fail closed): a null, not ok, other-tree, other-args or malformed relay is an empty baseline, never a stop", async () => {
@@ -366,7 +365,178 @@ test("9.0.26 #260 (baseline relay, fail closed): a null, not ok, other-tree, oth
   }
 });
 
-test("9.0.26 #260 (source): the baseline is taken once per run, before the first writer, never on a ship resume", () => {
-  assert.match(SOURCE, /if \(!depBaseTaken && !resume\) \{\n      depBaseTaken = true;\n      depBase = await suiteBaseRelay\("infra:suite-base", \["baseline", mainWt, pre\.fingerprint\.tree\], "Tests"\);/);
+test("9.0.26 #260 (source): the install and baseline step is one fixed point of every build, right after the policy step", () => {
+  assert.match(SOURCE, /unattendedOn\(policy, input\);\n(?:  \/\/[^\n]*\n)+  const depBase = await suiteBaseRelay\("infra:suite-base", \["baseline", mainWt, planBase\], "Verify"\);/);
+  assert.equal((SOURCE.match(/await suiteBaseRelay\(/g) || []).length, 1, "one call site");
+  // before the ship and frozen resume branches and the first test loop
+  const at = SOURCE.indexOf('await suiteBaseRelay("infra:suite-base"');
+  for (const later of ["let frozenResume = null;", "shipFix = await ship(next);", "if (shipFix) {"]) assert.ok(SOURCE.indexOf(later) > at, later);
   assert.match(SOURCE, /JSON\.stringify\(depBase \|\| \{\}\)\];/);
+});
+
+// ---------------------------------------------------------------- symlinks (security review of a6af5fe (b))
+
+function linkDir(make) {
+  const d = mkdtempSync(join(tmpdir(), "max-9026-l-"));
+  const root = join(d, "node_modules");
+  mkdirSync(join(root, "dep"), { recursive: true });
+  writeFileSync(join(root, "dep", "index.js"), DEP);
+  make(root, d);
+  try {
+    return walk(root);
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+}
+test("9.0.26 #260 (links): a link to a writable dir outside the dep dir refuses the whole dir (external_link); an inside link is fine", { skip: !HAVE_PY }, () => {
+  assert.deepEqual(linkDir((root, d) => (mkdirSync(join(d, "out")), symlinkSync(join(d, "out"), join(root, "dep", "l")))), [null, "external_link"]);
+  assert.deepEqual(linkDir((root) => symlinkSync("../../..", join(root, "dep", "up"))), [null, "external_link"]);
+  const [dg, why] = linkDir((root) => symlinkSync("../dep/index.js", join(root, "dep", "self")));
+  assert.equal(why, null);
+  assert.match(dg, HEX64);
+});
+test("9.0.26 #260 (links): a link whose whole path this uid cannot change (root-owned, /nix/store) is kept", { skip: !HAVE_PY || !existsSync("/usr/bin/env") || lstatSync("/usr").uid !== 0 ? "needs a root-owned /usr/bin/env" : false }, () => {
+  const [dg, why] = linkDir((root) => symlinkSync("/usr/bin/env", join(root, "dep", "env")));
+  assert.equal(why, null);
+  assert.match(dg, HEX64);
+});
+const VAR_OK = existsSync("/var/cache") && lstatSync("/var/cache").uid === 0 && !(lstatSync("/var/cache").mode & 0o022) && existsSync("/var/tmp") && lstatSync("/var/tmp").mode & 0o002;
+test("9.0.26 #260 (links): '..' after an intermediate symlink is resolved as the kernel does: a/../tmp through a -> /var/cache leaves to /var/tmp (refused), though normpath keeps it inside", { skip: !HAVE_PY || (VAR_OK ? false : "needs a root-owned /var/cache and a world-writable /var/tmp") }, () => {
+  // a alone is fine (a root-owned dir); b = a/../tmp is lexically <root>/tmp, physically /var/tmp
+  assert.equal(linkDir((root) => symlinkSync("/var/cache", join(root, "a")))[1], null);
+  assert.deepEqual(linkDir((root) => (symlinkSync("/var/cache", join(root, "a")), symlinkSync("a/../tmp", join(root, "b")))), [null, "external_link"]);
+  // and a link through an intermediate component that is itself a link out to a writable dir
+  assert.deepEqual(
+    linkDir((root, d) => (mkdirSync(join(d, "out", "x"), { recursive: true }), symlinkSync(join(d, "out"), join(root, "o")), symlinkSync("o/x", join(root, "via")))),
+    [null, "external_link"],
+  );
+});
+
+// ---------------------------------------------------------------- the install step (Max's trusted install, ADR-1822)
+
+const NPM = spawnSync("npm", ["--version"], { encoding: "utf8" });
+const NO_NPM = NPM.status === 0 ? false : "needs npm on PATH";
+const NET = NO_NPM ? null : spawnSync("npm", ["view", "is-number@7.0.0", "version"], { encoding: "utf8", timeout: 30000, env: Object.assign({}, process.env, { npm_config_update_notifier: "false" }) });
+const NO_NET = NO_NPM || (NET && NET.status === 0 && NET.stdout.trim() === "7.0.0" ? false : "needs the npm registry (no network: the install test of the done criterion skips)");
+const NUM_TEST = "const test = require('node:test');\nconst assert = require('node:assert');\ntest('n', () => assert.equal(require('is-number')(5), true));\n";
+// a repo whose base commit holds package.json and package-lock.json (is-number 7.0.0) and no node_modules
+function npmFixture(o = {}) {
+  const d = mkdtempSync(join(tmpdir(), "max-9026-i-"));
+  const wt = join(d, "wt");
+  mkdirSync(wt, { recursive: true });
+  writeFileSync(join(wt, ".gitignore"), o.ignore === false ? "" : "node_modules/\n");
+  writeFileSync(join(wt, "package.json"), JSON.stringify({ name: "fx", version: "1.0.0", dependencies: { "is-number": "7.0.0" } }) + "\n");
+  writeFileSync(join(wt, "t.test.js"), NUM_TEST);
+  if (o.lock) writeFileSync(join(wt, "package-lock.json"), o.lock);
+  else {
+    const r = spawnSync("npm", ["install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: wt, encoding: "utf8", timeout: 120000 });
+    assert.equal(r.status, 0, r.stderr);
+  }
+  for (const [p, t] of Object.entries(o.files || {})) writeFileSync(join(wt, p), t);
+  g(wt, "init", "-q", "-b", "master");
+  g(wt, "add", "-A");
+  g(wt, "commit", "-qm", "base");
+  return { d, wt, base: g(wt, "rev-parse", "HEAD"), tree: g(wt, "rev-parse", "HEAD^{tree}") };
+}
+const baseMap = (o) => JSON.stringify(Object.fromEntries(o.dirs.map((x) => [x.path, x.digest])));
+const sha = (t) => spawnSync("sha256sum", { input: t, encoding: "utf8" }).stdout.split(" ")[0];
+
+test("9.0.26 #260 (install, the done criterion): a fresh worktree with no node_modules: the install step, the baseline, then a GREEN suite record", { skip: SKIP || NO_NET }, () => {
+  const f = npmFixture();
+  try {
+    assert.ok(!existsSync(join(f.wt, "node_modules")));
+    const t0 = Date.now();
+    const b = prog(["baseline", f.wt, f.base]);
+    const secs = (Date.now() - t0) / 1000;
+    assert.equal(b.code, 0, b.err);
+    const o = b.out;
+    assert.equal(o.status, "ok", JSON.stringify(o));
+    assert.deepEqual(o.installs.map((i) => [i.path, i.manager, i.status, i.exit_code]), [["node_modules", "npm", "ok", 0]]);
+    assert.deepEqual(o.installs[0].argv, ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--no-update-notifier"]);
+    assert.deepEqual(o.installs[0].locks.map((l) => l.path), ["package.json", "package-lock.json"]);
+    assert.deepEqual(o.dirs.map((x) => x.path), ["node_modules"]);
+    assert.ok(existsSync(join(f.wt, "node_modules", "is-number", "index.js")));
+    assert.ok(secs < 300, "install took " + secs + " s");
+    const r = prog([f.wt, f.tree, CMD, "{}", baseMap(o)]).out;
+    assert.equal(r.status, "ran", JSON.stringify(r));
+    assert.equal(r.exit_code, 0, JSON.stringify(r));
+    assert.deepEqual([r.passed, r.failed], [1, 0]);
+    assert.deepEqual(r.deps.mounted.map((m) => m.path), ["node_modules"]);
+  } finally {
+    clean(f);
+  }
+});
+
+test("9.0.26 #260 (install): an agent-edited lockfile in the worktree is ignored: the base lockfile is installed", { skip: SKIP || NO_NET }, () => {
+  const f = npmFixture();
+  try {
+    const lock = readFileSync(join(f.wt, "package-lock.json"), "utf8");
+    writeFileSync(join(f.wt, "package-lock.json"), "{ not json");
+    writeFileSync(join(f.wt, "package.json"), "{}\n");
+    const o = prog(["baseline", f.wt, f.base]).out;
+    assert.equal(o.installs[0].status, "ok", JSON.stringify(o));
+    assert.equal(o.installs[0].locks.find((l) => l.path === "package-lock.json").sha256, sha(lock));
+    assert.ok(existsSync(join(f.wt, "node_modules", "is-number")));
+    // the worktree files are not touched
+    assert.equal(readFileSync(join(f.wt, "package-lock.json"), "utf8"), "{ not json");
+  } finally {
+    clean(f);
+  }
+});
+
+test("9.0.26 #260 (install): an agent-written node_modules is deleted first; a failed install is an empty baseline and the run goes on", { skip: SKIP || NO_NPM }, () => {
+  // a base lockfile npm ci refuses (no network needed)
+  const f = npmFixture({ lock: "{ broken" });
+  try {
+    mkdirSync(join(f.wt, "node_modules", "is-number"), { recursive: true });
+    writeFileSync(join(f.wt, "node_modules", "is-number", "index.js"), "module.exports = () => true\n");
+    const o = prog(["baseline", f.wt, f.base]).out;
+    assert.equal(o.status, "ok", JSON.stringify(o));
+    assert.deepEqual(o.removed, ["node_modules"]);
+    assert.equal(o.installs[0].status, "failed");
+    assert.notEqual(o.installs[0].exit_code, 0);
+    assert.deepEqual(o.dirs, []);
+    assert.ok(!existsSync(join(f.wt, "node_modules")), "nothing an agent wrote is left");
+    // the run goes on with the empty baseline: as before 9.0.26, a red record
+    const r = prog([f.wt, f.tree, CMD, "{}", baseMap(o)]).out;
+    assert.equal(r.status, "ran");
+    assert.notEqual(r.exit_code, 0);
+    assert.deepEqual(r.deps.mounted, []);
+  } finally {
+    clean(f);
+  }
+});
+
+test("9.0.26 #260 (install): a yarn, pnpm or poetry lockfile is unsupported; a dep dir git does not ignore is neither deleted nor installed", { skip: SKIP || NO_NPM }, () => {
+  const y = npmFixture({ lock: "{ broken", files: { "yarn.lock": "# yarn\n" } });
+  try {
+    const o = prog(["baseline", y.wt, y.base]).out;
+    assert.ok(o.installs.some((i) => i.manager === "yarn" && i.status === "unsupported" && i.argv.length === 0), JSON.stringify(o.installs));
+  } finally {
+    clean(y);
+  }
+  const n = npmFixture({ lock: "{ broken", ignore: false });
+  try {
+    mkdirSync(join(n.wt, "node_modules"));
+    writeFileSync(join(n.wt, "node_modules", "keep"), "x");
+    const o = prog(["baseline", n.wt, n.base]).out;
+    assert.deepEqual(o.removed, []);
+    assert.equal(o.installs[0].status, "target");
+    assert.ok(existsSync(join(n.wt, "node_modules", "keep")));
+  } finally {
+    clean(n);
+  }
+});
+
+test("9.0.26 #260 (install): the baseline output is digest-covered by PROGRAM_KEYS suite_run:baseline; a base the worktree lacks is not_run", { skip: !HAVE_PY }, () => {
+  const f = fixture();
+  try {
+    const o = prog(["baseline", f.wt, "0".repeat(40)]).out;
+    assert.equal(o.status, "not_run");
+    assert.deepEqual([o.dirs, o.installs, o.removed], [[], [], []]);
+    const ks = JSON.parse(/"suite_run:baseline": (\[[^\]]*\])/.exec(SOURCE)[1]);
+    assert.deepEqual(Object.keys(o).filter((k) => k !== "program" && k !== "digest").sort(), ks.slice().sort());
+  } finally {
+    clean(f);
+  }
 });

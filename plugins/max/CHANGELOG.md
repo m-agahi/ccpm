@@ -7,23 +7,22 @@
 - The suite record of a code round gets read-only access to the worktree's ignored dependency dirs (yaadgaar `#260`,
   Max's ruling "(b) Read-only dep mount"). `scripts/suite_run.py` ran the full test command in a copy that holds
   tracked files only, so a `node --test` file that imports a package from an ignored `node_modules` gave a red
-  record (tests 1, pass 0, fail 1) while the suite is green in the worktree. The program now picks `node_modules`,
-  `.venv` and `venv` at the repo root and in each package root of the judged tree, only when git reports the dir
-  ignored, no path of the judged tree is it or under it, no component of its path is a symlink, and it is a real dir
-  inside the worktree. The run's init bind-mounts each one read-only onto its mount point in the copy and onto its
-  own worktree path, before it drops its capabilities. A symlinked, tracked, unignored or too large dir is skipped
-  with a fixed reason; a failed mount self-check mounts nothing (the run is as before 9.0.26).
-- A dir is mounted only when its full-content digest at suite time equals a baseline taken before the first test
-  writer of the run (security review: an agent with Bash could patch a package in an ignored dir and turn a red
-  suite green; the tree hash does not cover ignored files). The new relay `infra:suite-base` runs
-  `suite_run.py baseline <worktree> <tree>` (new digest keys `suite_run:baseline`); the suite relay passes its
-  `{path: digest}` as the 5th arg, so the record binds to it. The full digest covers each entry's path, mode bits
-  and bytes or symlink target (mtime is not in it). A changed dir is skipped as `changed_since_baseline`, a dir with
-  no entry as `no_baseline`.
-- The program prints `deps` (`digest`, `mounted` paths with their digest, `skipped` paths with a reason), a new
-  digest key of `suite_run`. The engine's suite record carries `deps.digest` and the mount count, and the 9.0.24
-  unchanged-tree skip applies only to a held red record with no mounted dir. Red and green semantics and ADR-1838
-  are unchanged; no gate is weakened (ADR-1822).
+  record (tests 1, pass 0, fail 1) while the suite is green in the worktree.
+- A trusted install step (Max approved it after the security reviews of the first 9.0.26 commits): at the start of
+  every build, before any role agent of the build, the new relay `infra:suite-base` runs
+  `suite_run.py baseline <worktree> <plan base>`. It deletes the ignored `node_modules`, `.venv` and `venv` dirs at
+  the repo root and in each package root, installs them from the plan base's lockfiles (`npm ci --ignore-scripts`;
+  `uv sync --frozen --no-install-project --no-build`; other managers `unsupported`) in the suite run's namespace,
+  and prints the full-content digest of each dir installed ok (new digest keys `suite_run:baseline`). An install
+  failure gives no baseline entry and never stops the build.
+- The suite relay passes `{path: digest}` as the 5th arg. In the run's own namespace each dir is copied onto a tmpfs,
+  remounted read-only, digested again and compared with the baseline; only a matching copy is bound read-only into
+  the copy and over the worktree path. A symlink that leaves the dir (resolved component by component) is refused as
+  `external_link` unless its whole path is one this uid cannot change.
+- The program prints `deps` (`digest`, `mounted`, `skipped`), a new digest key of `suite_run`. The engine's suite
+  record carries `deps.digest` and the mount count, and the 9.0.24 unchanged-tree skip applies only to a held red
+  record with no mounted dir. Red and green semantics and ADR-1838 are unchanged; no gate is weakened (ADR-1822).
+  Limit: a dependency the PR adds is not in the base lockfile, so a test that imports it stays red.
 
 ## [9.0.24] - 2026-12-27
 

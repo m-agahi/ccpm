@@ -2059,7 +2059,7 @@ const PROGRAM_SHA256 = {
   "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
   "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
   "state_write": "16a7acb9755f646396e0d4d3646a3bb82e65a2d3d6b82da67d540f3298aad637",
-  "suite_run": "c900a1e5e5d4f8faaec20912c897300273955986185f859b323bcfbfa56de8e8",
+  "suite_run": "d49617768628b6bf9849b7feab8dac21da1f22d0f8731a091ee40ca7fd8d802c",
   "test_db_decl": "ef9f162cdef75a138e7e7b38d72162cac7eaae245d3e1a4c296c6fc9a96696d9",
   "tf_gate": "247b64e4a6232cad1547e5a3e59d3c93239ad95f639d53926ef66191c779c431",
   "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -2245,7 +2245,7 @@ const PROGRAM_KEYS = {
   // 9.0.16 (#256); 9.0.26 (#260): deps, the read-only dep mounts of the run (digest-bound)
   "suite_run": ["status", "reason", "tree", "exit_code", "timed_out", "passed", "failed", "errors", "deps", "args"],
   // 9.0.26 (#260): the full digest of each eligible dep dir, before any test writer of the run
-  "suite_run:baseline": ["status", "reason", "tree", "dirs", "skipped", "args"],
+  "suite_run:baseline": ["status", "reason", "tree", "dirs", "skipped", "installs", "removed", "args"],
   // 8.0.0 (G3): show runs in G4's runner role
   "held_out:write": ["sha256", "count", "per_criterion", "dropped", "args"],
   "held_out:show": ["examples", "sha256", "store_digest", "args"],
@@ -2377,7 +2377,7 @@ const PROGRAM_OUT = {
   },
   held_out: { store_digest: STR, sha256: STR_OR_NULL, count: INT, per_criterion: { type: "object", additionalProperties: INT }, dropped: { type: "array", items: { type: "object", properties: { criterion: STR_OR_NULL, index: INT, why: STR } } }, examples: { type: "array", items: { type: "object", properties: { criterion_id: STR, given: STR, when: STR, then: STR } } }, args: STRS, digest: STR },
   cover_diff: { status: STR, reason: STR_OR_NULL, findings: { type: "array", items: { type: "object", properties: { path: STR, lines: { type: "array", items: INT } } } }, args: STRS, digest: STR },
-  suite_run: { status: STR, reason: STR, tree: STR_OR_NULL, exit_code: INT_OR_NULL, timed_out: BOOL, passed: INT_OR_NULL, failed: INT_OR_NULL, errors: INT_OR_NULL, deps: { type: ["object", "null"], properties: { digest: STR_OR_NULL, mounted: { type: "array", items: { type: "object", properties: { path: STR, digest: STR }, required: ["path", "digest"] } }, skipped: { type: "array", items: { type: "object", properties: { path: STR, reason: STR }, required: ["path", "reason"] } } } }, dirs: { type: "array", items: { type: "object", properties: { path: STR, digest: STR }, required: ["path", "digest"] } }, skipped: { type: "array", items: { type: "object", properties: { path: STR, reason: STR }, required: ["path", "reason"] } }, args: STRS, digest: STR },
+  suite_run: { status: STR, reason: STR, tree: STR_OR_NULL, exit_code: INT_OR_NULL, timed_out: BOOL, passed: INT_OR_NULL, failed: INT_OR_NULL, errors: INT_OR_NULL, deps: { type: ["object", "null"], properties: { digest: STR_OR_NULL, mounted: { type: "array", items: { type: "object", properties: { path: STR, digest: STR }, required: ["path", "digest"] } }, skipped: { type: "array", items: { type: "object", properties: { path: STR, reason: STR }, required: ["path", "reason"] } } } }, dirs: { type: "array", items: { type: "object", properties: { path: STR, digest: STR }, required: ["path", "digest"] } }, skipped: { type: "array", items: { type: "object", properties: { path: STR, reason: STR }, required: ["path", "reason"] } }, installs: { type: "array", items: { type: "object", properties: { path: STR, manager: STR, argv: STRS, locks: { type: "array", items: { type: "object", properties: { path: STR, sha256: STR }, required: ["path", "sha256"] } }, exit_code: INT_OR_NULL, status: STR }, required: ["path", "manager", "status"] } }, removed: STRS, args: STRS, digest: STR },
   clippy_check: { status: STR, reason: STR, findings: { type: "array", items: { type: "object", properties: { path: STR, line: INT, lint: STR } } }, args: STRS, digest: STR },
   sec_scan: { status: STR, reason: STR_OR_NULL, findings: { type: "array", items: { type: "object", properties: { path: STR, lines: { type: "array", items: INT }, rule: STR, kind: STR } } }, args: STRS, digest: STR },
   mutants: { status: STR, reason: STR_OR_NULL, killed: INT, survived: { type: "array", items: { type: "object", properties: { id: STR, path: STR, line: INT, op: STR, site: STR } } }, not_run: INT, budget_hit: BOOL, args: STRS, digest: STR },
@@ -5837,16 +5837,16 @@ async function suiteRelay(label, args, phase) {
   const x = r && r.status === "ok" ? r.suite : null;
   return x && relayDigestOk(x, progKeys("suite_run"), "suite_run") && canonical(x.args) === canonical(args) && GATE_STATUS.indexOf(x.status) >= 0 ? x : null;
 }
-// 9.0.26 (#260, security review of the first 9.0.26 commit): the baseline of the read-only dep mounts. suite_run.py
-// baseline prints the full digest of each eligible ignored dep dir of the worktree; it runs once per run, before the
-// first test writer (no ship resume), so no role agent of the run has written yet. The suite relay passes the result,
+// 9.0.26 (#260, security reviews of the 9.0.26 commits): the baseline of the read-only dep mounts. suite_run.py
+// baseline deletes the worktree's ignored dep dirs, installs them from the plan base's lockfiles and prints the full
+// digest of each; it runs at the start of every build, before any role agent of the build (INSTALL_BEGIN). The suite relay passes the result,
 // {path: digest}, as suite_run's 5th arg (digest-bound in args); suite_run mounts a dir only when its digest at suite
 // time equals it. Read only; one attempt; a null, failed, mismatched or not ok relay is an empty baseline (no dir is
 // mounted: the run is as before 9.0.26), never a stop. Outside the agent cap (state.suites)
 async function suiteBaseRelay(label, args, phase) {
   const ic = infraCall(
     label,
-    INFRA_STEP + "run the fleet suite program once in its baseline mode, as one Bash call with timeout 600000 ms, never in the background. Read only; change no file. Run nothing else.\n" +
+    INFRA_STEP + "run the fleet suite program once in its baseline mode, as one Bash call with timeout 600000 ms, never in the background. The program itself deletes and reinstalls the worktree's ignored dependency dirs; you change no file. Run nothing else.\n" +
       inputsLine({ program: "suite_run" }) +
       RUN_EXACT + progCmd("suite_run", args) + "\n" + PRINTS_ONE + printsKeys("suite_run:baseline") + ": " + relayAs("base") + ". Non-zero exit -> base null.\n" +
       "Return {status: \"ok\", reason, base}.",
@@ -9819,6 +9819,12 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   const policy = (state.policy = ref.policy ? stricterPolicy(await policyStep(ws.remoteHost, remoteSlug, resume && resume.policy), ref.policy, resume ? "the run-state's" : "the current file") : await policyStep(ws.remoteHost, remoteSlug, resume && resume.policy));
   const prDraft = () => mergeAfter !== null || !policy.caps.pr_ready;
   unattendedOn(policy, input);
+  // 9.0.26 (#260, Max approved the trusted install step): at one fixed point of every build (first, relaunch, resume,
+  // re-plan alike), before any role agent of the build: suite_run.py baseline deletes the worktree's ignored dep dirs,
+  // installs them from the plan base's lockfiles and prints the full digest of each ({path: digest}, the suite
+  // run's 5th arg). A failed, missing or mismatched relay is {}: no dir is mounted (the run is as before 9.0.26)
+  const depBase = await suiteBaseRelay("infra:suite-base", ["baseline", mainWt, planBase], "Verify");
+  gate("infra:suite-base: " + Object.keys(depBase).length + " dep dir(s) installed in the baseline" + (Object.keys(depBase).length ? " (" + Object.keys(depBase).sort().join(", ") + ")" : ""));
   // 8.7.0: this run's own decisions so far (a transient retry) follow the resumed ones
   if (resume && Array.isArray(resume.auto_decisions)) state.autoDecisions = resume.auto_decisions.concat(state.autoDecisions);
 
@@ -11117,16 +11123,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   function writerKey(c, n) {
     return "w-" + (c ? safeName(c.id) : "short") + "-r" + n;
   }
-  // 9.0.26 (#260): the dep dir baseline of this run ({path: full digest}), taken once before the first test writer
-  let depBase = null;
-  let depBaseTaken = false;
   async function writerRound(n, pending, codeFindings) {
     const pre = last || (await hasher("hasher:pre-writers:r" + n, mainWt, hashedFiles, "Tests"));
-    if (!depBaseTaken && !resume) {
-      depBaseTaken = true;
-      depBase = await suiteBaseRelay("infra:suite-base", ["baseline", mainWt, pre.fingerprint.tree], "Tests");
-      gate("infra:suite-base: " + Object.keys(depBase).length + " dep dir(s) in the baseline" + (Object.keys(depBase).length ? " (" + Object.keys(depBase).sort().join(", ") + ")" : ""));
-    }
     // 8.10.25 (yaadgaar #213, ADR-1763): an unresolvable local hook depends only on HEAD's hook config, so it halts
     // here, before any writer runs, not first at the freeze (which keeps its check as the backstop)
     const hookBad = pre.hashes.suspicious.filter((x) => x.indexOf("unresolvable local hook ") === 0);
@@ -13118,7 +13116,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "7eb7993a1c34367c77d70ea011de0511852f57fb1262a24d61400f15cff546d0";
+const RUN_SHA256 = "ea5bce777d1ce440fde181747e020f88f4723bb3c1b2660b452557cdda794c40";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));
