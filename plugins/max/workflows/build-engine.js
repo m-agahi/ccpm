@@ -741,6 +741,7 @@ excluded:STRS,
 unclassified:STRS,
 unattributed:STRS,
 unproven:STRS,
+src_new:{type:"array",items:{type:"object",properties:{name:STR,at:STR},required:["name","at"]}},
 digest:STR,
 program:PROGRAM_PROP,
 file_sha256:STR,
@@ -1445,7 +1446,7 @@ const PROGRAM_SHA256 = {
 "branch_scan": "29d00c3e5e9b932a7f4e576dd1684d35b5dc86cc406fea30ed30e76c3a6a4697",
 "build_dir": "ed37b63a41c2cebb3821cabf723330464da4ccf6711bbc83e833c509309a4f6a",
 "callers": "efd6cff376b81dcb30e31ca827d9b5972d244d5bada72fc73ab5a58d1ddaf83b",
-"changed_defs": "86b8050912d4628c07195ccf85aa907ad73f9bd17099b739ec894fd5169d95df",
+"changed_defs": "d53e460464b429a6354b9afecdc666d04680210c3354397bb8da2e5da4df1d0e",
 "ci_watch": "23838fa468ec93a14c1ef094f9ab82388780ca903cab26c826faf4cd5663ac1b",
 "clippy_check": "c97b84796656b69c930474539297fc5320a3163ee77f9910ed4f4a93506ebb91",
 "cover_diff": "39c4786c462b4ecefcb6beb8e4a5a9a5a21dc2a0529024caa91b41f3511a11b5",
@@ -1693,7 +1694,7 @@ const PROGRAM_KEYS={
 "callers":["occurrences","capped","auto_dont_care","doctest_md","args"],
 "callers:file":["symbols","capped","doctest_md","file","args"],
 "callers:read":["part","page","hits","args"],
-"changed_defs":["defs","excluded","unclassified","unattributed","unproven","generated"],
+"changed_defs":["defs","excluded","unclassified","unattributed","unproven","generated","src_new"],
 "push:push":["push_result","exit_code","hook_tail","tail","attempts","remote_head","args"],
 "push:probe":["access","result","exit_code","auth_line","args"],
 "hook_surface":["surface","make_paths","error","args"],
@@ -1882,6 +1883,7 @@ unclassified:PATHS,
 unattributed:PATHS,
 unproven:PATHS,
 generated:PATHS,
+src_new:{type:"array",items:{type:"object",properties:{name:STR,at:STR}}},
 digest:STR,
 },
 push:{
@@ -7101,7 +7103,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "c8bc11fbf0b7f03676f0d3f41f17184311fa6f1384e78490a53f302467297d9c";
+const RUN_SHA256 = "be337b8c213def38442c3f7c8e86b721d4a52046c61d8e8b1c2d21afd3fd8d55";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

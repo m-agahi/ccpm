@@ -5420,9 +5420,12 @@ fleetSize.est_agents += 2 * (max(0, floor(est_rounds)) + 1) when planFacts.wraps
 ### 9.0.29 (yaadgaar #273)
 
 ```text
-changed_defs.py dist compare (gen_skipped): src_new = names x with gen_decl_counts(tree)[x] == 1, x absent from
-gen_decl_counts(base), x != "meta" (both counts known, else empty). A dist name x in nt, not in nb, x in src_new: no
-finding. Every other rule unchanged (src_unique suppression only when x is in nb and nt). A finding's (first, last):
-nb.get(x) or nt[x] (was nt.get(x) or nb[x]): base line when the dist holds x at base, tree line when it gains x.
-buildCallerFindings unchanged.
+changed_defs.py dist compare (gen_skipped): every rule of 8.10.0/8.10.2 unchanged (a gained or removed dist name is
+always a defs entry). A finding's (first, last): nb.get(x) or nt[x] (was nt.get(x) or nb[x]). New key src_new:
+[{name, at}] for each gained name (x in nt, not in nb) with no match of (?<![A-Za-z0-9_$])x(?![A-Za-z0-9_$]) in the
+src blob at base (x != "meta"; no src blob: none), at = its defs at; sorted by (at, name). PROGRAM_KEYS,
+PROGRAM_OUT and INFRA_SCHEMA gain src_new; buildCallerCheck halts failed when src_new is not an array of {name: string, at: string}.
+srcNewCleared(relayed, allowed): the src_new entries whose name is an allowed_additions.symbols entry or a dotted part
+of one (each part SYMBOL_RE). buildCallerFindings skips a defs entry with no mapped hit only when name and at match a
+cleared entry; buildCallerCheck logs each. Call site: allowed = planFacts.allowed_additions.symbols (sealed facts).
 ```

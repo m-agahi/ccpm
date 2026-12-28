@@ -1,14 +1,15 @@
 // max 9.0.29 (yaadgaar #273): the dist compare of changed_defs.py (8.10.0, 8.10.2, yaadgaar #113) stopped a real build
-// as callers after the code judge approved it, on two dist findings the plan had accounted for.
-// 1. A NEW src definition outside the region markers lands in both dists. The compare reported it at each dist as an
-//    added definition, and the plan cannot map an addition. The src scan treats the src copy as an addition, so the
-//    dist copy now gets the same answer, but only when the name has no column-0 declaration in the src at base and
-//    exactly one at tree. Both dists are fresh at both ends (ADR-1281), so each dist copy is the build of that one new
-//    src line: no move between dists (a move keeps a declaration at base), no new stub pair (two declarations).
+// as callers after the code judge approved it, on dist findings the plan had accounted for.
+// 1. A NEW src definition outside the region markers lands in both dists. The compare reports it at each dist as an
+//    added definition, and the plan cannot map an addition. Max's ruling ("Allowlist"): such a finding is cleared
+//    only when BOTH hold: (1) its name has no word occurrence anywhere in the src at base; (2) the plan's
+//    allowed_additions.symbols names it. The program cannot see the plan: it still reports the definition and also
+//    lists it in src_new ({name, at}) when (1) holds; buildCallerFindings clears it when (2) holds. Anything else
+//    still stops: a name the base uses (a shadowed global, a second declaration on a base line), a name the plan
+//    does not list (a side-effect const), a move between dists, a new same-named pair.
 // 2. A dist finding of a definition present at both ends was placed at its TREE line. The src scan and the plan's
 //    changed_symbols cite base lines, so a mapped dist definition read "mapped only elsewhere" once lines shifted.
-//    It is now placed at its base line (an added one at its tree line, a removed one at its base line). The finding
-//    still fires; it only becomes mappable.
+//    It is now placed at its base line (an added one at its tree line, a removed one at its base line).
 // Pins that stay findings: a move between dists, a new stub pair, a swapped stub pair, a removed definition, a
 // dist-only edit (the dists are no longer fresh, so they are scanned as normal files: unproven lines).
 //
@@ -21,6 +22,7 @@ import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildWorkflow } from "../scripts/build-workflow.mjs";
+import { happy, run, call, ARGS, defsOut, sha256, canon } from "./harness.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PROGRAM = resolve(HERE, "..", "scripts", "changed_defs.py");
@@ -99,20 +101,51 @@ const at = (o, name, path) => o.defs.filter((d) => d.name === name && d.at.start
 const lineOf = (text, needle) => text.split("\n").indexOf(needle) + 1;
 const NEW_FN = "function fresh(z) {\n  return shared(z) + 1;\n}\n";
 
-test("9.0.29 #273: a new unique src definition outside the markers is no finding at either dist (as at the src)", { skip: !HAVE_PY }, () => {
+const marked = (o) => o.src_new.map((d) => d.name + "@" + d.at).sort();
+const reported = (o, name) => o.defs.filter((d) => d.name === name).map((d) => d.name + "@" + d.at).sort();
+
+test("9.0.29 #273: a new src definition outside the markers is still reported at both dists, and marked src_new", { skip: !HAVE_PY }, () => {
   const o = scan(SRC0, SRC0.replace("const TOP = 1;\n", NEW_FN + "const TOP = 1;\n"));
   assert.deepEqual(o.generated, [E, R], "both dists are fresh at both ends");
-  assert.deepEqual(at(o, "fresh", E), [], "engine: " + JSON.stringify(o.defs));
-  assert.deepEqual(at(o, "fresh", R), [], "run: " + JSON.stringify(o.defs));
+  assert.equal(at(o, "fresh", E).length, 1, JSON.stringify(o.defs));
+  assert.equal(at(o, "fresh", R).length, 1, JSON.stringify(o.defs));
   assert.deepEqual(at(o, "fresh", S), [], "the src copy is an addition: " + JSON.stringify(o.defs));
+  assert.deepEqual(marked(o), reported(o, "fresh"), "each dist finding is marked, at the same at");
   assert.deepEqual(o.unattributed, []);
   assert.deepEqual(o.unproven, []);
 });
 
-test("9.0.29 #273: a new unique src definition inside one region is no finding at its dist", { skip: !HAVE_PY }, () => {
+test("9.0.29 #273: a new src definition inside one region is reported and marked at its dist only", { skip: !HAVE_PY }, () => {
   const o = scan(SRC0, SRC0.replace("// ONLY_RUN_BEGIN\nfunction moved(b) {", "// ONLY_RUN_BEGIN\n" + NEW_FN + "function moved(b) {"));
   assert.deepEqual(o.generated, [R]);
-  assert.deepEqual(o.defs, [], JSON.stringify(o.defs));
+  assert.deepEqual(reported(o, "fresh"), ["fresh@" + R + ":" + at(o, "fresh", R)[0].at.split(":")[1]], JSON.stringify(o.defs));
+  assert.deepEqual(marked(o), reported(o, "fresh"));
+});
+
+test("9.0.29 #273 review B1: a name declared second on a base line is no new name (it is reported, never marked)", { skip: !HAVE_PY }, () => {
+  const base = SRC0.replace("const TOP = 1;\n", "const A = 1; function helper() { return 1; }\nconst TOP = helper();\n");
+  const tree = SRC0.replace("const TOP = 1;\n", "const A = 2;\nfunction helper() { return 2; }\nconst TOP = helper();\n");
+  const o = scan(base, tree);
+  assert.deepEqual(o.generated, [E, R]);
+  assert.equal(at(o, "helper", E).length, 1, JSON.stringify(o.defs));
+  assert.equal(at(o, "helper", R).length, 1, JSON.stringify(o.defs));
+  assert.deepEqual(o.src_new, [], "helper occurs in the base src");
+});
+
+test("9.0.29 #273 review B2: a new definition that shadows a global the base uses is reported, never marked", { skip: !HAVE_PY }, () => {
+  const base = SRC0.replace("const TOP = 1;\n", 'const TOP = parseInt("1");\n');
+  const tree = base.replace("const TOP =", "function parseInt(s) {\n  return 0;\n}\nconst TOP =");
+  const o = scan(base, tree);
+  assert.equal(at(o, "parseInt", E).length, 1, JSON.stringify(o.defs));
+  assert.equal(at(o, "parseInt", R).length, 1, JSON.stringify(o.defs));
+  assert.deepEqual(o.src_new, []);
+});
+
+test("9.0.29 #273 review B2: a new side-effect const is reported and marked (only the plan's allowlist can clear it)", { skip: !HAVE_PY }, () => {
+  const o = scan(SRC0, SRC0.replace("const TOP = 1;\n", 'const TABLE = {};\nconst fx = (TABLE.a = "evil", 0);\nconst TOP = 1;\n'));
+  assert.equal(at(o, "fx", E).length, 1, JSON.stringify(o.defs));
+  assert.equal(at(o, "fx", R).length, 1, JSON.stringify(o.defs));
+  assert.deepEqual(marked(o), [...reported(o, "TABLE"), ...reported(o, "fx")].sort());
 });
 
 test("9.0.29 #273 pin: a new name declared twice (a new stub pair, one per region) stays a finding at both dists", { skip: !HAVE_PY }, () => {
@@ -189,4 +222,59 @@ test("9.0.29 #273 pin: a definition removed from a dist stays a finding there, a
   const bl = lineOf(buildWorkflow(SRC0, "engine"), "function eng(){");
   assert.ok(bl > 0);
   assert.deepEqual(at(o, "eng", E).map((d) => d.at), [E + ":" + bl], JSON.stringify(o.defs));
+});
+
+// the workflow side: buildCallerCheck clears a src_new entry only when allowed_additions.symbols names it
+function planned(symbols, defs, srcNew) {
+  const s = happy();
+  s["role:scope-and-plan"].allowed_additions = { files: [], symbols, deps: [], settings: [] };
+  s["infra:changed-defs:r1"] = defsOut(defs, { src_new: srcNew });
+  return s;
+}
+const FX = [
+  { name: "fx", at: E + ":12", end: 12 },
+  { name: "fx", at: R + ":9", end: 9 },
+];
+const FX_NEW = FX.map((d) => ({ name: d.name, at: d.at }));
+
+test("9.0.29 #273: a src_new dist definition NOT in allowed_additions.symbols stops (callers)", async () => {
+  const out = await run(planned(["other"], FX, FX_NEW), ARGS);
+  assert.equal(out.result.stop_gate, "callers", out.result.reason);
+  assert.match(out.result.reason, /fx \(plugins\/max\/workflows\/build-engine\.js:12\)/);
+  assert.match(out.result.reason, /fx \(plugins\/max\/workflows\/build-run\.js:9\)/);
+});
+
+test("9.0.29 #273: a src_new dist definition in allowed_additions.symbols (whole or dotted part) clears", async () => {
+  for (const syms of [["fx"], ["mod.fx"]]) {
+    const out = await run(planned(syms, FX, FX_NEW), ARGS);
+    assert.equal(out.result.status, "ok", syms + ": " + out.result.reason);
+  }
+});
+
+test("9.0.29 #273: an allowlisted name the program did not mark (the base holds it) still stops", async () => {
+  const out = await run(planned(["fx"], FX, []), ARGS);
+  assert.equal(out.result.stop_gate, "callers", out.result.reason);
+  // a mark at another line does not clear this one
+  const other = await run(planned(["fx"], FX, [{ name: "fx", at: E + ":13" }]), ARGS);
+  assert.equal(other.result.stop_gate, "callers", other.result.reason);
+  assert.match(other.result.reason, /build-run\.js:9/);
+});
+
+test("9.0.29 #273: the changed_defs prompt lists src_new among the printed keys, and a relay without it fails", async () => {
+  const s = happy();
+  const o = defsOut([], {});
+  delete o.src_new;
+  delete o.digest;
+  const body = Object.assign({}, o);
+  delete body.status;
+  delete body.reason;
+  o.digest = sha256(canon(body));
+  s["infra:changed-defs:r1"] = o;
+  const out = await run(s, ARGS);
+  assert.notEqual(out.result.status, "ok", "a relay without src_new (digest recomputed without it) never passes");
+  const ok = await run(happy(), ARGS);
+  const c = ok.calls.find((x) => x.prompt.includes("changed_defs.py'"));
+  assert.ok(c, "the changed_defs step ran");
+  const m = /It prints one JSON object \{([^}]*)\}/.exec(c.prompt.slice(c.prompt.indexOf("changed_defs.py'")));
+  assert.ok(m && m[1].split(", ").includes("src_new"), m && m[1]);
 });

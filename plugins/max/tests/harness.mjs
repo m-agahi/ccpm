@@ -2447,7 +2447,7 @@ export function chunksOf(c) {
 }
 
 export function defsOut(defs, more) {
-  const o = Object.assign({ defs, excluded: [], unclassified: [], unattributed: [], unproven: [], generated: [] }, more || {});
+  const o = Object.assign({ defs, excluded: [], unclassified: [], unattributed: [], unproven: [], generated: [], src_new: [] }, more || {});
   return { status: "ok", reason: "listed", ...o, digest: sha256(canon(o)) };
 }
 

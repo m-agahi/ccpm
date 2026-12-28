@@ -5,20 +5,24 @@
 ### Fixed
 
 The build caller check stopped a build as `callers` after the code judge approved it, on dist findings the plan had
-accounted for (yaadgaar `#273`). Both fixes are in `changed_defs.py`, in the dist compare of 8.10.0 and 8.10.2
-(yaadgaar `#113`). No gate gets weaker (ADR-1822).
+accounted for (yaadgaar `#273`). Both fixes touch the dist compare of `changed_defs.py` (8.10.0, 8.10.2, yaadgaar
+`#113`). No finding is dropped by the program, and a finding clears only by Max's ruling below (ADR-1822).
 
-- A new src definition is no finding at the dists. A new column-0 definition in `plugins/max/src/build-engine.js` is
-  an addition, so the src scan does not report it. Its copy in each dist was reported as "added to a dist", and a
-  plan cannot map an addition. Now a definition a dist gains is not reported when its name has no column-0
-  declaration in the src at the base and exactly one at the tree. Both dists are fresh at both ends (ADR-1281), so
-  the dist copy is the build of that one new src line. The dist copy now gets the same answer as the src copy.
-  These stay findings:
-  - a move between dists (the name has a declaration at the base), with or without a body change;
-  - a new same-named pair, one per region (two declarations at the tree);
-  - a swapped seam-stub pair (8.10.2);
-  - a definition removed from a dist;
-  - a dist-only edit or a hand-added dist definition (the dist is no longer fresh, so it is scanned as a normal file).
+- A new src definition in a dist clears only by the plan's allowlist (Max's ruling "Allowlist"). A new column-0
+  definition in `plugins/max/src/build-engine.js` is an addition, so the src scan does not report it. Its copy in each
+  dist is still reported as a definition the dist gains. A plan cannot map an addition. The finding clears only when
+  BOTH hold:
+  1. its name has no word occurrence anywhere in the src at the base (no declaration, use or comment);
+  2. its name is in the plan's `allowed_additions.symbols` (the whole entry or a dotted part, as `keptSymbols`).
+  - `changed_defs.py` cannot see the plan. It keeps the `defs` entry and also lists it in a new output key,
+    `src_new` (`{name, at}`), when (1) holds. `src_new` is in `PROGRAM_KEYS`, `PROGRAM_OUT`, `INFRA_SCHEMA` and the printed keys,
+    and the digest covers it; a relay without it fails.
+  - `buildCallerCheck` clears a `defs` entry only when `src_new` lists the same name and `at`, and the sealed plan
+    facts' `allowed_additions.symbols` names it. The gate log names each cleared entry.
+  - These still stop: a name the base src holds (a shadowed global such as `parseInt`, a second declaration on a
+    base line), a new name the plan does not list (a side-effect `const`), a move between dists, a new same-named
+    pair, a swapped seam-stub pair, a removal, and a dist-only edit or hand-added dist definition (the dist is no
+    longer fresh, so it is scanned as a normal file).
 - A dist finding names the base line. The dist compare named a definition the dist holds at both ends by its tree
   line. The src scan and `changed_symbols` cite base lines, so a mapped dist definition read "mapped only elsewhere"
   once an addition above it moved its lines. This hit the seam stub `buildFromRef`: it has two src declarations, so
@@ -26,7 +30,7 @@ accounted for (yaadgaar `#273`). Both fixes are in `changed_defs.py`, in the dis
   line; a definition the dist gains keeps its tree line. The finding still fires; it is now mappable.
 - Not changed: a Python module-level block replaced after a one-line assignment still names that assignment
   (8.9.33, yaadgaar `#174`). The real stop of `#273` keeps `mode (plugins/max/scripts/plan_hash.py:111)` for this
-  reason: the plan changed the `if` block under `mode` and did not map `mode`.
+  reason: the plan changed the `if` block under `mode` and did not map `mode` (follow-up yaadgaar `#274`).
 
 ## [9.0.28] - 2026-12-28
 

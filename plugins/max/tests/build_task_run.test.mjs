@@ -5753,6 +5753,9 @@ const ARRAY_SITES = {
   "prior.symbols @ keptSymbols": "parsed: the script's round record (or a parked findings.json)",
   "prior.changed_symbols @ keptSymbols": "parsed: the script's round record (the prior round's raw map)",
   "r.defs @ buildCallerCheck": "infra:defs",
+  // 9.0.29 (#273)
+  "r.src_new @ buildCallerCheck": "infra:src_new",
+  "relayed.src_new @ srcNewCleared": "parsed: the digest-checked src_new relay (buildCallerCheck checked it is an array)",
   "p.enum @ roleSchema": "parsed: a role schema property (the 1984 STRICT loop), not an agent result",
   "p.enum @ nullable": "parsed: a PROGRAM_OUT schema property (4.0.3), not an agent result",
   "pf.changed_symbols @ buildFromRef": "parsed: plan_facts of the sealed plan ref",
@@ -7322,7 +7325,7 @@ test("3.0.0 changed-defs program: the B1 PoC, an indented method, a constant, a 
     assert.deepEqual(o.unclassified, ["README.md", "data.bin"]);
     assert.deepEqual(o.unattributed, []);
     assert.deepEqual(o.unproven, []);
-    const keep = { defs: o.defs, excluded: o.excluded, unclassified: o.unclassified, unattributed: o.unattributed, unproven: o.unproven, generated: o.generated, program: o.program };
+    const keep = { defs: o.defs, excluded: o.excluded, unclassified: o.unclassified, unattributed: o.unattributed, unproven: o.unproven, generated: o.generated, src_new: o.src_new, program: o.program };
     assert.equal(o.digest, sha256(canon(keep)));
     const fn = new Function(extractCanonical() + "\nreturn canonical;")();
     assert.equal(sha256(fn(keep)), o.digest);

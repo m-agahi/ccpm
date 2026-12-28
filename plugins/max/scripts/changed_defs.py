@@ -4590,13 +4590,14 @@ for status, path, newpath in entries:
 # definition whose presence or body changed in that dist (the gen_view of the src at base and at tree), at the
 # dist path, unless the src scan reports that definition at the src itself (path and name, never a same-named one
 # of another file; 8.10.2: and the name is declared once in the src) and the dist keeps it (a definition added to
-# or removed from a dist is always reported, 9.0.29: except a new src definition, below); a
+# or removed from a dist is always reported); a
 # changed statement that declares nothing is unattributed at the dist; a view that does not build is unproven
 # (fail closed, ADR-1575)
-# 9.0.29 (yaadgaar #273): a definition the dist gains is not reported when its name has no column-0 declaration in
-# the src at base and exactly one at tree. Both dists are fresh at both ends (gen_skipped), so the dist copy is the
-# build of that one new src line, which the src scan treats as an addition: the dist copy gets the same answer.
-# A move between dists keeps a declaration at base, a new stub pair has two at tree: both stay reported.
+# 9.0.29 (yaadgaar #273): a definition a dist gains whose name has no word occurrence anywhere in the src at base
+# (not a declaration, not a use, not a comment) is still reported, and is also listed in src_new ({name, at}, the
+# same at as its defs entry). The workflow clears such a finding only when the plan's allowed_additions.symbols
+# names it (Max's ruling on #273); the program cannot see the plan. Every other gained definition is reported
+# without a mark (a move between dists, a name the base uses: a shadowed global, a second declaration on a line).
 # A dist finding is placed at its base line when the dist holds the definition at base (the line the src scan and
 # changed_symbols cite), else at its tree line
 src_names = {n for (n, at) in defs if at.startswith(esc(GEN_SRC) + ':')}
@@ -4617,10 +4618,13 @@ def gen_decl_counts(rev):
 # (the seam stubs) can be swapped between the dists, so their dist findings always stand (fail closed)
 gen_counts = [gen_decl_counts(base), gen_decl_counts(tree)] if gen_skipped else []
 src_unique = {x for x in src_names if all(c is not None and c.get(x) == 1 for c in gen_counts)}
-# 9.0.29 (#273): the names new to the src (none at base, one at tree); meta is the dist's meta block, never new
-src_new = set()
-if gen_counts and all(c is not None for c in gen_counts):
-    src_new = {x for x, k in gen_counts[1].items() if k == 1 and x not in gen_counts[0] and x != 'meta'}
+# 9.0.29 (#273): the src text at base, for the word check of a gained name; None (no src): no name is marked
+_gen_base_src = gen_blob(base, GEN_SRC) if gen_skipped else None
+_gen_base_txt = None if _gen_base_src is None else _gen_base_src.decode('utf-8', 'surrogateescape')
+def gen_base_free(x):
+    # no occurrence of x in the base src as a whole word (JS identifier chars: letters, digits, _ and $)
+    return _gen_base_txt is not None and x != 'meta' and re.search(r'(?<![A-Za-z0-9_$])' + re.escape(x) + r'(?![A-Za-z0-9_$])', _gen_base_txt) is None
+src_new = []
 for path in gen_skipped:
     name = GEN_DISTS[path][0]
     seg = []
@@ -4635,10 +4639,10 @@ for path in gen_skipped:
     for x in sorted(set(nb) | set(nt)):
         if nb.get(x, (None,))[0] == nt.get(x, (None,))[0] or (x in src_unique and x in nb and x in nt):
             continue
-        if x in src_new and x in nt and x not in nb:
-            continue
         _, first, last = nb.get(x) or nt[x]
         defs[(x, esc(path) + ':' + str(first))] = last
+        if x in nt and x not in nb and gen_base_free(x):
+            src_new.append({'name': x, 'at': esc(path) + ':' + str(first)})
     tb, tt = [t for t, _ in ab], [t for t, _ in at_]
     for t, first in at_:
         if tb.count(t) < tt.count(t):
@@ -4652,6 +4656,7 @@ o = {
     'unclassified': paged('unclassified', sorted(unclassified)),
     'unattributed': paged('unattributed', sorted(unattributed)),
     'unproven': paged('unproven', sorted(unproven)),
+    'src_new': sorted(src_new, key=lambda d: (d['at'], d['name'])),
 }
 o['generated'] = paged('generated', sorted(generated))
 o['program'] = _PROG

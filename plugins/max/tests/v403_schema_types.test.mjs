@@ -843,6 +843,13 @@ const READS = {
     "h string": ["prog:callers:auto_dont_care.*[]", 2],
   },
   buildCallerFindings: { "d.end number": "prog:changed_defs:defs[].end", "d.name string-re": "prog:changed_defs:defs[].name" },
+  // 9.0.29 (#273): the src_new entries the plan's allowed_additions.symbols names (as keptSymbols)
+  srcNewCleared: {
+    "allowed array": SP + "allowed_additions.symbols",
+    "e string": "~" + SP + "allowed_additions.symbols[]",
+    "p string-re": PARSED_TOKEN,
+    "relayed.src_new array": "prog:changed_defs:src_new",
+  },
   buildCallerCheck: {
     "r.defs array": "prog:changed_defs:defs",
     "x string": "prog:changed_defs:excluded[]",
@@ -851,6 +858,9 @@ const READS = {
     "d.name string": "prog:changed_defs:defs[].name",
     "d.at string": "prog:changed_defs:defs[].at",
     "d.end number": "prog:changed_defs:defs[].end",
+    "r.src_new array": "prog:changed_defs:src_new",
+    "n.name string": "prog:changed_defs:src_new[].name",
+    "n.at string": "prog:changed_defs:src_new[].at",
     "r.digest string": "prog:changed_defs:digest",
   },
   hookSurface: { "r.surface array": "prog:hook_surface:surface" },
