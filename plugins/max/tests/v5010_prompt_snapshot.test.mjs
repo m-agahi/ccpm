@@ -213,10 +213,13 @@ const SCENARIOS = {
 // after the build's policy step, its prompt says the program installs, and installs and removed join its keys: same
 // call counts, the three pins move again; probe unchanged. Security review of 951abcd: the baseline's dirs entries
 // gain manifests (its schema): the three pins move again, same call counts; probe unchanged
+// 9.0.27 (yaadgaar #264 N6): tool_probe is n/a with no wraps_tools, so the PR opener's gates_not_run lost that entry.
+// Same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with probeNa false
+// (every other 9.0.27 change kept, scratch_copy.py included), every scenario gives the 9.0.26 pins.
 const PINS = {
-  "plan then build (confirm ask)": { calls: 95, sha256: "a6a91239a6cbefd203aef834b598bad882cf30bcaaa2e8cec153643bc6c46c08" },
-  "confirm auto (gates, then build in one run)": { calls: 94, sha256: "e775bb12e2e4f6c7f6bcb77027346d89938fae5746a4d66f2a478aed980a7416" },
-  "short path (one test writer)": { calls: 94, sha256: "5457f4aab9d024e8d501af6b592edb0fdfd0c09cb58908fdb2c970602ccaaad6" },
+  "plan then build (confirm ask)": { calls: 95, sha256: "9c8e7197a1fe4589f5a868700de6e48c7babe64761263ff7e5cadca5eff0cd4d" },
+  "confirm auto (gates, then build in one run)": { calls: 94, sha256: "4bf8e7c150a7c8c16c8cd36797764b7802e935d34e098db4e4ebbc44aadc00a0" },
+  "short path (one test writer)": { calls: 94, sha256: "eb597da4d845f1cc58c4341f24a05b5a12ba828d0ab73c4f6ed5d5e25c6079ac" },
   "probe": { calls: 3, sha256: "f83cb896b9e18f141129dca80c61a22bae6351910e410a9b1757227316868249" },
 };
 

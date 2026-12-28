@@ -5286,3 +5286,64 @@ Residuals: the install itself trusts the registry and the base lockfile's integr
 namespace's owner uid can enter it (nsenter) while a run is live; the baseline program deletes what an agent or a
 person left in the ignored dirs.
 ```
+
+### 9.0.27 (yaadgaar #264)
+
+```text
+toolProbe: eid(f) = "f" + (index + 1); set("failed"), routed (finding prefix and fixture) and ids use it; the agent id
+keeps its schema check and is never used. Absent tool reason: "tool absent or not visible in the sandbox: <names>".
+scratch_copy.py which: tools all false; with sandbox.py at SANDBOX_SHA256, a spec {worktree, common, cwd "/", argv
+[py -I -S -c <snippet> <names json>], env os.environ + PATH=_RAW_PATH, git false, check true, result} runs through
+sandbox.py run (timeout 120 s, lift); tools come from the last stdout line only when started is true, exit 0 and the
+object holds exactly the names with booleans. Keys and digest unchanged.
+put: dir fds from <tmp> (O_DIRECTORY|O_NOFOLLOW), mkdir(dir_fd) then open(dir_fd) per segment, the file
+O_CREAT|O_EXCL|O_NOFOLLOW (modes 0755 and 0644 under the umask); an OSError on the walk or the open is the
+symlink-or-file refusal, an existing file the exists refusal; an OSError on the write unlinks the file (dir_fd) and
+exits "fixture write failed: <file>: <strerror>".
+wrapsDropped(before, after): per old entry "wraps_tools dropped <tool>" or, when kept with another program,
+"wraps_tools moved <tool>" (relaxedReasons and replan()).
+replan() passes withheld: who === "tool-probe" to planAndAudit; ctx.withheld: planFindingsStop halts with
+withheldText(findings, plan) (count, the plan's own criterion ids, WITHHELD_NOTE) and no named options; the audit
+advisory lines become one withheldText line; the off-verdict halt gives the verdict (or "off the schema") and
+withheldText; the plan-sweep warnings give WITHHELD_NOTE. requireOk(who, r, note): note stands in for r.reason;
+plannerOut and the plan-audit call pass WITHHELD_NOTE when ctx.withheld.
+Security review of #223: callRole(..., schema, note) and retryOnDrift(..., buildKeys, note) apply
+withheldReply(role, r, note) to each reply as it arrives (before retryOnDrift and checkRole): reason = note; a status
+outside ok/failed/needs_human, a verdict off VERDICTS[role], a REQUIRED_ON_OK enum value off its list, and a
+role_file/shared_file name or sha256 off its pin become WITHHELD_TOKEN "(withheld)"; a non-object ref becomes null.
+plannerOut, the plan-audit call and the plan sweep pass the note under ctx.withheld; the format-plan gate line and the
+delta-refused gate line give WITHHELD_NOTE.
+Second security review of #223: withheldReply sets memory_notes to [] when present. infra(..., route, note): a
+not-ok halt gives the note (and "(withheld)" for a status off failed/needs_human). planAndAudit wh (the note or null):
+the plan_path, planner-wrote, test_cmd, criterion test-args and scope halts, the plan/test_cmd, plan path, risk tier
+(planFacts values), callers, component and sweep-trigger gate lines, ff.refused's note and ff.hook_head give wh or a
+count; format-plan's infra gets the note; hookGate(what, paths, surface, rs, counts) names other paths by count.
+commitPlanAndRef ctx.withheld (replan passes who === "tool-probe"): stage-plan's infra note, the commit-plan halt
+reason, the dirty paths and the sealed line's plan_path. replan()'s IaC autoDecide names a count.
+Third review of #223: fmtOther and ff.refused give "<n> path(s)" under wh; infra:replan-reset gets the note, and its
+head / superseded_head are quoted only when they match SHA_RE (else "(withheld)") in a tool-probe re-plan; the
+commit-plan digest-mismatch halt quotes WITHHELD_TOKEN for r.plan_commit under ctx.withheld.
+Fourth review of #223: replan() sets state.withheld = WITHHELD_NOTE (who tool-probe) right after the replan-worktree
+check and sets it null before each return (autoGates failure, the build hand-off, the awaiting ask); a stop ends the
+run inside it. agentT returns withheldAgentReply(r) after gitdirStop: with state.withheld, reason = the note plus
+each of GITDIR_MARK, RELAY_CAP_MARK, CALLERS_CAP_MARK, CALLERS_DISK_MARK the raw reason held; status off
+ok/failed/needs_human = "(withheld)"; memory_notes []. verifyPlanCommit relayProblem under ctx.withheld: "returned
+<status or (withheld)>: " + WITHHELD_NOTE.
+Sixth review of #223, the sink rule (shared region, by gate()): SINK_NOTE (WITHHELD_NOTE = SINK_NOTE), SINK_TOKEN
+"(withheld)". gate(msg): under state.withheld msg = sinkLine(msg) (sinkLabel: a leading infra:/role:/hasher: label,
+then ": (withheld)"). autoDecide: reason SINK_TOKEN under state.withheld. main's return (both): sinkOut(out): a
+no-op without state.withheld; else SINK_KEEP keys as built, reason fixed (awaiting: the confirm text; a stop:
+"<label or re-plan>: stopped (<stop_class>, gate <stop_gate>) in a probe re-plan; details withheld (...)"),
+needs_max_section fixed (the failed check only), recover's options each SINK_TOKEN, every other key sinkValue
+(a sha, a status or class word, a number, a boolean or null stays; any other string SINK_TOKEN; object keys outside
+[a-z_][a-z0-9_]{0,40} dropped). replan(): the window stays open on its {out} returns (main redacts) and closes only
+before the {build} hand-off.
+Review of the sink rule: replan()'s awaiting extra adds replan_relaxed {wraps_tools: wdr, other_count: p.relaxed
+items not in wdr} and replan_iac_paths (iac.length), both in SINK_KEEP. SINK_RELAXED_RE (shared):
+"wraps_tools (dropped|moved) <WRAPS_TOOL_RE name>"; sinkLine keeps a "re-plan relaxed: " line whose items all match
+it; sinkOut maps warnings to {gate: sinkGateId, criterion: null, round, reason: the text if a re-plan-relaxed warning
+matches SINK_RELAXED_RE, else SINK_TOKEN} and gates_not_run to {gate: sinkGateId, reason: SINK_TOKEN}.
+buildFromRef: probeNa = !wrapsTools && "wraps_tools" in pf; then state.gates.tool_probe status PROBE_NA ("n/a",
+not in GATE_STATUS) and gate "gate tool_probe: n/a (...)"; gatesNotRun skips a gate whose round status is n/a.
+fleetSize.est_agents += 2 * (max(0, floor(est_rounds)) + 1) when planFacts.wraps_tools (est_rounds not a number: 1).
+```

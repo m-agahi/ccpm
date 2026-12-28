@@ -1,5 +1,66 @@
 # Changelog
 
+## [9.0.27] - 2026-12-28
+
+### Fixed
+
+Real-tool probe hardening after the review of 9.0.20 (yaadgaar `#264`). No gate, freeze, hash, digest or stop gets
+weaker (ADR-1822): the probe still only adds loop-backs, and a probe that cannot run is still `not_run` (ADR-1843).
+
+- N1: the engine numbers the probe's fixtures `f1`..`fN` by index. The agent's own fixture ids (still checked against
+  their schema) never reach the gate log, the result (`proposed_plan_change`, `plan_findings`) or another prompt.
+- N2: after a probe-caused re-plan (`withheld`), the re-plan's plan-audit and plan-sweep text is never put into a
+  gate line or a halt message: the advisory lines, the refusal stop and the sweep warnings give a finding count and
+  the plan's own criterion ids only, and a not-ok planner or plan-audit reply stops with fixed text in place of its
+  `reason` (`requireOk` takes the note). Security review of #223: the withholding happens where a reply enters.
+  `callRole` and `retryOnDrift` take the note and pass every planner, plan-audit and plan-sweep reply through
+  `withheldReply` before any check: `reason` becomes the note, and a status, verdict, enum value or role/shared file
+  ref off its list becomes `(withheld)`. So `checkRole`, `roleFileProblem`, `driftOf` and `contractProblem` stop as
+  before and quote no role-supplied value. The format step's reason and a refused planner delta's reason are withheld
+  too. Second security review of #223: `withheldReply` also drops every role's `memory_notes`; `infra()` takes a note
+  (format-plan, stage-plan), the commit-plan stop and the hook output head (`hook_head`) are withheld; the planner
+  values the engine quoted in gate lines and stops (`test_cmd`, `plan_path`, scope, IaC and hook-gate paths,
+  `component`, symbols, test args, the raw estimates) give counts or fixed text. Third review: the format step's
+  changed and refused path lists give a count, and the re-plan reset's reason and claimed heads (and the commit
+  step's claimed plan commit) are withheld. Fourth review: the class is closed at the one agent funnel. `replan()`
+  sets a withheld window (`state.withheld`) after the re-plan worktree step and clears it at each return; in it
+  `agentT` passes every reply through `withheldAgentReply` after `gitdirStop` (reason the note, engine markers kept,
+  an off-list status `(withheld)`, no `memory_notes`). `verifyPlanCommit` quotes neither the verify agent's status
+  nor its reason. Sixth review: the sink rule. While the window is open, `gate()` writes the agent label and
+  `(withheld)` only, `autoDecide` stores its gate and decision only, and `main` returns `sinkOut(out)`: the
+  handles, counts, classes, shas and the plan confirmation fields (tldr, plan_diff, plan_path, plan_ref, the
+  test_cmd commands, the plan doc's sections, the fixed probe fields) as built, a fixed reason naming the stop class
+  and gate, a fixed Needs Max section, and every other field redacted. A `{build}` hand-off closes the window; an
+  `{out}` return or a stop ends the run inside it. The engine reads raw values, so no route, stop class or verdict
+  changes, and outside the window the output is byte-identical. Review of the sink rule: the re-plan's awaiting
+  result gains `replan_relaxed` (`{wraps_tools: [wrapsDropped strings], other_count}`) and `replan_iac_paths` (a
+  count), both kept by the sink; a relaxed warning and the "re-plan relaxed" gate line keep their wrapsDropped text;
+  warnings and `gates_not_run` keep their gate ids. The build-task skill shows `replan_relaxed` before the Build
+  question. Verdicts and stops do not change. The 9.0.20 claim that a plan finding's text
+  reaches "the re-planner and its audit only" was not accurate: the README now names what stays exposed (the
+  re-plan's own plan content, which reach the result, the confirm ask and the PR as in any re-plan: `tldr`,
+  `plan_diff`, the criteria, the plan doc, `plan_path`, `test_cmd`, the scope paths and the sealed ref; the same class
+  holds for a code-judge `plan_wrong`).
+- N3: `scratch_copy.py which` resolves each tool inside the sandbox a `sandbox-run` child gets (`sandbox.py` at its
+  pin, the same spec fields, `PATH` the program's own). A tool that only a PATH dir the sandbox hides or drops holds
+  is `false`. `sandbox.py` off its pin, no bwrap, a failed self-check, a timeout or an answer off its shape gives
+  `false` for every tool, so the probe is `not_run` ("tool absent or not visible in the sandbox"). The output keys
+  and the digest do not change.
+- N4: a re-plan that keeps a wrapped tool but moves its `program` is a relaxed re-plan (`wraps_tools moved <tool>`,
+  the old sealed tool name only), in a plan round and in a build-mode re-plan.
+- N5: the `roundNeed` comment says it is 2 high after update-branch (conservative), not "the same sum as reserve()".
+- N6: a plan whose sealed `wraps_tools` is null records `tool_probe` as `n/a` (an engine-only status, not in
+  `GATE_STATUS`) and leaves it out of `gates_not_run`, so the `GATES_PREFIX` warning no longer fires for it. A ref
+  sealed before 9.0.20 (no key) and a round after update-branch stay `not_run`.
+- N7: `scratch_copy.py put` creates the fixture dirs and the file through dir fds opened with `O_NOFOLLOW`
+  (`O_CREAT|O_EXCL` for the file), with no `makedirs` before a check. The modes stay 0755 for dirs and 0644 for the
+  file under the umask (a wrapped tool that runs as another uid can still read the fixtures). A write error (ENOSPC,
+  EFBIG) stops with "fixture write failed" and removes the partial file.
+- N8: the plan's `fleet_size.est_agents` adds the probe and its hasher (2) per code round (`est_rounds + 1`) when
+  `wraps_tools` is set.
+- The root README counts thirteen role prompts (it said eleven); the plugin README's preflight text says thirteen
+  role files (it said twelve). A historical note in the plugin README names 9.0.22 again.
+
 ## [9.0.26] - 2026-12-27
 
 ### Fixed

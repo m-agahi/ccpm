@@ -1343,7 +1343,7 @@ the 100-agent cap (like path checks); CI-fix coder rounds still count.
   apply-on-merge or hook-surface sign. `pr_state.py merge` checks the forge's repo name and owner,
   re-reads the checks itself (non-empty, all passed or skipped), then merges directly with the
   repo's method, `--match-head-commit <sha>` and `--delete-branch`; only when that is refused, and
-  only when the REST field `allow_auto_merge` of the repo is `true` (9.0.24: gh has no repo field for
+  only when the REST field `allow_auto_merge` of the repo is `true` (9.0.22: gh has no repo field for
   it; an error or any other value is no), it enables native auto-merge (the forge merges later,
   without the fleet). Behind with
   `update_branch: once`: the forge's update-branch once per run (the new head must change only PR files against the base tip and be a merge of
@@ -1846,7 +1846,7 @@ any other entry. Nothing is cached; every run (plan, build, probe) checks the fi
 
 1. `preflight` (sonnet since 8.2.1, the run's first agent) finds
    `$HOME/.claude/plugins/cache/<marketplace>/max/<version>/scripts` and its sibling `roles`
-   dir. Both must be their own realpath and no symlink. The roles dir must hold exactly the twelve
+   dir. Both must be their own realpath and no symlink. The roles dir must hold exactly the thirteen
    regular role files and one subdirectory, `_shared` (a real directory, no symlink), which holds
    exactly the shared files (no extra file, no other subdirectory, no symlink). The sha256sum
    lines of the regular files must equal `ROLE_SHA256` and `SHARED_SHA256`. Any other value stops
@@ -2025,8 +2025,8 @@ real auto-mode probe (`/max:build-task probe`) on 9.0.15 shows the hook line in 
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.26/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.26/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.27/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.27/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/max/*/scripts`). A `*` there can
@@ -2331,14 +2331,40 @@ program with the real tools on 3 to 5 scratch fixtures of ordinary shapes the cr
 `declaration_only`, `alt_config`, `large`, `other`). It writes them with `scratch_copy.py put` (under `.fleet-probe/`
 of a scratch copy only, at most 64 KiB and 32 files) and runs them with `scratch_copy.py sandbox-run` under a 300 s
 deadline the workflow sets. Tool presence comes from `scratch_copy.py which`, digest-checked by the workflow, never
-from the agent. A `wrong` fixture with target `plan` is `plan_wrong` (the re-plan path); with target `code` it is
+from the agent; since 9.0.27 `which` resolves each tool inside the same sandbox (`sandbox.py` at its pin), so a tool
+that only a PATH dir the sandbox hides holds is absent, and with no working sandbox every tool is absent. The engine
+numbers the fixtures `f1`..`fN` by index; the agent's own fixture ids are never logged or returned. A `wrong` fixture with target `plan` is `plan_wrong` (the re-plan path); with target `code` it is
 `fix_code` (gate `tool_probe`, edge `code.fix`, the code round cap). An absent tool, a terraform-family tool (nothing
-runs), fewer than 3 fixtures that ran (a timed-out fixture did not run), no `wraps_tools`, or a round after
-update-branch is `not_run` in `gates_not_run`, and the commit goes on. The probe reads output of the code under test,
-as the held-out runner and the code judge do; ADR-1826 binds relay agents, and none of its text reaches a relay
-prompt, a digest, the gate log, the run result or the PR body: a code finding's text reaches the coder only (the
-next judge gets fixed text), a plan finding's text the re-planner and its audit only (the log and the result name the
-fixture and shape). It can only add red. Known limit: the trigger is the planner's declaration, which plan-audit checks; an
+runs), fewer than 3 fixtures that ran (a timed-out fixture did not run), a ref sealed before 9.0.20, or a round after
+update-branch is `not_run` in `gates_not_run`, and the commit goes on. A plan with no `wraps_tools` records the probe
+as `n/a` (9.0.27): not applicable, not in `gates_not_run`. The probe reads output of the code under test,
+as the held-out runner and the code judge do; ADR-1826 binds relay agents. The engine itself puts none of its text
+into a relay prompt, a digest, the gate log, the run result or the PR body: a code finding's text goes to the coder
+(the next judge gets fixed text), a plan finding's text into the re-plan brief (the log and the result name the
+fixture and shape). Known exposure (9.0.27): the re-planner, its plan-audit and the plan sweep read that brief and can
+echo it. The sink rule (9.0.27): in a re-plan after a probe finding, logs and stop messages carry no dynamic text,
+so the user sees details only through the plan confirmation fields. While that window is open every gate line is its
+agent label (if any) and `(withheld)`, an auto decision keeps its gate and decision only, and the run result keeps
+only handles, counts, classes, gate ids, shas and the plan confirmation fields (`tldr`, `plan_diff`, `plan_path`,
+the sealed `plan_ref`, the `test_cmd` commands, the plan doc's sections, the engine's fixed `proposed_plan_change`
+and `plan_findings`) and the engine-built safety signals: `replan_relaxed` (the `wraps_tools dropped|moved <tool>`
+items, with the old sealed ref's tool names, and a count of other relaxed items), `replan_iac_paths` (a count), each
+warning's gate id (a relaxed warning keeps its `wraps_tools` text) and each `gates_not_run` gate id; its `reason` is fixed text naming the stop class and gate, a Needs Max section names only the
+failed check, and every other field is redacted. The engine's own logic still reads the raw values: no route, stop
+class or verdict changes, and outside the window the output is unchanged. Under the sink rule the engine also
+withholds at the sources. From
+the re-plan worktree on until the re-plan returns (or stops) every agent reply passes one funnel (`agent()`), which
+replaces its `reason` with fixed text (the engine's own routing markers kept), an off-list status with `(withheld)`
+and its `memory_notes` with none. On top of that:
+each planner, plan-audit and plan-sweep reply is rewritten as it arrives (its `reason` and `memory_notes` dropped, an
+off-list status, verdict, enum value or role file ref replaced by `(withheld)`); finding text gives counts and the
+plan's own criterion ids only; planner values the engine used to quote (`test_cmd`, `plan_path`, scope and IaC paths,
+`component`, symbols, test args, estimates) give counts or fixed text; the format, stage and commit steps' reasons and
+the hook output head are withheld; path lists read from the re-plan worktree (paths the format step's hooks changed
+or refused, dirty paths after the commit) give a count; the re-plan reset's reason and claimed heads are withheld. Accepted exposure: the re-plan's own plan content, which the user confirms and the
+PR shows as in any re-plan: `tldr`, `plan_diff`, the criteria, the plan doc (its Open decisions included), `plan_path`,
+`test_cmd`, the scope paths and the sealed plan ref; and the ruleset names, hook ids and hook-surface paths the engine
+reads from the repo itself. The same class holds for a code-judge `plan_wrong`, which this filter does not cover. It can only add red. Known limit: the trigger is the planner's declaration, which plan-audit checks; an
 undeclared tool is not probed. The test rounds per test-loop entry drop from 3 to 2 (`MAX_TEST_ROUNDS`) to pay for it.
 
 - **Coverage** (gate 5): the added lines of the changed production `.py` files that no test ran,

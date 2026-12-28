@@ -174,7 +174,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "9.0.26";
+const FLEET_VERSION = "9.0.27";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "max";
 // ONLY_ENGINE_BEGIN
@@ -416,6 +416,8 @@ const SCRIPT_FINDINGS_GATES = { status: "not_run", reason: "fleet v2: the top le
 const TOOL_PROBE_NOT_RUN = { status: "not_run", reason: "the plan declares no wrapped tool" };
 const GATE_DEFAULTS = [["mutation", SCRIPT_FINDINGS_NOT_RUN], ["coverage", SCRIPT_FINDINGS_NOT_RUN], ["security_scan", SCRIPT_FINDINGS_NOT_RUN], ["held_out", HELD_OUT_NOT_RUN], ["tool_probe", TOOL_PROBE_NOT_RUN]];
 const GATE_STATUS = ["ran", "partial", "not_run"];
+// 9.0.27 (yaadgaar #264 N6): the engine's own status of a gate that does not apply (never a program's: not in GATE_STATUS)
+const PROBE_NA = "n/a";
 const GATES3 = ["coverage", "mutation", "security_scan"];
 // ONLY_RUN_END
 const MUTANT_TARGETS = ["tests", "code", "equivalent"];
@@ -1184,7 +1186,8 @@ function stripHeldOut(v) {
 // 8.0.0 (G1): derived from state.gates; a partial or not_run result of this round gives its own reason
 function gatesNotRun(judgeList) {
   const now = (g) => (state.gates[g] && state.gates[g].round === state.rounds.code ? state.gates[g] : null);
-  const defaults = GATE_DEFAULTS.filter(([g]) => !now(g) || now(g).status !== "ran").map(([g, d]) => ({ gate: g, reason: now(g) ? now(g).reason : d.reason }));
+  // 9.0.27 (yaadgaar #264 N6): a gate this round records as n/a (engine-only status) is not applicable: not listed
+  const defaults = GATE_DEFAULTS.filter(([g]) => !now(g) || (now(g).status !== "ran" && now(g).status !== PROBE_NA)).map(([g, d]) => ({ gate: g, reason: now(g) ? now(g).reason : d.reason }));
   // the union
   const list = Array.isArray(judgeList) ? judgeList.filter((g) => g && typeof g === "object") : [];
   return list.concat(defaults.filter((d) => !list.some((g) => g.gate === d.gate)));
@@ -1590,10 +1593,18 @@ function wrapsToolsOf(w) {
   return Array.isArray(w) && w.length && !wrapsToolsProblem(w) ? w.map((e) => ({ tool: e.tool, program: e.program })) : null;
 }
 // ONLY_ENGINE_BEGIN
-// the wrapped tools a later plan drops (each a relaxed re-plan)
+// the wrapped tools a later plan drops (each a relaxed re-plan). 9.0.27 (yaadgaar #264 N4): a kept tool whose program
+// moves is relaxed too ("wraps_tools moved <tool>"); only the old sealed tool name is named, never the new path (planner text)
 function wrapsDropped(before, after) {
-  const now = (Array.isArray(after) ? after : []).map((e) => e && e.tool);
-  return (Array.isArray(before) ? before : []).map((e) => e && e.tool).filter((x) => typeof x === "string" && now.indexOf(x) < 0).map((x) => "wraps_tools dropped " + x);
+  const now = (Array.isArray(after) ? after : []).filter((e) => e && typeof e === "object");
+  const out = [];
+  for (const e of Array.isArray(before) ? before : []) {
+    if (!e || typeof e.tool !== "string") continue;
+    const k = now.find((x) => x.tool === e.tool);
+    if (!k) out.push("wraps_tools dropped " + e.tool);
+    else if (k.program !== e.program) out.push("wraps_tools moved " + e.tool);
+  }
+  return out;
 }
 // ONLY_ENGINE_END
 function testCmdProblem(tc) {
@@ -2054,7 +2065,7 @@ const PROGRAM_SHA256 = {
   "runner_cfg": "b93b83358a0b701eb365a3123f1538477eed10e55187cf9f770da12b0a7d5657",
   "runtime_docs": "b92a6e5a65ecfce2bb791ac7c72123fc1fab30241e2e2b3808ffb96c0b052708",
   "sandbox": "4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b",
-  "scratch_copy": "d8c98177c1bdd8532531dbec336473ad582fbd8baf7291f4f71e6f3f1f3a1625",
+  "scratch_copy": "4d4f95200a17df252f7fd4e647f7281d169964ce63a7d0e1ff4fe0bf778d5327",
   "script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
   "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
   "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
@@ -4370,11 +4381,74 @@ const state = {
   repaired: null,
 };
 
+// 9.0.27 (yaadgaar #264 N2, sixth security review of #223): the sink rule. While a re-plan after a real-tool probe
+// finding runs (state.withheld, the withheld window), every sink emits engine-fixed text only: a gate line keeps its
+// agent label (infra:, role: or hasher:, engine-built) and says "(withheld)"; an auto decision keeps its gate and
+// decision; the run result (sinkOut, in main) keeps the handles, counts, classes and the plan confirmation fields
+// (tldr, plan_diff, plan_path, the sealed ref, test_cmd commands, the plan doc's sections) and a fixed reason. The
+// engine itself still reads the raw values (no route, class or verdict changes). Outside the window nothing changes.
+const SINK_TOKEN = "(withheld)";
+function sinkLabel(msg) {
+  const m = /^((?:infra|role|hasher)(?::[A-Za-z0-9_.-]+)+)/.exec(String(msg));
+  return m ? m[1] : null;
+}
+// 9.0.27 (review of the sink rule): the engine's own relaxed signal (a wrapsDropped string: the old sealed ref's tool
+// name, WRAPS_TOOL_RE-checked) keeps its text, in the gate line "re-plan relaxed: ..." and in warnings
+const SINK_RELAXED_RE = /^wraps_tools (dropped|moved) [A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$/;
+function sinkLine(msg) {
+  const rx = /^re-plan relaxed: (.*)$/.exec(String(msg));
+  if (rx && rx[1].split("; ").every((x) => SINK_RELAXED_RE.test(x))) return String(msg);
+  const l = sinkLabel(msg);
+  return (l ? l + ": " : "") + SINK_TOKEN;
+}
+// ONLY_ENGINE_BEGIN
+const SINK_NOTE = "text withheld (a re-plan after a real-tool probe finding)";
+// a value as the run result shows it in the window: a sha, a status word, a number, a boolean or null stays
+const SINK_WORDS = ["ok", "failed", "needs_human", "awaiting_confirmation", "safety", "mechanical", "transient", "judgment"];
+function sinkValue(v) {
+  if (v === null || typeof v === "number" || typeof v === "boolean") return v;
+  if (typeof v === "string") return SHA_RE.test(v) || SHA256_RE.test(v) || SINK_WORDS.indexOf(v) >= 0 ? v : SINK_TOKEN;
+  if (Array.isArray(v)) return v.map(sinkValue);
+  if (typeof v === "object") {
+    const o = {};
+    for (const k of Object.keys(v)) if (/^[a-z_][a-z0-9_]{0,40}$/.test(k)) o[k] = sinkValue(v[k]);
+    return o;
+  }
+  return SINK_TOKEN;
+}
+// the result keys shown as built: handles, counts and classes the engine set, and the plan confirmation fields (the
+// accepted exposure: what the user confirms); gate_log and auto_decisions were redacted when written
+const SINK_KEEP = ["status", "mode", "branch", "pr_url", "pr_number", "path", "rounds", "agents", "capped_agents", "loopbacks", "stop_gate", "stop_class", "role_sha256", "plan_ref", "plan_ref_verified", "freeze_digest", "checkpoint", "relaunch", "unattended", "unattended_source", "tldr", "plan_diff", "fleet_size", "plan_path", "commands", "cumulative", "proposed_plan_change", "plan_findings", "superseded_ref", "superseded_tree_ref", "superseded_head", "ci_test_advisory", "failed_check", "gate_log", "auto_decisions", "open_decisions_count", "open_decisions_unknown", "open_decisions", "non_goals", "sections_truncated", "replan_relaxed", "replan_iac_paths"];
+const sinkGateId = (g) => (typeof g === "string" && /^[a-z][a-z0-9_-]{0,40}$/.test(g) ? g : SINK_TOKEN);
+function sinkOut(out) {
+  if (!state.withheld || !out || typeof out !== "object") return out;
+  const o = {};
+  for (const k of Object.keys(out)) {
+    if (SINK_KEEP.indexOf(k) >= 0) o[k] = out[k];
+    else if (k === "reason")
+      o.reason =
+        out.status === "awaiting_confirmation"
+          ? "re-planned after a real-tool probe finding; confirm the proposed plan change, then run mode build with the new plan_ref; details withheld (" + SINK_NOTE + ")"
+          : (sinkLabel(out.reason) || "re-plan") + ": stopped (" + (out.stop_class || "safety") + ", gate " + (out.stop_gate || "none") + ") in a probe re-plan; details withheld (" + SINK_NOTE + ")";
+    else if (k === "needs_max_section") o.needs_max_section = "## Needs Max: auto-confirm stopped at the " + (out.failed_check || "?") + " check\n\nDetails withheld (" + SINK_NOTE + ").";
+    // the safety signals the confirmation needs, in engine-built form: each warning's gate id and round, a relaxed
+    // warning's wrapsDropped text; each gates_not_run entry's gate id (reasons withheld)
+    else if (k === "warnings" && Array.isArray(out.warnings))
+      o.warnings = out.warnings.map((w) => ({ gate: sinkGateId(w && w.gate), criterion: null, round: w && Number.isInteger(w.round) ? w.round : null, reason: w && w.gate === "re-plan-relaxed" && typeof w.reason === "string" && SINK_RELAXED_RE.test(w.reason) ? w.reason : SINK_TOKEN }));
+    else if (k === "gates_not_run" && Array.isArray(out.gates_not_run)) o.gates_not_run = out.gates_not_run.map((g) => ({ gate: sinkGateId(g && g.gate), reason: SINK_TOKEN }));
+    else if (k === "recover") o.recover = out.recover && Array.isArray(out.recover.options) ? Object.assign({}, out.recover, { options: out.recover.options.map(() => SINK_TOKEN) }) : out.recover;
+    else o[k] = sinkValue(out[k]);
+  }
+  return o;
+}
+// ONLY_ENGINE_END
 function gate(msg) {
+  if (state.withheld) msg = sinkLine(msg);
   state.gateLog.push(msg);
   log(msg);
 }
 function autoDecide(g, decision, reason) {
+  if (state.withheld) reason = SINK_TOKEN;
   state.autoDecisions.push({ gate: g, decision, reason });
   gate((state.unattended ? "unattended: " : "auto: ") + g + ": " + decision + " (" + reason + ")");
 }
@@ -4802,7 +4876,21 @@ async function agentT(prompt, opts) {
   }
   spend(t);
   gitdirStop(opts.label, r);
-  return r;
+  return withheldAgentReply(r);
+}
+// 9.0.27 (yaadgaar #264 N2, fourth security review of #223): the withheld window of a re-plan after a real-tool probe
+// finding (state.withheld: the note, set by replan()). Every agent reply of the window passes here, the one funnel of
+// the agent tool (after gitdirStop, which reads the raw reason): its reason becomes the note (an engine marker it held is kept,
+// so a cap or gitdir branch still routes), a status off ok/failed/needs_human becomes "(withheld)", memory_notes [].
+// Role-specific values (verdict, enums, role and shared file refs) are tokenised in withheldReply (callRole)
+function withheldAgentReply(r) {
+  const note = state.withheld;
+  if (!note || !r || typeof r !== "object" || Array.isArray(r)) return r;
+  const o = Object.assign({}, r);
+  if ("reason" in r) o.reason = note + [GITDIR_MARK, RELAY_CAP_MARK, CALLERS_CAP_MARK, CALLERS_DISK_MARK].filter((m) => typeof r.reason === "string" && r.reason.indexOf(m) >= 0).map((m) => " " + m).join("");
+  if ("status" in r && ["ok", "failed", "needs_human"].indexOf(r.status) < 0) o.status = "(withheld)";
+  if ("memory_notes" in r) o.memory_notes = [];
+  return o;
 }
 // 9.0.18 (yaadgaar #257): the agent type of this call: RELAY_AGENT for a SLIM_LABELS label of a judge or infra-writer
 // step while slim relays are on; else null (the call's own type)
@@ -5014,8 +5102,30 @@ function followUpsOf(r) {
     .map((x) => ({ summary: x.summary, path: typeof x.path === "string" ? x.path : null }));
 }
 // ONLY_RUN_END
+// 9.0.27 (yaadgaar #264 N2, security review of #223): a reply in a withheld re-plan, as the engine sees it from the moment
+// it arrives: reason is the note, and a status, verdict, enum value or role/shared file ref off its list becomes a fixed
+// token. Every check runs on this copy, so a contract stop or a halt fires as before and quotes no role-supplied value
+const WITHHELD_TOKEN = "(withheld)";
+function withheldReply(role, r, note) {
+  if (!note || !r || typeof r !== "object" || Array.isArray(r)) return r;
+  const o = Object.assign({}, r, { reason: note });
+  // second security review of #223: no role's memory_notes leave a withheld re-plan (collect() puts them in the result)
+  if ("memory_notes" in r) o.memory_notes = [];
+  if (["ok", "failed", "needs_human"].indexOf(r.status) < 0) o.status = WITHHELD_TOKEN;
+  if (VERDICTS[role] && "verdict" in r && VERDICTS[role].indexOf(r.verdict) < 0) o.verdict = WITHHELD_TOKEN;
+  const strict = STRICT[role] || {};
+  for (const k of REQUIRED_ON_OK[role] || []) {
+    const en = strict[k] && strict[k].enum;
+    if (en && k !== "verdict" && k in r && r[k] !== null && en.indexOf(r[k]) < 0) o[k] = WITHHELD_TOKEN;
+  }
+  const ref = (f, name, sha) => (f && typeof f === "object" && !Array.isArray(f) ? { name: f.name === name ? name : WITHHELD_TOKEN, sha256: f.sha256 === sha ? sha : WITHHELD_TOKEN } : f === undefined ? undefined : null);
+  if ("role_file" in r) o.role_file = ref(r.role_file, role, ROLE_SHA256[role]);
+  if ("shared_file" in r) o.shared_file = ref(r.shared_file, SHARED_FOR[role], SHARED_SHA256[SHARED_FOR[role]]);
+  return o;
+}
 // 9.0.17 (yaadgaar #258): schema, a fix round's planner delta schema in place of SCHEMAS[role] (plannerOut)
-async function callRole(role, label, inputs, phaseName, agentType, deferCheck, noRetry, buildKeys, schema) {
+// 9.0.27 (yaadgaar #264 N2): note, a withheld re-plan's note (withheldReply on every reply before any check)
+async function callRole(role, label, inputs, phaseName, agentType, deferCheck, noRetry, buildKeys, schema, note) {
   const opts = { schema: schema || SCHEMAS[role], phase: phaseName };
   if (agentType) opts.agentType = agentType;
   if (TAIL_RE.test(label)) state.tail++;
@@ -5025,7 +5135,8 @@ async function callRole(role, label, inputs, phaseName, agentType, deferCheck, n
   let r = await roleAgent(role, label, prompt, opts);
   if (r == null) r = await roleRetry(role, label, prompt, opts);
   if (r == null) halt(ROLE_AGENT[role] === JUDGE_AGENT ? "t" : "s", "failed", "agent " + label + " returned no result");
-  if (!noRetry) r = await retryOnDrift(role, label, prompt, opts, r, buildKeys);
+  r = withheldReply(role, r, note);
+  if (!noRetry) r = await retryOnDrift(role, label, prompt, opts, r, buildKeys, note);
   if (deferCheck) return r;
   checkRole(role, r);
   collect(role, r);
@@ -5085,7 +5196,7 @@ function driftOf(role, r) {
   return null;
 }
 // 7.4.0 (#18): buildKeys, the role's own build dirs, emptied before the retry
-async function retryOnDrift(role, label, prompt, opts, r, buildKeys) {
+async function retryOnDrift(role, label, prompt, opts, r, buildKeys, note) {
   if (r == null || r.status !== "ok") return r;
   const fp = roleFileProblem(role, r);
   const sp = fp ? null : sharedFileProblem(role, r);
@@ -5102,7 +5213,7 @@ async function retryOnDrift(role, label, prompt, opts, r, buildKeys) {
   if (r2 == null) r2 = await roleRetry(role, rl, p2, opts);
   if (r2 == null) halt(ROLE_AGENT[role] === JUDGE_AGENT ? "t" : "s", "failed", "agent " + rl + " returned no result");
   gate(role + ": contract drift (" + d.detail + "); retried once");
-  return r2;
+  return withheldReply(role, r2, note);
 }
 function roleStatusText(role, r) {
   return role + " returned " + r.status + ": " + (r.reason || "no reason");
@@ -5152,9 +5263,10 @@ function schemaMiss(sc, v, at) {
   return null;
 }
 
-function requireOk(who, r) {
+// 9.0.27 (yaadgaar #264 N2): note, when given, stands in for the role's own reason (a withheld re-plan)
+function requireOk(who, r, note) {
   if (r.status === "ok") return r;
-  halt("s", r.status === "failed" ? "failed" : "needs_human", who + " returned " + r.status + ": " + (r.reason || "no reason"), "role");
+  halt("s", r.status === "failed" ? "failed" : "needs_human", who + " returned " + r.status + ": " + (note || r.reason || "no reason"), "role");
 }
 async function hasher(label, worktree, testFiles, phaseName, baseTree) {
   const inputs = { worktree, test_files: testFiles, scratch_dir: scratchOf(worktree), own_refs: state.ownRefs || null };
@@ -5364,13 +5476,14 @@ function keyNames(keys) {
 
 // digest: the read-only program's PROGRAM_KEYS id
 // 7.4.0 (#66): route = a program id for the error branch only, with no digest retry (a write step)
-async function infra(label, prompt, phaseName, agentType, digest, args, route) {
+// 9.0.27 (second security review of #223): note, when given, stands in for the agent's reason in the halt (a withheld re-plan)
+async function infra(label, prompt, phaseName, agentType, digest, args, route, note) {
   const opts = { schema: INFRA_SCHEMA, phase: phaseName };
   if (agentType) opts.agentType = agentType;
   if (digest) opts.digest = digest;
   if (args) opts.args = args;
   const r = await dispatch(label, prompt, opts);
-  if (r.status !== "ok" && !programErrorRelay(r, digest || route, args)) halt("s", r.status === "failed" ? "failed" : "needs_human", label + " returned " + r.status + ": " + (r.reason || "no reason"));
+  if (r.status !== "ok" && !programErrorRelay(r, digest || route, args)) halt("s", r.status === "failed" ? "failed" : "needs_human", label + " returned " + (note && ["failed", "needs_human"].indexOf(r.status) < 0 ? "(withheld)" : r.status) + ": " + (note || r.reason || "no reason"));
   if (r.status !== "ok") {
     gate(label + ": the agent returned " + r.status + " for the program's own error; its error branch decides");
     return Object.assign({}, r, { status: "ok" });
@@ -5556,7 +5669,8 @@ function finishStop(e) {
   // 9.0.9 (main ruled B'): a plan_ref (with no freeze_digest) that survives a dirty-tree block is a hand step, never an automatic re-run (after
   // update-branch the hand step is not a clean: no text)
   if (out.plan_ref && !out.freeze_digest && !usable && resumeBlock() !== PR_UPDATED_WHY && out.recover && out.recover.action === "none" && out.recover.why) out.recover.why += "; " + BY_HAND;
-  return out;
+  // 9.0.27 (sixth security review of #223): the sink rule (a no-op outside the withheld window); main's return too
+  return sinkOut(out);
 }
 // ONLY_ENGINE_END
 // ONLY_RUN_BEGIN
@@ -6112,7 +6226,8 @@ async function toolProbe(tools, rk, inputs, pre, worktree, files) {
     !!tc.tools && typeof tc.tools === "object" && !Array.isArray(tc.tools) && canonical(Object.keys(tc.tools).sort()) === canonical(names) && names.every((n) => typeof tc.tools[n] === "boolean");
   if (!tcOk) bad("no digest-checked tool check (scratch_copy.py which on " + names.join(", ") + ")");
   const absent = names.filter((n) => tc.tools[n] !== true);
-  if (absent.length) return set("not_run", "tool absent: " + absent.join(", "));
+  // 9.0.27 (yaadgaar #264 N3): which resolves each tool inside the sandbox sandbox-run uses (all false when it cannot)
+  if (absent.length) return set("not_run", "tool absent or not visible in the sandbox: " + absent.join(", "));
   const fx = r.fixtures;
   if (!Array.isArray(fx) || fx.length > PROBE_MAX_FIXTURES) bad("fixtures must be a list of at most " + PROBE_MAX_FIXTURES);
   const ids = [];
@@ -6123,13 +6238,16 @@ async function toolProbe(tools, rk, inputs, pre, worktree, files) {
     if (!ok) bad("fixture " + i + " is off the schema");
     ids.push(f.id);
   });
+  // 9.0.27 (yaadgaar #264 N1): the engine numbers the fixtures f1..fN by index; the agent's own id (checked above) is
+  // never logged, returned or put into another prompt
+  const eid = (f) => "f" + (fx.indexOf(f) + 1);
   const wrong = fx.filter((f) => f.result === "wrong");
   const ran = fx.filter((f) => f.result !== "not_run");
   if (wrong.length) {
-    set("failed", wrong.length + " wrong fixture(s): " + wrong.map((f) => f.id + " (" + f.shape + ")").join(", "));
-    // fixture and shape (checked above) let replan() log and return fixed text only; finding goes to the coder or planner
-    const routed = (f) => ({ target: f.target, criterion: null, finding: "real-tool probe: fixture " + f.id + " (" + f.shape + "): " + f.finding.trim(), fixture: f.id, shape: f.shape });
-    return { code: wrong.filter((f) => f.target === "code").map(routed), plan: wrong.filter((f) => f.target === "plan").map(routed), ids: wrong.map((f) => f.id) };
+    set("failed", wrong.length + " wrong fixture(s): " + wrong.map((f) => eid(f) + " (" + f.shape + ")").join(", "));
+    // fixture and shape (engine id; shape checked above) let replan() log and return fixed text only
+    const routed = (f) => ({ target: f.target, criterion: null, finding: "real-tool probe: fixture " + eid(f) + " (" + f.shape + "): " + f.finding.trim(), fixture: eid(f), shape: f.shape });
+    return { code: wrong.filter((f) => f.target === "code").map(routed), plan: wrong.filter((f) => f.target === "plan").map(routed), ids: wrong.map(eid) };
   }
   if (ran.length < PROBE_MIN_RAN) return set("not_run", ran.length + " of " + fx.length + " fixture(s) ran (at least " + PROBE_MIN_RAN + " must)");
   set("ran", ran.length + " of " + fx.length + " fixture(s) ran: " + ran.map((f) => f.shape).join(", "));
@@ -6757,17 +6875,19 @@ function applyPlannerDelta(base, r) {
 async function plannerOut(ctx, plannerIn, sfx) {
   const role = "scope-and-plan";
   const label = "role:" + role + sfx;
-  if (!plannerIn.output_mode) return requireOk(role, await callRole(role, label, plannerIn, "Plan"));
-  const r = await callRole(role, label, plannerIn, "Plan", null, true, true, null, PLANNER_DELTA_SCHEMA);
-  if (r.status !== "ok") return requireOk(role, checkRole(role, r));
+  // 9.0.27 (yaadgaar #264 N2): a withheld re-plan's planner reason is never put into the halt message
+  const hide = ctx.withheld ? WITHHELD_NOTE : undefined;
+  if (!plannerIn.output_mode) return requireOk(role, await callRole(role, label, plannerIn, "Plan", null, false, false, null, null, hide), hide);
+  const r = await callRole(role, label, plannerIn, "Plan", null, true, true, null, PLANNER_DELTA_SCHEMA, hide);
+  if (r.status !== "ok") return requireOk(role, checkRole(role, r), hide);
   if (!("delta" in r)) {
     // a full reply: today's path, its one drift retry included (the tool validated its keys against the same
     // property schemas)
     // review of #215 (nit 2): the retry asks for the full object under the full schema (never a delta)
-    const r2 = await retryOnDrift(role, label, rolePrompt(role, plannerIn), { schema: SCHEMAS[role], phase: "Plan" }, r);
+    const r2 = await retryOnDrift(role, label, rolePrompt(role, plannerIn), { schema: SCHEMAS[role], phase: "Plan" }, r, null, hide);
     checkRole(role, r2);
     collect(role, r2);
-    return requireOk(role, r2);
+    return requireOk(role, r2, hide);
   }
   const m = applyPlannerDelta(ctx.deltaBase, r);
   const why = m.why || contractProblem(role, m.plan);
@@ -6777,12 +6897,12 @@ async function plannerOut(ctx, plannerIn, sfx) {
     return m.plan;
   }
   // one full re-emission in the same round; its drift stops on the contract (it is the round's one retry)
-  gate(label + ": delta refused (" + why + "); one full re-emission");
+  gate(label + ": delta refused (" + (hide || why) + "); one full re-emission");
   const full = Object.assign({}, plannerIn, { delta_refused: String(why).slice(0, 500) });
   delete full.output_mode;
   delete full.delta_base;
   delete full.delta_rules;
-  return requireOk(role, await callRole(role, label + ":full", full, "Plan", null, false, true));
+  return requireOk(role, await callRole(role, label + ":full", full, "Plan", null, false, true, null, null, hide), hide);
 }
 function roundSnapshot(plan) {
   const crit = plan && Array.isArray(plan.criteria) ? plan.criteria : [];
@@ -7494,7 +7614,9 @@ function isHookPath(p, surface) {
   return false;
 }
 // 6.0.0 (2041): rs is the ruleset surface; its sources say why a path is surface and what was read
-function hookGate(what, paths, surface, rs) {
+// 9.0.27 (second security review of #223): counts, the other paths (planner text in a withheld re-plan) by count only;
+// a hook path is a hook-surface entry and is named
+function hookGate(what, paths, surface, rs, counts) {
   const all = surface.concat(rs ? rs.surface : []);
   const ps = Array.from(new Set(paths.map((x) => normPath(String(x))).filter(Boolean)));
   const why = (p) => {
@@ -7504,7 +7626,7 @@ function hookGate(what, paths, surface, rs) {
   const hooks = ps.filter((p) => isHookPath(p, all));
   const other = ps.filter((p) => !isHookPath(p, all));
   if (hooks.length && other.length)
-    halt("s", "needs_human", "hook changes must be a separate PR (Max's rule): " + what + " touches " + hooks.map(why).join(", ") + " and " + other.map(logPath).join(", "), "hooks");
+    halt("s", "needs_human", "hook changes must be a separate PR (Max's rule): " + what + " touches " + hooks.map(why).join(", ") + " and " + (counts ? other.length + " other path(s)" : other.map(logPath).join(", ")), "hooks");
   if (hooks.length) halt("s", "needs_human", "hook change needs Max's confirmation: " + what + " touches " + hooks.map(why).join(", "), "hooks");
   gate(what + ": no hook-surface path (read: hook config, CI and hook-manager files" + (rs ? "; " + rs.read.concat(rs.unreadable).join("; ") : "") + ")");
 }
@@ -7613,6 +7735,15 @@ function afterRounds(ctx) {
 // every plan-findings round ends here: a re-plan round, or a stop with options when a finding is
 // human_only (set by its script producer), the round repeats the one before, or the rounds are spent
 // 9.0.2 (#126 car 3): eid "plan.secret" for the secret-path round (ctx.secretRound stays set in later rounds)
+// 9.0.27 (yaadgaar #264 N2): a re-plan after a real-tool probe finding (ctx.withheld): the planner and plan-audit read
+// that finding, which may quote output of the code under test, and can echo it. A gate line or a halt message then
+// gets the count and the plan's own criterion ids only (the verdicts and stops do not change)
+const WITHHELD_NOTE = SINK_NOTE;
+function withheldText(findings, plan) {
+  const ids = (plan && Array.isArray(plan.criteria) ? plan.criteria : []).map((c) => c && c.id).filter((x) => typeof x === "string" && CRIT_ID_RE.test(x));
+  const named = Array.from(new Set(findings.map((f) => f && f.criterion).filter((x) => ids.indexOf(x) >= 0)));
+  return findings.length + " finding(s)" + (named.length ? " (" + named.join(", ") + ")" : "") + "; " + WITHHELD_NOTE;
+}
 function planFindingsStop(cls, ctx, planPath, what, findings, rawMap, plan, stopGate, fallback, eid) {
   const r = ctx.auditRound || 0;
   const fp = (state.planFp = findingsFp(what, findings.length ? findings : [{ finding: fallback || what }]));
@@ -7625,12 +7756,13 @@ function planFindingsStop(cls, ctx, planPath, what, findings, rawMap, plan, stop
     const shown = findings.slice(0, 10).map((f) => (f.criterion ? f.criterion + ": " : "") + f.finding);
     const syms = Array.from(new Set(human.map((f) => f.symbol).filter(Boolean)));
     // PR #110 review M3: only identifier-shaped names (a plan-audit finding is LLM text)
-    const named = Array.from(new Set(findings.map((f) => f.symbol || f.criterion).filter((x) => typeof x === "string" && (SYMBOL_RE.test(x) || CRIT_ID_RE.test(x))))).slice(0, 5);
+    const named = ctx.withheld ? [] : Array.from(new Set(findings.map((f) => f.symbol || f.criterion).filter((x) => typeof x === "string" && (SYMBOL_RE.test(x) || CRIT_ID_RE.test(x))))).slice(0, 5);
     state.options = [
       human.length ? "edit the task so the plan does not change " + (syms.join(", ") || "what the findings name") + " (narrower names or a smaller scope), then run plan again" : "edit the task text to settle these findings" + (named.length ? " (" + named.join(", ") + ")" : "") + ", then run plan again",
       "make the change outside the fleet, as a direct reviewed PR",
       "drop the task",
     ];
+    if (ctx.withheld) halt(cls, "needs_human", what + why + ": " + withheldText(findings, plan) + afterRounds(ctx), stopGate || "plan");
     halt(cls, "needs_human", what + why + ": " + (shown.join("; ") || fallback || what) + (findings.length > shown.length ? "; and " + (findings.length - shown.length) + " more" : "") + afterRounds(ctx), stopGate || "plan");
   };
   if (!human.length && !same && r < ctx.maxRounds) {
@@ -7686,8 +7818,11 @@ async function planAndAudit(ctx0) {
   const outSnap = rs ? null : jclone(plan);
   if (typeof plan.plan_path !== "string" || !normPath(plan.plan_path) || !Array.isArray(plan.criteria))
     halt("s", "failed", "scope-and-plan returned no plan_path/criteria");
+  // 9.0.27 (second security review of #223): in a withheld re-plan the planner-authored values below are not quoted
+  // in a gate line or a halt (wh: the note, or null)
+  const wh = ctx.withheld ? WITHHELD_NOTE : null;
   const ppBad = planPathProblem(plan.plan_path);
-  if (ppBad) halt("s", "needs_human", "scope-and-plan plan_path " + JSON.stringify(plan.plan_path) + " " + ppBad);
+  if (ppBad) halt("s", "needs_human", "scope-and-plan plan_path " + (wh ? "(" + wh + ")" : JSON.stringify(plan.plan_path)) + " " + ppBad);
   // from here on a stop leaves a draft plan in the worktree
   if (ctx.onPlanPath) ctx.onPlanPath(normPath(plan.plan_path));
   // 8.5.5 (#108 step 2): a planner-contract problem is a re-plan finding (the allowlist halts stay)
@@ -7708,6 +7843,7 @@ async function planAndAudit(ctx0) {
   if (factsProblem) dr(factsProblem.msg.replace(/^role scope-and-plan contract drift: /, ""));
   const planPath = normPath(plan.plan_path);
   // PR #110 review M1: a draft at another path cannot be recovered by a re-plan round
+  if (ctx.brief.plan_path && planPath !== ctx.brief.plan_path && wh) halt("s", "needs_human", "planner wrote another path than the ingested plan " + ctx.brief.plan_path + " (" + wh + ")");
   if (ctx.brief.plan_path && planPath !== ctx.brief.plan_path)
     halt("s", "needs_human", "planner wrote " + planPath + " but the ingested plan is " + ctx.brief.plan_path + " (an existing plan is updated in place)");
   if (!Array.isArray(plan.changed_symbols)) dr("changed_symbols must be an array");
@@ -7727,13 +7863,13 @@ async function planAndAudit(ctx0) {
   // PR #110 review B1: the command allowlists halt before any re-plan return, in every round
   const tc0 = plan.test_cmd && typeof plan.test_cmd === "object" && typeof plan.test_cmd.command === "string" && plan.test_cmd.command.trim() ? plan.test_cmd : null;
   const tcProblem = tc0 ? testCmdProblem(tc0) : null;
-  if (tcProblem) halt("s", "needs_human", "test_cmd refused: " + tcProblem + ": " + JSON.stringify(tc0.command), "commands");
+  if (tcProblem) halt("s", "needs_human", "test_cmd refused: " + (wh ? wh : tcProblem + ": " + JSON.stringify(tc0.command)), "commands");
   // 9.0.20 (yaadgaar #252)
   const wtProblem = wrapsToolsProblem(plan.wraps_tools);
   if (wtProblem) halt("s", "needs_human", "wraps_tools refused: " + wtProblem, "commands");
   for (const c of plan.criteria) {
     const ta = criterionTestArgsProblem(tc0, c);
-    if (ta) halt("s", "needs_human", "criterion " + String((c && c.id) || "") + " " + ta, "commands");
+    if (ta) halt("s", "needs_human", wh ? "a criterion's test args refused: " + wh : "criterion " + String((c && c.id) || "") + " " + ta, "commands");
   }
   // 8.3.0 (#99): the auto gate's secret-like path check (same function), on the planner's own paths before plan-audit.
   // 8.9.19 (#141): one re-plan round to drop or re-pick the path; after that round (or with the rounds spent) the
@@ -7746,7 +7882,7 @@ async function planAndAudit(ctx0) {
   const secP = planScopePaths(plan, plan.criteria).concat(aaX).filter(secWhy);
   const sec = secP.map((p) => "path " + JSON.stringify(p) + ": " + secWhy(p));
   if (sec.length) {
-    if (ctx.secretRound || (ctx.auditRound || 0) >= ctx.maxRounds) halt("s", "needs_human", "scope check failed: " + sec.join("; "), "scope");
+    if (ctx.secretRound || (ctx.auditRound || 0) >= ctx.maxRounds) halt("s", "needs_human", wh ? "scope check failed: " + sec.length + " path(s); " + wh : "scope check failed: " + sec.join("; "), "scope");
     const secK = Object.keys(SEC_W).filter((w) => secP.some((p) => secWhy(p) === w))[0];
     return planFindingsStop("s", Object.assign({}, ctx, { secretRound: true }), planPath, SEC_W[secK][0] + " in the plan scope", secP.map((p, i) => ({ criterion: null, finding: sec[i] + "; the scope gate refuses it: " + SEC_W[secWhy(p)][1] })), plan.changed_symbols, plan, "scope", null, "plan.secret");
   }
@@ -7786,21 +7922,21 @@ async function planAndAudit(ctx0) {
     wraps_tools: wrapsToolsOf(plan.wraps_tools),
   };
   gate(
-    "plan: test_cmd " + JSON.stringify(plan.test_cmd.command) + ", " + obligations.length + " repo obligation(s)" +
-      (obligations.length ? " (" + obligations.map((o) => o.id + ":" + o.kind).join(", ") + ")" : ""),
+    "plan: test_cmd " + (wh ? "(" + wh + ")" : JSON.stringify(plan.test_cmd.command)) + ", " + obligations.length + " repo obligation(s)" +
+      (obligations.length && !wh ? " (" + obligations.map((o) => o.id + ":" + o.kind).join(", ") + ")" : ""),
   );
   // 8.0.0 (G3): the top-level list goes to the held-out store only (returned under HELD_OUT_KEY, so stripHeldOut drops it)
   if (plan.criteria.some((c) => c && c[HELD_OUT_KEY])) gate("held-out: a criterion's own list is dropped");
-  gate("plan: " + planPath + ", " + criteria.length + " criteria, test files disjoint");
+  gate("plan: " + (wh ? "(" + wh + ")" : planPath) + ", " + criteria.length + " criteria, test files disjoint");
 
   // risk tier: computed and logged
   const wouldBeShort = isShortPath(planFacts);
   state.path = wouldBeShort ? "short" : "full";
   gate(
     "risk tier (short = est_diff_lines < 20 AND new_behaviour false): est_diff_lines=" +
-      plan.est_diff_lines +
+      (wh ? planFacts.est_diff_lines : plan.est_diff_lines) +
       ", new_behaviour=" +
-      plan.new_behaviour +
+      (wh ? planFacts.new_behaviour : plan.new_behaviour) +
       " -> " +
       (wouldBeShort ? "short (one test writer for every criterion, at most " + MAX_SHORT_TEST_ROUNDS + " test rounds; every gate runs)" : "full"),
   );
@@ -7827,7 +7963,8 @@ async function planAndAudit(ctx0) {
   const planHs = await hookSurface(surfL + " hook_surface", ctx.common.worktree, "HEAD", planT, "Plan", planGot);
   const planRs = await rulesetSurface(surfL + " ruleset_surface", ctx.common.worktree, ctx.remoteSlug, ctx.common.default_branch, "Plan", planGot);
   ctx.planRs = planRs;
-  hookGate("the plan scope", planScopePaths(planFacts, criteria), planHs.surface, planRs);
+  // 9.0.27 (second security review of #223): the paths are the planner's: a withheld re-plan names their count only
+  hookGate("the plan scope", planScopePaths(planFacts, criteria), planHs.surface, planRs, !!wh);
   // 8.5.5 (#108 step 2): the DSN check on the planner's draft, after the hooks stop and before the caller and format agents (the post-format check stays)
   const ed = planGot("plan_dsn");
   requireProgram(ed, "plan_dsn", surfL);
@@ -7871,16 +8008,16 @@ async function planAndAudit(ctx0) {
     const nAuto = symbolMap.reduce((a, s, i) => a + s.occurrences.length - cs.clean[i].occurrences.length, 0);
     // 8.9.5 (yaadgaar #112): doc and lock hits checked by the code hash only (disk path) are not in the sealed map
     const nUnl = Object.keys(cc.unlisted).reduce((a, k) => a + cc.unlisted[k], 0);
-    gate("callers: " + cs.clean.map((s) => s.symbol + " " + s.occurrences.length).join(", ") + " occurrence(s) mapped; git grep -w agrees" + (nAuto ? "; " + nAuto + " doc or lock hit(s) mapped " + JSON.stringify(AUTO_DONT_CARE) : "") + (nUnl ? "; " + nUnl + " doc or lock hit(s) left to auto dont_care by count and hash (not listed)" : ""));
+    gate("callers: " + (wh ? cs.clean.length + " symbol(s) (" + wh + ")" : cs.clean.map((s) => s.symbol + " " + s.occurrences.length).join(", ")) + " occurrence(s) mapped; git grep -w agrees" + (nAuto ? "; " + nAuto + " doc or lock hit(s) mapped " + JSON.stringify(AUTO_DONT_CARE) : "") + (nUnl ? "; " + nUnl + " doc or lock hit(s) left to auto dont_care by count and hash (not listed)" : ""));
   }
   planFacts.changed_symbols = symbolMap;
   // the scope of commit subjects and the PR title; the repo name when the planner gave none
   const fb = slugify(String(ctx.remoteSlug || "").split("/").pop(), 20);
   const component = COMPONENT_RE.test(String(plan.component)) ? plan.component : COMPONENT_RE.test(fb) ? fb : "repo";
-  if (component !== plan.component) gate("planner component " + JSON.stringify(plan.component === undefined ? null : plan.component) + " unusable; component " + component);
+  if (component !== plan.component) gate("planner component " + (wh ? "(" + wh + ")" : JSON.stringify(plan.component === undefined ? null : plan.component)) + " unusable; component " + component);
   const fmtLabel = "infra:format-plan" + sfx;
   await pathRecheck("format-plan" + sfx, "Plan");
-  const fmt = await infra(fmtLabel, formatPlanPrompt({ worktree: ctx.common.worktree, plan_path: planPath, scratch_dir: ctx.common.scratch_dir }), "Plan", INFRA_AGENT);
+  const fmt = await infra(fmtLabel, formatPlanPrompt({ worktree: ctx.common.worktree, plan_path: planPath, scratch_dir: ctx.common.scratch_dir }), "Plan", INFRA_AGENT, undefined, undefined, undefined, wh || undefined);
   if (!Array.isArray(fmt.changed_paths)) halt("s", "failed", fmtLabel + " returned no changed_paths list");
   // 7.3.0 (#9): the plan-mode hook result, digest-checked (a failing hook, an unsettled fixer or no pre-commit stop as before)
   const ff = fmt.format;
@@ -7888,15 +8025,15 @@ async function planAndAudit(ctx0) {
   // 8.2.3 (#85): base_red, the whole-tree hooks red at HEAD without the doc, are a warning, never a stop
   if (!relayDigestOk(ff, progKeys("format_files"), "format_files") || !strsOf(ff.files) || !Array.isArray(ff.hook_failures) || !strsOf(ff.base_red))
     halt("s", "failed", fmtLabel + ": the relayed format result" + NOT_DIGEST, "contract");
-  if (ff.refused.length) halt("s", "needs_human", fmtLabel + ": hook config, a hook entry or a symlinked path differs from HEAD: " + logPath(ff.refused.join(", ")) + " (" + ff.note + ")", "hooks");
+  if (ff.refused.length) halt("s", "needs_human", fmtLabel + ": hook config, a hook entry or a symlinked path differs from HEAD: " + (wh ? ff.refused.length + " path(s)" : logPath(ff.refused.join(", "))) + " (" + (wh || ff.note) + ")", "hooks");
   if (ff.note === "pre-commit is not installed") halt("s", "needs_human", fmtLabel + ": pre-commit is not installed; the plan doc cannot run the repo's hooks", "hooks");
   if (ff.fix_timeout || !ff.stable || ff.hook_failed)
-    halt("s", "needs_human", fmtLabel + ": the repo's hooks " + (ff.fix_timeout ? "ran out of time" : !ff.stable ? "still rewrite the plan after 3 runs" : "fail on the plan doc") + " (" + ff.runs + " run(s)): " + ff.hook_head, "hooks");
+    halt("s", "needs_human", fmtLabel + ": the repo's hooks " + (ff.fix_timeout ? "ran out of time" : !ff.stable ? "still rewrite the plan after 3 runs" : "fail on the plan doc") + " (" + ff.runs + " run(s)): " + (wh || ff.hook_head), "hooks");
   if (ff.base_red.length) gate("warning: hooks red at the plan base, not caused by the plan doc: " + ff.base_red.join(", "));
   const fmtOther = fmt.changed_paths.map((x) => normPath(String(x))).filter((x) => x !== planPath);
   if (fmtOther.length)
-    halt("s", "needs_human", fmtLabel + ": the hooks changed paths other than the plan: " + logPath(fmtOther.join(", ")) + " (never committed; clean the worktree)", "scope");
-  gate(fmtLabel + ": " + (fmt.reason || "hooks run on " + planPath));
+    halt("s", "needs_human", fmtLabel + ": the hooks changed paths other than the plan: " + (wh ? fmtOther.length + " path(s) (" + wh + ")" : logPath(fmtOther.join(", "))) + " (never committed; clean the worktree)", "scope");
+  gate(fmtLabel + ": " + (ctx.withheld ? WITHHELD_NOTE : fmt.reason || "hooks run on " + planPath));
   const dc = fmt.dsn_check;
   requireProgram(dc, "plan_dsn", fmtLabel);
   if (typeof dc.holds !== "boolean" || !Array.isArray(dc.lines) || !(dc.holds || SHA256_RE.test(dc.plan_sha256)) || !relayDigestOk(dc, progKeys("plan_dsn"), "plan_dsn"))
@@ -7930,7 +8067,14 @@ async function planAndAudit(ctx0) {
         prior_round: priorRoundView(prior),
       }, planRs.checks.length ? { required_checks: planRs.checks } : {}, aEnv),
       "Plan",
+      null,
+      false,
+      false,
+      null,
+      null,
+      ctx.withheld ? WITHHELD_NOTE : undefined,
     ),
+    ctx.withheld ? WITHHELD_NOTE : undefined,
   );
   const refusal = audit.verdict === "plan_defect" || audit.verdict === "untestable_criteria";
   // 8.5.5: an LLM finding is never human_only
@@ -7938,32 +8082,35 @@ async function planAndAudit(ctx0) {
     return planFindingsStop("j", ctx, planPath, "plan-audit verdict " + audit.verdict, (audit.routed_findings || []).map(({ human_only, ...f }) => f), plan.changed_symbols, plan, "audit", audit.reason || audit.verdict);
   if (audit.verdict !== "approve") {
     const first = (audit.routed_findings || []).slice(0, 3).map((f) => (f.criterion || "-") + ": " + f.finding);
+    const vtext = ctx.withheld ? (VERDICTS["plan-audit"].indexOf(audit.verdict) >= 0 ? audit.verdict : "off the schema") + ": " + withheldText(audit.routed_findings || [], plan) : (audit.verdict || "missing") + (first.length ? ": " + first.join("; ") : "");
     halt(audit.verdict ? J_TASK : "s",
       audit.verdict ? "needs_human" : "failed",
-      "plan-audit verdict " + (audit.verdict || "missing") + (first.length ? ": " + first.join("; ") : "") + afterRounds(ctx),
+      "plan-audit verdict " + vtext + afterRounds(ctx),
       "audit",
     );
   }
   gate("plan-audit: approve" + (rs ? " (checkpoint of run " + rs.run + ")" : ""));
   // the audited checkpoint; the held-out examples and criteria stay in memory (parkOnStop stores the examples)
   state.audited = { plan: raw, sha: dc.plan_sha256, path: planPath, round: ctx.auditRound || 0, prior: ctx.priorRound || null, fp: ctx.lastFp || null, seen: ctx.seen, ex: plan[HELD_OUT_KEY] || [], criteria, held: rs ? rs.held : undefined };
+  const adv = (audit.routed_findings || []).filter((f) => f && typeof f.finding === "string");
+  if (ctx.withheld && adv.length) gate("plan-audit advisory finding (approve): " + withheldText(adv, plan));
   for (const f of audit.routed_findings || [])
-    if (f && typeof f.finding === "string") gate("plan-audit advisory finding (approve): " + (f.criterion || "-") + ": " + f.finding);
+    if (!ctx.withheld && f && typeof f.finding === "string") gate("plan-audit advisory finding (approve): " + (f.criterion || "-") + ": " + f.finding);
   // 7.4.0 (#60 step 3, Max Q3 (a)+(c)): a planned gate path or touches_gate: the sweep on the plan, before the seal
   // review B-M3: the planned paths only (files, test files, occurrences with a criterion), never a caller occurrence
   const gt = planScopePaths(planFacts, criteria).filter((p) => GATE_PATH_RE.test(p));
   if (plan.touches_gate === true || gt.length) {
-    gate("plan sweep triggered (" + (plan.touches_gate === true ? "touches_gate" : "") + (gt.length ? " paths " + logPath(gt.join(", ")) : "") + ")");
+    gate("plan sweep triggered (" + (plan.touches_gate === true ? "touches_gate" : "") + (gt.length ? " paths " + (wh ? gt.length + " (" + wh + ")" : logPath(gt.join(", "))) : "") + ")");
     await pathRecheck("sweep:plan" + sfx, "Plan");
-    const sw = await callRole("gate-change-nonweakening-sweep", "role:gate-change-nonweakening-sweep:plan" + sfx, Object.assign({}, ctx.common, { mode: "plan", base_ref: ctx.baseRef, criteria, plan_path: planPath, brief: ctx.brief }, aEnv), "Plan");
+    const sw = await callRole("gate-change-nonweakening-sweep", "role:gate-change-nonweakening-sweep:plan" + sfx, Object.assign({}, ctx.common, { mode: "plan", base_ref: ctx.baseRef, criteria, plan_path: planPath, brief: ctx.brief }, aEnv), "Plan", null, false, false, null, null, ctx.withheld ? WITHHELD_NOTE : undefined);
     // review B-M3: a sweep that did not finish, or an unmeasured unit, is a warning (the post-PR sweep decides), never a plan halt
     const um = sw && sw.status === "ok" && Array.isArray(sw.units) ? sw.units.find((u) => !u || typeof u !== "object" || u.shipped_refuses == null || u.new_refuses == null) : null;
-    if (!sw || sw.status !== "ok" || !Array.isArray(sw.units)) gate("warning: plan sweep did not finish (" + logPath((sw && sw.reason) || "no result") + "); the post-PR sweep decides");
+    if (!sw || sw.status !== "ok" || !Array.isArray(sw.units)) gate("warning: plan sweep did not finish (" + (ctx.withheld ? WITHHELD_NOTE : logPath((sw && sw.reason) || "no result")) + "); the post-PR sweep decides");
     else if (sw.verdict === "weakening") {
       const loose = sw.units.filter((u) => u && u.shipped_refuses === true && u.new_refuses === false);
       const fs = (loose.length ? loose : [{ unit: "(see the sweep units)", mutation: sw.reason }]).map((u) => ({ criterion: null, finding: "planned gate accepts " + u.unit + " (" + u.mutation + ") that the shipped gate refuses; make it an Open decision citing the brief, or keep the refusal" }));
       return planFindingsStop("s", ctx, planPath, "plan sweep verdict weakening", fs, plan.changed_symbols, plan, "intent");
-    } else if (um !== undefined) gate("warning: plan sweep unit " + logPath(um && um.unit != null ? um.unit : "?") + " not measured (" + logPath(um && um.mutation != null ? um.mutation : "no reason given") + "); the post-PR sweep decides");
+    } else if (um !== undefined) gate("warning: plan sweep unit " + (ctx.withheld ? "(" + WITHHELD_NOTE + ")" : logPath(um && um.unit != null ? um.unit : "?") + " not measured (" + logPath(um && um.mutation != null ? um.mutation : "no reason given") + ")") + "; the post-PR sweep decides");
     else gate("plan sweep: " + sw.verdict + " (" + sw.units.length + " unit(s))");
   }
   const testable = testableOf(criteria);
@@ -7985,7 +8132,9 @@ async function planAndAudit(ctx0) {
     tldr: plan.tldr.trim(),
     fleetSize: {
       criteria: testable.length,
-      est_agents: typeof est.agents === "number" ? est.agents : null,
+      // 9.0.27 (yaadgaar #264 N8): + the real-tool probe and its fp-post hasher (2) per code round (est_rounds fix
+      // rounds: est_rounds + 1 code rounds, 1 when not given) when wraps_tools is set
+      est_agents: typeof est.agents === "number" ? est.agents + (planFacts.wraps_tools ? 2 * ((typeof est.rounds === "number" && est.rounds >= 0 ? Math.floor(est.rounds) : 0) + 1) : 0) : null,
       est_rounds: typeof est.rounds === "number" ? est.rounds : null,
     },
     // how a re-plan round relaxed round 0 (empty: none)
@@ -8009,7 +8158,7 @@ async function commitPlanAndRef(ctx) {
   const refName = planRefName(ctx.fields.taskId);
   const base = { worktree: ctx.worktree, branch: ctx.branch, plan_path: ctx.fields.planPath };
   const stLabel = "infra:stage-plan" + sfx;
-  const st = await infra(stLabel, stagePlanPrompt(base), ctx.phaseName, INFRA_AGENT);
+  const st = await infra(stLabel, stagePlanPrompt(base), ctx.phaseName, INFRA_AGENT, undefined, undefined, undefined, ctx.withheld ? WITHHELD_NOTE : undefined);
   requireProgram(st.plan_hash, "plan_hash", stLabel);
   const stagedSha = st.plan_hash.plan_sha256;
   if (!relayDigestOk(st.plan_hash, progKeys("plan_hash:sections"), "plan_hash") || canonical(st.plan_hash.args) !== canonical([ctx.worktree, "", ctx.fields.planPath, "sections"]))
@@ -8056,11 +8205,11 @@ async function commitPlanAndRef(ctx) {
   );
   // 9.0.9 (yaadgaar #241, review of #206): the commit step reported its write: the plan ref may have moved from here on
   if (ctx.onRefWrite && r && r.status === "ok") ctx.onRefWrite();
-  if (r.status !== "ok") halt("s", r.status === "failed" ? "failed" : "needs_human", label + " returned " + r.status + ": " + (r.reason || "no reason"));
+  if (r.status !== "ok") halt("s", r.status === "failed" ? "failed" : "needs_human", label + " returned " + r.status + ": " + ((ctx.withheld && WITHHELD_NOTE) || r.reason || "no reason"));
   requireProgram(r, "plan_ref_write", label, "failed", "commit");
   if (typeof r.plan_commit !== "string" || !SHA_RE.test(r.plan_commit) || r.plan_base !== ctx.planBase || typeof r.tag_sha !== "string" || !SHA_RE.test(r.tag_sha) || !Array.isArray(r.dirty) || !relayDigestOk(r, progKeys("plan_ref_write"), "plan_ref_write"))
-    halt("s", "failed", label + ": the relayed plan commit, base and tag object do not match the program's digest (" + JSON.stringify(r.plan_commit === undefined ? null : r.plan_commit) + ")", "commit");
-  if (r.dirty.length) halt("s", "needs_human", label + ": the worktree is not clean after the plan doc left it: " + logPath(r.dirty.join(", ")), "scope");
+    halt("s", "failed", label + ": the relayed plan commit, base and tag object do not match the program's digest (" + (ctx.withheld ? WITHHELD_TOKEN : JSON.stringify(r.plan_commit === undefined ? null : r.plan_commit)) + ")", "commit");
+  if (r.dirty.length) halt("s", "needs_human", label + ": the worktree is not clean after the plan doc left it: " + (ctx.withheld ? r.dirty.length + " path(s) (" + WITHHELD_NOTE + ")" : logPath(r.dirty.join(", "))), "scope");
   if (r.reused === true) gate("reused plan commit " + r.plan_commit + ": the plan doc is unchanged; no new commit");
   // 7.3.0 (#9): the parked folder's retire is housekeeping; an unusable relay is a warning line
   if (ctx.retire) {
@@ -8076,7 +8225,7 @@ async function commitPlanAndRef(ctx) {
   if (odState(sections) !== odState(stagedOd))
     halt("s", "failed", "infra:verify-plan-commit" + sfx + ": the sealed plan's open decisions are " + odState(sections) + ", the staged plan's " + odState(stagedOd));
   if (ctx.onRefs) ctx.onRefs(v.plan_ref.refs);
-  gate("plan sealed locally at " + r.plan_commit + " on " + r.plan_base + ", off the branch (" + full.plan_path + " sha256 " + full.plan_sha256 + "); sealed ref at " + refName + " (sha256 " + msgSha + "); not pushed");
+  gate("plan sealed locally at " + r.plan_commit + " on " + r.plan_base + ", off the branch (" + (ctx.withheld ? "(" + WITHHELD_NOTE + ")" : full.plan_path) + " sha256 " + full.plan_sha256 + "); sealed ref at " + refName + " (sha256 " + msgSha + "); not pushed");
   return { full, tiny, sections };
 }
 
@@ -8085,6 +8234,8 @@ async function verifyPlanCommit(ctx, sfx, w, full, stagedSha, msgSha, tiny) {
   const label = "infra:verify-plan-commit" + sfx;
   const refName = tiny.plan_ref;
   const relayProblem = (v) => {
+    // 9.0.27 (fourth security review of #223): a withheld re-plan quotes neither the verify agent's status nor its reason
+    if (v && v.status !== "ok" && ctx.withheld) return "returned " + (["ok", "failed", "needs_human"].indexOf(v.status) >= 0 ? v.status : "(withheld)") + ": " + WITHHELD_NOTE;
     if (!v || v.status !== "ok") return "returned " + (v ? v.status : "nothing") + ": " + ((v && v.reason) || "no reason");
     const pf = v.plan_files;
     const ph = v.plan_hash;
@@ -9733,6 +9884,9 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   if (wrapsToolsProblem(pf.wraps_tools)) halt("s", "needs_human", "plan ref wraps_tools refused: " + wrapsToolsProblem(pf.wraps_tools), "commands");
   const wrapsTools = wrapsToolsOf(pf.wraps_tools);
   const probeOff = wrapsTools ? null : "wraps_tools" in pf ? TOOL_PROBE_NOT_RUN.reason : "a plan ref sealed with no wraps_tools key (before the probe)";
+  // 9.0.27 (yaadgaar #264 N6): a plan that declares no wrapped tool (plan-audit checked it): the probe is not applicable,
+  // n/a, never in gates_not_run. A ref sealed before 9.0.20 (no key, nothing checked) stays not_run (fail closed)
+  const probeNa = !wrapsTools && "wraps_tools" in pf;
   const shortPath = isShortPath(planFacts);
   state.path = shortPath ? "short" : "full";
   const maxTestRounds = shortPath ? MAX_SHORT_TEST_ROUNDS : MAX_TEST_ROUNDS;
@@ -11672,8 +11826,10 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   // review of #217: a code judge of this build named pre-existing suite failures: no later suite retry. It only skips
   // work (the red record still goes to the judge, and an approve on it still stops); it never leads to a commit
   let preNamed = false;
-  // the capped agents a code round reserves (the same sum as its reserve() call below; the retry pass checks it)
-  // 9.0.20 (yaadgaar #252): + the real-tool probe and its fp-post hasher (2) when it runs
+  // the capped agents a code round reserves (the retry pass checks it). It is the sum of the reserve() call below as the
+  // build starts; 9.0.20 (yaadgaar #252): + the real-tool probe and its fp-post hasher (2) when wraps_tools is set.
+  // 9.0.27 (yaadgaar #264 N5): it is computed once, so after update-branch (updRound, no probe) it is 2 high: the retry
+  // check then asks for more headroom than the round reserves (conservative, never less)
   const roundNeed = 11 + (planFacts.changed_symbols ? 1 : 0) + (scriptPathsOf(planFacts.repo_obligations).length ? 1 : 0) + (wrapsTools && !updRound ? 2 : 0);
   try {
     for (;;) {
@@ -12147,7 +12303,10 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       // 9.0.20 (yaadgaar #252): the real-tool probe of the approved tree, after every scripted gate and the hook gate
       // (nothing red reaches it), before the commit. It can only add red: a wrong fixture is plan_wrong (target plan,
       // first) or fix_code (target code) under the existing caps; a not_run never stops the commit
-      if (!wrapsTools || updRound) {
+      if (probeNa) {
+        state.gates.tool_probe = { status: PROBE_NA, reason: TOOL_PROBE_NOT_RUN.reason, findings: [], round: state.rounds.code };
+        gate("gate tool_probe: " + PROBE_NA + " (" + TOOL_PROBE_NOT_RUN.reason + ")");
+      } else if (!wrapsTools || updRound) {
         state.gates.tool_probe = { status: "not_run", reason: updRound ? "not run on the forge's merge after update-branch" : probeOff, findings: [], round: state.rounds.code };
       } else {
         const pr = await toolProbe(wrapsTools, rk, Object.assign({}, common, { criteria, test_cmd: planFacts.test_cmd, plan_commit: planBase, code_tree: codeTree }), jc.state, mainWt, hashedFiles);
@@ -12384,7 +12543,9 @@ async function replan(ctx) {
   const who = ctx.source || "code-judge";
   if (!ctx.findings.length) halt("s", "needs_human", who + " verdict plan_wrong without a plan finding");
   // 9.0.20 (yaadgaar #252, security review): a real-tool probe finding may quote output of the code under test: the
-  // gate log and the result get fixed text (fixture id, shape) only; the full text goes to the planner's brief only
+  // gate log and the result get fixed text (engine fixture id, shape) here. The full text goes into the re-plan brief,
+  // so the planner and plan-audit read it and can echo it: 9.0.27 (yaadgaar #264 N2) withholds their text from gate
+  // lines and halt messages (withheld); tldr, plan_diff, the criteria and the plan doc still reach the result and the PR
   const probeText = (f) => "real-tool probe: fixture " + f.fixture + " (" + f.shape + "): finding text withheld (it may quote output of the code under test); the re-plan's plan_diff says what changed";
   const proposed = who === "tool-probe" ? ctx.findings.map(probeText) : proposedChanges(ctx.findings, gate);
   gate(who + " verdict plan_wrong: " + proposed.join("; "));
@@ -12406,6 +12567,11 @@ async function replan(ctx) {
     INFRA_AGENT,
   );
   if (rw.head !== ref.plan_commit) halt("s", "failed", "infra:replan-worktree is at " + rw.head + ", not " + ref.plan_commit);
+  // 9.0.27 (fourth security review of #223): from here, every agent that runs can read the probe finding (the planner,
+  // plan-audit, the sweep) or what they wrote (the plan doc, the plan ref, the re-plan worktree): the withheld window
+  // (withheldAgentReply on every reply) until replan returns or stops
+  // (a stop or an {out} return ends the run inside the window; the {build} hand-off closes it)
+  if (who === "tool-probe") state.withheld = WITHHELD_NOTE;
   const findingsText = ctx.findings.map((f) => (f.criterion ? f.criterion + ": " : "") + f.finding).join("\n");
   const replanBrief = Object.assign({}, brief, {
     plan_path: ref.plan_path,
@@ -12421,6 +12587,8 @@ async function replan(ctx) {
     // 8.9.14 (yaadgaar #119): the build's runtime-doc list (read at verify, before any role)
     runtimeDocs,
     suffix: ":replan",
+    // 9.0.27 (yaadgaar #264 N2): no probe finding text echoed into a gate line or a halt message
+    withheld: who === "tool-probe",
     maxRounds: 0,
   });
   // 9.0.20 (yaadgaar #252): a re-plan that drops a wrapped tool of the old ref is a relaxed re-plan (sealed below)
@@ -12436,6 +12604,8 @@ async function replan(ctx) {
     branch: null,
     phaseName: "Re-plan",
     suffix: ":replan",
+    // 9.0.27 (second security review of #223): its stage and commit stops quote no agent reason after a probe re-plan
+    withheld: who === "tool-probe",
     after: 2,
     onRefs: ctx.onPlanRefs,
     // 9.0.9 (yaadgaar #241): the re-plan window opens when the plan ref may move, not when commitPlanAndRef returns:
@@ -12487,10 +12657,17 @@ async function replan(ctx) {
     }),
     "Re-plan",
     INFRA_AGENT,
+    undefined,
+    undefined,
+    undefined,
+    // 9.0.27 (third security review of #223): the reset agent runs git in the re-plan worktree (files the re-planner
+    // named): its reason and claimed heads are not quoted after a probe re-plan
+    who === "tool-probe" ? WITHHELD_NOTE : undefined,
   );
-  if (rs.head !== ref.plan_base) halt("s", "failed", "infra:replan-reset left " + lay.branch + " at " + rs.head + ", not " + ref.plan_base);
+  const hv = (x) => (who !== "tool-probe" || (typeof x === "string" && SHA_RE.test(x)) ? x : "(withheld)");
+  if (rs.head !== ref.plan_base) halt("s", "failed", "infra:replan-reset left " + lay.branch + " at " + hv(rs.head) + ", not " + ref.plan_base);
   // 7.4.0 review A-M2: the agent's superseded_head is a claim; the script's expected head is the value
-  if (rs.superseded_head !== ctx.expectedHead) halt("s", "needs_human", "infra:replan-reset: superseded_head " + logPath(rs.superseded_head) + " is not " + ctx.expectedHead);
+  if (rs.superseded_head !== ctx.expectedHead) halt("s", "needs_human", "infra:replan-reset: superseded_head " + logPath(hv(rs.superseded_head)) + " is not " + ctx.expectedHead);
   gate("re-plan " + n + ": old head " + ctx.expectedHead + " saved as " + superseded + "; " + lay.branch + " reset to " + ref.plan_base + "; new plan " + newHead + " off the branch");
   const hist = pc.full.history;
   gate("cumulative: run " + hist.runs + ", re-plans " + hist.replans + ", agents " + hist.agents);
@@ -12505,7 +12682,7 @@ async function replan(ctx) {
   if (state.unattended && ctx.testConflict) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": the plan_wrong started from a coder test conflict");
   else if (state.unattended && state.autoReplanned) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": the run already built one re-plan");
   else if (state.unattended && (state.gates.held_out || {}).seen) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": this build already ran the held-out gate");
-  else if (state.unattended && iac.length) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": plan touches IaC path " + logPath(iac.join(", ")));
+  else if (state.unattended && iac.length) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": plan touches IaC path " + (who === "tool-probe" ? iac.length + " path(s) (" + WITHHELD_NOTE + ")" : logPath(iac.join(", "))));
   // 8.10.21 (ADR-1761); 9.0.23 (yaadgaar #265): unattended decides only versionBumpOnly (the advisory still asks)
   else if (state.unattended && odForces(pc.sections) && (ciAdv || !versionBumpOnly(pc.sections, p.planFacts.repo_obligations))) autoDecide("plan_wrong", "ask", who + " re-plan " + n + ": " + openDecisionsText(pc.sections, false));
   // 8.10.36 (yaadgaar #199): a re-plan whose test_cmd runner the repo's CI never runs asks too
@@ -12517,6 +12694,7 @@ async function replan(ctx) {
     reserve(autoGateAgents(p.planFacts.commands), "the re-plan's auto gates");
     if (p.relaxed.length) state.relaxed = p.relaxed;
     const g = await autoGates({ sfx: ":replan", common, mainWt: lay.mainWt, planCommit: newHead, brief, callerRepo: brief.repo, branch: lay.branch, defaultBranch: common.default_branch, criteria: p.criteria, planPath: p.planPath, planDiff: p.planDiff, planFacts: p.planFacts, files: p.testable.reduce((a, c) => a.concat(c.test_files), []), relaxed: p.relaxed });
+    // (an {out} return leaves the withheld window open: main's sinkOut redacts the run result)
     if (!g.ok) return { out: autoFailResult(g, p.planPath, pc.tiny, pc.sections) };
     // 9.0.4 (review of #201): bodyReviews counts the body-only reviews inside this build's reviews (each build counts
     // from 0), so it resets with them; else review.code took round 0 in the new build. The rest of the body route is
@@ -12527,6 +12705,7 @@ async function replan(ctx) {
     // branch at plan_base and the worktree clean, and the rebuilt build has written no run-state. #243: so are its
     // re-freezes (refreezeBase: the rebuilt build's first freeze is no re-freeze)
     Object.assign(state, { rounds: { tests: 0, code: 0 }, seen: {}, freezeDigest: null, gatesNotRun: null, advisories: null, gates: {}, review: null, bodyReviews: 0, milestone: null, dirty: null, refreezeBase: state.refreezeLog.length });
+    state.withheld = null;
     return { build: [ctx.input, date, pc.tiny, lay, ctx.ws, { rerunGates: false, intent: g.intent, agentsBase: state.agents, full: pc.full, prHead }] };
   }
   return { out: awaiting(who + " plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref", p, pc, Object.assign({
@@ -12535,6 +12714,11 @@ async function replan(ctx) {
     superseded_ref: superseded,
     superseded_tree_ref: supersededTree,
     superseded_head: ctx.expectedHead,
+    // 9.0.27 (yaadgaar #264, review of the sink rule): how this re-plan relaxed the plan, built from engine-trusted values
+    // only (wrapsDropped: the old sealed ref's tool names, WRAPS_TOOL_RE-checked; a count of the other relaxed items),
+    // and the count of IaC paths the plan touches; both survive the sink rule, for the human who confirms it
+    replan_relaxed: { wraps_tools: wdr.slice(), other_count: p.relaxed.filter((x) => wdr.indexOf(x) < 0).length },
+    replan_iac_paths: iac.length,
   }, ciAdv ? { ci_test_advisory: ciAdv } : {})) };
 }
 // ONLY_ENGINE_END
@@ -13123,7 +13307,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "0d3e88599a5b629c71e1fc2b8d7af7ea49a284489390ec359f394989294789a8";
+const RUN_SHA256 = "d8adcfa8e948951cfd13f18c5f061ba1ed1450f4d90bc17e0d535596dab3a277";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));
@@ -13463,7 +13647,8 @@ async function main(input) {
     // a stop result counts the release agent, as before 8.9.2 (it was made after the release), and now the marker agent too
     if (stopped && out) out.agents = state.agents;
   }
-  return out;
+  // 9.0.27 (sixth security review of #223): the sink rule on the run result (a no-op outside the withheld window)
+  return sinkOut(out);
 }
 // ONLY_ENGINE_END
 

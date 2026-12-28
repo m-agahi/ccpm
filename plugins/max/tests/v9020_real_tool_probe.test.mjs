@@ -87,11 +87,12 @@ test("9.0.20 #252 part 2: plan-audit gates an over-refusal and a missing wraps_t
 
 // ---------------------------------------------------------------- the workflow
 
-test("9.0.20 #252: a plan with no wraps_tools: no probe agent, tool_probe in gates_not_run, the commit goes on", async () => {
+// 9.0.27 (yaadgaar #264 N6): n/a, no longer in gates_not_run
+test("9.0.20 #252: a plan with no wraps_tools: no probe agent, tool_probe n/a (not in gates_not_run), the commit goes on", async () => {
   const out = await run(happy(), ARGS);
   assert.equal(out.result.status, "ok", out.result.reason);
   assert.ok(!out.labels.some((l) => l.startsWith(PROBE)), out.labels.join(", "));
-  assert.deepEqual(notRun(out), { gate: "tool_probe", reason: "the plan declares no wrapped tool" });
+  assert.equal(notRun(out), undefined);
 });
 
 test("9.0.20 #252: wraps_tools is sealed in plan_facts; the probe runs after the approve gates, before the commit, and passes", async () => {
@@ -205,15 +206,19 @@ test("9.0.20 #252: a re-plan that drops a wrapped tool is a relaxed re-plan (sea
     "infra:stage-plan:replan": { status: "ok", reason: "staged", plan_sha256: "d".repeat(64) },
     "infra:replan-reset": (p) => ({ status: "ok", reason: "reset", head: PB, superseded_head: inputsOf(p).expected_head }),
   });
-  const out = await run(s, ARGS);
-  assert.ok(out.logs.includes("re-plan relaxed: wraps_tools dropped cargo-llvm-cov"), out.logs.join(LF));
+  // 9.0.27 (#264): the commit step seals the ref, so the test reads the relaxed list from it
+  s["infra:commit-plan:replan"] = commitStub(s.__store, "0123456789ab", "d".repeat(64));
+  await run(s, ARGS);
+  // 9.0.27 (#264, the sink rule): a probe re-plan's gate lines are withheld; the relaxed list is sealed in its ref
+  const refs = Object.values(s.__store).map((x) => { try { return JSON.parse(x); } catch { return null; } }).filter((x) => x && x.plan_facts && Array.isArray(x.relaxed) && x.relaxed.length);
+  assert.ok(refs.length && refs[refs.length - 1].relaxed.includes("wraps_tools dropped cargo-llvm-cov"), JSON.stringify(refs.map((r) => r.relaxed)));
 });
 
 test("9.0.20 #252: an absent tool (by the digest-checked which run) is not_run, even with a wrong fixture; the commit goes on", async () => {
   const s = wraps(probeOut([OK("f1", "empty"), OK("f2", "large"), { id: "f3", shape: "alt_config", result: "wrong", target: "code", finding: "x" }], false));
   const out = await run(s, ARGS);
   assert.equal(out.result.status, "ok", out.result.reason);
-  assert.deepEqual(notRun(out), { gate: "tool_probe", reason: "tool absent: cargo-llvm-cov" });
+  assert.deepEqual(notRun(out), { gate: "tool_probe", reason: "tool absent or not visible in the sandbox: cargo-llvm-cov" });
   assert.ok(out.labels.includes("infra:commit:r1"));
 });
 
@@ -326,11 +331,16 @@ test("9.0.20 #252: scratch_copy put writes a new fixture under .fleet-probe/ of 
     refused(".fleet-probe/ln/x", b64("x"), /symlink/);
     refused(".fleet-probe/big", Buffer.alloc(64 * 1024 + 1).toString("base64"), /over 65536 bytes/);
     refused(".fleet-probe/bad", "!!!", /base64/);
-    // which: a name on PATH is true, an unknown one false; a bad list is refused
+    // which: a name visible in the sandbox is true, an unknown one false; a bad list is refused. 9.0.27 (#264 N3): it
+    // resolves inside the sandbox, so with no bwrap (CI) every tool is false
     const w = py("which", repo, JSON.stringify(["git", "no-such-tool-9020"]));
     assert.equal(w.status, 0, w.stderr);
     const wo = JSON.parse(w.stdout);
-    assert.deepEqual(wo.tools, { git: true, "no-such-tool-9020": false });
+    // a bwrap on PATH that passes the sandbox's self-check flags (no bwrap, or a policy that refuses user namespaces: false)
+    const bw = (spawnSync("sh", ["-c", "command -v bwrap"], { encoding: "utf8" }).stdout || "").trim();
+    const pyx = spawnSync("python3", ["-I", "-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).stdout.trim();
+    const sbx = !!bw && spawnSync(bw, ["--unshare-all", "--die-with-parent", "--new-session", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--", pyx, "-I", "-S", "-c", ""]).status === 0;
+    assert.deepEqual(wo.tools, { git: sbx, "no-such-tool-9020": false });
     assert.deepEqual(wo.args, [repo, JSON.stringify(["git", "no-such-tool-9020"])]);
     assert.equal(wo.program.name, "scratch_copy");
     assert.equal(wo.digest, sha256(canon({ program: wo.program, tools: wo.tools, args: wo.args })));

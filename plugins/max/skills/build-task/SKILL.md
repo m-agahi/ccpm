@@ -221,8 +221,9 @@ calls in the same run: its agents show in one group, `▸ max:build-run`. Never 
      no confirm, so the auto gates will not run.
    - `confirm: "auto"` and any other `awaiting_confirmation` (the code judge found the plan
      wrong and the workflow re-planned): show `proposed_plan_change`, `tldr`, `plan_diff` and
-     `commands`, say the old work is on `superseded_ref` and `superseded_tree_ref`, and stop. Do
-     not ask: an unattended run has no one to answer.
+     `commands`, then `replan_relaxed` and `replan_iac_paths` as in step 8, say the old work is on
+     `superseded_ref` and `superseded_tree_ref`, and stop. Do not ask: an unattended run has no
+     one to answer.
 
 7. **Confirm.** Show the user, in this order:
 
@@ -308,7 +309,13 @@ calls in the same run: its agents show in one group, `▸ max:build-run`. Never 
 
    If the result is `awaiting_confirmation` again, the code judge found the plan wrong and the
    workflow re-planned. Show `proposed_plan_change` (a bullet list), then the new `tldr`,
-   `plan_diff`, fleet size, `commands`, `open_decisions` and `non_goals` (verbatim, as in step 7), and say that the old work is saved on `superseded_ref`. Ask again as
+   `plan_diff`, fleet size, `commands`, `open_decisions` and `non_goals` (verbatim, as in step 7), and say that the old work is saved on `superseded_ref`.
+   Before the Build question, show how the re-plan relaxed the plan (9.0.27): each entry of
+   `replan_relaxed.wraps_tools` verbatim (for example `wraps_tools dropped <tool>`: the re-plan
+   no longer probes that tool), `replan_relaxed.other_count` other relaxed item(s) when it is
+   above 0, and `replan_iac_paths` IaC path(s) when it is above 0. Say "the re-plan relaxed
+   nothing" when all are empty or 0. After a real-tool probe finding the `reason`, the gate log and
+   the warnings carry no other detail (the sink rule): these fields are what there is. Ask again as
    in step 7. On "Build", repeat step 8 with the NEW `plan_ref`.
 
 9. **Report.** Relay, in this order:

@@ -38,7 +38,7 @@ const FOUR = [
   { gate: "security_scan", reason: "fleet v2: mutation/coverage/scan gates are not run yet" },
   // 8.0.0 (G4): the default before a code round's runner result (was "fleet v2: held-out execution is not run yet")
   { gate: "held_out", reason: "runs in the code rounds only" },
-  // 9.0.20 (#252): the real-tool probe
+  // 9.0.20 (#252): the real-tool probe (the default with no result of this round)
   { gate: "tool_probe", reason: "the plan declares no wrapped tool" },
 ];
 
@@ -201,9 +201,10 @@ test("8.0.0 G1-3 (non-weakening): with no gate result, gates_not_run is exactly 
   // 8.0.0 (G5): and a mutation gate result (not_run: the harness default, no mutation run)
   // 8.0.0 (G7): and a security gate result (partial: the harness default, no container runtime)
   const own = { coverage: "no coverage tool: coverage is not on PATH", held_out: "store file missing on this machine", mutation: "tool absent: no mutation run", security_scan: "container scan not run: no container runtime (podman or docker); always-on checks only" };
-  assert.deepEqual(out.result.gates_not_run, FOUR.map((x) => (own[x.gate] ? { gate: x.gate, reason: own[x.gate] } : x)));
+  // 9.0.27 (#264 N6): a plan with no wraps_tools records tool_probe n/a, so a run lists the other four
+  assert.deepEqual(out.result.gates_not_run, FOUR.filter((x) => x.gate !== "tool_probe").map((x) => (own[x.gate] ? { gate: x.gate, reason: own[x.gate] } : x)));
   // the derived function: no state.gates entry, an earlier round's ran, a partial, the judge list
-  const src = [grabConst("HELD_OUT_NOT_RUN"), grabConst("SCRIPT_FINDINGS_NOT_RUN"), grabConst("TOOL_PROBE_NOT_RUN"), grabConst("GATE_DEFAULTS"), grabFn("gatesNotRun")].join("\n");
+  const src = [grabConst("HELD_OUT_NOT_RUN"), grabConst("SCRIPT_FINDINGS_NOT_RUN"), grabConst("TOOL_PROBE_NOT_RUN"), grabConst("GATE_DEFAULTS"), grabConst("PROBE_NA"), grabFn("gatesNotRun")].join("\n");
   const make = (state) => new Function("state", src + "\nreturn gatesNotRun;")(state);
   assert.deepEqual(make({ gates: {}, rounds: { code: 1 } })(undefined), FOUR);
   assert.deepEqual(make({ gates: {}, rounds: { code: 1 } })(null), FOUR);
@@ -219,6 +220,10 @@ test("8.0.0 G1-3 (non-weakening): with no gate result, gates_not_run is exactly 
   // the union with the judge's list, as before
   const j = [{ gate: "coverage", reason: "judge" }, "x", null];
   assert.deepEqual(make({ gates: {}, rounds: { code: 1 } })(j), [{ gate: "coverage", reason: "judge" }, FOUR[0], FOUR[2], FOUR[3], FOUR[4]]);
+  // 9.0.27 (#264 N6): an n/a tool_probe of this round is not listed; an n/a of an earlier round counts for nothing
+  const na = { status: "n/a", reason: "the plan declares no wrapped tool", round: 1 };
+  assert.deepEqual(make({ gates: { tool_probe: na }, rounds: { code: 1 } })(), FOUR.slice(0, 4));
+  assert.deepEqual(make({ gates: { tool_probe: na }, rounds: { code: 2 } })(), FOUR);
 });
 
 // the census relay, broken in each way G1-4 names
