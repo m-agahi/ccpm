@@ -1483,7 +1483,7 @@ const PROGRAM_SHA256 = {
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
 "state_write": "16a7acb9755f646396e0d4d3646a3bb82e65a2d3d6b82da67d540f3298aad637",
-"suite_run": "d49617768628b6bf9849b7feab8dac21da1f22d0f8731a091ee40ca7fd8d802c",
+"suite_run": "ca2ae29d6268e51a0ac02e363c9bcc06907c7ed6059fcb7fd2262a0571f48abd",
 "test_db_decl": "ef9f162cdef75a138e7e7b38d72162cac7eaae245d3e1a4c296c6fc9a96696d9",
 "tf_gate": "247b64e4a6232cad1547e5a3e59d3c93239ad95f639d53926ef66191c779c431",
 "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -1742,7 +1742,7 @@ digest:STR,
 },
 held_out:{store_digest:STR,sha256:STR_OR_NULL,count:INT,per_criterion:{type:"object",additionalProperties:INT},dropped:{type:"array",items:{type:"object",properties:{criterion:STR_OR_NULL,index:INT,why:STR}}},examples:{type:"array",items:{type:"object",properties:{criterion_id:STR,given:STR,when:STR,then:STR}}},args:STRS,digest:STR},
 cover_diff:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT}}}},args:STRS,digest:STR},
-suite_run:{status:STR,reason:STR,tree:STR_OR_NULL,exit_code:INT_OR_NULL,timed_out:BOOL,passed:INT_OR_NULL,failed:INT_OR_NULL,errors:INT_OR_NULL,deps:{type:["object","null"],properties:{digest:STR_OR_NULL,mounted:{type:"array",items:{type:"object",properties:{path:STR,digest:STR},required:["path","digest"]}},skipped:{type:"array",items:{type:"object",properties:{path:STR,reason:STR},required:["path","reason"]}}}},dirs:{type:"array",items:{type:"object",properties:{path:STR,digest:STR},required:["path","digest"]}},skipped:{type:"array",items:{type:"object",properties:{path:STR,reason:STR},required:["path","reason"]}},installs:{type:"array",items:{type:"object",properties:{path:STR,manager:STR,argv:STRS,locks:{type:"array",items:{type:"object",properties:{path:STR,sha256:STR},required:["path","sha256"]}},exit_code:INT_OR_NULL,status:STR},required:["path","manager","status"]}},removed:STRS,args:STRS,digest:STR},
+suite_run:{status:STR,reason:STR,tree:STR_OR_NULL,exit_code:INT_OR_NULL,timed_out:BOOL,passed:INT_OR_NULL,failed:INT_OR_NULL,errors:INT_OR_NULL,deps:{type:["object","null"],properties:{digest:STR_OR_NULL,mounted:{type:"array",items:{type:"object",properties:{path:STR,digest:STR},required:["path","digest"]}},skipped:{type:"array",items:{type:"object",properties:{path:STR,reason:STR},required:["path","reason"]}}}},dirs:{type:"array",items:{type:"object",properties:{path:STR,digest:STR,manifests:{type:"array",items:{type:"object",properties:{path:STR,sha256:STR},required:["path","sha256"]}}},required:["path","digest"]}},skipped:{type:"array",items:{type:"object",properties:{path:STR,reason:STR},required:["path","reason"]}},installs:{type:"array",items:{type:"object",properties:{path:STR,manager:STR,argv:STRS,locks:{type:"array",items:{type:"object",properties:{path:STR,sha256:STR},required:["path","sha256"]}},exit_code:INT_OR_NULL,status:STR},required:["path","manager","status"]}},removed:STRS,args:STRS,digest:STR},
 clippy_check:{status:STR,reason:STR,findings:{type:"array",items:{type:"object",properties:{path:STR,line:INT,lint:STR}}},args:STRS,digest:STR},
 sec_scan:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT},rule:STR,kind:STR}}},args:STRS,digest:STR},
 mutants:{status:STR,reason:STR_OR_NULL,killed:INT,survived:{type:"array",items:{type:"object",properties:{id:STR,path:STR,line:INT,op:STR,site:STR}}},not_run:INT,budget_hit:BOOL,args:STRS,digest:STR},
@@ -6976,7 +6976,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "ea5bce777d1ce440fde181747e020f88f4723bb3c1b2660b452557cdda794c40";
+const RUN_SHA256 = "0d3e88599a5b629c71e1fc2b8d7af7ea49a284489390ec359f394989294789a8";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

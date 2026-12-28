@@ -296,6 +296,11 @@ const READS = {
     "d.path string": "prog:suite_run:dirs[].path",
     "d.digest string": "prog:suite_run:dirs[].digest",
     "d.digest string-re": "prog:suite_run:dirs[].digest",
+    // security review of 951abcd (2): each dir's base manifests
+    "d.manifests array": "prog:suite_run:dirs[].manifests",
+    "e.path string": "prog:suite_run:dirs[].manifests[].path",
+    "e.sha256 string": "prog:suite_run:dirs[].manifests[].sha256",
+    "e.sha256 string-re": "prog:suite_run:dirs[].manifests[].sha256",
   },
   // 9.0.24 (#261): the retry pass's post-coder tree against the held red record's (suiteHeld: script-built)
   // 9.0.26 (#260): the held record's dep mount count (suiteRecord: script-built)

@@ -2299,7 +2299,8 @@ build, the relay `infra:suite-base` runs `suite_run.py baseline <worktree> <plan
 - it installs them again from the lockfiles as they are in the plan base (git objects in a private work dir, never the
   worktree files): `package-lock.json` gives `npm ci --ignore-scripts`, `uv.lock` gives
   `uv sync --frozen --no-install-project --no-build` (counted only when uv's log shows the work dir as its root,
-  ADR-1433). Yarn, pnpm,
+  ADR-1433). npm runs with `--workspaces=false --prefix <work dir>` and counts only when `npm prefix` prints the work
+  dir; the work dir is a fresh dir under `/tmp`, and a project file in any ancestor refuses the install. Yarn, pnpm,
   bun, poetry and pipenv lockfiles are `unsupported`. No lifecycle script or build backend runs. Each install runs in
   the suite run's namespace (own user, PID and mount namespace, capabilities dropped, network shared: the bwrap
   sandbox has none) with an env built from nothing, inside a 420 s deadline;
@@ -2312,8 +2313,11 @@ build, the relay `infra:suite-base` runs `suite_run.py baseline <worktree> <plan
 The suite relay passes `{path: digest}` as the 5th arg, so the record binds to it. In the run's own namespace each dir
 is copied onto a tmpfs, remounted read-only, digested again by re-reading the copy and compared with the baseline;
 only a matching copy is bound read-only into the copy and over the worktree path, so a test cannot write into it. A
-changed dir is skipped as `changed_since_baseline`, one with no entry as `no_baseline`, and the run is as before
-9.0.26. The record prints `deps`: `{digest, mounted: [{path, digest}], skipped: [{path, reason}]}`, inside the record
+changed dir is skipped as `changed_since_baseline`, one with no entry as `no_baseline`, one whose package root's
+manifest or lockfile differs in the judged tree as `lock_changed`, and the run is as before 9.0.26. Every `__pycache__`
+dir, and a `node_modules` dir's own `.cache` and `.vite`, are left out of both the digest and the copy: an import or a
+tool cache after the baseline changes nothing, the copy holds no `.pyc`, and `.cache` and `.vite` are a small
+writable tmpfs in the run. The baseline deletes a dep dir only right before an install that runs. The record prints `deps`: `{digest, mounted: [{path, digest}], skipped: [{path, reason}]}`, inside the record
 digest, and a held red record with a mounted dir never takes the 9.0.24 unchanged-tree skip. Measured: `npm ci` of a
 433-package lockfile (jest, typescript, eslint, vite, @babel/core; 117 MiB) with an empty cache, plus its digest, in
 2.3 to 2.8 s; the in-namespace copy and digest in about 0.25 s. Limit: a dependency the PR itself adds is not in the

@@ -5232,7 +5232,9 @@ UV_PROJECT_ENVIRONMENT=<wt>/<root>/.venv, UV_NO_CONFIG=1, UV_PYTHON_DOWNLOADS=ne
 --ignore-scripts --no-audit --no-fund --no-update-notifier`; UV_ARGV `uv sync --frozen --no-install-project --no-build
 --all-extras --all-groups --verbose --project <work dir>` (printed with <work dir>), refused unless uv_root_refusal
 (cover_diff's ws_refusal) passes. npm: <work>/p/node_modules renamed into the worktree (copytree on EXDEV). Status
-ok|failed|timeout|refused|unsupported|not_ignored|target|no_tool; a non-ok dir is deleted again. Deadline 420 s for
+ok|failed|timeout|refused|unsupported|not_ignored|target|no_tool|delete_failed; the delete runs only right before an
+install that runs (after the target, ignore, tool, ancestor and npm prefix checks), and what a run that failed left is
+deleted again; a delete error is delete_failed, never a crash (review of 951abcd, nits 2 and 3). Deadline 420 s for
 the step (FLEET_SUITE_INSTALL_DEADLINE may lower it). 3. dep_dirs(wt, btree, None): dirs = the ones installed ok with
 a digest; every other eligible dir is skipped not_installed and deleted. Prints {status, reason, tree (the arg), dirs,
 skipped, installs, removed, args, program, digest}; PROGRAM_KEYS "suite_run:baseline".
@@ -5257,6 +5259,28 @@ Measured 2026-12-28: the baseline step with npm ci of a 433-package lockfile (je
 @babel/core; 117 MiB) and an empty npm cache: 2.25 to 2.79 s wall; is-number alone about 0.4 s. In the namespace: copy
 plus digest 0.23 to 0.25 s for 6000 to 8700 entries. A synced uv .venv mounted read-only: uv run pytest, uv run
 --frozen pytest and .venv/bin/pytest pass.
+Security review of 951abcd: (1) a root whose node_modules path fails DEP_PATH_RE is skipped before anything is
+appended (one skipped {".", bad_root_name}); (2) each dirs entry carries manifests [{path, sha256}] of MANIFESTS
+(package.json, package-lock.json, npm-shrinkwrap.json, pyproject.toml, uv.lock) present at its root in the base; the
+engine passes {path: {digest, manifests: {path: sha256}}}; the run recomputes them from the judged tree
+(manifests_of) and skips lock_changed on any difference; the arg's keys must be <root>/<MANIFESTS name>; (3) NPM_ARGV
+ends --workspaces=false --prefix <work dir>; the work dir is tempfile.mkdtemp(prefix='max-inst-', dir='/tmp')
+(FLEET_SUITE_INSTALL_TMP, tests: another absolute parent); any ancestor holding a ROOT_MARKS entry (package.json,
+package-lock.json, npm-shrinkwrap.json, node_modules, .npmrc, pyproject.toml, uv.lock, uv.toml) refuses; npm first runs
+NPM_PREFIX_ARGV (npm prefix --workspaces=false) under the same env and counts only when it prints the work dir
+(refused, exit_code null). Measured again: 2.43 to 2.61 s for the 433-package lockfile (the move is a copy across the
+/tmp boundary when it is another file system).
+Review of 951abcd (functional): dep_walk leaves every __pycache__ dir, and a node_modules dir's top-level .cache and
+.vite (NODE_CACHES), out of both the digest and the copy, so an import's .pyc or a tool cache written after the
+baseline does not change it, and the read-only copy holds no .pyc (a planted one is never copied; a sourceless .pyc
+outside __pycache__ stays in the digest). LAUNCH makes empty .cache and .vite dirs in a node_modules copy before the
+read-only remount and mounts a writable tmpfs (64 MiB) on each, by both paths, after the binds. Which suites use the
+worktree .venv: none of the uv ones. The suite env (testEnvFor("cjudge")) sets UV_PROJECT_ENVIRONMENT and
+PYTHONPYCACHEPREFIX to the judge's build dir, so `uv run pytest` syncs its own venv and writes no pyc into the worktree,
+and a bare pytest comes from the trusted PATH, which has no worktree entry. The .venv mount matters only when a
+wrapper (make test, an npm script) calls .venv/bin itself. Agents run with the same prefix, so their uv run installs
+the project into their own build-dir venv, not the worktree .venv; a project install into the worktree .venv (its
+dist-info, .pth and editable finder) is not excluded and fails closed (changed_since_baseline).
 Limit: a dependency the PR adds is not in the base lockfile, so it is not installed; a test that imports it stays red.
 Residuals: the install itself trusts the registry and the base lockfile's integrity hashes (npm ci checks them); the
 namespace's owner uid can enter it (nsenter) while a run is live; the baseline program deletes what an agent or a

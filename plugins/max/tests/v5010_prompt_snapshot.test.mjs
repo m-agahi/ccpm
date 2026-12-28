@@ -211,11 +211,12 @@ const SCENARIOS = {
 // more call in each of the three plan/build scenarios (its schema requires file_sha256 at the base slot, PROGRAM_SLOTS),
 // and the three pins move again; probe unchanged. The trusted install step (Max's approval): the relay moves to right
 // after the build's policy step, its prompt says the program installs, and installs and removed join its keys: same
-// call counts, the three pins move again; probe unchanged
+// call counts, the three pins move again; probe unchanged. Security review of 951abcd: the baseline's dirs entries
+// gain manifests (its schema): the three pins move again, same call counts; probe unchanged
 const PINS = {
-  "plan then build (confirm ask)": { calls: 95, sha256: "f3cfcbefedeb54ee7ff4ac20a8aef329c109b6b90682ed789c3b9b58d1157510" },
-  "confirm auto (gates, then build in one run)": { calls: 94, sha256: "05ae9dbc0645fd49d1f1129a784050831a77aa7547acdce39c8be1c03c2299a1" },
-  "short path (one test writer)": { calls: 94, sha256: "e72304b94af659f613461a004d9954c85b3b453149144cc1d44b6e04435750e2" },
+  "plan then build (confirm ask)": { calls: 95, sha256: "a6a91239a6cbefd203aef834b598bad882cf30bcaaa2e8cec153643bc6c46c08" },
+  "confirm auto (gates, then build in one run)": { calls: 94, sha256: "e775bb12e2e4f6c7f6bcb77027346d89938fae5746a4d66f2a478aed980a7416" },
+  "short path (one test writer)": { calls: 94, sha256: "5457f4aab9d024e8d501af6b592edb0fdfd0c09cb58908fdb2c970602ccaaad6" },
   "probe": { calls: 3, sha256: "f83cb896b9e18f141129dca80c61a22bae6351910e410a9b1757227316868249" },
 };
 

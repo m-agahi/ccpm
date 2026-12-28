@@ -312,7 +312,8 @@ def did_not_start(text, code, direct):
 #   printed (a package root's path is a name the code under test chose; ADR-1826: no free text of the run is printed)
 # - host checks (skip reasons): no path of the judged tree is it or under it (tracked); no component of its path below
 #   the worktree is a symlink (symlink); a real dir whose realpath is its path (not_dir); `git check-ignore` reports it
-#   ignored (not_ignored on exit 1, unclear on any other exit); the baseline names it (no_baseline); its mount point in
+#   ignored (not_ignored on exit 1, unclear on any other exit); the baseline names it (no_baseline); the judged tree
+#   holds the same manifests and lockfiles of its root as the base the baseline installed from (lock_changed); its mount point in
 #   the copy is a fresh dir under real dirs (target)
 # - the baseline (security reviews of the 9.0.26 commits, ADR-1822; Max approved the trusted install step): role agents
 #   with Bash run as the same uid and the tree hash does not cover ignored files. `suite_run.py baseline <worktree>
@@ -342,6 +343,7 @@ DEP_NAMES = ('.venv', 'node_modules', 'venv')
 DEP_ROOT_FILES = ('package.json', 'pyproject.toml')
 DEP_ROOTS_MAX = 64
 DEP_ENTRIES_MAX = 200000
+NODE_CACHES = ('.cache', '.vite')
 DEP_REASONS = ('changed_since_baseline', 'too_large', 'special', 'external_link', 'unreadable', 'mount_failed')
 DEP_PATH_RE = re.compile(r'^(?:[A-Za-z0-9_@+-][A-Za-z0-9._@+-]{0,99}/){0,8}(?:\.venv|node_modules|venv)$')
 HEX64 = re.compile(r'^[0-9a-f]{64}$')
@@ -393,14 +395,21 @@ def dep_walk(src, dst=None, links=True):
     # from the same bytes and mode that are hashed, so the digest is the copy's. links=False (the run's copy, compared
     # with the baseline): no external_link check there, since inside the namespace an unmapped group reads as 65534 and
     # a digest equal to the baseline means the same link texts, which the baseline checked on the host with its groups
+    # review of 951abcd (functional): left out of both the digest and the copy, so the read-only copy never holds them:
+    # every __pycache__ dir (a .pyc there is a cache Python rebuilds or does without; one planted there is never copied,
+    # and a sourceless .pyc elsewhere stays in the digest), and a node_modules dir's own .cache and .vite (LAUNCH puts
+    # a small writable tmpfs there in the run)
     h = hashlib.sha256()
     seen = 0
     modes = []
     src = os.path.normpath(src)
+    nm = os.path.basename(src) == 'node_modules'
     try:
         for dp, dns, fns in os.walk(src, followlinks=False, onerror=lambda e: (_ for _ in ()).throw(e)):
-            dns.sort()
             rel = os.path.relpath(dp, src)
+            top = nm and rel == '.'
+            dns[:] = sorted(d for d in dns if d != '__pycache__' and not (top and d in NODE_CACHES))
+            fns = [f for f in fns if not (top and f in NODE_CACHES)]
             for x in sorted(dns + fns):
                 seen += 1
                 if seen > DEP_ENTRIES_MAX:
@@ -500,7 +509,13 @@ def dep_dirs(wt, tree, base):
                 dg, why = dep_walk(os.path.join(real, rel))
             elif not why:
                 # the run: the digest is taken on the copy inside the run's namespace (LAUNCH)
-                dg, why = (base[rel], None) if rel in base else (None, 'no_baseline')
+                if rel not in base:
+                    dg, why = None, 'no_baseline'
+                elif manifests_of(wt, tree, rel) != base[rel]['manifests']:
+                    # security review of 951abcd (2): the judged tree changed a manifest or lockfile of the root
+                    dg, why = None, 'lock_changed'
+                else:
+                    dg, why = base[rel]['digest'], None
             if why:
                 skipped.append({'path': rel, 'reason': why})
             else:
@@ -577,7 +592,7 @@ NS = ['--user', '--map-current-user', '--keep-caps', '--pid', '--fork', '--kill-
 # capability of the user namespace dropped (ambient, effective, permitted, inheritable), then exec of the test command
 LAUNCH = (
     "import ctypes, hashlib, json, os, stat as st, sys\n"
-    "DEP_ENTRIES_MAX = %d\n" % DEP_ENTRIES_MAX +
+    "DEP_ENTRIES_MAX = %d\nNODE_CACHES = %r\n" % (DEP_ENTRIES_MAX, NODE_CACHES) +
     "DEP_WALK = %r\n" % DEP_WALK +
     "libc = ctypes.CDLL(None, use_errno=True)\n"
     "def die(w):\n"
@@ -601,7 +616,10 @@ LAUNCH = (
     "        continue\n"
     "    got, why = dep_walk(src, dst, False)\n"
     # security review of a6af5fe (a): read-only first, then the digest is taken again by re-reading the copy
+    "    caches = [c for c in NODE_CACHES if os.path.basename(dst) == 'node_modules']\n"
     "    if not why:\n"
+    "        for c in caches:\n"
+    "            os.mkdir(os.path.join(dst, c), 0o700)\n"
     "        os.chmod(dst, os.lstat(src).st_mode & 0o7777)\n"
     "        if libc.mount(None, dst.encode(), None, 32 | 1 | 6, None) != 0:\n"
     "            die('read-only remount of the copy')\n"
@@ -615,6 +633,11 @@ LAUNCH = (
     "        keep = sum(m for b, m in ((2, 2), (4, 4), (8, 8), (1024, 1024), (2048, 2048), (4096, 1 << 21)) if f & b)\n"
     "        if libc.mount(None, src.encode(), None, 4096 | 32 | 1 | keep, None) != 0:\n"
     "            die('read-only remount over ' + src)\n"
+    # review of 951abcd: a node_modules' .cache and .vite stay writable (a small tmpfs each, by both paths)
+    "        for c in caches:\n"
+    "            for t in (dst, src):\n"
+    "                if libc.mount(b'tmpfs', os.path.join(t, c).encode(), b'tmpfs', 6, b'mode=0700,size=64m') != 0:\n"
+    "                    die('cache tmpfs')\n"
     "        rep[i] = [True, None]\n"
     "    else:\n"
     "        if libc.umount2(dst.encode(), 2) != 0:\n"
@@ -641,17 +664,20 @@ SCRUB = ('DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'SSH_AUTH_SOCK', 'DOCKER
 # INSTALL_BEGIN
 # 9.0.26 (#260, Max approved the trusted install step): the baseline mode, `baseline <worktree> <plan base commit>`. The
 # workflow runs it at one fixed point at the start of every build, before any role agent of the build:
-# 1. every eligible ignored dep dir in the worktree (DEP_NAMES at the root and in each package root of the base tree,
-#    untracked there, no symlink among its parent dirs, `git check-ignore` ignored) is deleted: an agent wrote it
-#    (removed). A symlink in its place is unlinked, never followed
+# 1. right before an install that runs (all its checks passed), the dep dir at its target is deleted, since an agent
+#    may have written it (removed; a symlink in its place is unlinked, never followed). No install, no delete (review
+#    of 951abcd); a delete error is the install's status delete_failed, never a crash; what an install that ran and
+#    failed left is deleted again
 # 2. per package root, from the lockfiles AS THEY ARE IN THE BASE TREE (git objects written to a private work dir under
-#    <scratch>/inst-*, never the worktree file): package-lock.json (with package.json; npm-shrinkwrap.json too when
-#    there) -> NPM_ARGV in that dir, then its node_modules is moved into the worktree; uv.lock (with pyproject.toml) ->
+#    a fresh /tmp/max-inst-*, never the worktree file, refused when an ancestor holds a ROOT_MARKS entry): package-lock.json
+#    (with package.json; npm-shrinkwrap.json too when there) -> NPM_ARGV (--workspaces=false --prefix <work dir>) there,
+#    counted only when `npm prefix` there prints the work dir, then its node_modules is moved into the worktree; uv.lock (with pyproject.toml) ->
 #    UV_ARGV with UV_PROJECT_ENVIRONMENT=<worktree>/<root>/.venv, counted only when uv's --verbose log shows the work
 #    dir as its root (uv_root_refusal, as cover_diff's ws_refusal, ADR-1433). yarn.lock, pnpm-lock.yaml, bun.lock(b),
 #    poetry.lock, Pipfile.lock: unsupported. No lifecycle script and no build backend runs (--ignore-scripts,
 #    --no-build). The target must be one git reports ignored (`check-ignore <rel>/`), else not_ignored
-# 3. the full digest (dep_walk, links checked) of each dir installed ok is the baseline; anything else (a failure, the
+# A root whose dep dir path fails DEP_PATH_RE is never named (one skipped entry ".": bad_root_name).
+# 3. the full digest (dep_walk, links checked) of each dir installed ok, with its root's MANIFESTS sha256, is the baseline; anything else (a failure, the
 #    deadline, unsupported, refused) has no entry, and its dir is deleted again: the run behaves as before 9.0.26
 # Each install runs in the suite run's namespace (WRAP: own user, PID and mount namespace, /run/user/<uid> a tmpfs,
 # every capability dropped before exec; the network is shared, as in the suite run, because the bwrap sandbox of
@@ -660,10 +686,27 @@ SCRUB = ('DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'SSH_AUTH_SOCK', 'DOCKER
 # no user or global npmrc, UV_NO_CONFIG=1 and UV_PYTHON_DOWNLOADS=never. The whole step has INSTALL_DEADLINE seconds
 # (FLEET_SUITE_INSTALL_DEADLINE may only lower it). No output of a tool is printed: per install the dep dir, the
 # manager, the argv, the base lockfiles' sha256, the exit code and a fixed status
-# (ok|failed|timeout|refused|unsupported|not_ignored|target|no_tool). Limit: a dependency the PR adds is not in the
+# (ok|failed|timeout|refused|unsupported|not_ignored|target|no_tool|delete_failed). Limit: a dependency the PR adds is not in the
 # base lockfile, so it is not installed and a test that imports it stays red, as before 9.0.26.
 INSTALL_DEADLINE = 420
-NPM_ARGV = ['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund', '--no-update-notifier']
+NPM_ARGV = ['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund', '--no-update-notifier', '--workspaces=false', '--prefix']
+# security review of 951abcd (3): npm and uv walk up from their project dir. The work dir is a fresh dir under /tmp, never
+# under the repo (whose main checkout may hold a package.json or pyproject.toml); an ancestor that holds any ROOT_MARKS
+# entry refuses the install, and npm counts only when `npm prefix` there, under the same env, prints the work dir
+NPM_PREFIX_ARGV = ['npm', 'prefix', '--workspaces=false']
+ROOT_MARKS = ('package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'node_modules', '.npmrc', 'pyproject.toml', 'uv.lock', 'uv.toml')
+# security review of 951abcd (2): the manifests and lockfiles of a package root; the run mounts a dir only when the
+# judged tree holds the same blobs (by sha256) as the base the baseline installed from, else lock_changed
+MANIFESTS = ('package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'pyproject.toml', 'uv.lock')
+def manifests_of(wt, tree, rel):
+    # {path: sha256} of the MANIFESTS present in tree at the root of dep dir rel
+    root = rel.rsplit('/', 1)[0] if '/' in rel else ''
+    out = {}
+    for n in MANIFESTS:
+        b = blob_of(wt, tree, root + '/' + n if root else n)
+        if b is not None:
+            out[root + '/' + n if root else n] = hashlib.sha256(b).hexdigest()
+    return out
 UV_ARGV = ['uv', 'sync', '--frozen', '--no-install-project', '--no-build', '--all-extras', '--all-groups', '--verbose', '--project']
 UNSUPPORTED = (('yarn.lock', 'yarn'), ('pnpm-lock.yaml', 'pnpm'), ('bun.lockb', 'bun'), ('bun.lock', 'bun'), ('poetry.lock', 'poetry'), ('Pipfile.lock', 'pipenv'))
 def uv_root_refusal(log, proj):
@@ -732,22 +775,19 @@ if len(sys.argv) == 4 and sys.argv[1] == 'baseline':
     UNSHARE = shutil.which('unshare', path=path)
     ignored = lambda rel: subprocess.run(G + fleet_git_c(wt) + ['check-ignore', '-q', '--', rel + '/'], capture_output=True, stdin=subprocess.DEVNULL).returncode == 0
     linked_parent = lambda rel: any(os.path.islink(os.path.join(real, *rel.split('/')[:i])) for i in range(1, len(rel.split('/'))))
-    # 1. delete what an agent may have written
     removed = []
-    for root in sorted(roots):
-        for n in DEP_NAMES:
-            rel = root + '/' + n if root else n
-            p = os.path.join(real, rel)
-            if DEP_PATH_RE.match(rel) and os.path.lexists(p) and rel not in tracked and not linked_parent(rel) and ignored(rel):
-                drop(p)
-                removed.append(rel)
     # 2. install from the base lockfiles
     _dl = os.environ.get('FLEET_SUITE_INSTALL_DEADLINE') or ''
     end = time.time() + (min(INSTALL_DEADLINE, int(_dl)) if re.match(r'^[1-9][0-9]{0,3}$', _dl) else INSTALL_DEADLINE)
     have_ns = bool(UNSHARE) and os.path.basename(os.path.realpath(UNSHARE)) == 'unshare'
     installs, ok = [], set()
+    bad_root = False
     for root in sorted(roots):
         at = (lambda f: root + '/' + f if root else f)
+        # security review of 951abcd (1): a root whose dep dir path fails DEP_PATH_RE is never named in the output
+        if not DEP_PATH_RE.match(at('node_modules')):
+            bad_root = True
+            continue
         for lock, mgr in UNSUPPORTED:
             if at(lock) in tracked:
                 installs.append({'path': at('node_modules' if mgr in ('yarn', 'pnpm', 'bun') else '.venv'), 'manager': mgr, 'argv': [], 'locks': [], 'exit_code': None, 'status': 'unsupported'})
@@ -760,7 +800,7 @@ if len(sys.argv) == 4 and sys.argv[1] == 'baseline':
             rel = at(name)
             rec = {'path': rel, 'manager': mgr, 'argv': [], 'locks': [], 'exit_code': None, 'status': None}
             installs.append(rec)
-            if not DEP_PATH_RE.match(rel) or linked_parent(rel) or not os.path.isdir(os.path.dirname(os.path.join(real, rel)) or real) or os.path.lexists(os.path.join(real, rel)):
+            if linked_parent(rel) or rel in tracked or not os.path.isdir(os.path.dirname(os.path.join(real, rel)) or real):
                 rec['status'] = 'target'
                 continue
             if not ignored(rel):
@@ -769,9 +809,20 @@ if len(sys.argv) == 4 and sys.argv[1] == 'baseline':
             if not have_ns or not shutil.which(mgr, path=path):
                 rec['status'] = 'no_tool'
                 continue
-            os.makedirs(scratch, exist_ok=True)
-            work = tempfile.mkdtemp(prefix='inst-', dir=scratch)
+            # FLEET_SUITE_INSTALL_TMP (tests): another absolute parent for the work dir; the ancestor check covers it too
+            _t = os.environ.get('FLEET_SUITE_INSTALL_TMP') or '/tmp'
+            work = tempfile.mkdtemp(prefix='max-inst-', dir=_t if os.path.isabs(_t) and os.path.isdir(_t) else '/tmp')
+            ups, a = [], os.path.dirname(work)
+            while True:
+                ups.append(a)
+                if a == '/':
+                    break
+                a = os.path.dirname(a)
             try:
+                if any(os.path.lexists(os.path.join(a, m)) for a in ups for m in ROOT_MARKS):
+                    rec['status'] = 'refused'
+                    raise OSError('a project file above the work dir')
+
                 for d in ('home', 'tmp', 'cache'):
                     os.mkdir(os.path.join(work, d), 0o700)
                 proj = os.path.join(work, 'p')
@@ -786,17 +837,33 @@ if len(sys.argv) == 4 and sys.argv[1] == 'baseline':
                 env = {'PATH': path, 'HOME': os.path.join(work, 'home'), 'TMPDIR': os.path.join(work, 'tmp'), 'LANG': 'C.UTF-8'}
                 dest = os.path.join(real, rel)
                 if mgr == 'npm':
-                    argv = list(NPM_ARGV)
+                    argv = NPM_ARGV + [proj]
                     env.update({'npm_config_cache': os.path.join(work, 'cache'), 'npm_config_userconfig': os.path.join(work, 'home', 'npmrc'),
                                 'npm_config_globalconfig': os.path.join(work, 'home', 'npmrc-global'), 'npm_config_ignore_scripts': 'true',
                                 'npm_config_update_notifier': 'false', 'npm_config_fund': 'false', 'npm_config_audit': 'false'})
                 else:
                     argv = UV_ARGV + [proj]
                     env.update({'UV_CACHE_DIR': os.path.join(work, 'cache'), 'UV_PROJECT_ENVIRONMENT': dest, 'UV_NO_CONFIG': '1', 'UV_PYTHON_DOWNLOADS': 'never'})
-                rec['argv'] = argv if mgr == 'npm' else UV_ARGV + ['<work dir>']
-                code, log = run_install(argv, proj, env, end - time.time())
+                rec['argv'] = (NPM_ARGV if mgr == 'npm' else UV_ARGV) + ['<work dir>']
+                pre = None
+                if mgr == 'npm':
+                    pc, plog = run_install(NPM_PREFIX_ARGV, proj, env, min(60, end - time.time()))
+                    lines = [x.strip() for x in plog.split('\n') if x.strip()]
+                    pre = pc == 0 and len(lines) >= 1 and os.path.realpath(lines[-1]) == os.path.realpath(proj)
+                if pre is not False and os.path.lexists(dest):
+                    # 1. review of 951abcd (nits): what an agent may have written there is deleted only now, right
+                    # before an install that runs; a delete error is that dir's status, never a crash
+                    try:
+                        drop(dest)
+                    except (OSError, shutil.Error):
+                        rec['status'] = 'delete_failed'
+                        raise
+                    removed.append(rel)
+                code, log = (None, '') if pre is False else run_install(argv, proj, env, end - time.time())
                 rec['exit_code'] = code
-                if code is None:
+                if pre is False:
+                    rec['status'] = 'refused'
+                elif code is None:
                     rec['status'] = 'timeout'
                 elif code != 0:
                     rec['status'] = 'failed'
@@ -814,21 +881,24 @@ if len(sys.argv) == 4 and sys.argv[1] == 'baseline':
                         rec['status'] = 'ok'
                 else:
                     rec['status'] = 'ok'
-            except OSError:
+            except (OSError, shutil.Error):
                 rec['status'] = rec['status'] or 'failed'
             finally:
                 shutil.rmtree(work, ignore_errors=True)
             if rec['status'] == 'ok':
                 ok.add(rel)
-            elif os.path.lexists(os.path.join(real, rel)):
-                drop(os.path.join(real, rel))
+            elif rec['status'] != 'delete_failed' and (rec['exit_code'] is not None or rec['status'] == 'timeout') and os.path.lexists(os.path.join(real, rel)):
+                # an install that ran and failed (or was refused after it ran): what it left is deleted; an error is
+                # that dir's status, never a crash
+                try:
+                    drop(os.path.join(real, rel))
+                except (OSError, shutil.Error):
+                    rec['status'] = 'delete_failed'
+
     # 3. the baseline: the full digest of each dir installed ok
     _p, _m, _s = dep_dirs(wt, btree, None)
-    dirs = [m for m in _m if m['path'] in ok]
-    skipped = _s + [{'path': m['path'], 'reason': 'not_installed'} for m in _m if m['path'] not in ok]
-    for m in _m:
-        if m['path'] not in ok:
-            drop(os.path.join(real, m['path']))
+    dirs = [dict(m, manifests=[{'path': k, 'sha256': v} for k, v in sorted(manifests_of(wt, btree, m['path']).items())]) for m in _m if m['path'] in ok]
+    skipped = ([{'path': '.', 'reason': 'bad_root_name'}] if bad_root else []) + _s + [{'path': m['path'], 'reason': 'not_installed'} for m in _m if m['path'] not in ok]
     emit_base('ok', '%d dep dir(s) installed with a digest' % len(dirs), dirs, skipped, installs, removed)
 # INSTALL_END
 if len(sys.argv) not in (5, 6):
@@ -839,8 +909,15 @@ try:
     BASE = json.loads(sys.argv[5]) if len(sys.argv) == 6 else {}
 except ValueError:
     BASE = None
-if not isinstance(BASE, dict) or not all(isinstance(k, str) and DEP_PATH_RE.match(k) and isinstance(v, str) and HEX64.match(v) for k, v in BASE.items()):
-    sys.exit('baseline is not a JSON object of dep paths to sha256 digests')
+def _base_ok(k, v):
+    # {path: {digest, manifests: {<root>/<MANIFESTS name>: sha256}}}
+    root = k.rsplit('/', 1)[0] if '/' in k else ''
+    names = {(root + '/' + n if root else n) for n in MANIFESTS}
+    return (isinstance(k, str) and DEP_PATH_RE.match(k) and isinstance(v, dict) and set(v) == {'digest', 'manifests'} and isinstance(v['digest'], str)
+            and HEX64.match(v['digest']) and isinstance(v['manifests'], dict)
+            and all(p in names and isinstance(h, str) and HEX64.match(h) for p, h in v['manifests'].items()))
+if not isinstance(BASE, dict) or not all(_base_ok(k, v) for k, v in BASE.items()):
+    sys.exit('baseline is not a JSON object of dep paths to {digest, manifests}')
 try:
     env_in = json.loads(sys.argv[4])
 except ValueError:

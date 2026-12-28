@@ -13,11 +13,18 @@
   `suite_run.py baseline <worktree> <plan base>`. It deletes the ignored `node_modules`, `.venv` and `venv` dirs at
   the repo root and in each package root, installs them from the plan base's lockfiles (`npm ci --ignore-scripts`;
   `uv sync --frozen --no-install-project --no-build`; other managers `unsupported`) in the suite run's namespace,
-  and prints the full-content digest of each dir installed ok (new digest keys `suite_run:baseline`). An install
-  failure gives no baseline entry and never stops the build.
+  and prints the full-content digest of each dir installed ok with its root's manifest and lockfile sha256 values
+  (new digest keys `suite_run:baseline`). An install failure gives no baseline entry and never stops the build. npm
+  runs with `--workspaces=false --prefix <work dir>` in a fresh `/tmp` work dir; a project file in any ancestor, or an
+  `npm prefix` that is not the work dir, refuses the install. A package root with a name outside the strict path form
+  is never named in the output (`bad_root_name`). A dep dir is deleted only right before an install that runs; a
+  delete error is recorded (`delete_failed`), never a crash.
 - The suite relay passes `{path: digest}` as the 5th arg. In the run's own namespace each dir is copied onto a tmpfs,
   remounted read-only, digested again and compared with the baseline; only a matching copy is bound read-only into
-  the copy and over the worktree path. A symlink that leaves the dir (resolved component by component) is refused as
+  the copy and over the worktree path, and only when the judged tree holds the same manifests and lockfiles as the base
+  (else `lock_changed`). Every `__pycache__` dir, and a `node_modules` dir's `.cache` and `.vite`, are left out of
+  both the digest and the copy (the copy holds no `.pyc`; `.cache` and `.vite` get a small writable tmpfs in the
+  run). A symlink that leaves the dir (resolved component by component) is refused as
   `external_link` unless its whole path is one this uid cannot change.
 - The program prints `deps` (`digest`, `mounted`, `skipped`), a new digest key of `suite_run`. The engine's suite
   record carries `deps.digest` and the mount count, and the 9.0.24 unchanged-tree skip applies only to a held red
