@@ -5416,3 +5416,13 @@ buildFromRef: probeNa = !wrapsTools && "wraps_tools" in pf; then state.gates.too
 not in GATE_STATUS) and gate "gate tool_probe: n/a (...)"; gatesNotRun skips a gate whose round status is n/a.
 fleetSize.est_agents += 2 * (max(0, floor(est_rounds)) + 1) when planFacts.wraps_tools (est_rounds not a number: 1).
 ```
+
+### 9.0.29 (yaadgaar #273)
+
+```text
+changed_defs.py dist compare (gen_skipped): src_new = names x with gen_decl_counts(tree)[x] == 1, x absent from
+gen_decl_counts(base), x != "meta" (both counts known, else empty). A dist name x in nt, not in nb, x in src_new: no
+finding. Every other rule unchanged (src_unique suppression only when x is in nb and nt). A finding's (first, last):
+nb.get(x) or nt[x] (was nt.get(x) or nb[x]): base line when the dist holds x at base, tree line when it gains x.
+buildCallerFindings unchanged.
+```

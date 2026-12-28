@@ -4590,9 +4590,15 @@ for status, path, newpath in entries:
 # definition whose presence or body changed in that dist (the gen_view of the src at base and at tree), at the
 # dist path, unless the src scan reports that definition at the src itself (path and name, never a same-named one
 # of another file; 8.10.2: and the name is declared once in the src) and the dist keeps it (a definition added to
-# or removed from a dist is always reported); a
+# or removed from a dist is always reported, 9.0.29: except a new src definition, below); a
 # changed statement that declares nothing is unattributed at the dist; a view that does not build is unproven
 # (fail closed, ADR-1575)
+# 9.0.29 (yaadgaar #273): a definition the dist gains is not reported when its name has no column-0 declaration in
+# the src at base and exactly one at tree. Both dists are fresh at both ends (gen_skipped), so the dist copy is the
+# build of that one new src line, which the src scan treats as an addition: the dist copy gets the same answer.
+# A move between dists keeps a declaration at base, a new stub pair has two at tree: both stay reported.
+# A dist finding is placed at its base line when the dist holds the definition at base (the line the src scan and
+# changed_symbols cite), else at its tree line
 src_names = {n for (n, at) in defs if at.startswith(esc(GEN_SRC) + ':')}
 def gen_decl_counts(rev):
     # 8.10.2 (yaadgaar #113 PR4, review of the split): {name: count} of the column-0 declarations of the src at rev
@@ -4611,6 +4617,10 @@ def gen_decl_counts(rev):
 # (the seam stubs) can be swapped between the dists, so their dist findings always stand (fail closed)
 gen_counts = [gen_decl_counts(base), gen_decl_counts(tree)] if gen_skipped else []
 src_unique = {x for x in src_names if all(c is not None and c.get(x) == 1 for c in gen_counts)}
+# 9.0.29 (#273): the names new to the src (none at base, one at tree); meta is the dist's meta block, never new
+src_new = set()
+if gen_counts and all(c is not None for c in gen_counts):
+    src_new = {x for x, k in gen_counts[1].items() if k == 1 and x not in gen_counts[0] and x != 'meta'}
 for path in gen_skipped:
     name = GEN_DISTS[path][0]
     seg = []
@@ -4625,7 +4635,9 @@ for path in gen_skipped:
     for x in sorted(set(nb) | set(nt)):
         if nb.get(x, (None,))[0] == nt.get(x, (None,))[0] or (x in src_unique and x in nb and x in nt):
             continue
-        _, first, last = nt.get(x) or nb[x]
+        if x in src_new and x in nt and x not in nb:
+            continue
+        _, first, last = nb.get(x) or nt[x]
         defs[(x, esc(path) + ':' + str(first))] = last
     tb, tt = [t for t, _ in ab], [t for t, _ in at_]
     for t, first in at_:

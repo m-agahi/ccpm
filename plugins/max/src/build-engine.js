@@ -176,7 +176,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "9.0.28";
+const FLEET_VERSION = "9.0.29";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "max";
 // ONLY_ENGINE_BEGIN
@@ -2031,7 +2031,7 @@ const PROGRAM_SHA256 = {
   "branch_scan": "29d00c3e5e9b932a7f4e576dd1684d35b5dc86cc406fea30ed30e76c3a6a4697",
   "build_dir": "ed37b63a41c2cebb3821cabf723330464da4ccf6711bbc83e833c509309a4f6a",
   "callers": "efd6cff376b81dcb30e31ca827d9b5972d244d5bada72fc73ab5a58d1ddaf83b",
-  "changed_defs": "e8c8ffed26ba7d6ff45de0ddc67f1f6b79b94516ad869294a018f84a08750c64",
+  "changed_defs": "86b8050912d4628c07195ccf85aa907ad73f9bd17099b739ec894fd5169d95df",
   "ci_watch": "23838fa468ec93a14c1ef094f9ab82388780ca903cab26c826faf4cd5663ac1b",
   "clippy_check": "c97b84796656b69c930474539297fc5320a3163ee77f9910ed4f4a93506ebb91",
   "cover_diff": "39c4786c462b4ecefcb6beb8e4a5a9a5a21dc2a0529024caa91b41f3511a11b5",
@@ -13480,7 +13480,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "965a7e44f389685e42656d4ba774b3da39958d9f2db77ac18b0f00e3a8db5a58";
+const RUN_SHA256 = "c8bc11fbf0b7f03676f0d3f41f17184311fa6f1384e78490a53f302467297d9c";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

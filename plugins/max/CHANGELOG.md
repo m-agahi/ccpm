@@ -1,5 +1,33 @@
 # Changelog
 
+## [9.0.29] - 2026-12-28
+
+### Fixed
+
+The build caller check stopped a build as `callers` after the code judge approved it, on dist findings the plan had
+accounted for (yaadgaar `#273`). Both fixes are in `changed_defs.py`, in the dist compare of 8.10.0 and 8.10.2
+(yaadgaar `#113`). No gate gets weaker (ADR-1822).
+
+- A new src definition is no finding at the dists. A new column-0 definition in `plugins/max/src/build-engine.js` is
+  an addition, so the src scan does not report it. Its copy in each dist was reported as "added to a dist", and a
+  plan cannot map an addition. Now a definition a dist gains is not reported when its name has no column-0
+  declaration in the src at the base and exactly one at the tree. Both dists are fresh at both ends (ADR-1281), so
+  the dist copy is the build of that one new src line. The dist copy now gets the same answer as the src copy.
+  These stay findings:
+  - a move between dists (the name has a declaration at the base), with or without a body change;
+  - a new same-named pair, one per region (two declarations at the tree);
+  - a swapped seam-stub pair (8.10.2);
+  - a definition removed from a dist;
+  - a dist-only edit or a hand-added dist definition (the dist is no longer fresh, so it is scanned as a normal file).
+- A dist finding names the base line. The dist compare named a definition the dist holds at both ends by its tree
+  line. The src scan and `changed_symbols` cite base lines, so a mapped dist definition read "mapped only elsewhere"
+  once an addition above it moved its lines. This hit the seam stub `buildFromRef`: it has two src declarations, so
+  its dist finding stands by the 8.10.2 rule, and the plan mapped it at its base line. The finding now names the base
+  line; a definition the dist gains keeps its tree line. The finding still fires; it is now mappable.
+- Not changed: a Python module-level block replaced after a one-line assignment still names that assignment
+  (8.9.33, yaadgaar `#174`). The real stop of `#273` keeps `mode (plugins/max/scripts/plan_hash.py:111)` for this
+  reason: the plan changed the `if` block under `mode` and did not map `mode`.
+
 ## [9.0.28] - 2026-12-28
 
 ### Added
