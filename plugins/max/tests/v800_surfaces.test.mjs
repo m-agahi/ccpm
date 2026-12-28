@@ -19,7 +19,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ARGS, PB, happy, run, runOne, inputsOf, call, noUnscripted, programOf, programSha, relayDigestOf, K, defsOut, sha256, canon, planRefFor, buildArgs } from "./harness.mjs";
+import { ARGS, PB, happy, run, runOne, inputsOf, call, noUnscripted, programOf, programSha, relayDigestOf, K, defsOut, sha256, canon, planRefFor, buildArgs, probeScanOut } from "./harness.mjs";
 
 const PROGS = ["hook_surface", "ruleset_surface", "pr_convention", "changed_defs"];
 const ran = (prompt) => PROGS.filter((p) => prompt.includes("/" + p + ".py'"));
@@ -262,7 +262,8 @@ test("8.0.0 B2 (review): a failed status no slot explains halts before the oblig
     return relay("changed_defs", o);
   };
   const s = obFail();
-  s["infra:surfaces:r1"] = (p) => ({ status: "failed", reason: "w", hook_surface: hsRelay(p), changed_defs: cd(p) });
+  // 9.0.28 (#263): the backstop scan is a third slot (no wraps_tools): relayed, so no null slot explains the failed status
+  s["infra:surfaces:r1"] = (p) => ({ status: "failed", reason: "w", hook_surface: hsRelay(p), changed_defs: cd(p), probe_scan: relay("probe_scan", Object.assign(probeScanOut(p), { status: undefined, reason: undefined })) });
   const out = await run(s, ARGS);
   assert.equal(out.result.status, "failed", out.result.reason);
   assert.ok(out.result.reason.startsWith("infra:surfaces:r1 returned failed: w"), out.result.reason);

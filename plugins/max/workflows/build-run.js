@@ -89,6 +89,7 @@ const INFRA_TIER = [
 ["infra:surfaces:", "sonnet"],
 ["infra:gates:", "sonnet"],
 ["infra:suite:", "sonnet"],
+["infra:probe-compare:", "sonnet"],
 ["infra:suite-base", "sonnet"],
 ["infra:uv-warm", "sonnet"],
 ["infra:clippy-lines:", "sonnet"],
@@ -110,7 +111,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.27";
+const FLEET_VERSION="9.0.28";
 const PLUGIN_NAME="max";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -618,6 +619,7 @@ results:{type:["array","null"],items:{type:"object",properties:{criterion:STR,in
 }),
 "fleet-tool-probe":roleSchema({
 tool_check:{type:["object","null"]},
+seal:{type:["object","null"]},
 fixtures:{
 type:"array",
 items:{
@@ -884,6 +886,8 @@ return v;
 function gatesNotRun(judgeList){
 const now=(g)=>(state.gates[g]&&state.gates[g].round===state.rounds.code?state.gates[g]:null);
 const defaults=GATE_DEFAULTS.filter(([g])=>!now(g)||(now(g).status!=="ran"&&now(g).status!==PROBE_NA)).map(([g,d])=>({gate:g,reason:now(g)?now(g).reason:d.reason}));
+const tc=now("tool_compare");
+if(tc&&tc.status!=="ran"&&tc.status!==PROBE_NA)defaults.push({gate:"tool_compare",reason:tc.reason});
 const list=Array.isArray(judgeList)?judgeList.filter((g)=>g&&typeof g==="object"):[];
 return list.concat(defaults.filter((d)=>!list.some((g)=>g.gate===d.gate)));
 }
@@ -1563,6 +1567,7 @@ const PROGRAM_SHA256 = {
 "pr_state": "5d25129e1129ac33a5e1e211af5b2a75e71037e7af2e7f5de4035907733e8ed2",
 "pr_test_block": "f730c6c6eb3daaafcae5e245d2d11d244b17ce743a2d31698a6965503c94ba81",
 "precommit_ids": "2246975462db6e010d2d137249c7123223b233dd4d4cb4ae28a6a250adbaef4e",
+"probe_scan": "6a25b7d1c3edc53c3b1e807b95087d0a68b42a2289fe916bfb99560b50a5cdab",
 "purge": "6b5c7741f6dcb5732e337ab18cb3a8d7028de06802a878418ba4a2166e248dc9",
 "push": "685c69df4d734dc32594b19b8457a7bcb9623ea9a93c2a42ce9d0bceeb77b07a",
 "read_state": "ef0535331dcd9061429a10559dc8d38ba06be5a92d851b9814b09075154d5f35",
@@ -1573,7 +1578,7 @@ const PROGRAM_SHA256 = {
 "runner_cfg": "b93b83358a0b701eb365a3123f1538477eed10e55187cf9f770da12b0a7d5657",
 "runtime_docs": "b92a6e5a65ecfce2bb791ac7c72123fc1fab30241e2e2b3808ffb96c0b052708",
 "sandbox": "4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b",
-"scratch_copy": "4d4f95200a17df252f7fd4e647f7281d169964ce63a7d0e1ff4fe0bf778d5327",
+"scratch_copy": "e863d38083378e3efe9ce5ff37de5cc896886a065a8f1f2317b545c45b9d076a",
 "script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
@@ -1599,7 +1604,7 @@ const ROLE_SHA256 = {
 "fleet-pr-opener": "3d091d4e2093f5b58c511bd4ebcb3806e24a00569e53967a30806d811dcbe054",
 "fleet-test-judge": "98db5cc93ce660810f9a4d59fb54c7abeab8e35cc1b66e82a9a1b6fb624d49a2",
 "fleet-test-writer": "0b5c7b55d736e5886467726c38114e12b1162770575cad9152e29b99eebbb32f",
-"fleet-tool-probe": "cd5f88619c556e8b32468c750f96992e2ba797d8c9d962a42c5ac860d383a027",
+"fleet-tool-probe": "05f2bc02e3ac66a75a639bb4bbd3a71c3a2d87b5f4ee401f61ed894145e94118",
 "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
 "plan-audit": "c6a8eb0d332ee24ac6c72d0f6d2e20eceac7ace36bdf79f4e23ba1edab6e104b",
 "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
@@ -1688,9 +1693,10 @@ const PROGRAM_SLOTS=[
 [/^infra:hook-surface:/,[[null,"hook_surface"]]],
 [/^infra:ruleset-surface:/,[[null,"ruleset_surface"]]],
 [/^infra:uv-warm$/,[["lock_check","uv_lock_check"]]],
-[/^infra:surfaces:/,[["hook_surface","hook_surface"],["ruleset_surface","ruleset_surface"],["pr_convention","pr_convention"],["changed_defs","changed_defs"],["plan_dsn","plan_dsn"],["runner_cfg","runner_cfg"]]],
+[/^infra:surfaces:/,[["hook_surface","hook_surface"],["ruleset_surface","ruleset_surface"],["pr_convention","pr_convention"],["changed_defs","changed_defs"],["plan_dsn","plan_dsn"],["runner_cfg","runner_cfg"],["probe_scan","probe_scan"]]],
 [/^infra:gates:/,[["coverage","cover_diff"],["mutation","mutants"],["security_scan","sec_scan"]]],
 [/^infra:suite:/,[["suite","suite_run"]]],
+[/^infra:probe-compare:/,[["compare","scratch_copy"]]],
 [/^infra:suite-base$/,[["base","suite_run"]]],
 [/^infra:held-out:write/,[[null,"held_out"]]],
 [/^infra:review-paths:/,[[null,"review_paths"]]],
@@ -1718,6 +1724,9 @@ const PROGRAM_KEYS={
 "held_out:write":["sha256","count","per_criterion","dropped","args"],
 "held_out:show":["examples","sha256","store_digest","args"],
 "scratch_copy:which":["tools","args"],
+"scratch_copy:seal":["seal","fixtures","count","args"],
+"scratch_copy:compare":["status","reason","seal","results","args"],
+"probe_scan":["hits","scanned","oversize","langs","error","args"],
 "gh_identity":["origin","repos","args"],
 "hasher":["fingerprint","hashes","scripts","rc_none","own_refs","foreign_refs"],
 "hasher:base":["fingerprint","hashes","changed","added","scripts","rc_none","own_refs","foreign_refs"],
@@ -1821,6 +1830,8 @@ digest:STR,
 held_out:{store_digest:STR,sha256:STR_OR_NULL,count:INT,per_criterion:{type:"object",additionalProperties:INT},dropped:{type:"array",items:{type:"object",properties:{criterion:STR_OR_NULL,index:INT,why:STR}}},examples:{type:"array",items:{type:"object",properties:{criterion_id:STR,given:STR,when:STR,then:STR}}},args:STRS,digest:STR},
 cover_diff:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT}}}},args:STRS,digest:STR},
 suite_run:{status:STR,reason:STR,tree:STR_OR_NULL,exit_code:INT_OR_NULL,timed_out:BOOL,passed:INT_OR_NULL,failed:INT_OR_NULL,errors:INT_OR_NULL,deps:{type:["object","null"],properties:{digest:STR_OR_NULL,mounted:{type:"array",items:{type:"object",properties:{path:STR,digest:STR},required:["path","digest"]}},skipped:{type:"array",items:{type:"object",properties:{path:STR,reason:STR},required:["path","reason"]}}}},dirs:{type:"array",items:{type:"object",properties:{path:STR,digest:STR,manifests:{type:"array",items:{type:"object",properties:{path:STR,sha256:STR},required:["path","sha256"]}}},required:["path","digest"]}},skipped:{type:"array",items:{type:"object",properties:{path:STR,reason:STR},required:["path","reason"]}},installs:{type:"array",items:{type:"object",properties:{path:STR,manager:STR,argv:STRS,locks:{type:"array",items:{type:"object",properties:{path:STR,sha256:STR},required:["path","sha256"]}},exit_code:INT_OR_NULL,status:STR},required:["path","manager","status"]}},removed:STRS,args:STRS,digest:STR},
+probe_scan:{hits:INT,scanned:INT,oversize:INT,langs:{type:"object",additionalProperties:INT},error:STR_OR_NULL,args:STRS,digest:STR},
+scratch_copy:{status:STR,reason:STR_OR_NULL,seal:STR,results:{type:"array",items:{type:"object",properties:{fixture:STR,result:STR,failed:{type:"array",items:{type:"object",properties:{key:STR,index:INT_OR_NULL}}}}}},args:STRS,digest:STR},
 clippy_check:{status:STR,reason:STR,findings:{type:"array",items:{type:"object",properties:{path:STR,line:INT,lint:STR}}},args:STRS,digest:STR},
 sec_scan:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT},rule:STR,kind:STR}}},args:STRS,digest:STR},
 mutants:{status:STR,reason:STR_OR_NULL,killed:INT,survived:{type:"array",items:{type:"object",properties:{id:STR,path:STR,line:INT,op:STR,site:STR}}},not_run:INT,budget_hit:BOOL,args:STRS,digest:STR},
@@ -4187,13 +4198,17 @@ const PROBE_DEADLINE=300;
 const PROBE_MIN_RAN=3;
 const PROBE_MAX_FIXTURES=5;
 async function toolProbe(tools,rk,inputs,pre,worktree,files){
+const none=(status,reason)=>{
+set(status,reason);
+return null;
+};
 const set=(status,reason)=>{
 state.gates.tool_probe={status,reason,findings:[],round:state.rounds.code};
 gate("gate tool_probe: "+status+" ("+reason+")");
 return null;
 };
 const names=Array.from(new Set(tools.map((e)=>e.tool))).sort();
-if(names.some((n)=>FORBIDDEN_WORD_RE.test(n)))return set("not_run","a terraform-family tool: the sandbox refuses it");
+if(names.some((n)=>FORBIDDEN_WORD_RE.test(n)))return none("not_run","a terraform-family tool: the sandbox refuses it");
 const k="tool-probe-r"+rk;
 await resetBuild("tool-probe:r"+rk,[k],"Code");
 const label="role:"+PROBE_ROLE+":r"+rk;
@@ -4201,6 +4216,7 @@ reserve(2,label);
 state.agents++;
 const wa=[worktree,JSON.stringify(names)];
 const dirs=Object.fromEntries("HOME TMPDIR XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME".split(" ").map((v)=>[v,buildDirOf(k)+"/"+v]));
+const penv=roleEnv("cjudge",k,dirs);
 const r=await roleAgent(
 PROBE_ROLE,
 label,
@@ -4209,7 +4225,8 @@ wraps_tools:tools,
 worktree,
 scratch_copy_cmd:"FLEET_SCRATCH_RUN_DEADLINE="+PROBE_DEADLINE+" "+scratchCopyCmd(),
 tool_check_cmd:progCmd("scratch_copy",["which"].concat(wa)),
-},roleEnv("cjudge",k,dirs))),
+seal_cmd:progCmd("scratch_copy",["seal",worktree]),
+},penv)),
 {schema:SCHEMAS[PROBE_ROLE],phase:"Code",agentType:JUDGE_AGENT},
 );
 const post=await hasher("hasher:fp-post:tool-probe:r"+rk,worktree,files,"Code");
@@ -4230,7 +4247,7 @@ const tcOk=
 !!tc.tools&&typeof tc.tools==="object"&&!Array.isArray(tc.tools)&&canonical(Object.keys(tc.tools).sort())===canonical(names)&&names.every((n)=>typeof tc.tools[n]==="boolean");
 if(!tcOk)bad("no digest-checked tool check (scratch_copy.py which on "+names.join(", ")+")");
 const absent=names.filter((n)=>tc.tools[n]!==true);
-if(absent.length)return set("not_run","tool absent or not visible in the sandbox: "+absent.join(", "));
+if(absent.length)return none("not_run","tool absent or not visible in the sandbox: "+absent.join(", "));
 const fx=r.fixtures;
 if(!Array.isArray(fx)||fx.length>PROBE_MAX_FIXTURES)bad("fixtures must be a list of at most "+PROBE_MAX_FIXTURES);
 const ids=[];
@@ -4244,14 +4261,98 @@ ids.push(f.id);
 const eid=(f)=>"f"+(fx.indexOf(f)+1);
 const wrong=fx.filter((f)=>f.result==="wrong");
 const ran=fx.filter((f)=>f.result!=="not_run");
+const sl=r.seal;
+const seal=
+!!sl&&typeof sl==="object"&&!Array.isArray(sl)&&!programProblem(sl,"scratch_copy")&&relayDigestOk(sl,progKeys("scratch_copy:seal"),"scratch_copy")&&
+Array.isArray(sl.args)&&sl.args.length===2&&sl.args[0]===worktree&&typeof sl.seal==="string"&&SHA256_RE.test(sl.seal)&&
+sl.fixtures===fx.length&&Number.isInteger(sl.count)&&sl.count>=0&&sl.count<=fx.length
+?{seal:sl.seal,fixtures:sl.fixtures,count:sl.count}
+:null;
+const out={code:[],plan:[],ids:[],seal,env:penv.test_env,k};
 if(wrong.length){
 set("failed",wrong.length+" wrong fixture(s): "+wrong.map((f)=>eid(f)+" ("+f.shape+")").join(", "));
 const routed=(f)=>({target:f.target,criterion:null,finding:"real-tool probe: fixture "+eid(f)+" ("+f.shape+"): "+f.finding.trim(),fixture:eid(f),shape:f.shape});
-return{code:wrong.filter((f)=>f.target==="code").map(routed),plan:wrong.filter((f)=>f.target==="plan").map(routed),ids:wrong.map(eid)};
+return Object.assign(out,{code:wrong.filter((f)=>f.target==="code").map(routed),plan:wrong.filter((f)=>f.target==="plan").map(routed),ids:wrong.map(eid)});
 }
-if(ran.length<PROBE_MIN_RAN)return set("not_run",ran.length+" of "+fx.length+" fixture(s) ran (at least "+PROBE_MIN_RAN+" must)");
-set("ran",ran.length+" of "+fx.length+" fixture(s) ran: "+ran.map((f)=>f.shape).join(", "));
-return null;
+if(ran.length<PROBE_MIN_RAN)set("not_run",ran.length+" of "+fx.length+" fixture(s) ran (at least "+PROBE_MIN_RAN+" must)");
+else set("ran",ran.length+" of "+fx.length+" fixture(s) ran: "+ran.map((f)=>f.shape).join(", "));
+return out;
+}
+const COMPARE_KEYS=["exit","stdout_contains","stdout_not_contains","stderr_empty"];
+const COMPARE_RESULTS=["match","mismatch","timeout","refused","no_spec"];
+const COMPARE_MIN=3;
+const COMPARE_REASON_RE=/^(the seal is missing or changed|fewer than \d+ fixtures have an expected result|sandbox unavailable|the copy of the judged tree could not be made|\d+ of the fixtures with an expected result ran \(at least \d+ must\))$/;
+async function probeCompare(pr,rk,worktree,rev,tree){
+const set=(status,reason)=>{
+state.gates.tool_compare={status,reason,findings:[],round:state.rounds.code};
+gate("gate tool_compare: "+status+" ("+reason+")");
+return[];
+};
+if(!pr.seal)return set("not_run","the probe sealed no fixtures (scratch_copy.py seal)");
+if(pr.seal.count<COMPARE_MIN)return set("not_run",pr.seal.count+" sealed fixture(s) have an expected result (at least "+COMPARE_MIN+" must)");
+const label="infra:probe-compare:r"+rk;
+const env=Object.assign({},state.testCmd&&state.testCmd.env,pr.env);
+const args=[worktree,rev,tree,pr.seal.seal,JSON.stringify(env)];
+const ic=infraCall(
+label,
+INFRA_STEP+"run the fleet compare program once, as one Bash call with timeout 600000 ms, never in the background. Read only on the worktree; change no file. Run nothing else.\n"+
+inputsLine({program:"scratch_copy compare"})+
+RUN_EXACT+progCmd("scratch_copy",["compare"].concat(args))+"\n"+PRINTS_ONE+printsKeys("scratch_copy:compare")+": "+relayAs("compare")+". Non-zero exit -> compare null.\n"+
+"Return {status: \"ok\", reason, compare}.",
+{schema:INFRA_SCHEMA,agentType:JUDGE_AGENT,phase:"Code"},
+);
+reserve(1,label);
+state.agents++;
+const r=await agentT(ic.prompt,agentOpts(ic.opts,label,relayModel(label)));
+const x=r&&r.status==="ok"?r.compare:null;
+const n=pr.seal.fixtures;
+const failOk=(f)=>!!f&&typeof f==="object"&&COMPARE_KEYS.indexOf(f.key)>=0&&(f.index===null||(Number.isInteger(f.index)&&f.index>=0&&f.index<8));
+const ok=
+!!x&&typeof x==="object"&&!Array.isArray(x)&&relayDigestOk(x,progKeys("scratch_copy:compare"),"scratch_copy")&&canonical(x.args)===canonical(args)&&x.seal===pr.seal.seal&&
+(x.status==="ran"||x.status==="not_run")&&Array.isArray(x.results)&&(x.results.length===n||x.results.length===0)&&
+x.results.every((e,i)=>!!e&&typeof e==="object"&&e.fixture==="f"+(i+1)&&COMPARE_RESULTS.indexOf(e.result)>=0&&Array.isArray(e.failed)&&e.failed.every(failOk)&&(e.result==="mismatch")===(e.failed.length>0));
+if(!ok)return set("not_run","no digest-checked compare result ("+label+")");
+const bad=x.results.filter((e)=>e.result==="mismatch");
+if(bad.length){
+set("failed",bad.length+" fixture(s) off the sealed expected result: "+bad.map((e)=>e.fixture+" ("+Array.from(new Set(e.failed.map((f)=>f.key))).join(", ")+")").join(", "));
+const exp=(f)=>"expect."+f.key+(f.index===null?"":"["+f.index+"]")+" expected "+JSON.stringify(f.expected).slice(0,300);
+return bad.map((e)=>({
+target:"code",
+criterion:null,
+finding:"program compare: fixture "+e.fixture+": "+e.failed.map(exp).join("; ")+" (the program re-ran the sealed fixture in the sandbox and compared; its output is not shown)",
+fixture:e.fixture,
+keys:Array.from(new Set(e.failed.map((f)=>f.key))),
+}));
+}
+const ran=x.results.filter((e)=>e.result==="match").length;
+if(x.status!=="ran")return set("not_run",COMPARE_REASON_RE.test(String(x.reason))?x.reason:"the program gave no known reason");
+return set("ran",ran+" of "+n+" sealed fixture(s) matched");
+}
+const SCAN_BAD="the undeclared-tool scan gave no usable result";
+function probeScanGate(x,args){
+const ok=!!x&&typeof x==="object"&&!Array.isArray(x)&&!programProblem(x,"probe_scan")&&relayDigestOk(x,progKeys("probe_scan"),"probe_scan")&&canonical(x.args)===canonical(args)&&
+[x.hits,x.scanned,x.oversize].every((v)=>Number.isInteger(v)&&v>=0)&&(x.error===null||typeof x.error==="string");
+const rec=(status,reason)=>{
+state.gates.tool_probe={status,reason,findings:[],round:state.rounds.code};
+state.gates.tool_compare={status:PROBE_NA,reason:TOOL_PROBE_NOT_RUN.reason,findings:[],round:state.rounds.code};
+gate("gate tool_probe: "+status+" ("+reason+")");
+};
+const warn=(reason)=>{
+const ws=(state.warnings=state.warnings||[]);
+if(!ws.some((w)=>w.gate==="tool_probe"&&w.reason===reason))ws.push({gate:"tool_probe",criterion:null,round:state.rounds.code,reason});
+};
+if(!ok||x.error!==null){
+rec("not_run",SCAN_BAD);
+warn(SCAN_BAD);
+return;
+}
+if(x.hits>0){
+const reason="undeclared external program call in "+x.hits+" changed file(s); the plan declares no wrapped tool, so no real-tool probe ran";
+rec("not_run",reason);
+warn(reason);
+return;
+}
+rec(PROBE_NA,TOOL_PROBE_NOT_RUN.reason);
 }
 const TEST_NAME_RE=/^test_|_test\.|[.-](test|spec)\.|Test\./;
 const TEST_NOT_CODE_RE=/\.(md|rst|txt|json|yaml|yml|toml|ini|cfg|csv|tsv|snap|html|htm|css|svg|png|jpe?g|gif|webp|ico|bmp|pdf)$/i;
@@ -7527,7 +7628,7 @@ let suiteRetryAt=0;
 let suiteRetry=false;
 let suiteHeld=null;
 let preNamed=false;
-const roundNeed=11+(planFacts.changed_symbols?1:0)+(scriptPathsOf(planFacts.repo_obligations).length?1:0)+(wrapsTools&&!updRound?2:0);
+const roundNeed=11+(planFacts.changed_symbols?1:0)+(scriptPathsOf(planFacts.repo_obligations).length?1:0)+(wrapsTools&&!updRound?3:0);
 try{
 for(;;){
 const ex=extraPass;
@@ -7542,7 +7643,7 @@ const rk=ex?m+"t":sr?m+"s":String(m);
 enter("CODE");
 lastRoundGate=null;
 lastSuiteRed=null;
-reserve(11+(planFacts.changed_symbols?1:0)+(scriptPathsOf(planFacts.repo_obligations).length?1:0)+(wrapsTools&&!updRound?2:0),"code round "+m);
+reserve(11+(planFacts.changed_symbols?1:0)+(scriptPathsOf(planFacts.repo_obligations).length?1:0)+(wrapsTools&&!updRound?3:0),"code round "+m);
 const codeInputs=Object.assign({},common,planCtx,planFacts,{
 criteria,
 frozen_tests:frozenFiles.slice(),
@@ -7889,6 +7990,8 @@ const cdOn=!!planFacts.changed_symbols;
 const progs=[{name:"hook_surface",args:[mainWt,hsRev,JSON.stringify(hsT)],retry:true}];
 if(ghA)progs.push({name:"ruleset_surface",args:ghA,retry:true});
 if(cdOn)progs.push({name:"changed_defs",args:[mainWt,cdBase,codeTree,JSON.stringify(frozenFiles)]});
+const scanA=probeNa?[mainWt,cdBase,codeTree,JSON.stringify(frozenFiles)]:null;
+if(scanA)progs.push({name:"probe_scan",args:scanA});
 const got=await surfaces(
 surfL,
 Object.assign({worktree:mainWt,rev:hsRev,targets:hsT},ghA?{args:ghA}:{},cdOn?{base:cdBase,tree:codeTree,exclude:frozenFiles}:{}),
@@ -7923,8 +8026,7 @@ bc.unattributed.length+" module-level change(s), each in a file the plan names)"
 }
 got.end();
 if(probeNa){
-state.gates.tool_probe={status:PROBE_NA,reason:TOOL_PROBE_NOT_RUN.reason,findings:[],round:state.rounds.code};
-gate("gate tool_probe: "+PROBE_NA+" ("+TOOL_PROBE_NOT_RUN.reason+")");
+probeScanGate(got("probe_scan"),scanA);
 }else if(!wrapsTools||updRound){
 state.gates.tool_probe={status:"not_run",reason:updRound?"not run on the forge's merge after update-branch":probeOff,findings:[],round:state.rounds.code};
 }else{
@@ -7933,11 +8035,17 @@ if(pr&&pr.plan.length){
 edge("replan.judge",1);
 return planWrong("tool-probe",pr.plan,jc.state.fingerprint.head,codeTree,!!tc);
 }
-if(pr){
-coderFindings=pr.code.map((f)=>({target:f.target,criterion:f.criterion,finding:f.finding}));
-judgePrior=pr.code.map((f)=>({target:f.target,criterion:f.criterion,finding:"real-tool probe: fixture "+f.fixture+" ("+f.shape+") was wrong; the probe runs again after your approve"}));
-lastRoundGate="tool_probe";
-gate("code round "+m+": tool_probe gate: approve -> fix_code ("+pr.ids.length+" fixture(s): "+pr.ids.join(", ")+")");
+const cmp=pr?await probeCompare(pr,rk,mainWt,planBase,codeTree):[];
+if(!pr)state.gates.tool_compare={status:"not_run",reason:"no real-tool probe agent ran",findings:[],round:state.rounds.code};
+if((pr&&pr.code.length)||cmp.length){
+const all=(pr?pr.code:[]).concat(cmp);
+coderFindings=all.map((f)=>({target:f.target,criterion:f.criterion,finding:f.finding}));
+judgePrior=(pr?pr.code:[]).map((f)=>({target:f.target,criterion:f.criterion,finding:"real-tool probe: fixture "+f.fixture+" ("+f.shape+") was wrong; the probe runs again after your approve"})).concat(
+cmp.map((f)=>({target:f.target,criterion:f.criterion,finding:"program compare: fixture "+f.fixture+" ("+f.keys.join(", ")+") did not match its sealed expected result; the compare runs again after your approve"})),
+);
+lastRoundGate=pr&&pr.code.length?"tool_probe":"tool_compare";
+if(pr&&pr.code.length)gate("code round "+m+": tool_probe gate: approve -> fix_code ("+pr.ids.length+" fixture(s): "+pr.ids.join(", ")+")");
+if(cmp.length)gate("code round "+m+": tool_compare gate: approve -> fix_code ("+cmp.length+" fixture(s): "+cmp.map((f)=>f.fixture).join(", ")+")");
 edge("code.fix",m,fpCode(h,coderFindings));
 continue;
 }
@@ -8568,7 +8676,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "d8adcfa8e948951cfd13f18c5f061ba1ed1450f4d90bc17e0d535596dab3a277";
+const RUN_SHA256 = "6458efd0b7ad9f49e05cabdd3acb0ccc1fd98ec627ced13bb39c1b394d553c79";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

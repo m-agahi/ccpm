@@ -141,6 +141,8 @@ const INFRA_TIER = [
   ["infra:gates:", "sonnet"],
   // 9.0.16 (#256): a code round's suite record (suite_run.py), its own relay
   ["infra:suite:", "sonnet"],
+  // 9.0.28 (yaadgaar #263): the program-compared probe fixtures (scratch_copy.py compare), beside the real-tool probe
+  ["infra:probe-compare:", "sonnet"],
   // 9.0.26 (#260): the dep dir baseline (suite_run.py baseline), before the first test writer of the run
   ["infra:suite-base", "sonnet"],
   // 8.10.7 (#190): a frozen resume's gate uv cache warm (the test_cmd once, as the test judge runs it)
@@ -174,7 +176,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "9.0.27";
+const FLEET_VERSION = "9.0.28";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "max";
 // ONLY_ENGINE_BEGIN
@@ -859,6 +861,8 @@ const SCHEMAS = {
   // 9.0.20 (yaadgaar #252): tool_check is scratch_copy.py which's own output (digest-checked); toolProbe checks the rest
   "fleet-tool-probe": roleSchema({
     tool_check: { type: ["object", "null"] },
+    // 9.0.28 (yaadgaar #263): scratch_copy.py seal's own output (digest-checked), or null (no program compare)
+    seal: { type: ["object", "null"] },
     fixtures: {
       type: "array",
       items: {
@@ -1188,6 +1192,10 @@ function gatesNotRun(judgeList) {
   const now = (g) => (state.gates[g] && state.gates[g].round === state.rounds.code ? state.gates[g] : null);
   // 9.0.27 (yaadgaar #264 N6): a gate this round records as n/a (engine-only status) is not applicable: not listed
   const defaults = GATE_DEFAULTS.filter(([g]) => !now(g) || (now(g).status !== "ran" && now(g).status !== PROBE_NA)).map(([g, d]) => ({ gate: g, reason: now(g) ? now(g).reason : d.reason }));
+  // 9.0.28 (yaadgaar #263): the program compare beside the real-tool probe, listed when this round recorded one that
+  // did not run (it is recorded in every round the probe agent runs)
+  const tc = now("tool_compare");
+  if (tc && tc.status !== "ran" && tc.status !== PROBE_NA) defaults.push({ gate: "tool_compare", reason: tc.reason });
   // the union
   const list = Array.isArray(judgeList) ? judgeList.filter((g) => g && typeof g === "object") : [];
   return list.concat(defaults.filter((d) => !list.some((g) => g.gate === d.gate)));
@@ -2055,6 +2063,7 @@ const PROGRAM_SHA256 = {
   "pr_state": "5d25129e1129ac33a5e1e211af5b2a75e71037e7af2e7f5de4035907733e8ed2",
   "pr_test_block": "f730c6c6eb3daaafcae5e245d2d11d244b17ce743a2d31698a6965503c94ba81",
   "precommit_ids": "2246975462db6e010d2d137249c7123223b233dd4d4cb4ae28a6a250adbaef4e",
+  "probe_scan": "6a25b7d1c3edc53c3b1e807b95087d0a68b42a2289fe916bfb99560b50a5cdab",
   "purge": "6b5c7741f6dcb5732e337ab18cb3a8d7028de06802a878418ba4a2166e248dc9",
   "push": "685c69df4d734dc32594b19b8457a7bcb9623ea9a93c2a42ce9d0bceeb77b07a",
   "read_state": "ef0535331dcd9061429a10559dc8d38ba06be5a92d851b9814b09075154d5f35",
@@ -2065,7 +2074,7 @@ const PROGRAM_SHA256 = {
   "runner_cfg": "b93b83358a0b701eb365a3123f1538477eed10e55187cf9f770da12b0a7d5657",
   "runtime_docs": "b92a6e5a65ecfce2bb791ac7c72123fc1fab30241e2e2b3808ffb96c0b052708",
   "sandbox": "4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b",
-  "scratch_copy": "4d4f95200a17df252f7fd4e647f7281d169964ce63a7d0e1ff4fe0bf778d5327",
+  "scratch_copy": "e863d38083378e3efe9ce5ff37de5cc896886a065a8f1f2317b545c45b9d076a",
   "script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
   "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
   "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
@@ -2093,7 +2102,7 @@ const ROLE_SHA256 = {
   "fleet-pr-opener": "3d091d4e2093f5b58c511bd4ebcb3806e24a00569e53967a30806d811dcbe054",
   "fleet-test-judge": "98db5cc93ce660810f9a4d59fb54c7abeab8e35cc1b66e82a9a1b6fb624d49a2",
   "fleet-test-writer": "0b5c7b55d736e5886467726c38114e12b1162770575cad9152e29b99eebbb32f",
-  "fleet-tool-probe": "cd5f88619c556e8b32468c750f96992e2ba797d8c9d962a42c5ac860d383a027",
+  "fleet-tool-probe": "05f2bc02e3ac66a75a639bb4bbd3a71c3a2d87b5f4ee401f61ed894145e94118",
   "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
   "plan-audit": "c6a8eb0d332ee24ac6c72d0f6d2e20eceac7ace36bdf79f4e23ba1edab6e104b",
   "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
@@ -2213,11 +2222,13 @@ const PROGRAM_SLOTS = [
   // 8.0.0 (#62 B2): each read-only surface program in its own slot
   // 8.10.32 (#206): the uv cache warm's lock check (a locked warm only)
   [/^infra:uv-warm$/, [["lock_check", "uv_lock_check"]]],
-  [/^infra:surfaces:/, [["hook_surface", "hook_surface"], ["ruleset_surface", "ruleset_surface"], ["pr_convention", "pr_convention"], ["changed_defs", "changed_defs"], ["plan_dsn", "plan_dsn"], ["runner_cfg", "runner_cfg"]]],
+  [/^infra:surfaces:/, [["hook_surface", "hook_surface"], ["ruleset_surface", "ruleset_surface"], ["pr_convention", "pr_convention"], ["changed_defs", "changed_defs"], ["plan_dsn", "plan_dsn"], ["runner_cfg", "runner_cfg"], ["probe_scan", "probe_scan"]]],
   // 8.0.0 (G2): one slot per gate, named after the gate
   [/^infra:gates:/, [["coverage", "cover_diff"], ["mutation", "mutants"], ["security_scan", "sec_scan"]]],
   // 9.0.16 (#256): the suite record of the judged tree, its own relay (never the gates step's)
   [/^infra:suite:/, [["suite", "suite_run"]]],
+  // 9.0.28 (yaadgaar #263): the program compare of the probe's sealed fixtures, its own relay (one attempt)
+  [/^infra:probe-compare:/, [["compare", "scratch_copy"]]],
   // 9.0.26 (#260): the dep dir baseline of the run, its own relay
   [/^infra:suite-base$/, [["base", "suite_run"]]],
   // 8.0.0 (G3): a write step (no digest retry)
@@ -2262,6 +2273,12 @@ const PROGRAM_KEYS = {
   "held_out:show": ["examples", "sha256", "store_digest", "args"],
   // 9.0.20 (yaadgaar #252): the real-tool probe's tool check (a role field, checked in toolProbe)
   "scratch_copy:which": ["tools", "args"],
+  // 9.0.28 (yaadgaar #263): the probe's seal of its fixtures and specs (a role field, checked in toolProbe), and the
+  // program compare of the sealed fixtures (its own relay)
+  "scratch_copy:seal": ["seal", "fixtures", "count", "args"],
+  "scratch_copy:compare": ["status", "reason", "seal", "results", "args"],
+  // 9.0.28 (yaadgaar #263): the undeclared-tool backstop, a slot of a code round's surfaces step (no wraps_tools only)
+  "probe_scan": ["hits", "scanned", "oversize", "langs", "error", "args"],
   // 5.0.8
   "gh_identity": ["origin", "repos", "args"],
   "hasher": ["fingerprint", "hashes", "scripts", "rc_none", "own_refs", "foreign_refs"],
@@ -2389,6 +2406,10 @@ const PROGRAM_OUT = {
   held_out: { store_digest: STR, sha256: STR_OR_NULL, count: INT, per_criterion: { type: "object", additionalProperties: INT }, dropped: { type: "array", items: { type: "object", properties: { criterion: STR_OR_NULL, index: INT, why: STR } } }, examples: { type: "array", items: { type: "object", properties: { criterion_id: STR, given: STR, when: STR, then: STR } } }, args: STRS, digest: STR },
   cover_diff: { status: STR, reason: STR_OR_NULL, findings: { type: "array", items: { type: "object", properties: { path: STR, lines: { type: "array", items: INT } } } }, args: STRS, digest: STR },
   suite_run: { status: STR, reason: STR, tree: STR_OR_NULL, exit_code: INT_OR_NULL, timed_out: BOOL, passed: INT_OR_NULL, failed: INT_OR_NULL, errors: INT_OR_NULL, deps: { type: ["object", "null"], properties: { digest: STR_OR_NULL, mounted: { type: "array", items: { type: "object", properties: { path: STR, digest: STR }, required: ["path", "digest"] } }, skipped: { type: "array", items: { type: "object", properties: { path: STR, reason: STR }, required: ["path", "reason"] } } } }, dirs: { type: "array", items: { type: "object", properties: { path: STR, digest: STR, manifests: { type: "array", items: { type: "object", properties: { path: STR, sha256: STR }, required: ["path", "sha256"] } } }, required: ["path", "digest"] } }, skipped: { type: "array", items: { type: "object", properties: { path: STR, reason: STR }, required: ["path", "reason"] } }, installs: { type: "array", items: { type: "object", properties: { path: STR, manager: STR, argv: STRS, locks: { type: "array", items: { type: "object", properties: { path: STR, sha256: STR }, required: ["path", "sha256"] } }, exit_code: INT_OR_NULL, status: STR }, required: ["path", "manager", "status"] } }, removed: STRS, args: STRS, digest: STR },
+  // 9.0.28 (yaadgaar #263): counts only, never a path
+  probe_scan: { hits: INT, scanned: INT, oversize: INT, langs: { type: "object", additionalProperties: INT }, error: STR_OR_NULL, args: STRS, digest: STR },
+  // 9.0.28 (yaadgaar #263): the compare relay; expected is the sealed (probe-agent) value, never output of the code
+  scratch_copy: { status: STR, reason: STR_OR_NULL, seal: STR, results: { type: "array", items: { type: "object", properties: { fixture: STR, result: STR, failed: { type: "array", items: { type: "object", properties: { key: STR, index: INT_OR_NULL } } } } } }, args: STRS, digest: STR },
   clippy_check: { status: STR, reason: STR, findings: { type: "array", items: { type: "object", properties: { path: STR, line: INT, lint: STR } } }, args: STRS, digest: STR },
   sec_scan: { status: STR, reason: STR_OR_NULL, findings: { type: "array", items: { type: "object", properties: { path: STR, lines: { type: "array", items: INT }, rule: STR, kind: STR } } }, args: STRS, digest: STR },
   mutants: { status: STR, reason: STR_OR_NULL, killed: INT, survived: { type: "array", items: { type: "object", properties: { id: STR, path: STR, line: INT, op: STR, site: STR } } }, not_run: INT, budget_hit: BOOL, args: STRS, digest: STR },
@@ -6180,6 +6201,11 @@ const PROBE_DEADLINE = 300;
 const PROBE_MIN_RAN = 3;
 const PROBE_MAX_FIXTURES = 5;
 async function toolProbe(tools, rk, inputs, pre, worktree, files) {
+  // 9.0.28 (yaadgaar #263): a probe that ran its agent returns {code, plan, ids, seal, env, k}; null: no agent ran
+  const none = (status, reason) => {
+    set(status, reason);
+    return null;
+  };
   const set = (status, reason) => {
     state.gates.tool_probe = { status, reason, findings: [], round: state.rounds.code };
     gate("gate tool_probe: " + status + " (" + reason + ")");
@@ -6187,7 +6213,7 @@ async function toolProbe(tools, rk, inputs, pre, worktree, files) {
   };
   const names = Array.from(new Set(tools.map((e) => e.tool))).sort();
   // the sandbox refuses a terraform-family program anywhere in argv: nothing could run
-  if (names.some((n) => FORBIDDEN_WORD_RE.test(n))) return set("not_run", "a terraform-family tool: the sandbox refuses it");
+  if (names.some((n) => FORBIDDEN_WORD_RE.test(n))) return none("not_run", "a terraform-family tool: the sandbox refuses it");
   const k = "tool-probe-r" + rk;
   await resetBuild("tool-probe:r" + rk, [k], "Code");
   const label = "role:" + PROBE_ROLE + ":r" + rk;
@@ -6195,6 +6221,7 @@ async function toolProbe(tools, rk, inputs, pre, worktree, files) {
   state.agents++;
   const wa = [worktree, JSON.stringify(names)];
   const dirs = Object.fromEntries("HOME TMPDIR XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME".split(" ").map((v) => [v, buildDirOf(k) + "/" + v]));
+  const penv = roleEnv("cjudge", k, dirs);
   const r = await roleAgent(
     PROBE_ROLE,
     label,
@@ -6204,7 +6231,9 @@ async function toolProbe(tools, rk, inputs, pre, worktree, files) {
       // the engine sets the run deadline (scratch_copy.py only ever lowers it)
       scratch_copy_cmd: "FLEET_SCRATCH_RUN_DEADLINE=" + PROBE_DEADLINE + " " + scratchCopyCmd(),
       tool_check_cmd: progCmd("scratch_copy", ["which"].concat(wa)),
-    }, roleEnv("cjudge", k, dirs))),
+      // 9.0.28 (yaadgaar #263): the seal of the fixtures and their expected results (the agent appends <tmp> and the specs)
+      seal_cmd: progCmd("scratch_copy", ["seal", worktree]),
+    }, penv)),
     { schema: SCHEMAS[PROBE_ROLE], phase: "Code", agentType: JUDGE_AGENT },
   );
   const post = await hasher("hasher:fp-post:tool-probe:r" + rk, worktree, files, "Code");
@@ -6227,7 +6256,7 @@ async function toolProbe(tools, rk, inputs, pre, worktree, files) {
   if (!tcOk) bad("no digest-checked tool check (scratch_copy.py which on " + names.join(", ") + ")");
   const absent = names.filter((n) => tc.tools[n] !== true);
   // 9.0.27 (yaadgaar #264 N3): which resolves each tool inside the sandbox sandbox-run uses (all false when it cannot)
-  if (absent.length) return set("not_run", "tool absent or not visible in the sandbox: " + absent.join(", "));
+  if (absent.length) return none("not_run", "tool absent or not visible in the sandbox: " + absent.join(", "));
   const fx = r.fixtures;
   if (!Array.isArray(fx) || fx.length > PROBE_MAX_FIXTURES) bad("fixtures must be a list of at most " + PROBE_MAX_FIXTURES);
   const ids = [];
@@ -6243,15 +6272,119 @@ async function toolProbe(tools, rk, inputs, pre, worktree, files) {
   const eid = (f) => "f" + (fx.indexOf(f) + 1);
   const wrong = fx.filter((f) => f.result === "wrong");
   const ran = fx.filter((f) => f.result !== "not_run");
+  // 9.0.28 (yaadgaar #263): the seal of the fixtures and their expected results (scratch_copy.py seal, digest-checked,
+  // made in this worktree's scratch dir, one spec per fixture); anything else is no seal (the program compare does not
+  // run, never a stop)
+  const sl = r.seal;
+  const seal =
+    !!sl && typeof sl === "object" && !Array.isArray(sl) && !programProblem(sl, "scratch_copy") && relayDigestOk(sl, progKeys("scratch_copy:seal"), "scratch_copy") &&
+    Array.isArray(sl.args) && sl.args.length === 2 && sl.args[0] === worktree && typeof sl.seal === "string" && SHA256_RE.test(sl.seal) &&
+    sl.fixtures === fx.length && Number.isInteger(sl.count) && sl.count >= 0 && sl.count <= fx.length
+      ? { seal: sl.seal, fixtures: sl.fixtures, count: sl.count }
+      : null;
+  const out = { code: [], plan: [], ids: [], seal, env: penv.test_env, k };
   if (wrong.length) {
     set("failed", wrong.length + " wrong fixture(s): " + wrong.map((f) => eid(f) + " (" + f.shape + ")").join(", "));
     // fixture and shape (engine id; shape checked above) let replan() log and return fixed text only
     const routed = (f) => ({ target: f.target, criterion: null, finding: "real-tool probe: fixture " + eid(f) + " (" + f.shape + "): " + f.finding.trim(), fixture: eid(f), shape: f.shape });
-    return { code: wrong.filter((f) => f.target === "code").map(routed), plan: wrong.filter((f) => f.target === "plan").map(routed), ids: wrong.map(eid) };
+    return Object.assign(out, { code: wrong.filter((f) => f.target === "code").map(routed), plan: wrong.filter((f) => f.target === "plan").map(routed), ids: wrong.map(eid) });
   }
-  if (ran.length < PROBE_MIN_RAN) return set("not_run", ran.length + " of " + fx.length + " fixture(s) ran (at least " + PROBE_MIN_RAN + " must)");
-  set("ran", ran.length + " of " + fx.length + " fixture(s) ran: " + ran.map((f) => f.shape).join(", "));
-  return null;
+  if (ran.length < PROBE_MIN_RAN) set("not_run", ran.length + " of " + fx.length + " fixture(s) ran (at least " + PROBE_MIN_RAN + " must)");
+  else set("ran", ran.length + " of " + fx.length + " fixture(s) ran: " + ran.map((f) => f.shape).join(", "));
+  return out;
+}
+
+// 9.0.28 (yaadgaar #263): the program-compared fixtures, beside the judge-class probe. scratch_copy.py compare runs the
+// fixtures the probe sealed (files and expected results, bound before any run in the probe's copy) in a fresh copy of
+// the judged tree, in the sandbox the probe uses, and compares exit code, stdout and stderr with each expect. No output
+// of the code under test leaves the program (ADR-1826): it prints fixture ids, fixed result words, the expectation key
+// and index that failed, and the sealed expected value (probe-agent text). A mismatch is a fix_code finding; it can only
+// add red. No seal, fewer than COMPARE_MIN specs, no sandbox, a timeout or an unusable relay is not_run
+// (state.gates.tool_compare, so gates_not_run lists it), never a stop. Returns the coder findings ([] when none).
+const COMPARE_KEYS = ["exit", "stdout_contains", "stdout_not_contains", "stderr_empty"];
+const COMPARE_RESULTS = ["match", "mismatch", "timeout", "refused", "no_spec"];
+const COMPARE_MIN = 3;
+// the program's own not_run reasons (fixed text and counts); any other text is not shown
+const COMPARE_REASON_RE = /^(the seal is missing or changed|fewer than \d+ fixtures have an expected result|sandbox unavailable|the copy of the judged tree could not be made|\d+ of the fixtures with an expected result ran \(at least \d+ must\))$/;
+async function probeCompare(pr, rk, worktree, rev, tree) {
+  const set = (status, reason) => {
+    state.gates.tool_compare = { status, reason, findings: [], round: state.rounds.code };
+    gate("gate tool_compare: " + status + " (" + reason + ")");
+    return [];
+  };
+  if (!pr.seal) return set("not_run", "the probe sealed no fixtures (scratch_copy.py seal)");
+  if (pr.seal.count < COMPARE_MIN) return set("not_run", pr.seal.count + " sealed fixture(s) have an expected result (at least " + COMPARE_MIN + " must)");
+  const label = "infra:probe-compare:r" + rk;
+  // the probe's own env (test_cmd.env, then its test_env: its build dir, reset before the probe)
+  const env = Object.assign({}, state.testCmd && state.testCmd.env, pr.env);
+  const args = [worktree, rev, tree, pr.seal.seal, JSON.stringify(env)];
+  const ic = infraCall(
+    label,
+    INFRA_STEP + "run the fleet compare program once, as one Bash call with timeout 600000 ms, never in the background. Read only on the worktree; change no file. Run nothing else.\n" +
+      inputsLine({ program: "scratch_copy compare" }) +
+      RUN_EXACT + progCmd("scratch_copy", ["compare"].concat(args)) + "\n" + PRINTS_ONE + printsKeys("scratch_copy:compare") + ": " + relayAs("compare") + ". Non-zero exit -> compare null.\n" +
+      "Return {status: \"ok\", reason, compare}.",
+    { schema: INFRA_SCHEMA, agentType: JUDGE_AGENT, phase: "Code" },
+  );
+  // its own reserve (the round's reserve counts it too); one attempt, as the suite relay: a rerun runs every fixture
+  reserve(1, label);
+  state.agents++;
+  const r = await agentT(ic.prompt, agentOpts(ic.opts, label, relayModel(label)));
+  const x = r && r.status === "ok" ? r.compare : null;
+  const n = pr.seal.fixtures;
+  const failOk = (f) => !!f && typeof f === "object" && COMPARE_KEYS.indexOf(f.key) >= 0 && (f.index === null || (Number.isInteger(f.index) && f.index >= 0 && f.index < 8));
+  const ok =
+    !!x && typeof x === "object" && !Array.isArray(x) && relayDigestOk(x, progKeys("scratch_copy:compare"), "scratch_copy") && canonical(x.args) === canonical(args) && x.seal === pr.seal.seal &&
+    (x.status === "ran" || x.status === "not_run") && Array.isArray(x.results) && (x.results.length === n || x.results.length === 0) &&
+    x.results.every((e, i) => !!e && typeof e === "object" && e.fixture === "f" + (i + 1) && COMPARE_RESULTS.indexOf(e.result) >= 0 && Array.isArray(e.failed) && e.failed.every(failOk) && (e.result === "mismatch") === (e.failed.length > 0));
+  if (!ok) return set("not_run", "no digest-checked compare result (" + label + ")");
+  const bad = x.results.filter((e) => e.result === "mismatch");
+  if (bad.length) {
+    // the gate line and the next judge get the engine's fixture id and the expectation key only
+    set("failed", bad.length + " fixture(s) off the sealed expected result: " + bad.map((e) => e.fixture + " (" + Array.from(new Set(e.failed.map((f) => f.key))).join(", ") + ")").join(", "));
+    const exp = (f) => "expect." + f.key + (f.index === null ? "" : "[" + f.index + "]") + " expected " + JSON.stringify(f.expected).slice(0, 300);
+    return bad.map((e) => ({
+      target: "code",
+      criterion: null,
+      finding: "program compare: fixture " + e.fixture + ": " + e.failed.map(exp).join("; ") + " (the program re-ran the sealed fixture in the sandbox and compared; its output is not shown)",
+      fixture: e.fixture,
+      keys: Array.from(new Set(e.failed.map((f) => f.key))),
+    }));
+  }
+  const ran = x.results.filter((e) => e.result === "match").length;
+  if (x.status !== "ran") return set("not_run", COMPARE_REASON_RE.test(String(x.reason)) ? x.reason : "the program gave no known reason");
+  return set("ran", ran + " of " + n + " sealed fixture(s) matched");
+}
+
+// 9.0.28 (yaadgaar #263): the backstop of a plan with no wraps_tools: probe_scan.py's digest-checked counts (a slot of
+// the round's surfaces step). A hit is not_run (never n/a), in gates_not_run and a result warning with fixed text and
+// counts; a miss keeps n/a; an unusable relay is not_run too. Never a stop.
+const SCAN_BAD = "the undeclared-tool scan gave no usable result";
+function probeScanGate(x, args) {
+  const ok = !!x && typeof x === "object" && !Array.isArray(x) && !programProblem(x, "probe_scan") && relayDigestOk(x, progKeys("probe_scan"), "probe_scan") && canonical(x.args) === canonical(args) &&
+    [x.hits, x.scanned, x.oversize].every((v) => Number.isInteger(v) && v >= 0) && (x.error === null || typeof x.error === "string");
+  // the program compare runs only beside a probe: n/a here
+  const rec = (status, reason) => {
+    state.gates.tool_probe = { status, reason, findings: [], round: state.rounds.code };
+    state.gates.tool_compare = { status: PROBE_NA, reason: TOOL_PROBE_NOT_RUN.reason, findings: [], round: state.rounds.code };
+    gate("gate tool_probe: " + status + " (" + reason + ")");
+  };
+  const warn = (reason) => {
+    const ws = (state.warnings = state.warnings || []);
+    if (!ws.some((w) => w.gate === "tool_probe" && w.reason === reason)) ws.push({ gate: "tool_probe", criterion: null, round: state.rounds.code, reason });
+  };
+  if (!ok || x.error !== null) {
+    rec("not_run", SCAN_BAD);
+    warn(SCAN_BAD);
+    return;
+  }
+  if (x.hits > 0) {
+    const reason = "undeclared external program call in " + x.hits + " changed file(s); the plan declares no wrapped tool, so no real-tool probe ran";
+    rec("not_run", reason);
+    warn(reason);
+    return;
+  }
+  rec(PROBE_NA, TOOL_PROBE_NOT_RUN.reason);
 }
 
 // 8.0.0 (G6): the augmentation round's new file: the first test-named file of its owner criterion, _mut<m> before its
@@ -8133,8 +8266,9 @@ async function planAndAudit(ctx0) {
     fleetSize: {
       criteria: testable.length,
       // 9.0.27 (yaadgaar #264 N8): + the real-tool probe and its fp-post hasher (2) per code round (est_rounds fix
-      // rounds: est_rounds + 1 code rounds, 1 when not given) when wraps_tools is set
-      est_agents: typeof est.agents === "number" ? est.agents + (planFacts.wraps_tools ? 2 * ((typeof est.rounds === "number" && est.rounds >= 0 ? Math.floor(est.rounds) : 0) + 1) : 0) : null,
+      // rounds: est_rounds + 1 code rounds, 1 when not given) when wraps_tools is set; 9.0.28 (yaadgaar #263): + the
+      // program compare relay (3)
+      est_agents: typeof est.agents === "number" ? est.agents + (planFacts.wraps_tools ? 3 * ((typeof est.rounds === "number" && est.rounds >= 0 ? Math.floor(est.rounds) : 0) + 1) : 0) : null,
       est_rounds: typeof est.rounds === "number" ? est.rounds : null,
     },
     // how a re-plan round relaxed round 0 (empty: none)
@@ -11827,10 +11961,11 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   // work (the red record still goes to the judge, and an approve on it still stops); it never leads to a commit
   let preNamed = false;
   // the capped agents a code round reserves (the retry pass checks it). It is the sum of the reserve() call below as the
-  // build starts; 9.0.20 (yaadgaar #252): + the real-tool probe and its fp-post hasher (2) when wraps_tools is set.
-  // 9.0.27 (yaadgaar #264 N5): it is computed once, so after update-branch (updRound, no probe) it is 2 high: the retry
+  // build starts; 9.0.20 (yaadgaar #252): + the real-tool probe and its fp-post hasher (2) when wraps_tools is set;
+  // 9.0.28 (yaadgaar #263): + the program compare relay (3).
+  // 9.0.27 (yaadgaar #264 N5): it is computed once, so after update-branch (updRound, no probe) it is 3 high: the retry
   // check then asks for more headroom than the round reserves (conservative, never less)
-  const roundNeed = 11 + (planFacts.changed_symbols ? 1 : 0) + (scriptPathsOf(planFacts.repo_obligations).length ? 1 : 0) + (wrapsTools && !updRound ? 2 : 0);
+  const roundNeed = 11 + (planFacts.changed_symbols ? 1 : 0) + (scriptPathsOf(planFacts.repo_obligations).length ? 1 : 0) + (wrapsTools && !updRound ? 3 : 0);
   try {
     for (;;) {
       // 9.0.15 (#253): the test-only pass runs in the last round (its number, labels r<m>t); the counter stays at its cap
@@ -11850,7 +11985,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       enter("CODE");
       lastRoundGate = null;
       lastSuiteRed = null;
-      reserve(11 + (planFacts.changed_symbols ? 1 : 0) + (scriptPathsOf(planFacts.repo_obligations).length ? 1 : 0) + (wrapsTools && !updRound ? 2 : 0), "code round " + m);
+      reserve(11 + (planFacts.changed_symbols ? 1 : 0) + (scriptPathsOf(planFacts.repo_obligations).length ? 1 : 0) + (wrapsTools && !updRound ? 3 : 0), "code round " + m);
       const codeInputs = Object.assign({}, common, planCtx, planFacts, {
         criteria,
         frozen_tests: frozenFiles.slice(),
@@ -12264,6 +12399,10 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       const progs = [{ name: "hook_surface", args: [mainWt, hsRev, JSON.stringify(hsT)], retry: true }];
       if (ghA) progs.push({ name: "ruleset_surface", args: ghA, retry: true });
       if (cdOn) progs.push({ name: "changed_defs", args: [mainWt, cdBase, codeTree, JSON.stringify(frozenFiles)] });
+      // 9.0.28 (yaadgaar #263): the undeclared-tool backstop, in the same agent (no extra agent): the changed blobs of
+      // the judged tree against the base tip (after update-branch: the PR's own change), frozen tests left out
+      const scanA = probeNa ? [mainWt, cdBase, codeTree, JSON.stringify(frozenFiles)] : null;
+      if (scanA) progs.push({ name: "probe_scan", args: scanA });
       const got = await surfaces(
         surfL,
         Object.assign({ worktree: mainWt, rev: hsRev, targets: hsT }, ghA ? { args: ghA } : {}, cdOn ? { base: cdBase, tree: codeTree, exclude: frozenFiles } : {}),
@@ -12303,9 +12442,9 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
       // 9.0.20 (yaadgaar #252): the real-tool probe of the approved tree, after every scripted gate and the hook gate
       // (nothing red reaches it), before the commit. It can only add red: a wrong fixture is plan_wrong (target plan,
       // first) or fix_code (target code) under the existing caps; a not_run never stops the commit
+      // 9.0.28 (yaadgaar #263): with no wraps_tools, n/a only when the backstop scan finds no external program call
       if (probeNa) {
-        state.gates.tool_probe = { status: PROBE_NA, reason: TOOL_PROBE_NOT_RUN.reason, findings: [], round: state.rounds.code };
-        gate("gate tool_probe: " + PROBE_NA + " (" + TOOL_PROBE_NOT_RUN.reason + ")");
+        probeScanGate(got("probe_scan"), scanA);
       } else if (!wrapsTools || updRound) {
         state.gates.tool_probe = { status: "not_run", reason: updRound ? "not run on the forge's merge after update-branch" : probeOff, findings: [], round: state.rounds.code };
       } else {
@@ -12314,12 +12453,20 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
           edge("replan.judge", 1);
           return planWrong("tool-probe", pr.plan, jc.state.fingerprint.head, codeTree, !!tc);
         }
-        if (pr) {
-          // the finding text reaches the coder only; the next judge gets fixed text (the probe checks the fix again)
-          coderFindings = pr.code.map((f) => ({ target: f.target, criterion: f.criterion, finding: f.finding }));
-          judgePrior = pr.code.map((f) => ({ target: f.target, criterion: f.criterion, finding: "real-tool probe: fixture " + f.fixture + " (" + f.shape + ") was wrong; the probe runs again after your approve" }));
-          lastRoundGate = "tool_probe";
-          gate("code round " + m + ": tool_probe gate: approve -> fix_code (" + pr.ids.length + " fixture(s): " + pr.ids.join(", ") + ")");
+        // 9.0.28 (yaadgaar #263): the program compare of the sealed fixtures, beside the probe (no agent ran: none)
+        const cmp = pr ? await probeCompare(pr, rk, mainWt, planBase, codeTree) : [];
+        if (!pr) state.gates.tool_compare = { status: "not_run", reason: "no real-tool probe agent ran", findings: [], round: state.rounds.code };
+        if ((pr && pr.code.length) || cmp.length) {
+          // the finding text reaches the coder only; the next judge gets fixed text (the probe and the compare check the
+          // fix again)
+          const all = (pr ? pr.code : []).concat(cmp);
+          coderFindings = all.map((f) => ({ target: f.target, criterion: f.criterion, finding: f.finding }));
+          judgePrior = (pr ? pr.code : []).map((f) => ({ target: f.target, criterion: f.criterion, finding: "real-tool probe: fixture " + f.fixture + " (" + f.shape + ") was wrong; the probe runs again after your approve" })).concat(
+            cmp.map((f) => ({ target: f.target, criterion: f.criterion, finding: "program compare: fixture " + f.fixture + " (" + f.keys.join(", ") + ") did not match its sealed expected result; the compare runs again after your approve" })),
+          );
+          lastRoundGate = pr && pr.code.length ? "tool_probe" : "tool_compare";
+          if (pr && pr.code.length) gate("code round " + m + ": tool_probe gate: approve -> fix_code (" + pr.ids.length + " fixture(s): " + pr.ids.join(", ") + ")");
+          if (cmp.length) gate("code round " + m + ": tool_compare gate: approve -> fix_code (" + cmp.length + " fixture(s): " + cmp.map((f) => f.fixture).join(", ") + ")");
           edge("code.fix", m, fpCode(h, coderFindings));
           continue;
         }
@@ -13307,7 +13454,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "d8adcfa8e948951cfd13f18c5f061ba1ed1450f4d90bc17e0d535596dab3a277";
+const RUN_SHA256 = "6458efd0b7ad9f49e05cabdd3acb0ccc1fd98ec627ced13bb39c1b394d553c79";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

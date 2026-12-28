@@ -30,7 +30,7 @@ const BLOCK_RE = /\n# FLEET_GITDIR_BEGIN\n[\s\S]*?\n# FLEET_GITDIR_END\n/;
 const PROGRAMS = [
   "branch_scan", "callers", "changed_defs", "clippy_check", "cover_diff", "fleet_scan", "format_files", "hasher",
   "hook_surface", "mutants", "orch_scan", "parked", "plan_files", "plan_hash", "plan_ref", "plan_ref_write",
-  "pr_convention", "pr_state", "precommit_ids", "push", "read_state", "review_paths", "ruleset_surface",
+  "pr_convention", "pr_state", "precommit_ids", "probe_scan", "push", "read_state", "review_paths", "ruleset_surface",
   "runner_cfg", "runtime_docs", "scratch_copy", "script_check", "sec_scan", "state_write", "suite_run", "test_db_decl",
   "tf_gate", "verify_since",
 ];
@@ -222,6 +222,8 @@ function argsOf(n, L, scratch) {
     pr_convention: [wt, "-", "-", "master"],
     pr_state: ["fetch", wt, "fleet/y1-t", S, "1".repeat(40), "2".repeat(40)],
     precommit_ids: [wt, "HEAD"],
+    // 9.0.28 (yaadgaar #263)
+    probe_scan: [wt, S, S, "[]"],
     push: ["probe", wt, "origin/master", "fleet/y1-t"],
     read_state: [wt, "refs/fleet/y1/state"],
     review_paths: [wt, S, S],

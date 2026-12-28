@@ -216,10 +216,15 @@ const SCENARIOS = {
 // 9.0.27 (yaadgaar #264 N6): tool_probe is n/a with no wraps_tools, so the PR opener's gates_not_run lost that entry.
 // Same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with probeNa false
 // (every other 9.0.27 change kept, scratch_copy.py included), every scenario gives the 9.0.26 pins.
+// 9.0.28 (yaadgaar #263): with no wraps_tools, the code round's surfaces step runs probe_scan.py as one more slot (its
+// command, its printed keys and its schema slot); the probe role sha, the scratch_copy and new probe_scan program pins
+// and the version move (masked). Same call counts: the three plan/build pins move, probe unchanged. Checked in place:
+// with scanA null and the plain 9.0.27 n/a branch restored (every other 9.0.28 change kept), every scenario gives the
+// 9.0.27 pins.
 const PINS = {
-  "plan then build (confirm ask)": { calls: 95, sha256: "9c8e7197a1fe4589f5a868700de6e48c7babe64761263ff7e5cadca5eff0cd4d" },
-  "confirm auto (gates, then build in one run)": { calls: 94, sha256: "4bf8e7c150a7c8c16c8cd36797764b7802e935d34e098db4e4ebbc44aadc00a0" },
-  "short path (one test writer)": { calls: 94, sha256: "eb597da4d845f1cc58c4341f24a05b5a12ba828d0ab73c4f6ed5d5e25c6079ac" },
+  "plan then build (confirm ask)": { calls: 95, sha256: "a50fac11429b992f95bb32ea0be11f874f07d1ab7cdf71bf932eac6847b6c511" },
+  "confirm auto (gates, then build in one run)": { calls: 94, sha256: "a587de96fc192f9fa58d082f4967cad3f9b21ad4a5f4731e9e9b22190e7ac00a" },
+  "short path (one test writer)": { calls: 94, sha256: "48692bc0423c6699bd1e008ff024d2cbcd31103a308390d4ac22ad318b8bc8ce" },
   "probe": { calls: 3, sha256: "f83cb896b9e18f141129dca80c61a22bae6351910e410a9b1757227316868249" },
 };
 

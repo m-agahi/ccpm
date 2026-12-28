@@ -37,7 +37,7 @@ export const WANT_AGENT = [
   [/^infra:push-probe/, "max:judge"],
   [/^(preflight|intake|hasher:)/, "max:judge"],
   [
-    /^infra:(role-read|path-check|branch-scan|verify-plan|read-state|policy|pr-view|pr-body|ci-logs|orch-scan|ci-watch|callers|check-scripts|precommit-ids|review-paths|remote-head|load-parked|fleet-branch|load-ref|tf-gate|hook-surface|ruleset-surface|surfaces|gates|suite|uv-warm|clippy-lines|gate-tools|fleet-scan|hash-diff|gh-identity|yaadgaar-read|comments-list|page)(:|$|-)/,
+    /^infra:(role-read|path-check|branch-scan|verify-plan|read-state|policy|pr-view|pr-body|ci-logs|orch-scan|ci-watch|callers|check-scripts|precommit-ids|review-paths|remote-head|load-parked|fleet-branch|load-ref|tf-gate|hook-surface|ruleset-surface|surfaces|gates|suite|probe-compare|uv-warm|clippy-lines|gate-tools|fleet-scan|hash-diff|gh-identity|yaadgaar-read|comments-list|page)(:|$|-)/,
     "max:judge",
   ],
   [/^workspace$/, "max:infra-writer"],
@@ -615,6 +615,8 @@ async function runOneCore(script, args0, sink) {
     if (!(label in script) && /^infra:gates:/.test(label)) return { status: "ok", reason: "ran", coverage: coverOut(prompt), mutation: mutOut(prompt), security_scan: secOut(prompt) };
     // 9.0.16 (#256): an unscripted suite relay relays null (the program erred: no record, the judge runs the suite)
     if (!(label in script) && /^infra:suite:/.test(label)) return { status: "ok", reason: "ran", suite: null };
+    // 9.0.28 (yaadgaar #263): an unscripted compare relay relays null (the program erred: tool_compare not_run)
+    if (!(label in script) && /^infra:probe-compare:/.test(label)) return { status: "ok", reason: "ran", compare: null };
     // 9.0.26 (#260): an unscripted dep dir baseline relays null (an empty baseline: no dir is mounted)
     if (!(label in script) && /^infra:suite-base$/.test(label)) return { status: "ok", reason: "ran", base: null };
     // 8.9.22 (#150): an unscripted narrow-edit check finds every change on a cited line
@@ -679,6 +681,8 @@ async function runOneCore(script, args0, sink) {
       const m = /plan_dsn\.py'((?: '(?:[^']|'\\'')*')+)/.exec(prompt);
       return { status: "ok", reason: "read", holds: false, lines: [], plan_sha256: null, args: [...m[1].matchAll(/'((?:[^']|'\\'')*)'/g)].map((x) => x[1].replace(/'\\''/g, "'")) };
     }
+    // 9.0.28 (yaadgaar #263): an unscripted backstop scan finds no external program call (a miss: tool_probe stays n/a)
+    if (!(label in script) && /^infra:probe-scan:/.test(label)) return probeScanOut(prompt);
     // 8.10.5 (#176): an unscripted runner config check finds nothing (tests run the real program where it matters)
     if (!(label in script) && /^infra:runner-cfg:/.test(label)) {
       const m = /runner_cfg\.py'((?: '(?:[^']|'\\'')*')+)/.exec(prompt);
@@ -1592,7 +1596,7 @@ export function verifyStub(store) {
 // script's own check (its PROGRAM_SHA256 table entry, 4.0.1) meets the file's. A stub that
 // names a program, or a __raw stub, is left alone.
 export const SCRIPTS_SRC = join(HERE, "..", "scripts");
-export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/max/9.0.27/scripts";
+export const SCRIPTS_DIR = "/home/u/.claude/plugins/cache/mkt/max/9.0.28/scripts";
 const GEN = await import(join(SCRIPTS_SRC, "gen.mjs"));
 // [[program name, sha256 the workflow's PROGRAM_SHA256 table holds]] (4.0.1)
 export const PROGRAMS = Object.entries(GEN.programs(SOURCE));
@@ -1770,6 +1774,8 @@ export const SURFACE_PARTS = [
   ["plan_dsn", "infra:plan-dsn:"],
   // 8.10.5 (#176): the plan's declared runner config (plan surfaces step only)
   ["runner_cfg", "infra:runner-cfg:"],
+  // 9.0.28 (yaadgaar #263): the undeclared-tool backstop (a code round's surfaces step, no wraps_tools only)
+  ["probe_scan", "infra:probe-scan:"],
 ];
 // [label, [[slot (null: the result itself), program, digest keys (null: no digest)]]]
 export const PROGRAM_LABELS = [
@@ -1782,6 +1788,8 @@ export const PROGRAM_LABELS = [
   [/^infra:gates:/, [["coverage", "cover_diff", PROGRAM_KEYS["cover_diff"] || null], ["mutation", "mutants", PROGRAM_KEYS["mutants"] || null], ["security_scan", "sec_scan", PROGRAM_KEYS["sec_scan"] || null]]],
   // 9.0.16 (#256): the suite record's own relay (read lazily)
   [/^infra:suite:/, [["suite", "suite_run", PROGRAM_KEYS["suite_run"] || null]]],
+  // 9.0.28 (yaadgaar #263): the program compare of the probe's sealed fixtures (read lazily)
+  [/^infra:probe-compare:/, [["compare", "scratch_copy", PROGRAM_KEYS["scratch_copy:compare"] || null]]],
   // 9.0.26 (#260): the dep dir baseline (read lazily)
   [/^infra:suite-base$/, [["base", "suite_run", PROGRAM_KEYS["suite_run:baseline"] || null]]],
   [/^infra:path-check:/, [[null, "path_check", K("path_check")]]],
@@ -1966,6 +1974,14 @@ export function fillPrograms(label, r, prompt) {
   if (!hit) return r;
   for (const [slot, name, keys0] of hit[1]) fillSlot(slot ? r[slot] : r, name, keys0, label, prompt);
   return r;
+}
+// 9.0.28 (yaadgaar #263): the args of the prompt's probe_scan.py command, and its output (a miss unless over says)
+export function probeScanArgs(prompt) {
+  const m = /probe_scan\.py'((?: '(?:[^']|'\\'')*')+)/.exec(prompt);
+  return m ? [...m[1].matchAll(/'((?:[^']|'\\'')*)'/g)].map((x) => x[1].replace(/'\\''/g, "'")) : [];
+}
+export function probeScanOut(prompt, over) {
+  return Object.assign({ status: "ok", reason: "read", hits: 0, scanned: 0, oversize: 0, langs: {}, error: null, args: probeScanArgs(prompt) }, over || {});
 }
 // one program output of a stub result (8.0.0 #62 B2: a part of a surfaces step too)
 function fillSlot(o, name, keys0, label, prompt) {

@@ -2025,8 +2025,8 @@ real auto-mode probe (`/max:build-task probe`) on 9.0.15 shows the hook line in 
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.27/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.27/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.28/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.28/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/max/*/scripts`). A `*` there can
@@ -2326,7 +2326,7 @@ base lockfile, so it is not installed and a test that imports it stays red, as b
 **Real-tool probe (9.0.20, yaadgaar #252).** A plan may declare `wraps_tools: [{tool, program}]` (at most 4): the
 external tools its changed program runs. The plan ref seals it in `plan_facts`; dropping a tool in a re-plan is a
 relaxed re-plan. After the code judge approves and every scripted gate and the hook gate pass, and before the commit,
-one read-only agent, `fleet-tool-probe` (`max:judge`, 2 capped agents with its fp-post hasher), runs the changed
+one read-only agent, `fleet-tool-probe` (`max:judge`, 2 capped agents with its fp-post hasher; 3 with the 9.0.28 compare relay), runs the changed
 program with the real tools on 3 to 5 scratch fixtures of ordinary shapes the criteria do not cover (`empty`,
 `declaration_only`, `alt_config`, `large`, `other`). It writes them with `scratch_copy.py put` (under `.fleet-probe/`
 of a scratch copy only, at most 64 KiB and 32 files) and runs them with `scratch_copy.py sandbox-run` under a 300 s
@@ -2337,7 +2337,16 @@ numbers the fixtures `f1`..`fN` by index; the agent's own fixture ids are never 
 `fix_code` (gate `tool_probe`, edge `code.fix`, the code round cap). An absent tool, a terraform-family tool (nothing
 runs), fewer than 3 fixtures that ran (a timed-out fixture did not run), a ref sealed before 9.0.20, or a round after
 update-branch is `not_run` in `gates_not_run`, and the commit goes on. A plan with no `wraps_tools` records the probe
-as `n/a` (9.0.27): not applicable, not in `gates_not_run`. The probe reads output of the code under test,
+as `n/a` (9.0.27): not applicable, not in `gates_not_run`. Since 9.0.28 (yaadgaar #263) a program backs that up:
+`probe_scan.py` (a slot of the code round's surfaces step, no extra agent) counts the changed files of the judged tree
+that call an external program, by a fixed token rule per language, and prints counts only. A hit records the probe as
+`not_run` ("undeclared external program call in N changed file(s)"), in `gates_not_run` and the result warnings, never
+`n/a`; a miss keeps `n/a`. Also since 9.0.28 the probe seals its fixtures and an expected result per fixture
+(`scratch_copy.py seal`: `exit`, `stdout_contains`, `stdout_not_contains`, `stderr_empty`) before its first run, and a
+program compare (`infra:probe-compare:r<m>`, one more capped agent per probe round, `scratch_copy.py compare`) re-runs
+the sealed fixtures in the same sandbox. A mismatch is `fix_code` (gate `tool_compare`); the coder gets the fixture id,
+the expectation key and the sealed expected value, never the output. No seal, fewer than 3 specs, no sandbox or a
+timeout is `tool_compare` `not_run`, never a stop. The probe reads output of the code under test,
 as the held-out runner and the code judge do; ADR-1826 binds relay agents. The engine itself puts none of its text
 into a relay prompt, a digest, the gate log, the run result or the PR body: a code finding's text goes to the coder
 (the next judge gets fixed text), a plan finding's text into the re-plan brief (the log and the result name the
