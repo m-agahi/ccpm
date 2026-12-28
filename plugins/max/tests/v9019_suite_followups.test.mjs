@@ -10,7 +10,7 @@
 //    between the COUNTS markers of suite_run.py (no parse mode in the program).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, readFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HERE, HAVE_PY, SOURCE, ARGS, FP_K1, happy, run, inputsOf, call, spawnSync, suiteOut } from "./harness.mjs";
@@ -147,12 +147,15 @@ function g(cwd, ...a) {
   return r.stdout.trim();
 }
 // a repo whose judged tree holds t.js; node_modules is ignored and exists only in the worktree
+// 9.0.26 (#260): as a symlink to a dir outside the worktree, which suite_run never mounts (skipped: symlink), so the
+// copy still lacks the package, as every copy did before 9.0.26
 function fixture(js) {
   const d = mkdtempSync(join(tmpdir(), "max-9019-"));
   const wt = join(d, "wt");
-  spawnSync("mkdir", ["-p", join(wt, "node_modules", "dep")]);
-  writeFileSync(join(wt, ".gitignore"), "node_modules/\n");
-  writeFileSync(join(wt, "node_modules", "dep", "index.js"), "module.exports = 1\n");
+  spawnSync("mkdir", ["-p", join(d, "ext", "dep"), wt]);
+  writeFileSync(join(wt, ".gitignore"), "node_modules\n");
+  writeFileSync(join(d, "ext", "dep", "index.js"), "module.exports = 1\n");
+  symlinkSync(join(d, "ext"), join(wt, "node_modules"));
   writeFileSync(join(wt, "t.js"), js);
   g(wt, "init", "-q", "-b", "master");
   g(wt, "add", "-A");
@@ -189,6 +192,7 @@ test("9.0.19 #259 item 3 (measured): a REAL node --test run in a copy without th
     assert.equal(spawnSync("node", ["--test", "t.js"], { cwd: f.wt }).status, 0);
     const o = prog([f.wt, f.tree, "node --test t.js", "{}"]).out;
     assert.deepEqual([o.status, o.exit_code, o.passed, o.failed], ["ran", 1, 0, 1], JSON.stringify(o));
+    assert.deepEqual(o.deps.skipped, [{ path: "node_modules", reason: "symlink" }]);
     // the workflow takes it as a red record
     const over = { status: o.status, reason: o.reason, exit_code: o.exit_code, timed_out: o.timed_out, passed: o.passed, failed: o.failed, errors: o.errors };
     const s = retry(happy({ script: { [SUITE(1)]: relay(over), [SUITE("1s")]: relay() } }));

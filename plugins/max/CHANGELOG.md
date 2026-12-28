@@ -1,5 +1,36 @@
 # Changelog
 
+## [9.0.26] - 2026-12-27
+
+### Fixed
+
+- The suite record of a code round gets read-only access to the worktree's ignored dependency dirs (yaadgaar `#260`,
+  Max's ruling "(b) Read-only dep mount"). `scripts/suite_run.py` ran the full test command in a copy that holds
+  tracked files only, so a `node --test` file that imports a package from an ignored `node_modules` gave a red
+  record (tests 1, pass 0, fail 1) while the suite is green in the worktree.
+- A trusted install step (Max approved it after the security reviews of the first 9.0.26 commits): at the start of
+  every build, before any role agent of the build, the new relay `infra:suite-base` runs
+  `suite_run.py baseline <worktree> <plan base>`. It deletes the ignored `node_modules`, `.venv` and `venv` dirs at
+  the repo root and in each package root, installs them from the plan base's lockfiles (`npm ci --ignore-scripts`;
+  `uv sync --frozen --no-install-project --no-build`; other managers `unsupported`) in the suite run's namespace,
+  and prints the full-content digest of each dir installed ok with its root's manifest and lockfile sha256 values
+  (new digest keys `suite_run:baseline`). An install failure gives no baseline entry and never stops the build. npm
+  runs with `--workspaces=false --prefix <work dir>` in a fresh `/tmp` work dir; a project file in any ancestor, or an
+  `npm prefix` that is not the work dir, refuses the install. A package root with a name outside the strict path form
+  is never named in the output (`bad_root_name`). A dep dir is deleted only right before an install that runs; a
+  delete error is recorded (`delete_failed`), never a crash.
+- The suite relay passes `{path: digest}` as the 5th arg. In the run's own namespace each dir is copied onto a tmpfs,
+  remounted read-only, digested again and compared with the baseline; only a matching copy is bound read-only into
+  the copy and over the worktree path, and only when the judged tree holds the same manifests and lockfiles as the base
+  (else `lock_changed`). Every `__pycache__` dir, and a `node_modules` dir's `.cache` and `.vite`, are left out of
+  both the digest and the copy (the copy holds no `.pyc`; `.cache` and `.vite` get a small writable tmpfs in the
+  run). A symlink that leaves the dir (resolved component by component) is refused as
+  `external_link` unless its whole path is one this uid cannot change.
+- The program prints `deps` (`digest`, `mounted`, `skipped`), a new digest key of `suite_run`. The engine's suite
+  record carries `deps.digest` and the mount count, and the 9.0.24 unchanged-tree skip applies only to a held red
+  record with no mounted dir. Red and green semantics and ADR-1838 are unchanged; no gate is weakened (ADR-1822).
+  Limit: a dependency the PR adds is not in the base lockfile, so a test that imports it stays red.
+
 ## [9.0.24] - 2026-12-27
 
 ### Changed

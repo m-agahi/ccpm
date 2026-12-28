@@ -89,6 +89,7 @@ const INFRA_TIER = [
 ["infra:surfaces:", "sonnet"],
 ["infra:gates:", "sonnet"],
 ["infra:suite:", "sonnet"],
+["infra:suite-base", "sonnet"],
 ["infra:uv-warm", "sonnet"],
 ["infra:clippy-lines:", "sonnet"],
 ["infra:replan-", "sonnet"],
@@ -109,7 +110,7 @@ const INFRA_TIER = [
 const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.24";
+const FLEET_VERSION="9.0.26";
 const PLUGIN_NAME="max";
 const REQUIRED_ON_OK={
 "scope-and-plan":["plan_path","criteria","est_diff_lines","new_behaviour","allowed_additions","held_out_examples","tldr","plan_diff","repo_obligations","test_cmd","changed_symbols","change_kind"],
@@ -1576,7 +1577,7 @@ const PROGRAM_SHA256 = {
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
 "state_write": "16a7acb9755f646396e0d4d3646a3bb82e65a2d3d6b82da67d540f3298aad637",
-"suite_run": "c3f727b274917fefbc4848cbfde34265cf3aad0c69d76dbfb636a538d7a0c1f9",
+"suite_run": "ca2ae29d6268e51a0ac02e363c9bcc06907c7ed6059fcb7fd2262a0571f48abd",
 "test_db_decl": "ef9f162cdef75a138e7e7b38d72162cac7eaae245d3e1a4c296c6fc9a96696d9",
 "tf_gate": "247b64e4a6232cad1547e5a3e59d3c93239ad95f639d53926ef66191c779c431",
 "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -1689,6 +1690,7 @@ const PROGRAM_SLOTS=[
 [/^infra:surfaces:/,[["hook_surface","hook_surface"],["ruleset_surface","ruleset_surface"],["pr_convention","pr_convention"],["changed_defs","changed_defs"],["plan_dsn","plan_dsn"],["runner_cfg","runner_cfg"]]],
 [/^infra:gates:/,[["coverage","cover_diff"],["mutation","mutants"],["security_scan","sec_scan"]]],
 [/^infra:suite:/,[["suite","suite_run"]]],
+[/^infra:suite-base$/,[["base","suite_run"]]],
 [/^infra:held-out:write/,[[null,"held_out"]]],
 [/^infra:review-paths:/,[[null,"review_paths"]]],
 [/^infra:precommit-ids/,[[null,"precommit_ids"]]],
@@ -1710,7 +1712,8 @@ const PROGRAM_KEYS={
 "mutants":["status","reason","killed","survived","not_run","budget_hit","args"],
 "sec_scan":["status","reason","findings","args"],
 "clippy_check":["status","reason","findings","args"],
-"suite_run":["status","reason","tree","exit_code","timed_out","passed","failed","errors","args"],
+"suite_run":["status","reason","tree","exit_code","timed_out","passed","failed","errors","deps","args"],
+"suite_run:baseline":["status","reason","tree","dirs","skipped","installs","removed","args"],
 "held_out:write":["sha256","count","per_criterion","dropped","args"],
 "held_out:show":["examples","sha256","store_digest","args"],
 "scratch_copy:which":["tools","args"],
@@ -1816,7 +1819,7 @@ digest:STR,
 },
 held_out:{store_digest:STR,sha256:STR_OR_NULL,count:INT,per_criterion:{type:"object",additionalProperties:INT},dropped:{type:"array",items:{type:"object",properties:{criterion:STR_OR_NULL,index:INT,why:STR}}},examples:{type:"array",items:{type:"object",properties:{criterion_id:STR,given:STR,when:STR,then:STR}}},args:STRS,digest:STR},
 cover_diff:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT}}}},args:STRS,digest:STR},
-suite_run:{status:STR,reason:STR,tree:STR_OR_NULL,exit_code:INT_OR_NULL,timed_out:BOOL,passed:INT_OR_NULL,failed:INT_OR_NULL,errors:INT_OR_NULL,args:STRS,digest:STR},
+suite_run:{status:STR,reason:STR,tree:STR_OR_NULL,exit_code:INT_OR_NULL,timed_out:BOOL,passed:INT_OR_NULL,failed:INT_OR_NULL,errors:INT_OR_NULL,deps:{type:["object","null"],properties:{digest:STR_OR_NULL,mounted:{type:"array",items:{type:"object",properties:{path:STR,digest:STR},required:["path","digest"]}},skipped:{type:"array",items:{type:"object",properties:{path:STR,reason:STR},required:["path","reason"]}}}},dirs:{type:"array",items:{type:"object",properties:{path:STR,digest:STR,manifests:{type:"array",items:{type:"object",properties:{path:STR,sha256:STR},required:["path","sha256"]}}},required:["path","digest"]}},skipped:{type:"array",items:{type:"object",properties:{path:STR,reason:STR},required:["path","reason"]}},installs:{type:"array",items:{type:"object",properties:{path:STR,manager:STR,argv:STRS,locks:{type:"array",items:{type:"object",properties:{path:STR,sha256:STR},required:["path","sha256"]}},exit_code:INT_OR_NULL,status:STR},required:["path","manager","status"]}},removed:STRS,args:STRS,digest:STR},
 clippy_check:{status:STR,reason:STR,findings:{type:"array",items:{type:"object",properties:{path:STR,line:INT,lint:STR}}},args:STRS,digest:STR},
 sec_scan:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT},rule:STR,kind:STR}}},args:STRS,digest:STR},
 mutants:{status:STR,reason:STR_OR_NULL,killed:INT,survived:{type:"array",items:{type:"object",properties:{id:STR,path:STR,line:INT,op:STR,site:STR}}},not_run:INT,budget_hit:BOOL,args:STRS,digest:STR},
@@ -3995,12 +3998,37 @@ const r=await agentT(ic.prompt,agentOpts(ic.opts,label,relayModel(label)));
 const x=r&&r.status==="ok"?r.suite:null;
 return x&&relayDigestOk(x,progKeys("suite_run"),"suite_run")&&canonical(x.args)===canonical(args)&&GATE_STATUS.indexOf(x.status)>=0?x:null;
 }
+async function suiteBaseRelay(label,args,phase){
+const ic=infraCall(
+label,
+INFRA_STEP+"run the fleet suite program once in its baseline mode, as one Bash call with timeout 600000 ms, never in the background. The program itself deletes and reinstalls the worktree's ignored dependency dirs; you change no file. Run nothing else.\n"+
+inputsLine({program:"suite_run"})+
+RUN_EXACT+progCmd("suite_run",args)+"\n"+PRINTS_ONE+printsKeys("suite_run:baseline")+": "+relayAs("base")+". Non-zero exit -> base null.\n"+
+"Return {status: \"ok\", reason, base}.",
+{schema:INFRA_SCHEMA,agentType:JUDGE_AGENT,phase},
+);
+state.agents++;
+state.suites++;
+const r=await agentT(ic.prompt,agentOpts(ic.opts,label,relayModel(label)));
+const x=r&&r.status==="ok"?r.base:null;
+if(!x||!relayDigestOk(x,progKeys("suite_run:baseline"),"suite_run")||canonical(x.args)!==canonical(args)||x.status!=="ok"||x.tree!==args[2]||!Array.isArray(x.dirs))return{};
+const o={};
+for(const d of x.dirs){
+if(!d||typeof d.path!=="string"||typeof d.digest!=="string"||!SHA256_RE.test(d.digest)||!Array.isArray(d.manifests))continue;
+const m={};
+if(d.manifests.some((e)=>!e||typeof e.path!=="string"||typeof e.sha256!=="string"||!SHA256_RE.test(e.sha256)||(m[e.path]=e.sha256)===undefined))continue;
+o[d.path]={digest:d.digest,manifests:m};
+}
+return o;
+}
 function suiteRecord(x,args,tree){
 if(!x||x.status!=="ran"||x.timed_out!==false||!Number.isInteger(x.exit_code))return null;
 if(typeof tree!=="string"||x.tree!==tree||args[1]!==tree||canonical(x.args)!==canonical(args))return null;
 const ints=Number.isInteger(x.passed)&&x.passed>=0&&Number.isInteger(x.failed)&&x.failed>=0&&(x.errors===null||(Number.isInteger(x.errors)&&x.errors>=0));
-if(!ints)return x.exit_code!==0?{tree,exit_code:x.exit_code,passed:null,failed:null,errors:null,command:args[2],source:"suite_run",red:true}:null;
-const rec={tree,exit_code:x.exit_code,passed:x.passed,failed:x.failed,errors:x.errors,command:args[2],source:"suite_run"};
+const d=x.deps&&typeof x.deps==="object"&&typeof x.deps.digest==="string"&&Array.isArray(x.deps.mounted)?x.deps:null;
+const dep={deps:d?d.digest:null,dep_mounts:d?d.mounted.length:null};
+if(!ints)return x.exit_code!==0?Object.assign({tree,exit_code:x.exit_code,passed:null,failed:null,errors:null,command:args[2],source:"suite_run",red:true},dep):null;
+const rec=Object.assign({tree,exit_code:x.exit_code,passed:x.passed,failed:x.failed,errors:x.errors,command:args[2],source:"suite_run"},dep);
 if(x.exit_code!==0||x.failed>0||x.errors>0)return Object.assign(rec,{red:true});
 return x.passed>0?Object.assign(rec,{red:false}):null;
 }
@@ -4013,7 +4041,7 @@ return"exit "+r.exit_code+", "+r.passed+" passed, "+r.failed+" failed, "+(r.erro
 }
 function suiteRetrySame(held,tree,m){
 if(!held||held.round!==m||typeof held.tree!=="string"||!held.tree||typeof tree!=="string"||!tree)return false;
-return!!held.rec&&held.rec.tree===held.tree&&held.rec.red===true&&tree===held.tree;
+return!!held.rec&&held.rec.tree===held.tree&&held.rec.red===true&&held.rec.dep_mounts===0&&tree===held.tree;
 }
 function unruled(findings,rulings){
 const ok=(Array.isArray(rulings)?rulings:[]).filter((x)=>x&&typeof x.id==="string"&&typeof x.reason==="string"&&x.reason.trim()).map((x)=>x.id);
@@ -5897,6 +5925,8 @@ halt("s","needs_human","approved but unresumable: branch has build commits witho
 const policy=(state.policy=ref.policy?stricterPolicy(await policyStep(ws.remoteHost,remoteSlug,resume&&resume.policy),ref.policy,resume?"the run-state's":"the current file"):await policyStep(ws.remoteHost,remoteSlug,resume&&resume.policy));
 const prDraft=()=>mergeAfter!==null||!policy.caps.pr_ready;
 unattendedOn(policy,input);
+const depBase=await suiteBaseRelay("infra:suite-base",["baseline",mainWt,planBase],"Verify");
+gate("infra:suite-base: "+Object.keys(depBase).length+" dep dir(s) installed in the baseline"+(Object.keys(depBase).length?" ("+Object.keys(depBase).sort().join(", ")+")":""));
 if(resume&&Array.isArray(resume.auto_decisions))state.autoDecisions=resume.auto_decisions.concat(state.autoDecisions);
 const freezeRefName="refs/fleet/"+names.taskId+"/freeze";
 let frozenResume=null;
@@ -7621,7 +7651,7 @@ else{
 await resetBuild("gates:r"+rk,["gates-r"+rk],"Code");
 const ga=[mainWt,updRound?upd.base:planBase,h.fingerprint.tree,tc0.command,JSON.stringify(Object.assign({},tc0.env,testEnvFor("gates","gates-r"+rk))),JSON.stringify(frozenFiles)];
 await runGate("infra:gates:r"+rk,[["security_scan","sec_scan",[mainWt,ga[1],ga[2],ga[5],String(planFacts.est_diff_lines),AUDIT_IMAGE]],["coverage","cover_diff",ga.concat([censusCoverTier()])],["mutation","mutants",ga]],"Code");
-const sa=[mainWt,h.fingerprint.tree,String(tc0.command),JSON.stringify(Object.assign({},tc0.env,testEnvFor("cjudge","cjudge-r"+rk)))];
+const sa=[mainWt,h.fingerprint.tree,String(tc0.command),JSON.stringify(Object.assign({},tc0.env,testEnvFor("cjudge","cjudge-r"+rk))),JSON.stringify(depBase||{})];
 sx=await suiteRelay("infra:suite:r"+rk,sa,"Code");
 sRec=suiteRecord(sx,sa,h.fingerprint.tree);
 }
@@ -8491,7 +8521,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "ad473284a87b701710d87a4dbe44d2aae37e5823728da20b7c8530d91f1941cd";
+const RUN_SHA256 = "0d3e88599a5b629c71e1fc2b8d7af7ea49a284489390ec359f394989294789a8";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

@@ -2025,8 +2025,8 @@ real auto-mode probe (`/max:build-task probe`) on 9.0.15 shows the hook line in 
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.24/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.24/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.26/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.26/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/max/*/scripts`). A `*` there can
@@ -2285,9 +2285,43 @@ is converted to `fix_code`; an approve on a run of the judge's own that would cl
 pre-existing failures only) stops at `needs_human`. A run that did not start in the copy (exit 126
 or 127, or a missing-module line from a direct `node --test` or `pytest` run that printed no summary) is `not_run`
 with a fixed reason; any runner summary in the output keeps the run a red record, and a wrapped command (`npm test`,
-make) is `not_run` only on exit 126 or 127. Known cost: the copy holds tracked files only, and a real `node --test`,
-`npm test` or pytest run prints its summary even when a test file cannot load a module. So a repo whose tests need
-ignored `node_modules` or `.venv` gets a RED record from the copy, not `not_run` (the fail-closed trade-off, ADR-1822).
+make) is `not_run` only on exit 126 or 127. A real `node --test`, `npm test` or pytest run prints its summary even
+when a test file cannot load a module, so a module the copy lacks gives a RED record, not `not_run` (the fail-closed
+trade-off, ADR-1822).
+
+**Read-only dep mounts (9.0.26, yaadgaar #260).** The copy holds tracked files only. So that a repo whose tests need
+ignored `node_modules` or `.venv` gets a true record, the dep dirs come from a trusted install step, and the copy reads
+them read-only. At the start of every build (first build, relaunch, resume or re-plan), before any role agent of the
+build, the relay `infra:suite-base` runs `suite_run.py baseline <worktree> <plan base>`:
+
+- it deletes every ignored `node_modules`, `.venv` or `venv` at the repo root and in each package root of the base tree
+  (a dir with a `package.json` or `pyproject.toml`), since an agent may have written it;
+- it installs them again from the lockfiles as they are in the plan base (git objects in a private work dir, never the
+  worktree files): `package-lock.json` gives `npm ci --ignore-scripts`, `uv.lock` gives
+  `uv sync --frozen --no-install-project --no-build` (counted only when uv's log shows the work dir as its root,
+  ADR-1433). npm runs with `--workspaces=false --prefix <work dir>` and counts only when `npm prefix` prints the work
+  dir; the work dir is a fresh dir under `/tmp`, and a project file in any ancestor refuses the install. Yarn, pnpm,
+  bun, poetry and pipenv lockfiles are `unsupported`. No lifecycle script or build backend runs. Each install runs in
+  the suite run's namespace (own user, PID and mount namespace, capabilities dropped, network shared: the bwrap
+  sandbox has none) with an env built from nothing, inside a 420 s deadline;
+- it prints, digest-covered, each install's dir, manager, argv, base lockfile sha256 values, exit code and status, and
+  the full-content digest of each dir installed ok (a sorted walk: path, mode bits, file bytes or symlink target; no
+  mtime). A symlink must resolve, component by component as the kernel does, inside the dir or only through paths
+  this uid cannot change (root-owned paths, `/nix/store`), else the dir is refused (`external_link`). A failed,
+  timed-out or unsupported install leaves no dir and no baseline entry; the build never stops for it.
+
+The suite relay passes `{path: digest}` as the 5th arg, so the record binds to it. In the run's own namespace each dir
+is copied onto a tmpfs, remounted read-only, digested again by re-reading the copy and compared with the baseline;
+only a matching copy is bound read-only into the copy and over the worktree path, so a test cannot write into it. A
+changed dir is skipped as `changed_since_baseline`, one with no entry as `no_baseline`, one whose package root's
+manifest or lockfile differs in the judged tree as `lock_changed`, and the run is as before 9.0.26. Every `__pycache__`
+dir, and a `node_modules` dir's own `.cache` and `.vite`, are left out of both the digest and the copy: an import or a
+tool cache after the baseline changes nothing, the copy holds no `.pyc`, and `.cache` and `.vite` are a small
+writable tmpfs in the run. The baseline deletes a dep dir only right before an install that runs. The record prints `deps`: `{digest, mounted: [{path, digest}], skipped: [{path, reason}]}`, inside the record
+digest, and a held red record with a mounted dir never takes the 9.0.24 unchanged-tree skip. Measured: `npm ci` of a
+433-package lockfile (jest, typescript, eslint, vite, @babel/core; 117 MiB) with an empty cache, plus its digest, in
+2.3 to 2.8 s; the in-namespace copy and digest in about 0.25 s. Limit: a dependency the PR itself adds is not in the
+base lockfile, so it is not installed and a test that imports it stays red, as before 9.0.26.
 
 **Real-tool probe (9.0.20, yaadgaar #252).** A plan may declare `wraps_tools: [{tool, program}]` (at most 4): the
 external tools its changed program runs. The plan ref seals it in `plan_facts`; dropping a tool in a re-plan is a

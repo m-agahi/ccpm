@@ -285,9 +285,26 @@ const READS = {
     "x.exit_code integer": "prog:suite_run:exit_code",
     "x.exit_code number-literal": ["prog:suite_run:exit_code", 2],
     "tree string": PARSED_LOCAL,
+    // 9.0.26 (#260): the read-only dep mounts of the run
+    "x.deps object": "prog:suite_run:deps",
+    "x.deps.digest string": "prog:suite_run:deps.digest",
+    "x.deps.mounted array": "prog:suite_run:deps.mounted",
+  },
+  // 9.0.26 (#260): the dep dir baseline relay (digest-, args- and tree-checked before these reads)
+  suiteBaseRelay: {
+    "x.dirs array": "prog:suite_run:dirs",
+    "d.path string": "prog:suite_run:dirs[].path",
+    "d.digest string": "prog:suite_run:dirs[].digest",
+    "d.digest string-re": "prog:suite_run:dirs[].digest",
+    // security review of 951abcd (2): each dir's base manifests
+    "d.manifests array": "prog:suite_run:dirs[].manifests",
+    "e.path string": "prog:suite_run:dirs[].manifests[].path",
+    "e.sha256 string": "prog:suite_run:dirs[].manifests[].sha256",
+    "e.sha256 string-re": "prog:suite_run:dirs[].manifests[].sha256",
   },
   // 9.0.24 (#261): the retry pass's post-coder tree against the held red record's (suiteHeld: script-built)
-  suiteRetrySame: { "tree string": PARSED_LOCAL, "held.tree string": PARSED_LOCAL, "held.rec.red boolean": PARSED_LOCAL },
+  // 9.0.26 (#260): the held record's dep mount count (suiteRecord: script-built)
+  suiteRetrySame: { "tree string": PARSED_LOCAL, "held.tree string": PARSED_LOCAL, "held.rec.red boolean": PARSED_LOCAL, "held.rec.dep_mounts number-literal": PARSED_LOCAL },
   // 9.0.16: the PR test block's command text (testsBlock before)
   testCmdText: { "testCmd.env object": PARSED_REF },
   // 7.3.0 (#50): a required role key, checked here against its STRICT schema one level down
@@ -1706,7 +1723,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.24\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.24\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.26\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.26\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);

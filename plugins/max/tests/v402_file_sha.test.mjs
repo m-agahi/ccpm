@@ -110,6 +110,8 @@ const SAMPLES = [
   "infra:gates:r1",
   // 9.0.16 (#256): a code round's suite record relay
   "infra:suite:r1",
+  // 9.0.26 (#260): the dep dir baseline relay
+  "infra:suite-base",
   // 8.0.0 (G3): the held-out store write (plan mode)
   "infra:held-out:write",
   "infra:review-paths:v1",
