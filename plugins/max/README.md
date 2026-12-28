@@ -2341,15 +2341,20 @@ as `n/a` (9.0.27): not applicable, not in `gates_not_run`. Since 9.0.28 (yaadgaa
 `probe_scan.py` (a slot of the code round's surfaces step, no extra agent) counts the changed files of the judged tree
 that call an external program, by a fixed token rule per language, and prints counts only. A hit records the probe as
 `not_run` ("undeclared external program call in N changed file(s)"), in `gates_not_run` and the result warnings, never
-`n/a`; a miss keeps `n/a`. Also since 9.0.28 the probe seals its fixtures and an expected result per fixture
+`n/a`; a miss keeps `n/a`. The scan is best-effort and evadable, not a security boundary: it misses aliased or
+built-up calls (`import os as o; o.system`, `getattr(__import__("sub" + "process"), ...)`,
+`require("child_" + "process")`), unlisted languages (`.hs`, ...), Dockerfiles and `package.json` scripts; an
+extension-less file that starts with `#!` counts as a hit. Also since 9.0.28 the probe seals its fixtures and an expected result per fixture
 (`scratch_copy.py seal`: `exit`, `stdout_contains`, `stdout_not_contains`, `stderr_empty`) before its first run, and a
 program compare (`infra:probe-compare:r<m>`, one more capped agent per probe round, `scratch_copy.py compare`) re-runs
 the sealed fixtures in the same sandbox. The seal binds the judged tree, its state lives in the scratch dir (never in
-the copy), and it is once per probe round: nothing runs in the round before it, and the compare reads the round's
-first seal. A change that adds `.fleet-probe` or `.fleet-probe.sealed` is `fix_code`. A mismatch is `fix_code` (gate
+the copy), and it is once per probe round (named by the probe's build dir, which the workflow's reset step makes):
+nothing runs in the round before it, a copy where something already ran is never sealed, and the compare reads the
+round's first seal. A change that adds `.fleet-probe` or `.fleet-probe.sealed` is `fix_code`. A mismatch is `fix_code` (gate
 `tool_compare`); the coder gets the fixture id, the expectation key and the sealed expected value, never the output;
-an output over 1 MiB is a mismatch too. Residual: a probe agent that runs the program with raw Bash outside the given
-commands is not bound by the seal. No seal, fewer than 3 specs, no sandbox or a
+an output over 1 MiB is a mismatch too. A failed seal uses up the round, so that round's compare is `not_run`.
+Residual: a probe agent that runs the program with raw Bash outside the given commands, or removes the round's seal
+state (`rm -r` of the round dir) and seals again with raw Bash, is not bound by the seal. No seal, fewer than 3 specs, no sandbox or a
 timeout is `tool_compare` `not_run`, never a stop. The probe reads output of the code under test,
 as the held-out runner and the code judge do; ADR-1826 binds relay agents. The engine itself puts none of its text
 into a relay prompt, a digest, the gate log, the run result or the PR body: a code finding's text goes to the coder

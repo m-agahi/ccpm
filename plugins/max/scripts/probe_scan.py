@@ -106,7 +106,9 @@ def fleet_git_c(cwd):
 # max 9.0.28 (yaadgaar #263): the real-tool probe's backstop. A plan that declares no wraps_tools gets no probe; this
 # program checks the declaration against the change. It reads the changed blobs of <tree> against <base> (git objects
 # by id, never the worktree files) and counts the changed files whose text calls an external program, by a fixed
-# token rule per language. The rule lives here, never in an agent prompt.
+# token rule per language. The rule lives here, never in an agent prompt. Best-effort and evadable, not a security
+# boundary: an aliased or built-up call (import os as o; o.system, getattr(__import__('sub' + 'process'), ...),
+# require('child_' + 'process')), an unlisted language (.hs, ...), a Dockerfile or package.json scripts are missed.
 #   probe_scan.py <worktree> <base> <tree> <exclude json>
 # <exclude json>: the frozen test files (a test that runs the program is no wrapped tool). Prints
 # {hits, scanned, oversize, langs, error, args, program, digest}: counts only, never a path (a path is coder text).
@@ -158,14 +160,6 @@ RULES = {
     'shell': r'(?s).',
 }
 RULES = {k: re.compile(v.encode()) for k, v in RULES.items()}
-SHEBANG = (
-    (re.compile(rb'^#![^\n]*\b(sh|bash|zsh|dash|ksh|mksh|ash|fish|pwsh)\b[ \t]*(\n|$)'), 'shell'),
-    (re.compile(rb'^#![^\n]*\bpython[0-9.]*\b'), 'python'),
-    (re.compile(rb'^#![^\n]*\b(node|nodejs|deno|bun|tsx|ts-node)\b'), 'js'),
-    (re.compile(rb'^#![^\n]*\bruby\b'), 'ruby'),
-    (re.compile(rb'^#![^\n]*\bperl\b'), 'perl'),
-    (re.compile(rb'^#![^\n]*\bphp\b'), 'php'),
-)
 args = sys.argv[1:]
 if len(args) != 4:
     sys.exit('usage: probe_scan.py <worktree> <base> <tree> <exclude json>')
@@ -193,10 +187,9 @@ def kind(path, head):
         return EXT[low[dot:]]
     if low in SHELL_NAMES:
         return 'shell'
+    # review of #225: an extension-less file that starts with #! is a script of some interpreter: a hit as a shell file
     if dot <= 0 and head.startswith(b'#!'):
-        for rx, k in SHEBANG:
-            if rx.match(head):
-                return k
+        return 'shell'
     return None
 try:
     r = subprocess.run(G + ['diff-tree', '--ignore-submodules=none', '-r', '-z', '--no-renames', '--raw', '--no-abbrev', base, tree], capture_output=True, stdin=subprocess.DEVNULL, timeout=120)

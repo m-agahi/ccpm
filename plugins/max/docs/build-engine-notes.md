@@ -5290,6 +5290,9 @@ person left in the ignored dirs.
 ### 9.0.28 (yaadgaar #263)
 
 ```text
+The first part of this block describes the first cut (39ce16c). Its seal marker in the copy (.fleet-probe.sealed,
+"put refuses after the marker", seal <wt> <tmp> <specs>, args [wt, tmp]) is superseded by the reviews below: the
+seal state is in the scratch dir, seal takes <wt> <tree> <tmp> <specs>, and its args are [wt, tree, tmp].
 probe_scan.py <worktree> <base> <tree> <exclude json>: fleet_gitdir, then diff-tree -r -z --no-renames --raw
 --no-abbrev base tree; a deleted entry, a non-100xxx mode (symlink, submodule) or an excluded path is skipped. Kind:
 EXT by the lower-case extension, SHELL_NAMES (makefile, gnumakefile, justfile), or for an extension-less name a
@@ -5319,7 +5322,7 @@ digest}.
 Reviews of 39ce16c: seal <wt> <tree> <tmp> <specs>: tree_reserved (git ls-tree of .fleet-probe and
 .fleet-probe.sealed) refuses; the copy's index must equal tree (diff-index --cached --quiet); the seal digest binds
 tree (seal_digest(specs, files, tree), a tree file in the seal dir); the state is <scratch>/probe-sealed/<copy name>
-and, with FLEET_PROBE_ROUND (32 hex), <scratch>/probe-round-<tok>/ (mkdir exclusive) /seal, each O_EXCL|O_NOFOLLOW,
+and <scratch>/probe-round-<tok>/ (mkdir exclusive) /seal, each O_EXCL|O_NOFOLLOW,
 read back only when it names an existing probe-seal dir. run and sandbox-run refuse while the round has no seal;
 sandbox-run refuses a copy with .fleet-probe/ and no copy state; put refuses a sealed copy. compare <wt> <rev> <tree>
 <seal> <round> <env>: round_sealed must equal seal; the seal's tree must equal <tree>; tree_reserved -> not_run;
@@ -5329,10 +5332,20 @@ mismatch {key output_size, index null, expected OUT_CAP}. probe_scan.py reads th
 (a feeder thread, the output parsed as it comes; an oversize blob's first 256 bytes, the rest skipped). surfaces():
 p.soft (probe_scan): got(slot) returns the slot on a not-ok status; got.end() does not stop when only soft slots are
 null. buildFromRef: h.changed paths ^\.fleet-probe(\.sealed)?(/|$) -> tool_probe failed and a fixed fix_code finding
-before toolProbe. toolProbe: tok = sha256Hex(nonce + ":tool-probe:" + rk)[0:32] in scratch_copy_cmd and seal_cmd
-(seal_cmd = progCmd(seal, worktree, code_tree) with the variable before python3); the seal args are [worktree,
+before toolProbe. toolProbe: tok (see the review of 94db263 below); seal_cmd = progCmd(seal, worktree, code_tree); the seal args are [worktree,
 code_tree, tmp]; probeCompare passes tok as the 5th arg. COMPARE_KEYS gains output_size (coder text: "the output was
 over <n> bytes").
+Review of #225: probe_scan.py counts any extension-less file that starts with #! as a shell hit (no shebang table);
+it is best-effort and evadable, not a security boundary (aliased or built-up calls, unlisted languages, Dockerfile and
+package.json scripts are missed). tree_files refuses a file over PUT_MAX and more than PUT_FILES files. probeCompare
+gives not_run when a ran relay holds fewer results than sealed fixtures or fewer than COMPARE_MIN matches. A failed
+seal still uses up the round (its probe-round dir is made first), so that round's compare is not_run.
+Security review of 94db263: launch(..., cap) reads cap + 1 raw bytes per stream and returns over (bytes > cap) as a
+6th value; compare uses it. round_tok(scratch): the dirs build/<n>/tool-probe-r<m> under <scratch>, sorted, joined by
+newlines, sha256, first 32 hex (None when none); an env FLEET_PROBE_ROUND off [0-9a-f]{32} or off that id exits 2. The
+engine's tok = sha256Hex("build/" + safeName(nonce) + "/" + k)[0:32]; no variable on the probe's commands. run and
+sandbox-run: the round gate, then the copy gate (.fleet-probe/ and no copy seal) for both; an unsealed copy's run
+writes <scratch>/probe-ran/<copy name>. seal refuses a copy with a run record and refuses with no active round.
 toolProbe returns {code, plan, ids, seal, env, k, tok} once its agent ran (null on the early not_run returns); seal is
 the reply's seal when digest-checked, args[0] the worktree, fixtures == fixtures.length and 0 <= count <= that.
 probeCompare(pr, rk, worktree, planBase, codeTree): no seal or count < 3 -> tool_compare not_run with no agent; else

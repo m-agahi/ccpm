@@ -85,7 +85,7 @@ Shape:
     "seal": "<printed>",
     "fixtures": 3,
     "count": 3,
-    "args": ["<worktree>", "<tmp>"],
+    "args": ["<worktree>", "<code_tree>", "<tmp>"],
     "program": { "name": "scratch_copy", "sha256": "<printed>" },
     "digest": "<printed>",
     "file_sha256": "<sha256sum line>"
