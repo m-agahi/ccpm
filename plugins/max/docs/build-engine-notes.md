@@ -5239,6 +5239,9 @@ the plan_path, planner-wrote, test_cmd, criterion test-args and scope halts, the
 count; format-plan's infra gets the note; hookGate(what, paths, surface, rs, counts) names other paths by count.
 commitPlanAndRef ctx.withheld (replan passes who === "tool-probe"): stage-plan's infra note, the commit-plan halt
 reason, the dirty paths and the sealed line's plan_path. replan()'s IaC autoDecide names a count.
+Third review of #223: fmtOther and ff.refused give "<n> path(s)" under wh; infra:replan-reset gets the note, and its
+head / superseded_head are quoted only when they match SHA_RE (else "(withheld)") in a tool-probe re-plan; the
+commit-plan digest-mismatch halt quotes WITHHELD_TOKEN for r.plan_commit under ctx.withheld.
 buildFromRef: probeNa = !wrapsTools && "wraps_tools" in pf; then state.gates.tool_probe status PROBE_NA ("n/a",
 not in GATE_STATUS) and gate "gate tool_probe: n/a (...)"; gatesNotRun skips a gate whose round status is n/a.
 fleetSize.est_agents += 2 * (max(0, floor(est_rounds)) + 1) when planFacts.wraps_tools (est_rounds not a number: 1).

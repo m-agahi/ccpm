@@ -5527,14 +5527,14 @@ const ff=fmt.format;
 requireProgram(ff,"format_files",fmtLabel);
 if(!relayDigestOk(ff,progKeys("format_files"),"format_files")||!strsOf(ff.files)||!Array.isArray(ff.hook_failures)||!strsOf(ff.base_red))
 halt("s","failed",fmtLabel+": the relayed format result"+NOT_DIGEST,"contract");
-if(ff.refused.length)halt("s","needs_human",fmtLabel+": hook config, a hook entry or a symlinked path differs from HEAD: "+logPath(ff.refused.join(", "))+" ("+(wh||ff.note)+")","hooks");
+if(ff.refused.length)halt("s","needs_human",fmtLabel+": hook config, a hook entry or a symlinked path differs from HEAD: "+(wh?ff.refused.length+" path(s)":logPath(ff.refused.join(", ")))+" ("+(wh||ff.note)+")","hooks");
 if(ff.note==="pre-commit is not installed")halt("s","needs_human",fmtLabel+": pre-commit is not installed; the plan doc cannot run the repo's hooks","hooks");
 if(ff.fix_timeout||!ff.stable||ff.hook_failed)
 halt("s","needs_human",fmtLabel+": the repo's hooks "+(ff.fix_timeout?"ran out of time":!ff.stable?"still rewrite the plan after 3 runs":"fail on the plan doc")+" ("+ff.runs+" run(s)): "+(wh||ff.hook_head),"hooks");
 if(ff.base_red.length)gate("warning: hooks red at the plan base, not caused by the plan doc: "+ff.base_red.join(", "));
 const fmtOther=fmt.changed_paths.map((x)=>normPath(String(x))).filter((x)=>x!==planPath);
 if(fmtOther.length)
-halt("s","needs_human",fmtLabel+": the hooks changed paths other than the plan: "+logPath(fmtOther.join(", "))+" (never committed; clean the worktree)","scope");
+halt("s","needs_human",fmtLabel+": the hooks changed paths other than the plan: "+(wh?fmtOther.length+" path(s) ("+wh+")":logPath(fmtOther.join(", ")))+" (never committed; clean the worktree)","scope");
 gate(fmtLabel+": "+(ctx.withheld?WITHHELD_NOTE:fmt.reason||"hooks run on "+planPath));
 const dc=fmt.dsn_check;
 requireProgram(dc,"plan_dsn",fmtLabel);
@@ -5681,7 +5681,7 @@ if(ctx.onRefWrite&&r&&r.status==="ok")ctx.onRefWrite();
 if(r.status!=="ok")halt("s",r.status==="failed"?"failed":"needs_human",label+" returned "+r.status+": "+((ctx.withheld&&WITHHELD_NOTE)||r.reason||"no reason"));
 requireProgram(r,"plan_ref_write",label,"failed","commit");
 if(typeof r.plan_commit!=="string"||!SHA_RE.test(r.plan_commit)||r.plan_base!==ctx.planBase||typeof r.tag_sha!=="string"||!SHA_RE.test(r.tag_sha)||!Array.isArray(r.dirty)||!relayDigestOk(r,progKeys("plan_ref_write"),"plan_ref_write"))
-halt("s","failed",label+": the relayed plan commit, base and tag object do not match the program's digest ("+JSON.stringify(r.plan_commit===undefined?null:r.plan_commit)+")","commit");
+halt("s","failed",label+": the relayed plan commit, base and tag object do not match the program's digest ("+(ctx.withheld?WITHHELD_TOKEN:JSON.stringify(r.plan_commit===undefined?null:r.plan_commit))+")","commit");
 if(r.dirty.length)halt("s","needs_human",label+": the worktree is not clean after the plan doc left it: "+(ctx.withheld?r.dirty.length+" path(s) ("+WITHHELD_NOTE+")":logPath(r.dirty.join(", "))),"scope");
 if(r.reused===true)gate("reused plan commit "+r.plan_commit+": the plan doc is unchanged; no new commit");
 if(ctx.retire){
@@ -6704,9 +6704,14 @@ replan_worktree:replanWt,
 }),
 "Re-plan",
 INFRA_AGENT,
+undefined,
+undefined,
+undefined,
+who==="tool-probe"?WITHHELD_NOTE:undefined,
 );
-if(rs.head!==ref.plan_base)halt("s","failed","infra:replan-reset left "+lay.branch+" at "+rs.head+", not "+ref.plan_base);
-if(rs.superseded_head!==ctx.expectedHead)halt("s","needs_human","infra:replan-reset: superseded_head "+logPath(rs.superseded_head)+" is not "+ctx.expectedHead);
+const hv=(x)=>(who!=="tool-probe"||(typeof x==="string"&&SHA_RE.test(x))?x:"(withheld)");
+if(rs.head!==ref.plan_base)halt("s","failed","infra:replan-reset left "+lay.branch+" at "+hv(rs.head)+", not "+ref.plan_base);
+if(rs.superseded_head!==ctx.expectedHead)halt("s","needs_human","infra:replan-reset: superseded_head "+logPath(hv(rs.superseded_head))+" is not "+ctx.expectedHead);
 gate("re-plan "+n+": old head "+ctx.expectedHead+" saved as "+superseded+"; "+lay.branch+" reset to "+ref.plan_base+"; new plan "+newHead+" off the branch");
 const hist=pc.full.history;
 gate("cumulative: run "+hist.runs+", re-plans "+hist.replans+", agents "+hist.agents);

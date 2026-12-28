@@ -207,6 +207,34 @@ test("9.0.25 #264 N2 (second review of #223): a failing hook or a failed format-
   }
 });
 
+// third security review of #223: worktree-derived paths (files the re-planner wrote, names it chose) and the reset's claims
+test("9.0.25 #264 N2 (third review of #223): an extra file the re-planner wrote, named with a marker, stops the format step; the name is not quoted", async () => {
+  for (const [what, over] of [["changed_paths", { changed_paths: [".fleet-x/" + MARK + ".md"] }], ["refused", null]]) {
+    const p = probeReplan({ status: "ok", reason: "fine", verdict: "approve", routed_findings: [] });
+    p["infra:format-plan:replan"] = over
+      ? (prompt) => Object.assign({ status: "ok", reason: "formatted" }, over, { changed_paths: [inputsOf(prompt).plan_path].concat(over.changed_paths) })
+      : (prompt) => {
+          const i = inputsOf(prompt);
+          return { status: "ok", reason: "formatted", changed_paths: [], format: { ran: true, note: MARK, runs: 1, stable: true, files: [i.plan_path], changed: [], refused: [MARK + "/link"], purged: 0, purged_paths: [], frozen_changed: [], frozen_map: null, hook_failed: false, hook_failures: [], hook_head: "", hook_sha256: "", hook_timeout: [], fix_timeout: false, unknown_hooks: [], base_red: [], checked_hooks: [], default_hooks: [], check_notes: [] } };
+        };
+    const out = await run(p, ARGS);
+    assert.equal(out.result.status, "needs_human", what + ": " + out.result.reason);
+    assert.equal(out.result.stop_gate, what === "refused" ? "hooks" : "scope", what);
+    assert.match(out.result.reason, /1 path\(s\)/, what);
+    noMark(out, what);
+  }
+});
+
+test("9.0.25 #264 N2 (third review of #223): the re-plan reset's reason and claimed heads are not quoted after a probe re-plan", async () => {
+  for (const reply of [{ status: "failed", reason: MARK }, (pr) => ({ status: "ok", reason: MARK, head: MARK, superseded_head: inputsOf(pr).expected_head }), (pr) => ({ status: "ok", reason: MARK, head: PB, superseded_head: MARK })]) {
+    const p = probeReplan({ status: "ok", reason: "fine", verdict: "approve", routed_findings: [] });
+    p["infra:replan-reset"] = reply;
+    const out = await run(p, ARGS);
+    assert.ok(out.result.status === "needs_human" || out.result.status === "failed", out.result.status + ": " + out.result.reason);
+    noMark(out, "replan-reset");
+  }
+});
+
 test("9.0.25 #264 N2: the README and notes no longer claim the text reaches the coder or the re-planner only", () => {
   const readme = readFileSync(join(HERE, "..", "README.md"), "utf8");
   assert.ok(!readme.includes("a plan finding's text the re-planner and its audit only"), "the inaccurate claim is gone");

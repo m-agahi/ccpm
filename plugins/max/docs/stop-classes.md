@@ -197,10 +197,10 @@ three stops that return without `halt` are listed after the table.
 | 157 | `planAndAudit` | - | judgment | "changed_symbols misses or misplaces occurrences" | the caller map is incomplete after the re-plan rounds (a narrower scope is a human choice) |
 | 158 | `planAndAudit` | - | safety | fmtLabel + " returned no changed_paths list" | relay contract: a required field is missing or malformed |
 | 159 | `planAndAudit` | contract | safety | fmtLabel + ": the relayed format result" + NOT_DIGEST | relay digest or args mismatch: the copy may be altered |
-| 160 | `planAndAudit` | hooks | safety | fmtLabel + ": hook config, a hook entry or a symlinked path differs from HEAD: " + logPath(ff.refused.join(",  | hook surface or hook run (hook rule) |
+| 160 | `planAndAudit` | hooks | safety | fmtLabel + ": hook config, a hook entry or a symlinked path differs from HEAD: " + (wh ? ff.refused.length + " | hook surface or hook run (hook rule) |
 | 161 | `planAndAudit` | hooks | safety | fmtLabel + ": pre-commit is not installed; the plan doc cannot run the repo's hooks" | hook surface or hook run (hook rule) |
 | 162 | `planAndAudit` | hooks | safety | fmtLabel + ": the repo's hooks " + (ff.fix_timeout ? "ran out of time" : !ff.stable ? "still rewrite the plan  | hook surface or hook run (hook rule) |
-| 163 | `planAndAudit` | scope | safety | fmtLabel + ": the hooks changed paths other than the plan: " + logPath(fmtOther.join(", ")) + " (never committ | a path outside the scope fence, or the plan doc in the diff (scope rule) |
+| 163 | `planAndAudit` | scope | safety | fmtLabel + ": the hooks changed paths other than the plan: " + (wh ? fmtOther.length + " path(s) (" + wh + ")" | a path outside the scope fence, or the plan doc in the diff (scope rule) |
 | 164 | `planAndAudit` | contract | safety | fmtLabel + ": the relayed dsn_check" + NOT_DIGEST | relay digest or args mismatch: the copy may be altered |
 | 165 | `planAndAudit` | contract | safety | fmtLabel + ": plan_dsn ran on other arguments (" + JSON.stringify(dc.args === undefined ? null : dc.args) + ") | a role, program or agent identity or contract mismatch |
 | 166 | `planAndAudit` | db | safety | "plan doc holds a test DSN URL" | a DSN in the plan doc (DSN rule) |
@@ -213,7 +213,7 @@ three stops that return without `halt` are listed after the table.
 | 173 | `commitPlanAndRef` | - | safety | stLabel + ": " + planSectionsProblem(st.plan_hash) | not clearly mechanical, judgment or transient (conservative default) |
 | 174 | `commitPlanAndRef` | scope | safety | stLabel + ": plan doc changed after audit: " + stagedSha + ", audited " + ctx.auditedSha | a path outside the scope fence, or the plan doc in the diff (scope rule) |
 | 175 | `commitPlanAndRef` | - | safety | label + " returned " + r.status + ": " + ((ctx.withheld && WITHHELD_NOTE) \|\| r.reason \|\| "no reason") | a step reported failed or needs_human; cause unknown |
-| 176 | `commitPlanAndRef` | commit | safety | label + ": the relayed plan commit, base and tag object do not match the program's digest (" + JSON.stringify( | relay digest or args mismatch: the copy may be altered |
+| 176 | `commitPlanAndRef` | commit | safety | label + ": the relayed plan commit, base and tag object do not match the program's digest (" + (ctx.withheld ? | relay digest or args mismatch: the copy may be altered |
 | 177 | `commitPlanAndRef` | scope | safety | label + ": the worktree is not clean after the plan doc left it: " + (ctx.withheld ? r.dirty.length + " path(s | a path outside the scope fence, or the plan doc in the diff (scope rule) |
 | 178 | `commitPlanAndRef` | - | safety | "infra:verify-plan-commit" + sfx + ": the sealed plan's open decisions are " + odState(sections) + ", the stag | not clearly mechanical, judgment or transient (conservative default) |
 | 179 | `verifyPlanCommit` | commit | safety | label + ": " + problem + "; the plan commit " + w.plan_commit + " and ref " + refName + " stay unverified (bui | plan-ref trust: the plan commit or ref is not the sealed one |
@@ -409,8 +409,8 @@ three stops that return without `halt` are listed after the table.
 | 369 | `reviewStep` | review | safety | "sweep unit " + (um && um.unit != null ? um.unit : "?") + " not measured (" + (um && um.mutation != null ? um. | the review state does not match the pushed head, or a review role broke its contract |
 | 370 | `replan` | - | safety | who + " verdict plan_wrong without a plan finding" | a judge broke its verdict contract |
 | 371 | `replan` | - | safety | "infra:replan-worktree is at " + rw.head + ", not " + ref.plan_commit | a ref or head is not the expected one |
-| 372 | `replan` | - | safety | "infra:replan-reset left " + lay.branch + " at " + rs.head + ", not " + ref.plan_base | a ref or head is not the expected one |
-| 373 | `replan` | - | safety | "infra:replan-reset: superseded_head " + logPath(rs.superseded_head) + " is not " + ctx.expectedHead | a ref or head is not the expected one |
+| 372 | `replan` | - | safety | "infra:replan-reset left " + lay.branch + " at " + hv(rs.head) + ", not " + ref.plan_base | a ref or head is not the expected one |
+| 373 | `replan` | - | safety | "infra:replan-reset: superseded_head " + logPath(hv(rs.superseded_head)) + " is not " + ctx.expectedHead | a ref or head is not the expected one |
 | 374 | `dbDsn` | db | safety | "internal: no test database " + db + " in " + state.db.name | test database or DSN rule |
 | 375 | `dbDispatch` | db | safety | label + " returned " + r.status + ": " + (r.reason \|\| "no reason") | test database or DSN rule |
 | 376 | `testDbCiCheck` | db | safety | label + ": the relayed " + DB_DECL_FILE + " read has no usable ci_db (the CI database images)" | test database or DSN rule |

@@ -2313,7 +2313,8 @@ each planner, plan-audit and plan-sweep reply is rewritten as it arrives (its `r
 off-list status, verdict, enum value or role file ref replaced by `(withheld)`); finding text gives counts and the
 plan's own criterion ids only; planner values the engine used to quote (`test_cmd`, `plan_path`, scope and IaC paths,
 `component`, symbols, test args, estimates) give counts or fixed text; the format, stage and commit steps' reasons and
-the hook output head are withheld. Accepted exposure: the re-plan's own plan content, which the user confirms and the
+the hook output head are withheld; path lists read from the re-plan worktree (paths the format step's hooks changed
+or refused, dirty paths after the commit) give a count; the re-plan reset's reason and claimed heads are withheld. Accepted exposure: the re-plan's own plan content, which the user confirms and the
 PR shows as in any re-plan: `tldr`, `plan_diff`, the criteria, the plan doc (its Open decisions included), `plan_path`,
 `test_cmd`, the scope paths and the sealed plan ref; and the ruleset names, hook ids and hook-surface paths the engine
 reads from the repo itself. The same class holds for a code-judge `plan_wrong`, which this filter does not cover. It can only add red. Known limit: the trigger is the planner's declaration, which plan-audit checks; an
