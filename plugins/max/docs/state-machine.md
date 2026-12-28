@@ -140,10 +140,11 @@ Every `edge()` call, in source order, with the round the site passes.
 | 28 | `buildFromRef` | `code.aug` | `1` | no |
 | 29 | `buildFromRef` | `code.fix` | `m` | yes |
 | 30 | `buildFromRef` | `code.fix` | `m` | yes |
-| 31 | `buildFromRef` | `replan.judge` | `1` | no |
-| 32 | `buildFromRef` | `code.fix` | `m` | yes |
-| 33 | `buildFromRef` | `commit.hook` | `m` | yes |
-| 34 | `buildFromRef` | `replan.build` | `++state.loop.replans` | no |
+| 31 | `buildFromRef` | `code.fix` | `m` | yes |
+| 32 | `buildFromRef` | `replan.judge` | `1` | no |
+| 33 | `buildFromRef` | `code.fix` | `m` | yes |
+| 34 | `buildFromRef` | `commit.hook` | `m` | yes |
+| 35 | `buildFromRef` | `replan.build` | `++state.loop.replans` | no |
 
 ## Round loops and what is not an edge
 

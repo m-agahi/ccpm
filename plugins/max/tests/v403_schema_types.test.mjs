@@ -174,6 +174,9 @@ const PARSED_ROUND = "parsed: the script's round snapshot (or a parked findings.
 const PARSED_ARGS = "parsed: the workflow args";
 const PARSED_LOCAL = "parsed: a script-built value";
 const TC = "parsed: scratch_copy.py which output, read only after relayDigestOk, the program pin and the exact args";
+// 9.0.28 (#263)
+const SEAL_P = "parsed: scratch_copy.py seal output, read only after the program pin and relayDigestOk";
+const CMP_P = "parsed: scratch_copy.py compare output, read only after relayDigestOk, the exact args and the seal";
 const PARSED_LOOP = "parsed: a loop record (run-state, plan checkpoint or sealed ref history), checked by its codec";
 // 8.10.0 (#113): the engine split seam
 const PARSED_SEAM = "parsed: the other workflow file's envelope or answer (a JSON clone of script-built values)";
@@ -362,6 +365,19 @@ const READS = {
     "tc object": "role:fleet-tool-probe:tool_check", "tc array": "parsed: a guard that refuses an array tool_check (the schema types it object)",
     "tc.tools object": TC, "tc.tools array": TC, "tc.tools[n] boolean": [TC, 2],
     "fx array": "role:fleet-tool-probe:fixtures", "f object": "role:fleet-tool-probe:fixtures[]", "f.id string": "role:fleet-tool-probe:fixtures[].id", "f.finding string": "role:fleet-tool-probe:fixtures[].finding",
+    // 9.0.28 (#263): the seal (scratch_copy.py seal output); its fields are read only after its digest and pin check
+    "sl object": "role:fleet-tool-probe:seal", "sl array": "parsed: a guard that refuses an array seal (the schema types it object)",
+    "sl.seal string": SEAL_P, "sl.seal string-re": SEAL_P, "sl.args array": SEAL_P, "sl.args.length number-literal": SEAL_P, "sl.count integer": SEAL_P,
+  },
+  // 9.0.28 (#263): the program compare relay; read only after its digest, args and seal checks (the && chain)
+  probeCompare: {
+    "x object": "parsed: a guard (the compare relay slot; its digest, args and seal are checked next)", "x array": "parsed: a guard that refuses an array compare relay",
+    "x.results array": CMP_P, "x.results.length number-literal": CMP_P, "e object": CMP_P, "e.failed array": CMP_P, "f object": CMP_P, "f.index integer": CMP_P, "f.expected integer": CMP_P,
+  },
+  // 9.0.28 (#263): the backstop scan slot; read only after its digest and args checks
+  probeScanGate: {
+    "x object": "parsed: a guard (the probe_scan slot; its pin, digest and args are checked next)", "x array": "parsed: a guard that refuses an array probe_scan slot",
+    "x.error string": "parsed: probe_scan error, after its digest and args checks", "v integer": "parsed: probe_scan hits, scanned and oversize, after its digest and args checks",
   },
   testCmdProblem: {
     "cmd string": SP + "test_cmd.command",
@@ -1739,7 +1755,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.27\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.27\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.28\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.28\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);

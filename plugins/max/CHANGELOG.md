@@ -1,5 +1,62 @@
 # Changelog
 
+## [9.0.28] - 2026-12-28
+
+### Added
+
+Two additions to the real-tool probe (yaadgaar `#263`, ADR-1867). Both can only add a loop-back or a `not_run`. Neither
+clears a stop, turns red into green or stops a run, and no gate gets weaker (ADR-1822).
+
+- The backstop for an undeclared `wraps_tools`. A new program, `probe_scan.py`, reads the changed blobs of the judged
+  tree against the base tip (git objects by id; after update-branch the PR's own change; frozen test files left out)
+  and counts the files that call an external program, by a fixed token rule per language: Python, JS/TS, Go, Rust,
+  JVM, Ruby, PHP, Perl, C/C++, C#, Swift, Lua, Elixir, and every changed shell file (by extension, a sh-family
+  shebang, a Makefile or a justfile). An oversize code blob is a hit; an unknown extension is not scanned. It prints
+  counts only (`hits`, `scanned`, `oversize`, `langs`, `error`), never a path, under its digest. It runs as one more
+  slot of the code round's surfaces step, and only when the plan declares no wrapped tool, so it costs no agent (one
+  `git cat-file --batch` reads every blob; an extension-less file that starts with `#!` counts as a hit). It is
+  best-effort and evadable, not a security boundary: it misses aliased or built-up calls (`import os as o; o.system`,
+  `getattr(__import__("sub" + "process"), ...)`, `require("child_" + "process")`), unlisted languages (`.hs`, ...),
+  Dockerfiles and `package.json` scripts. Its slot is soft: a non-zero exit of the scan alone never stops the step. A hit
+  records `tool_probe` as `not_run` ("undeclared external program call in N changed file(s); ..."), never `n/a`: it is
+  in `gates_not_run` (which the PR body states) and in the result `warnings`. A miss keeps 9.0.27's `n/a`. A relay off
+  its digest or a git error is `not_run` too.
+- Program-compared fixtures beside the judge-class probe. The probe seals its fixtures before its first run with the
+  new `scratch_copy.py seal`: the `.fleet-probe/` files and one spec per fixture (`{argv, expect}`; `expect` holds
+  `exit` (an int, `"zero"` or `"nonzero"`), `stdout_contains`, `stdout_not_contains` and `stderr_empty`) go to a seal
+  dir the sandbox hides, under a digest that binds the judged tree too. The seal state lives in the scratch dir, never
+  in the copy, and is keyed to the probe round. The round is the workflow's own program step: the `build_dir.py`
+  reset before the probe agent leaves exactly `build/<nonce>/tool-probe-r<m>` (every later reset deletes it), and
+  `scratch_copy.py` names the round by it, never by a caller variable (a `FLEET_PROBE_ROUND` the caller sets must name
+  that round, else exit 2). `run` and `sandbox-run` refuse before the round's seal and in an unsealed copy that holds
+  `.fleet-probe/`; a run in an unsealed copy is recorded and that copy can never be sealed; there is no seal outside a
+  round; a second seal in the round refuses; `put` refuses in a sealed copy; the compare reads the round's first seal
+  only. A change that adds or edits `.fleet-probe` or
+  `.fleet-probe.sealed` (the hasher's changed list) is a `fix_code` finding with fixed text before the probe runs. A
+  new relay, `infra:probe-compare:r<m>` (one attempt, sonnet), runs `scratch_copy.py compare`: a fresh copy of the
+  judged tree, the sealed files checked against the seal digest and put back through dir fds (no symlink followed, no
+  file overwritten), each fixture with an `expect` run once through the `sandbox-run` checks and sandbox (100 s each,
+  500 s in all; the child's files capped at 64 MiB, at most 1 MiB (bytes, decided before decoding) of each stream
+  read; an output over the cap, or one the program cannot hold, is a mismatch of that fixture, key `output_size`), and
+  compared. The program prints fixture ids, fixed result words, the expectation key and index that failed and the
+  sealed expected value, never output of the code under test (ADR-1826). A mismatch is a `fix_code` finding (gate
+  `tool_compare`, the code round cap): the coder gets the engine fixture id, the key and the sealed expected value;
+  the next judge and the gate line get the id and the key only. A probe plan finding still re-plans first, with no
+  compare. No seal, fewer than 3 specs, no sandbox, a timeout or an unusable relay is `tool_compare` `not_run` in
+  `gates_not_run`, never a stop. Residual: the binding holds for the commands the workflow gives the probe; a probe
+  agent that runs the program with raw Bash outside them, deletes its own build dir, or removes the round's seal state
+  with `rm -r` and seals again with raw Bash, is not stopped by it. A failed seal uses up the round, so that round's
+  compare is `not_run` (the same
+  agent writes the specs, so the worst case is a weak spec, which can only cost a loop-back the compare would add).
+
+### Changed
+
+- `scratch_copy.py`: the checks and the launch of `run` and `sandbox-run` are functions (`checked_path`, `launch`)
+  that `compare` shares; their refusals and output are unchanged.
+- The probe role takes `seal_cmd` and returns `seal`. Its role pin moves.
+- Agents: a plan with `wraps_tools` runs one more capped agent per probe round (the compare relay), so the round
+  reserve and `fleet_size.est_agents` count 3 per code round, not 2. A plan with no `wraps_tools` runs no extra agent.
+
 ## [9.0.27] - 2026-12-28
 
 ### Fixed

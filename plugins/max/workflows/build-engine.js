@@ -89,6 +89,7 @@ const INFRA_TIER = [
 ["infra:surfaces:", "sonnet"],
 ["infra:gates:", "sonnet"],
 ["infra:suite:", "sonnet"],
+["infra:probe-compare:", "sonnet"],
 ["infra:suite-base", "sonnet"],
 ["infra:uv-warm", "sonnet"],
 ["infra:clippy-lines:", "sonnet"],
@@ -111,7 +112,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.27";
+const FLEET_VERSION="9.0.28";
 const PLUGIN_NAME="max";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -559,6 +560,7 @@ results:{type:["array","null"],items:{type:"object",properties:{criterion:STR,in
 }),
 "fleet-tool-probe":roleSchema({
 tool_check:{type:["object","null"]},
+seal:{type:["object","null"]},
 fixtures:{
 type:"array",
 items:{
@@ -1475,6 +1477,7 @@ const PROGRAM_SHA256 = {
 "pr_state": "5d25129e1129ac33a5e1e211af5b2a75e71037e7af2e7f5de4035907733e8ed2",
 "pr_test_block": "f730c6c6eb3daaafcae5e245d2d11d244b17ce743a2d31698a6965503c94ba81",
 "precommit_ids": "2246975462db6e010d2d137249c7123223b233dd4d4cb4ae28a6a250adbaef4e",
+"probe_scan": "75f8ef6c64f5501bf54dd96c93f7c5379fe24f3e2d32d8ad5675898d5d17d9b6",
 "purge": "6b5c7741f6dcb5732e337ab18cb3a8d7028de06802a878418ba4a2166e248dc9",
 "push": "685c69df4d734dc32594b19b8457a7bcb9623ea9a93c2a42ce9d0bceeb77b07a",
 "read_state": "ef0535331dcd9061429a10559dc8d38ba06be5a92d851b9814b09075154d5f35",
@@ -1485,7 +1488,7 @@ const PROGRAM_SHA256 = {
 "runner_cfg": "b93b83358a0b701eb365a3123f1538477eed10e55187cf9f770da12b0a7d5657",
 "runtime_docs": "b92a6e5a65ecfce2bb791ac7c72123fc1fab30241e2e2b3808ffb96c0b052708",
 "sandbox": "4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b",
-"scratch_copy": "4d4f95200a17df252f7fd4e647f7281d169964ce63a7d0e1ff4fe0bf778d5327",
+"scratch_copy": "cecd26ade564b3c2acfe44f6488f26ed7bccec6b535b6973c6e9246eff1e09f7",
 "script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
@@ -1511,7 +1514,7 @@ const ROLE_SHA256 = {
 "fleet-pr-opener": "3d091d4e2093f5b58c511bd4ebcb3806e24a00569e53967a30806d811dcbe054",
 "fleet-test-judge": "98db5cc93ce660810f9a4d59fb54c7abeab8e35cc1b66e82a9a1b6fb624d49a2",
 "fleet-test-writer": "0b5c7b55d736e5886467726c38114e12b1162770575cad9152e29b99eebbb32f",
-"fleet-tool-probe": "cd5f88619c556e8b32468c750f96992e2ba797d8c9d962a42c5ac860d383a027",
+"fleet-tool-probe": "096e8e34b23c347025cfa91019b856a7ceb1e266e5575a0eae4655be08f80c4a",
 "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
 "plan-audit": "c6a8eb0d332ee24ac6c72d0f6d2e20eceac7ace36bdf79f4e23ba1edab6e104b",
 "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
@@ -1617,9 +1620,10 @@ const PROGRAM_SLOTS=[
 [/^infra:hook-surface:/,[[null,"hook_surface"]]],
 [/^infra:ruleset-surface:/,[[null,"ruleset_surface"]]],
 [/^infra:uv-warm$/,[["lock_check","uv_lock_check"]]],
-[/^infra:surfaces:/,[["hook_surface","hook_surface"],["ruleset_surface","ruleset_surface"],["pr_convention","pr_convention"],["changed_defs","changed_defs"],["plan_dsn","plan_dsn"],["runner_cfg","runner_cfg"]]],
+[/^infra:surfaces:/,[["hook_surface","hook_surface"],["ruleset_surface","ruleset_surface"],["pr_convention","pr_convention"],["changed_defs","changed_defs"],["plan_dsn","plan_dsn"],["runner_cfg","runner_cfg"],["probe_scan","probe_scan"]]],
 [/^infra:gates:/,[["coverage","cover_diff"],["mutation","mutants"],["security_scan","sec_scan"]]],
 [/^infra:suite:/,[["suite","suite_run"]]],
+[/^infra:probe-compare:/,[["compare","scratch_copy"]]],
 [/^infra:suite-base$/,[["base","suite_run"]]],
 [/^infra:held-out:write/,[[null,"held_out"]]],
 [/^infra:review-paths:/,[[null,"review_paths"]]],
@@ -1647,6 +1651,9 @@ const PROGRAM_KEYS={
 "held_out:write":["sha256","count","per_criterion","dropped","args"],
 "held_out:show":["examples","sha256","store_digest","args"],
 "scratch_copy:which":["tools","args"],
+"scratch_copy:seal":["seal","fixtures","count","args"],
+"scratch_copy:compare":["status","reason","seal","results","args"],
+"probe_scan":["hits","scanned","oversize","langs","error","args"],
 "gh_identity":["origin","repos","args"],
 "hasher":["fingerprint","hashes","scripts","rc_none","own_refs","foreign_refs"],
 "hasher:base":["fingerprint","hashes","changed","added","scripts","rc_none","own_refs","foreign_refs"],
@@ -1750,6 +1757,8 @@ digest:STR,
 held_out:{store_digest:STR,sha256:STR_OR_NULL,count:INT,per_criterion:{type:"object",additionalProperties:INT},dropped:{type:"array",items:{type:"object",properties:{criterion:STR_OR_NULL,index:INT,why:STR}}},examples:{type:"array",items:{type:"object",properties:{criterion_id:STR,given:STR,when:STR,then:STR}}},args:STRS,digest:STR},
 cover_diff:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT}}}},args:STRS,digest:STR},
 suite_run:{status:STR,reason:STR,tree:STR_OR_NULL,exit_code:INT_OR_NULL,timed_out:BOOL,passed:INT_OR_NULL,failed:INT_OR_NULL,errors:INT_OR_NULL,deps:{type:["object","null"],properties:{digest:STR_OR_NULL,mounted:{type:"array",items:{type:"object",properties:{path:STR,digest:STR},required:["path","digest"]}},skipped:{type:"array",items:{type:"object",properties:{path:STR,reason:STR},required:["path","reason"]}}}},dirs:{type:"array",items:{type:"object",properties:{path:STR,digest:STR,manifests:{type:"array",items:{type:"object",properties:{path:STR,sha256:STR},required:["path","sha256"]}}},required:["path","digest"]}},skipped:{type:"array",items:{type:"object",properties:{path:STR,reason:STR},required:["path","reason"]}},installs:{type:"array",items:{type:"object",properties:{path:STR,manager:STR,argv:STRS,locks:{type:"array",items:{type:"object",properties:{path:STR,sha256:STR},required:["path","sha256"]}},exit_code:INT_OR_NULL,status:STR},required:["path","manager","status"]}},removed:STRS,args:STRS,digest:STR},
+probe_scan:{hits:INT,scanned:INT,oversize:INT,langs:{type:"object",additionalProperties:INT},error:STR_OR_NULL,args:STRS,digest:STR},
+scratch_copy:{status:STR,reason:STR_OR_NULL,seal:STR,results:{type:"array",items:{type:"object",properties:{fixture:STR,result:STR,failed:{type:"array",items:{type:"object",properties:{key:STR,index:INT_OR_NULL}}}}}},args:STRS,digest:STR},
 clippy_check:{status:STR,reason:STR,findings:{type:"array",items:{type:"object",properties:{path:STR,line:INT,lint:STR}}},args:STRS,digest:STR},
 sec_scan:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT},rule:STR,kind:STR}}},args:STRS,digest:STR},
 mutants:{status:STR,reason:STR_OR_NULL,killed:INT,survived:{type:"array",items:{type:"object",properties:{id:STR,path:STR,line:INT,op:STR,site:STR}}},not_run:INT,budget_hit:BOOL,args:STRS,digest:STR},
@@ -5241,9 +5250,11 @@ const nested=progs.filter((p)=>p.retry).map((p)=>[p.name,p.name,p.args]);
 const r=await dispatch(label,surfacesPrompt(inputs,progs),{schema:INFRA_SCHEMA,agentType:JUDGE_AGENT,phase:phaseName,nested});
 const relayStop=()=>halt("s",r.status==="failed"?"failed":"needs_human",label+" returned "+r.status+": "+(r.reason||"no reason"));
 const errRelay=(p)=>r[p.name]!=null&&programErrorRelay(Object.assign({},r[p.name],{status:r.status}),p.name,p.args);
+const softOnly=()=>progs.some((p)=>p.soft&&r[p.name]==null)&&progs.every((p)=>p.soft||r[p.name]!=null);
 const got=(slot)=>{
 const p=progs.find((x)=>x.name===slot);
 const x=r[slot];
+if(p&&p.soft&&r.status!=="ok")return x;
 if(r.status==="ok")return x==null?{}:x;
 if(errRelay(p)){
 gate(label+": the agent returned "+r.status+" for "+slot+"'s own error; its error branch decides");
@@ -5256,7 +5267,7 @@ got.settle=()=>{
 if(r.status!=="ok"&&!progs.some((p)=>r[p.name]==null||errRelay(p)))relayStop();
 };
 got.end=()=>{
-if(r.status!=="ok")relayStop();
+if(r.status!=="ok"&&!softOnly())relayStop();
 };
 return got;
 }
@@ -5682,7 +5693,7 @@ planDiff:plan.plan_diff.slice(),
 tldr:plan.tldr.trim(),
 fleetSize:{
 criteria:testable.length,
-est_agents:typeof est.agents==="number"?est.agents+(planFacts.wraps_tools?2*((typeof est.rounds==="number"&&est.rounds>=0?Math.floor(est.rounds):0)+1):0):null,
+est_agents:typeof est.agents==="number"?est.agents+(planFacts.wraps_tools?3*((typeof est.rounds==="number"&&est.rounds>=0?Math.floor(est.rounds):0)+1):0):null,
 est_rounds:typeof est.rounds==="number"?est.rounds:null,
 },
 relaxed:ctx.relaxed||[],
@@ -7090,7 +7101,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "d8adcfa8e948951cfd13f18c5f061ba1ed1450f4d90bc17e0d535596dab3a277";
+const RUN_SHA256 = "965a7e44f389685e42656d4ba774b3da39958d9f2db77ac18b0f00e3a8db5a58";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

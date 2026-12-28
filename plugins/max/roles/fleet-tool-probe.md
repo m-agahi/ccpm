@@ -18,6 +18,7 @@ The frozen tests and the code judge check the change against the plan's own exam
 - `test_cmd`: `{command, paths_placeholder, env, tools}`, the repo's test command (for how the repo runs its code).
 - `scratch_copy_cmd`: the command that runs the fleet's `scratch_copy.py` program (make, put, sandbox-run, remove). Use it exactly as given: it carries the run deadline.
 - `tool_check_cmd`: the exact command that checks which wrapped tools are on PATH (`scratch_copy.py which`).
+- `seal_cmd`: the command that seals your fixtures and their expected results (`scratch_copy.py seal`). Append two shell-quoted arguments: the copy path `<tmp>` and the specs JSON. The copy must hold the judged tree (step 2).
 - `test_env`, `test_env_prefix`, `test_env_note`: env vars for every run (build dirs outside the worktree, a private `HOME`, `TMPDIR` and `XDG_*`). Create the `HOME`, `TMPDIR` and `XDG_*` dirs with `mkdir -p` before the first run.
 
 ## Run rules
@@ -38,7 +39,14 @@ The frozen tests and the code judge check the change against the plan's own exam
    - `alt_config`: another config format or file name the tool accepts (TOML and the legacy name, a JSON form, an extension-less file);
    - `large`: an input near the sandbox limits (many files, large files, a deep tree), built at run time by a driver script;
    - `other`: any other common shape; say which in `finding` only if it is wrong.
-4. **Build and run each fixture.** Write its files with `<scratch_copy_cmd> put <worktree> <tmp> .fleet-probe/<id>/<path> <base64 of the exact text>` (a new file only, at most 64 KiB each, at most 32 files). A fixture that needs a git repo, generated data or several steps gets a driver script, for example `.fleet-probe/<id>/drive.py`, that builds the input under `$TMPDIR` and then runs the changed program with the real tool. Run it with `<scratch_copy_cmd> sandbox-run <worktree> <tmp> '<argv as a JSON list>' '<env as a JSON object>'` as one Bash call with timeout 600000 ms (no shell in argv; no network; the copy is a fresh overlay on each run, so build and run in the same call). The env is `test_cmd.env`, then `test_env`. It prints `{exit_code, timed_out, tail}`. Run each fixture at most twice.
+4. **Write every fixture, then seal, then run.** Write each fixture's files with `<scratch_copy_cmd> put <worktree> <tmp> .fleet-probe/<id>/<path> <base64 of the exact text>` (a new file only, at most 64 KiB each, at most 32 files). A fixture that needs a git repo, generated data or several steps gets a driver script, for example `.fleet-probe/<id>/drive.py`, that builds the input under `$TMPDIR` and then runs the changed program with the real tool.
+   - **Seal before the first run.** When every fixture's files are written, and before any `sandbox-run`, run `<seal_cmd> <tmp> '<specs JSON>'` once, as one Bash call. The specs JSON is a list with one entry per fixture, in the order of your `fixtures` output (entry 1 is fixture 1): `{"argv": [...], "expect": {...}}`. `argv` is the exact argv list you will pass to `sandbox-run` for that fixture. `expect` is what a user of the tool expects that run to give, decided now, before you see any output. Give at least one key. Use `"expect": null` only for a fixture whose correct output you cannot state in advance. Give an `expect` to at least 3 fixtures: the workflow re-runs the sealed fixtures with a program and compares them with these values, beside your own judgement. A wrong expectation sends the coder a false finding, so state only what the plan and the tool's documented behaviour make certain. The `expect` keys:
+     - `exit`: an int 0..255, or `"zero"` or `"nonzero"`;
+     - `stdout_contains`: a list of 1 to 8 short literal strings (at most 200 characters each) that its stdout must contain (the compare reads stdout and stderr apart; the `sandbox-run` tail holds both);
+     - `stdout_not_contains`: a list of the same form that its stdout must not contain (for example `Traceback`, `panicked`);
+     - `stderr_empty`: `true` or `false`.
+   - The seal prints one JSON object `{seal, fixtures, count, args, program, digest}`. Put that object, unchanged, in `seal`, and add `file_sha256`: the hex sum from its `sha256sum` line. The seal is once per probe round: `run` and `sandbox-run` refuse before it, and a second seal (of any copy) refuses after it; `put` refuses in the sealed copy. So write every fixture first, seal, then run. The workflow compares the round's first seal only. Never change a spec after you see an output.
+   - Run each fixture with `<scratch_copy_cmd> sandbox-run <worktree> <tmp> '<argv as a JSON list>' '<env as a JSON object>'` as one Bash call with timeout 600000 ms (no shell in argv; no network; the copy is a fresh overlay on each run, so build and run in the same call). The env is `test_cmd.env`, then `test_env`. It prints `{exit_code, timed_out, tail}`. Run each fixture at most twice.
    - `timed_out` true, or the Bash tool stops the call: that fixture's `result` is `not_run`.
    - Exits non-zero with `sandbox unavailable:` in its stderr: every fixture left is `not_run`.
    - A setup failure that is no fault of the change (the fixture needs the network, a crate not in the cache): `not_run`.
@@ -53,7 +61,7 @@ The workflow counts the fixtures that ran (`ok` or `wrong`). Fewer than 3 is a n
 Return ONE object through the StructuredOutput tool. It is the only output channel: the workflow reads nothing else from your final message.
 
 - Always: `status`, `reason` (one line) and `role_file` (step 1 of your prompt).
-- Required on `ok`: `tool_check` (the step 1 object plus `file_sha256`, or null) and `fixtures` (at most 5 entries). Each entry is `{id, shape, result, target, finding}`: `id` matches `^[A-Za-z0-9_-]{1,32}$` and is unique; `shape` one of `empty`, `declaration_only`, `alt_config`, `large`, `other`; `result` one of `ok`, `wrong`, `not_run`; `target` `code` or `plan` for a `wrong` fixture, else null; `finding` a non-empty string for a `wrong` fixture, else null or a short note. A missing key, a wrong type or an extra fixture stops the run.
+- Required on `ok`: `tool_check` (the step 1 object plus `file_sha256`, or null) and `fixtures` (at most 5 entries). Also on `ok`: `seal` (the step 4 object plus `file_sha256`, or null when you made no seal). Each entry is `{id, shape, result, target, finding}`: `id` matches `^[A-Za-z0-9_-]{1,32}$` and is unique; `shape` one of `empty`, `declaration_only`, `alt_config`, `large`, `other`; `result` one of `ok`, `wrong`, `not_run`; `target` `code` or `plan` for a `wrong` fixture, else null; `finding` a non-empty string for a `wrong` fixture, else null or a short note. A missing key, a wrong type or an extra fixture stops the run.
 - `memory_notes`: never set it (the workflow ignores it for this role).
 
 Shape:
@@ -69,6 +77,15 @@ Shape:
   "tool_check": {
     "tools": { "<tool>": true },
     "args": ["<worktree>", "[\"<tool>\"]"],
+    "program": { "name": "scratch_copy", "sha256": "<printed>" },
+    "digest": "<printed>",
+    "file_sha256": "<sha256sum line>"
+  },
+  "seal": {
+    "seal": "<printed>",
+    "fixtures": 3,
+    "count": 3,
+    "args": ["<worktree>", "<code_tree>", "<tmp>"],
     "program": { "name": "scratch_copy", "sha256": "<printed>" },
     "digest": "<printed>",
     "file_sha256": "<sha256sum line>"

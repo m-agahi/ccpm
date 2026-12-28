@@ -110,6 +110,8 @@ const SAMPLES = [
   "infra:gates:r1",
   // 9.0.16 (#256): a code round's suite record relay
   "infra:suite:r1",
+  // 9.0.28 (#263): the program compare of the probe's sealed fixtures
+  "infra:probe-compare:r1",
   // 9.0.26 (#260): the dep dir baseline relay
   "infra:suite-base",
   // 8.0.0 (G3): the held-out store write (plan mode)
@@ -154,6 +156,8 @@ test("4.0.2 1997: every shipped program a prompt can run has a PROGRAM_SLOTS ent
   // 9.0.20 (#252): the real-tool probe role runs scratch_copy.py which through progCmd; toolProbe checks its tool_check
   // (program pin, digest, args) itself: a role's program, no infra slot (scratch_copy stays roleRun below)
   if (/tool_check_cmd: progCmd\("scratch_copy", \["which"\]/.test(SOURCE)) names.delete("scratch_copy");
+  // 9.0.28 (#263): the program compare relay runs scratch_copy.py compare in its own slot (infra:probe-compare:)
+  if (/progCmd\("scratch_copy", \["compare"\]/.test(SOURCE)) names.add("scratch_copy");
   // the wrappers and the preflight's hand-built command (scripts_dir is not resolved yet)
   if (/\nfunction planHashCmd\([^]*?progCmd\("plan_hash"/.test(SOURCE)) names.add("plan_hash");
   if (/\nfunction planRefsCmd\([^]*?progCmd\("plan_ref"/.test(SOURCE)) names.add("plan_ref");
@@ -169,11 +173,12 @@ test("4.0.2 1997: every shipped program a prompt can run has a PROGRAM_SLOTS ent
   const roleRun = /\nfunction scratchCopyCmd\(n = "scratch_copy"\) \{[^]*?programSha\(n\)/.test(SOURCE) ? ["scratch_copy"] : [];
   // 8.1.0 (#75): sandbox.py is run by cover_diff, mutants and scratch_copy (each pins its sha256; v810), by no prompt
   const progRun = ["sandbox"];
-  assert.deepEqual([...names, ...roleRun, ...progRun].sort(), PROGRAMS.map(([n]) => n).sort(), "every shipped program is run by some prompt");
+  assert.deepEqual([...new Set([...names, ...roleRun, ...progRun])].sort(), PROGRAMS.map(([n]) => n).sort(), "every shipped program is run by some prompt");
   const table = new Function(grabTable("PROGRAM_SLOTS") + "\nreturn PROGRAM_SLOTS;")();
   const slotted = new Set(table.flatMap(([, slots]) => slots.map(([, n]) => n)));
   for (const n of names) assert.ok(slotted.has(n), n + " has no PROGRAM_SLOTS entry");
-  assert.ok(!slotted.has("scratch_copy"), "scratch_copy is no infra step's program");
+  // 9.0.28 (#263): scratch_copy is the program of one infra step only, the compare relay
+  assert.deepEqual(table.filter(([, sl]) => sl.some(([, n]) => n === "scratch_copy")).map(([re]) => String(re)), ["/^infra:probe-compare:/"], "scratch_copy is the compare relay's program only");
   assert.ok(!slotted.has("sandbox") && !names.has("sandbox"), "sandbox is no prompt's program");
   // 4.0.2 review: every builder of a program command records it (emitProg)
   // 5.0.0 (R1): the role file hash (no program; roleFileProblem checks it) is not a program command

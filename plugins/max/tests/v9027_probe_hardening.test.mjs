@@ -419,7 +419,8 @@ test("9.0.27 #264 N4: a re-plan that keeps a wrapped tool but moves its program 
 
 test("9.0.27 #264 N5: the roundNeed comment says it is 2 high after update-branch", () => {
   assert.ok(!SOURCE.includes("(the same sum as its reserve() call below; the retry pass checks it)"));
-  assert.match(SOURCE, /after update-branch .*2 high/);
+  // 9.0.28 (yaadgaar #263): the program compare relay makes it 3 per probe round, so 3 high after update-branch
+  assert.match(SOURCE, /after update-branch .*3 high/);
 });
 
 test("9.0.27 #264 N7: put walks with dir fds and O_NOFOLLOW; no makedirs in the put branch", () => {
@@ -482,7 +483,8 @@ test("9.0.27 #264 N6: n/a is engine-only: GATE_STATUS (the program relay list) h
 test("9.0.27 #264 N8: fleet_size.est_agents adds 2 per code round for a plan with wraps_tools", async () => {
   const out = await run(wraps(probeOut([OK("a", "empty"), OK("b", "large"), OK("c", "other")])), ARGS);
   // happy(): the planner estimates 20 agents and 1 fix round, so 2 code rounds: + 4
-  assert.deepEqual(out.planResult.fleet_size, { criteria: out.planResult.fleet_size.criteria, est_agents: 24, est_rounds: 1 });
+  // 9.0.28 (yaadgaar #263): + the program compare relay per code round: 3 per round, + 6
+  assert.deepEqual(out.planResult.fleet_size, { criteria: out.planResult.fleet_size.criteria, est_agents: 26, est_rounds: 1 });
   const o2 = await run(happy(), ARGS);
   assert.equal(o2.planResult.fleet_size.est_agents, 20);
 });

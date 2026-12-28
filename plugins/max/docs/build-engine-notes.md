@@ -5287,6 +5287,75 @@ namespace's owner uid can enter it (nsenter) while a run is live; the baseline p
 person left in the ignored dirs.
 ```
 
+### 9.0.28 (yaadgaar #263)
+
+```text
+The first part of this block describes the first cut (39ce16c). Its seal marker in the copy (.fleet-probe.sealed,
+"put refuses after the marker", seal <wt> <tmp> <specs>, args [wt, tmp]) is superseded by the reviews below: the
+seal state is in the scratch dir, seal takes <wt> <tree> <tmp> <specs>, and its args are [wt, tree, tmp].
+probe_scan.py <worktree> <base> <tree> <exclude json>: fleet_gitdir, then diff-tree -r -z --no-renames --raw
+--no-abbrev base tree; a deleted entry, a non-100xxx mode (symlink, submodule) or an excluded path is skipped. Kind:
+EXT by the lower-case extension, SHELL_NAMES (makefile, gnumakefile, justfile), or for an extension-less name a
+SHEBANG rule; no kind: not scanned. A blob over MAX_BLOB (1 MiB) is a hit (oversize += 1); else RULES[kind] searches
+the bytes (comments and strings count). Prints {hits, scanned, oversize, langs, error, args, program, digest};
+digest = sha256 of the canonical {hits, scanned, oversize, langs, error, args, program}. Any git failure: counts 0,
+error "git could not read the changed files", exit 0.
+buildFromRef code round: progs += {name: "probe_scan", args: [mainWt, cdBase, codeTree, frozenFiles json]} when
+probeNa; probeScanGate(got("probe_scan"), scanA) replaces the plain n/a: digest, args, ints and error checked; hits >
+0 -> tool_probe not_run "undeclared external program call in <n> changed file(s); ..." plus a warnings entry {gate:
+"tool_probe", criterion: null, round, reason}; unusable or error -> not_run SCAN_BAD plus a warning; else n/a.
+tool_compare is n/a there.
+scratch_copy.py: Refuse, sandbox_pinned, checked_path(wt, argv, env) (the run checks, sys.exit -> raise Refuse),
+launch(sandboxed, wt, tmp, argv, env, path, deadline, split) -> (code, late, text, err, why); split sends stderr to
+its own file. sandbox-run refuses "refusing a probe run before the seal" when <tmp>/.fleet-probe exists and
+<tmp>/.fleet-probe.sealed does not. put refuses after the marker. seal <wt> <tmp> <specs>: 1..5 specs, each exactly
+{argv (1..64 strings, each 1..4096), expect (null or a non-empty subset of EXPECT_KEYS: exit int 0..255 or
+zero/nonzero; the two lists 1..8 strings of 1..200; stderr_empty bool)}; the .fleet-probe/ tree regular files only;
+seal = sha256 of canonical {specs, files: {rel: sha256}}; files and specs.json to <scratch>/probe-seal-<seal> (a
+staged dir renamed in); the marker O_EXCL last. Prints {seal, fixtures, count, args [wt, tmp], program, digest}.
+compare <wt> <rev> <tree> <seal> <env>: the seal dir re-read and re-hashed (else not_run "the seal is missing or
+changed"); count < 3 -> not_run; no pinned sandbox -> not_run; a copy-* at rev, read-tree -u --reset tree, the files
+written under .fleet-probe/; per spec with expect: checked_path (Refuse -> refused), launch(True, ..., min(100,
+left), split=True); why -> not_run "sandbox unavailable"; late -> timeout; failed entries {key, index, expected}.
+The copy is removed in finally. ran < 3 -> not_run; else ran. Prints {status, reason, seal, results, args, program,
+digest}.
+Reviews of 39ce16c: seal <wt> <tree> <tmp> <specs>: tree_reserved (git ls-tree of .fleet-probe and
+.fleet-probe.sealed) refuses; the copy's index must equal tree (diff-index --cached --quiet); the seal digest binds
+tree (seal_digest(specs, files, tree), a tree file in the seal dir); the state is <scratch>/probe-sealed/<copy name>
+and <scratch>/probe-round-<tok>/ (mkdir exclusive) /seal, each O_EXCL|O_NOFOLLOW,
+read back only when it names an existing probe-seal dir. run and sandbox-run refuse while the round has no seal;
+sandbox-run refuses a copy with .fleet-probe/ and no copy state; put refuses a sealed copy. compare <wt> <rev> <tree>
+<seal> <round> <env>: round_sealed must equal seal; the seal's tree must equal <tree>; tree_reserved -> not_run;
+restore_new walks dir fds (O_DIRECTORY|O_NOFOLLOW, the file O_CREAT|O_EXCL|O_NOFOLLOW); launch(..., cap=OUT_CAP):
+RLIMIT_FSIZE FSIZE_CAP (soft and hard) in the child, cap + 1 bytes read per stream; over the cap or MemoryError ->
+mismatch {key output_size, index null, expected OUT_CAP}. probe_scan.py reads the blobs through one cat-file --batch
+(a feeder thread, the output parsed as it comes; an oversize blob's first 256 bytes, the rest skipped). surfaces():
+p.soft (probe_scan): got(slot) returns the slot on a not-ok status; got.end() does not stop when only soft slots are
+null. buildFromRef: h.changed paths ^\.fleet-probe(\.sealed)?(/|$) -> tool_probe failed and a fixed fix_code finding
+before toolProbe. toolProbe: tok (see the review of 94db263 below); seal_cmd = progCmd(seal, worktree, code_tree); the seal args are [worktree,
+code_tree, tmp]; probeCompare passes tok as the 5th arg. COMPARE_KEYS gains output_size (coder text: "the output was
+over <n> bytes").
+Review of #225: probe_scan.py counts any extension-less file that starts with #! as a shell hit (no shebang table);
+it is best-effort and evadable, not a security boundary (aliased or built-up calls, unlisted languages, Dockerfile and
+package.json scripts are missed). tree_files refuses a file over PUT_MAX and more than PUT_FILES files. probeCompare
+gives not_run when a ran relay holds fewer results than sealed fixtures or fewer than COMPARE_MIN matches. A failed
+seal still uses up the round (its probe-round dir is made first), so that round's compare is not_run.
+Security review of 94db263: launch(..., cap) reads cap + 1 raw bytes per stream and returns over (bytes > cap) as a
+6th value; compare uses it. round_tok(scratch): the dirs build/<n>/tool-probe-r<m> under <scratch>, sorted, joined by
+newlines, sha256, first 32 hex (None when none); an env FLEET_PROBE_ROUND off [0-9a-f]{32} or off that id exits 2. The
+engine's tok = sha256Hex("build/" + safeName(nonce) + "/" + k)[0:32]; no variable on the probe's commands. run and
+sandbox-run: the round gate, then the copy gate (.fleet-probe/ and no copy seal) for both; an unsealed copy's run
+writes <scratch>/probe-ran/<copy name>. seal refuses a copy with a run record and refuses with no active round.
+toolProbe returns {code, plan, ids, seal, env, k, tok} once its agent ran (null on the early not_run returns); seal is
+the reply's seal when digest-checked, args[0] the worktree, fixtures == fixtures.length and 0 <= count <= that.
+probeCompare(pr, rk, worktree, planBase, codeTree): no seal or count < 3 -> tool_compare not_run with no agent; else
+infra:probe-compare:r<rk> (reserve 1, agentT, no retry); the relay must match its digest, args, the seal, n results
+f1..fN with known words and keys. A mismatch -> state.gates.tool_compare failed and coder findings
+"program compare: fixture <f>: expect.<key>[<i>] expected <JSON, 300 chars>"; judgePrior and the gate line name the
+fixture and keys only. status not_run -> its reason when COMPARE_REASON_RE matches. gatesNotRun lists tool_compare
+when this round recorded it and it is not ran or n/a. roundNeed and fleetSize.est_agents: 3 per probe round.
+```
+
 ### 9.0.27 (yaadgaar #264)
 
 ```text

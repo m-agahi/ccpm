@@ -76,7 +76,8 @@ test("4.0.0 1993 AC-2 (4.0.1): every program ships as scripts/<name>.py and the 
   // 8.10.2 (yaadgaar #187): + workflow_shadow
   // 8.10.5 (yaadgaar #176): + runner_cfg
   // 8.10.32 (yaadgaar #206): + uv_lock_check
-  assert.equal(PROGRAMS.length, 56);
+  // 9.0.28 (yaadgaar #263): + probe_scan
+  assert.equal(PROGRAMS.length, 57);
   const files = readdirSync(SCRIPTS_SRC).filter((f) => f.endsWith(".py")).sort();
   assert.deepEqual(files, PROGRAMS.map(([n]) => n + ".py").sort(), "no extra and no missing file");
   for (const [name, sha] of PROGRAMS) {
@@ -134,7 +135,7 @@ test("4.0.0 1993: gen.mjs --check passes on the shipped files and fails on a cha
 test("4.0.0 1993: FLEET_VERSION is a semver string and the scripts_dir shape names it", () => {
   const m = /^const FLEET_VERSION = "(\d+\.\d+\.\d+)";$/m.exec(SOURCE);
   assert.ok(m, "FLEET_VERSION constant");
-  assert.equal(m[1], "9.0.27");
+  assert.equal(m[1], "9.0.28");
   assert.match(SCRIPTS_DIR, new RegExp("/max/" + m[1].replace(/\./g, "\\.") + "/scripts$"));
 });
 
@@ -335,6 +336,13 @@ test("4.0.0 1993: a wrong program at every program-running step stops the run (t
       assert.ok(out.logs.includes("clippy r1: not_run (no digest-checked relay)"), label);
       continue;
     }
+    if (/^infra:surfaces:/.test(label) && path === "probe_scan") {
+      // 9.0.28 (#263): the undeclared-tool backstop is soft: no digest-checked relay is tool_probe not_run (fail closed,
+      // never n/a), listed in gates_not_run, never a stop
+      assert.ok(okish, label + ": " + out.result.reason);
+      assert.ok(out.result.gates_not_run.some((g) => g.gate === "tool_probe" && g.reason === "the undeclared-tool scan gave no usable result"), label);
+      continue;
+    }
     if (/^infra:suite:/.test(label) && path === "suite") {
       // 9.0.16 (#256): the suite record is soft: no digest-checked relay is no record, and the code judge runs the suite
       assert.ok(okish, label + ": " + out.result.reason);
@@ -388,24 +396,24 @@ function precommitScript() {
 test("4.0.0 1993 AC-4: a scripts_dir outside the plugin cache halts at the first agent with stop_gate contract", async () => {
   const bad = [
     ["/tmp/x", ["/tmp/x"]],
-    ["fleet/9.0.27/scripts", ["fleet/9.0.27/scripts"]],
+    ["fleet/9.0.28/scripts", ["fleet/9.0.28/scripts"]],
     ["/home/u/.claude/plugins/cache/m/fleet/3.1.3/scripts", ["/home/u/.claude/plugins/cache/m/fleet/3.1.3/scripts"]],
     ["/home/u/.claude/plugins/cache/m/max/3.1.3/scripts", ["/home/u/.claude/plugins/cache/m/max/3.1.3/scripts"]],
-    ["/home/u/../x/max/9.0.27/scripts", ["/home/u/../x/max/9.0.27/scripts"]],
-    ["/home/u//max/9.0.27/scripts", ["/home/u//max/9.0.27/scripts"]],
-    ["/home/u/a b/max/9.0.27/scripts", ["/home/u/a b/max/9.0.27/scripts"]],
+    ["/home/u/../x/max/9.0.28/scripts", ["/home/u/../x/max/9.0.28/scripts"]],
+    ["/home/u//max/9.0.28/scripts", ["/home/u//max/9.0.28/scripts"]],
+    ["/home/u/a b/max/9.0.28/scripts", ["/home/u/a b/max/9.0.28/scripts"]],
     // security review: exactly $HOME/.claude/plugins/cache/<marketplace>/max/<version>/scripts
-    ["/home/u/x/max/9.0.27/scripts", ["/home/u/x/max/9.0.27/scripts"]],
-    ["/home/v/.claude/plugins/cache/m/max/9.0.27/scripts", ["/home/v/.claude/plugins/cache/m/max/9.0.27/scripts"]],
-    ["/home/u/.claude/plugins/cache/a/b/max/9.0.27/scripts", ["/home/u/.claude/plugins/cache/a/b/max/9.0.27/scripts"]],
-    ["/home/u/.claude/plugins/cache/../max/9.0.27/scripts", ["/home/u/.claude/plugins/cache/../max/9.0.27/scripts"]],
-    ["/home/u/.claude/plugins/cache/.x/max/9.0.27/scripts", ["/home/u/.claude/plugins/cache/.x/max/9.0.27/scripts"]],
+    ["/home/u/x/max/9.0.28/scripts", ["/home/u/x/max/9.0.28/scripts"]],
+    ["/home/v/.claude/plugins/cache/m/max/9.0.28/scripts", ["/home/v/.claude/plugins/cache/m/max/9.0.28/scripts"]],
+    ["/home/u/.claude/plugins/cache/a/b/max/9.0.28/scripts", ["/home/u/.claude/plugins/cache/a/b/max/9.0.28/scripts"]],
+    ["/home/u/.claude/plugins/cache/../max/9.0.28/scripts", ["/home/u/.claude/plugins/cache/../max/9.0.28/scripts"]],
+    ["/home/u/.claude/plugins/cache/.x/max/9.0.28/scripts", ["/home/u/.claude/plugins/cache/.x/max/9.0.28/scripts"]],
     // two hits: never guess
-    [SCRIPTS_DIR, [SCRIPTS_DIR, "/home/v/.claude/plugins/cache/n/max/9.0.27/scripts"]],
+    [SCRIPTS_DIR, [SCRIPTS_DIR, "/home/v/.claude/plugins/cache/n/max/9.0.28/scripts"]],
     // no hit
     [null, []],
     // the directory used is not the hit
-    ["/home/v/.claude/plugins/cache/n/max/9.0.27/scripts", [SCRIPTS_DIR]],
+    ["/home/v/.claude/plugins/cache/n/max/9.0.28/scripts", [SCRIPTS_DIR]],
   ];
   for (const [dir, hits] of bad) {
     const s = happy();
@@ -426,7 +434,7 @@ test("4.0.0 1993 AC-4: every run resolves scripts_dir in its own first agent; no
   assert.equal(second.result.status, "awaiting_confirmation", second.result.reason);
   for (const o of [first, second]) {
     assert.equal(o.labels[0], "preflight");
-    assert.ok(o.calls[0].prompt.includes('for d in "$HOME"/.claude/plugins/cache/*/max/9.0.27/scripts;'));
+    assert.ok(o.calls[0].prompt.includes('for d in "$HOME"/.claude/plugins/cache/*/max/9.0.28/scripts;'));
     assert.ok(o.calls[0].prompt.includes("sha256sum -- <scripts_dir>/path_check.py && python3 -I <scripts_dir>/path_check.py"));
   }
   const ref = s.__store[PC];
@@ -435,7 +443,7 @@ test("4.0.0 1993 AC-4: every run resolves scripts_dir in its own first agent; no
   // build mode resolves it again in its own first agent
   const b = await run(happy(), ARGS);
   assert.equal(b.build.labels[0], "preflight");
-  assert.match(b.build.calls[0].prompt, /max\/9\.0\.27\/scripts/);
+  assert.match(b.build.calls[0].prompt, /max\/9\.0\.28\/scripts/);
 });
 
 test("4.0.0 1993 AC-4: a path_check run from another directory (wrong self-hash) halts at preflight", async () => {
@@ -746,7 +754,7 @@ test("4.0.0 security 1: scripts_dir must be its own realpath and no symlink; the
 test("4.0.0 security 1: the probe command, run for real, reports a symlinked scripts dir and the program hashes", { skip: !HAVE_PY }, async () => {
   const home = mkdtempSync(join(tmpdir(), "fleet-probe-"));
   try {
-    const real = join(home, ".claude", "plugins", "cache", "mkt", "max", "9.0.27", "scripts");
+    const real = join(home, ".claude", "plugins", "cache", "mkt", "max", "9.0.28", "scripts");
     mkdirSync(real, { recursive: true });
     for (const [n] of PROGRAMS) cpSync(join(SCRIPTS_SRC, n + ".py"), join(real, n + ".py"));
     const cmd = await PREFLIGHT_PROBE();
@@ -760,9 +768,9 @@ test("4.0.0 security 1: the probe command, run for real, reports a symlinked scr
     for (const [n] of PROGRAMS) assert.ok(lines.includes(programSha(n) + "  " + real + "/" + n + ".py"), n);
     // the version dir replaced by a symlink to a copy elsewhere
     const other = join(home, "other");
-    cpSync(join(home, ".claude", "plugins", "cache", "mkt", "max", "9.0.27"), other, { recursive: true });
-    rmSync(join(home, ".claude", "plugins", "cache", "mkt", "max", "9.0.27"), { recursive: true });
-    symlinkSync(other, join(home, ".claude", "plugins", "cache", "mkt", "max", "9.0.27"));
+    cpSync(join(home, ".claude", "plugins", "cache", "mkt", "max", "9.0.28"), other, { recursive: true });
+    rmSync(join(home, ".claude", "plugins", "cache", "mkt", "max", "9.0.28"), { recursive: true });
+    symlinkSync(other, join(home, ".claude", "plugins", "cache", "mkt", "max", "9.0.28"));
     lines = run1();
     assert.ok(lines.includes("real=" + join(other, "scripts")), lines.join("\n"));
   } finally {
@@ -781,7 +789,8 @@ test("4.0.0 security 2: every fingerprint hashes the shipped programs; a change 
     const out = await run(s, ARGS);
     assert.equal(out.result.status, "needs_human", label);
     assert.equal(out.result.stop_gate, "hash", label);
-    assert.equal(out.result.reason, "hasher " + label + ": the shipped fleet programs were changed: the 56 program(s) in " + SCRIPTS_DIR + " do not hash to this fleet's table of 56", label);
+    // 9.0.28 (#263): 57 programs (+ probe_scan)
+    assert.equal(out.result.reason, "hasher " + label + ": the shipped fleet programs were changed: the 57 program(s) in " + SCRIPTS_DIR + " do not hash to this fleet's table of 57", label);
   }
   // every program must be present and match; an unknown extra or the overflow sentinel is refused
   const missingOne = Object.assign({}, all);
