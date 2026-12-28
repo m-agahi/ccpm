@@ -1477,7 +1477,7 @@ const PROGRAM_SHA256 = {
 "pr_state": "5d25129e1129ac33a5e1e211af5b2a75e71037e7af2e7f5de4035907733e8ed2",
 "pr_test_block": "f730c6c6eb3daaafcae5e245d2d11d244b17ce743a2d31698a6965503c94ba81",
 "precommit_ids": "2246975462db6e010d2d137249c7123223b233dd4d4cb4ae28a6a250adbaef4e",
-"probe_scan": "6a25b7d1c3edc53c3b1e807b95087d0a68b42a2289fe916bfb99560b50a5cdab",
+"probe_scan": "beac4d4ca3945cbe14afe8c7bd612041c4cffdd3460c4b335ebc4e866a33c1e1",
 "purge": "6b5c7741f6dcb5732e337ab18cb3a8d7028de06802a878418ba4a2166e248dc9",
 "push": "685c69df4d734dc32594b19b8457a7bcb9623ea9a93c2a42ce9d0bceeb77b07a",
 "read_state": "ef0535331dcd9061429a10559dc8d38ba06be5a92d851b9814b09075154d5f35",
@@ -1488,7 +1488,7 @@ const PROGRAM_SHA256 = {
 "runner_cfg": "b93b83358a0b701eb365a3123f1538477eed10e55187cf9f770da12b0a7d5657",
 "runtime_docs": "b92a6e5a65ecfce2bb791ac7c72123fc1fab30241e2e2b3808ffb96c0b052708",
 "sandbox": "4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b",
-"scratch_copy": "e863d38083378e3efe9ce5ff37de5cc896886a065a8f1f2317b545c45b9d076a",
+"scratch_copy": "71ebd414cc73d1a131281824787e0541527935201dc22f38bc1a75d90a62d914",
 "script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
@@ -1514,7 +1514,7 @@ const ROLE_SHA256 = {
 "fleet-pr-opener": "3d091d4e2093f5b58c511bd4ebcb3806e24a00569e53967a30806d811dcbe054",
 "fleet-test-judge": "98db5cc93ce660810f9a4d59fb54c7abeab8e35cc1b66e82a9a1b6fb624d49a2",
 "fleet-test-writer": "0b5c7b55d736e5886467726c38114e12b1162770575cad9152e29b99eebbb32f",
-"fleet-tool-probe": "05f2bc02e3ac66a75a639bb4bbd3a71c3a2d87b5f4ee401f61ed894145e94118",
+"fleet-tool-probe": "81a1db7c2e530efa7fd6f96d2236f0f0e99519c7f2ac82bf1583ab245c51ef32",
 "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
 "plan-audit": "c6a8eb0d332ee24ac6c72d0f6d2e20eceac7ace36bdf79f4e23ba1edab6e104b",
 "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
@@ -5250,9 +5250,11 @@ const nested=progs.filter((p)=>p.retry).map((p)=>[p.name,p.name,p.args]);
 const r=await dispatch(label,surfacesPrompt(inputs,progs),{schema:INFRA_SCHEMA,agentType:JUDGE_AGENT,phase:phaseName,nested});
 const relayStop=()=>halt("s",r.status==="failed"?"failed":"needs_human",label+" returned "+r.status+": "+(r.reason||"no reason"));
 const errRelay=(p)=>r[p.name]!=null&&programErrorRelay(Object.assign({},r[p.name],{status:r.status}),p.name,p.args);
+const softOnly=()=>progs.some((p)=>p.soft&&r[p.name]==null)&&progs.every((p)=>p.soft||r[p.name]!=null);
 const got=(slot)=>{
 const p=progs.find((x)=>x.name===slot);
 const x=r[slot];
+if(p&&p.soft&&r.status!=="ok")return x;
 if(r.status==="ok")return x==null?{}:x;
 if(errRelay(p)){
 gate(label+": the agent returned "+r.status+" for "+slot+"'s own error; its error branch decides");
@@ -5265,7 +5267,7 @@ got.settle=()=>{
 if(r.status!=="ok"&&!progs.some((p)=>r[p.name]==null||errRelay(p)))relayStop();
 };
 got.end=()=>{
-if(r.status!=="ok")relayStop();
+if(r.status!=="ok"&&!softOnly())relayStop();
 };
 return got;
 }
@@ -7099,7 +7101,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "6458efd0b7ad9f49e05cabdd3acb0ccc1fd98ec627ced13bb39c1b394d553c79";
+const RUN_SHA256 = "692dda599167497821ac911eb48787b64800b875c54261945601e6b2f3e827d2";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

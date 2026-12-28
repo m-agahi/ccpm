@@ -1567,7 +1567,7 @@ const PROGRAM_SHA256 = {
 "pr_state": "5d25129e1129ac33a5e1e211af5b2a75e71037e7af2e7f5de4035907733e8ed2",
 "pr_test_block": "f730c6c6eb3daaafcae5e245d2d11d244b17ce743a2d31698a6965503c94ba81",
 "precommit_ids": "2246975462db6e010d2d137249c7123223b233dd4d4cb4ae28a6a250adbaef4e",
-"probe_scan": "6a25b7d1c3edc53c3b1e807b95087d0a68b42a2289fe916bfb99560b50a5cdab",
+"probe_scan": "beac4d4ca3945cbe14afe8c7bd612041c4cffdd3460c4b335ebc4e866a33c1e1",
 "purge": "6b5c7741f6dcb5732e337ab18cb3a8d7028de06802a878418ba4a2166e248dc9",
 "push": "685c69df4d734dc32594b19b8457a7bcb9623ea9a93c2a42ce9d0bceeb77b07a",
 "read_state": "ef0535331dcd9061429a10559dc8d38ba06be5a92d851b9814b09075154d5f35",
@@ -1578,7 +1578,7 @@ const PROGRAM_SHA256 = {
 "runner_cfg": "b93b83358a0b701eb365a3123f1538477eed10e55187cf9f770da12b0a7d5657",
 "runtime_docs": "b92a6e5a65ecfce2bb791ac7c72123fc1fab30241e2e2b3808ffb96c0b052708",
 "sandbox": "4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b",
-"scratch_copy": "e863d38083378e3efe9ce5ff37de5cc896886a065a8f1f2317b545c45b9d076a",
+"scratch_copy": "71ebd414cc73d1a131281824787e0541527935201dc22f38bc1a75d90a62d914",
 "script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
@@ -1604,7 +1604,7 @@ const ROLE_SHA256 = {
 "fleet-pr-opener": "3d091d4e2093f5b58c511bd4ebcb3806e24a00569e53967a30806d811dcbe054",
 "fleet-test-judge": "98db5cc93ce660810f9a4d59fb54c7abeab8e35cc1b66e82a9a1b6fb624d49a2",
 "fleet-test-writer": "0b5c7b55d736e5886467726c38114e12b1162770575cad9152e29b99eebbb32f",
-"fleet-tool-probe": "05f2bc02e3ac66a75a639bb4bbd3a71c3a2d87b5f4ee401f61ed894145e94118",
+"fleet-tool-probe": "81a1db7c2e530efa7fd6f96d2236f0f0e99519c7f2ac82bf1583ab245c51ef32",
 "gate-change-nonweakening-sweep": "76ecc2b3ac29d56fd5da6806b8cdbeb4c87622c8c1094eb5b137a0a52d20cc3c",
 "plan-audit": "c6a8eb0d332ee24ac6c72d0f6d2e20eceac7ace36bdf79f4e23ba1edab6e104b",
 "pr-review": "36e4bc242c94800771cbfbd5f7fac5daf92bf8ce662cb7c6b2c624d68d2702ca",
@@ -4217,15 +4217,16 @@ state.agents++;
 const wa=[worktree,JSON.stringify(names)];
 const dirs=Object.fromEntries("HOME TMPDIR XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME".split(" ").map((v)=>[v,buildDirOf(k)+"/"+v]));
 const penv=roleEnv("cjudge",k,dirs);
+const tok=sha256Hex(state.nonce+":tool-probe:"+rk).slice(0,32);
 const r=await roleAgent(
 PROBE_ROLE,
 label,
 rolePrompt(PROBE_ROLE,Object.assign({},inputs,{
 wraps_tools:tools,
 worktree,
-scratch_copy_cmd:"FLEET_SCRATCH_RUN_DEADLINE="+PROBE_DEADLINE+" "+scratchCopyCmd(),
+scratch_copy_cmd:"FLEET_SCRATCH_RUN_DEADLINE="+PROBE_DEADLINE+" FLEET_PROBE_ROUND="+tok+" "+scratchCopyCmd(),
 tool_check_cmd:progCmd("scratch_copy",["which"].concat(wa)),
-seal_cmd:progCmd("scratch_copy",["seal",worktree]),
+seal_cmd:progCmd("scratch_copy",["seal",worktree,inputs.code_tree]).replace(" && python3 -I "," && FLEET_PROBE_ROUND="+tok+" python3 -I "),
 },penv)),
 {schema:SCHEMAS[PROBE_ROLE],phase:"Code",agentType:JUDGE_AGENT},
 );
@@ -4264,11 +4265,11 @@ const ran=fx.filter((f)=>f.result!=="not_run");
 const sl=r.seal;
 const seal=
 !!sl&&typeof sl==="object"&&!Array.isArray(sl)&&!programProblem(sl,"scratch_copy")&&relayDigestOk(sl,progKeys("scratch_copy:seal"),"scratch_copy")&&
-Array.isArray(sl.args)&&sl.args.length===2&&sl.args[0]===worktree&&typeof sl.seal==="string"&&SHA256_RE.test(sl.seal)&&
+Array.isArray(sl.args)&&sl.args.length===3&&sl.args[0]===worktree&&sl.args[1]===inputs.code_tree&&typeof sl.seal==="string"&&SHA256_RE.test(sl.seal)&&
 sl.fixtures===fx.length&&Number.isInteger(sl.count)&&sl.count>=0&&sl.count<=fx.length
 ?{seal:sl.seal,fixtures:sl.fixtures,count:sl.count}
 :null;
-const out={code:[],plan:[],ids:[],seal,env:penv.test_env,k};
+const out={code:[],plan:[],ids:[],seal,env:penv.test_env,k,tok};
 if(wrong.length){
 set("failed",wrong.length+" wrong fixture(s): "+wrong.map((f)=>eid(f)+" ("+f.shape+")").join(", "));
 const routed=(f)=>({target:f.target,criterion:null,finding:"real-tool probe: fixture "+eid(f)+" ("+f.shape+"): "+f.finding.trim(),fixture:eid(f),shape:f.shape});
@@ -4278,10 +4279,10 @@ if(ran.length<PROBE_MIN_RAN)set("not_run",ran.length+" of "+fx.length+" fixture(
 else set("ran",ran.length+" of "+fx.length+" fixture(s) ran: "+ran.map((f)=>f.shape).join(", "));
 return out;
 }
-const COMPARE_KEYS=["exit","stdout_contains","stdout_not_contains","stderr_empty"];
+const COMPARE_KEYS=["exit","stdout_contains","stdout_not_contains","stderr_empty","output_size"];
 const COMPARE_RESULTS=["match","mismatch","timeout","refused","no_spec"];
 const COMPARE_MIN=3;
-const COMPARE_REASON_RE=/^(the seal is missing or changed|fewer than \d+ fixtures have an expected result|sandbox unavailable|the copy of the judged tree could not be made|\d+ of the fixtures with an expected result ran \(at least \d+ must\))$/;
+const COMPARE_REASON_RE=/^(the seal is missing or changed|the seal is not the seal of the probe round|the judged tree holds a reserved probe path|fewer than \d+ fixtures have an expected result|sandbox unavailable|the copy of the judged tree could not be made|\d+ of the fixtures with an expected result ran \(at least \d+ must\))$/;
 async function probeCompare(pr,rk,worktree,rev,tree){
 const set=(status,reason)=>{
 state.gates.tool_compare={status,reason,findings:[],round:state.rounds.code};
@@ -4292,7 +4293,7 @@ if(!pr.seal)return set("not_run","the probe sealed no fixtures (scratch_copy.py 
 if(pr.seal.count<COMPARE_MIN)return set("not_run",pr.seal.count+" sealed fixture(s) have an expected result (at least "+COMPARE_MIN+" must)");
 const label="infra:probe-compare:r"+rk;
 const env=Object.assign({},state.testCmd&&state.testCmd.env,pr.env);
-const args=[worktree,rev,tree,pr.seal.seal,JSON.stringify(env)];
+const args=[worktree,rev,tree,pr.seal.seal,pr.tok,JSON.stringify(env)];
 const ic=infraCall(
 label,
 INFRA_STEP+"run the fleet compare program once, as one Bash call with timeout 600000 ms, never in the background. Read only on the worktree; change no file. Run nothing else.\n"+
@@ -4315,7 +4316,8 @@ if(!ok)return set("not_run","no digest-checked compare result ("+label+")");
 const bad=x.results.filter((e)=>e.result==="mismatch");
 if(bad.length){
 set("failed",bad.length+" fixture(s) off the sealed expected result: "+bad.map((e)=>e.fixture+" ("+Array.from(new Set(e.failed.map((f)=>f.key))).join(", ")+")").join(", "));
-const exp=(f)=>"expect."+f.key+(f.index===null?"":"["+f.index+"]")+" expected "+JSON.stringify(f.expected).slice(0,300);
+const exp=(f)=>
+f.key==="output_size"?"the output was over "+(Number.isInteger(f.expected)?f.expected:"the cap of")+" bytes":"expect."+f.key+(f.index===null?"":"["+f.index+"]")+" expected "+JSON.stringify(f.expected).slice(0,300);
 return bad.map((e)=>({
 target:"code",
 criterion:null,
@@ -4965,9 +4967,11 @@ const nested=progs.filter((p)=>p.retry).map((p)=>[p.name,p.name,p.args]);
 const r=await dispatch(label,surfacesPrompt(inputs,progs),{schema:INFRA_SCHEMA,agentType:JUDGE_AGENT,phase:phaseName,nested});
 const relayStop=()=>halt("s",r.status==="failed"?"failed":"needs_human",label+" returned "+r.status+": "+(r.reason||"no reason"));
 const errRelay=(p)=>r[p.name]!=null&&programErrorRelay(Object.assign({},r[p.name],{status:r.status}),p.name,p.args);
+const softOnly=()=>progs.some((p)=>p.soft&&r[p.name]==null)&&progs.every((p)=>p.soft||r[p.name]!=null);
 const got=(slot)=>{
 const p=progs.find((x)=>x.name===slot);
 const x=r[slot];
+if(p&&p.soft&&r.status!=="ok")return x;
 if(r.status==="ok")return x==null?{}:x;
 if(errRelay(p)){
 gate(label+": the agent returned "+r.status+" for "+slot+"'s own error; its error branch decides");
@@ -4980,7 +4984,7 @@ got.settle=()=>{
 if(r.status!=="ok"&&!progs.some((p)=>r[p.name]==null||errRelay(p)))relayStop();
 };
 got.end=()=>{
-if(r.status!=="ok")relayStop();
+if(r.status!=="ok"&&!softOnly())relayStop();
 };
 return got;
 }
@@ -7991,7 +7995,7 @@ const progs=[{name:"hook_surface",args:[mainWt,hsRev,JSON.stringify(hsT)],retry:
 if(ghA)progs.push({name:"ruleset_surface",args:ghA,retry:true});
 if(cdOn)progs.push({name:"changed_defs",args:[mainWt,cdBase,codeTree,JSON.stringify(frozenFiles)]});
 const scanA=probeNa?[mainWt,cdBase,codeTree,JSON.stringify(frozenFiles)]:null;
-if(scanA)progs.push({name:"probe_scan",args:scanA});
+if(scanA)progs.push({name:"probe_scan",args:scanA,soft:true});
 const got=await surfaces(
 surfL,
 Object.assign({worktree:mainWt,rev:hsRev,targets:hsT},ghA?{args:ghA}:{},cdOn?{base:cdBase,tree:codeTree,exclude:frozenFiles}:{}),
@@ -8030,6 +8034,18 @@ probeScanGate(got("probe_scan"),scanA);
 }else if(!wrapsTools||updRound){
 state.gates.tool_probe={status:"not_run",reason:updRound?"not run on the forge's merge after update-branch":probeOff,findings:[],round:state.rounds.code};
 }else{
+const rsv=(h.changed||[]).filter((x)=>/^\.fleet-probe(\.sealed)?(\/|$)/.test(normPath(String(x))));
+if(rsv.length){
+state.gates.tool_probe={status:"failed",reason:rsv.length+" changed path(s) under a path the real-tool probe reserves",findings:[],round:state.rounds.code};
+state.gates.tool_compare={status:"not_run",reason:"no real-tool probe agent ran",findings:[],round:state.rounds.code};
+const fnd="real-tool probe: the change adds or edits "+rsv.length+" path(s) under .fleet-probe or .fleet-probe.sealed, which the probe reserves for its fixtures; remove them from the change";
+coderFindings=[{target:"code",criterion:null,finding:fnd}];
+judgePrior=coderFindings.slice();
+lastRoundGate="tool_probe";
+gate("code round "+m+": tool_probe gate: approve -> fix_code ("+rsv.length+" reserved path(s))");
+edge("code.fix",m,fpCode(h,coderFindings));
+continue;
+}
 const pr=await toolProbe(wrapsTools,rk,Object.assign({},common,{criteria,test_cmd:planFacts.test_cmd,plan_commit:planBase,code_tree:codeTree}),jc.state,mainWt,hashedFiles);
 if(pr&&pr.plan.length){
 edge("replan.judge",1);
@@ -8676,7 +8692,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "6458efd0b7ad9f49e05cabdd3acb0ccc1fd98ec627ced13bb39c1b394d553c79";
+const RUN_SHA256 = "692dda599167497821ac911eb48787b64800b875c54261945601e6b2f3e827d2";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

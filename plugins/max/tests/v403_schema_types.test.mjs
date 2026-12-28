@@ -372,7 +372,7 @@ const READS = {
   // 9.0.28 (#263): the program compare relay; read only after its digest, args and seal checks (the && chain)
   probeCompare: {
     "x object": "parsed: a guard (the compare relay slot; its digest, args and seal are checked next)", "x array": "parsed: a guard that refuses an array compare relay",
-    "x.results array": CMP_P, "x.results.length number-literal": CMP_P, "e object": CMP_P, "e.failed array": CMP_P, "f object": CMP_P, "f.index integer": CMP_P,
+    "x.results array": CMP_P, "x.results.length number-literal": CMP_P, "e object": CMP_P, "e.failed array": CMP_P, "f object": CMP_P, "f.index integer": CMP_P, "f.expected integer": CMP_P,
   },
   // 9.0.28 (#263): the backstop scan slot; read only after its digest and args checks
   probeScanGate: {

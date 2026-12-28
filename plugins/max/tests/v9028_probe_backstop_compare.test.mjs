@@ -42,7 +42,7 @@ function toolCheck(prompt) {
 function sealOf(prompt, over = {}) {
   const i = inputsOf(prompt);
   const program = PROG();
-  const o = Object.assign({ seal: SEAL, fixtures: 3, count: 3, args: [i.worktree, "/x/scratch/copy-1"] }, over);
+  const o = Object.assign({ seal: SEAL, fixtures: 3, count: 3, args: [i.worktree, i.code_tree, "/x/scratch/copy-1"] }, over);
   return Object.assign({}, o, { program, file_sha256: program.sha256, digest: sha256(canon(Object.assign({ program }, o))) });
 }
 const probeOut = (fixtures, seal = {}) => (prompt) => ({ status: "ok", reason: "probed", tool_check: toolCheck(prompt), ...(seal === null ? {} : { seal: sealOf(prompt, seal) }), fixtures });
@@ -131,6 +131,33 @@ test("9.0.28 #263 item 1: text in a scan relay (an extra key, a hostile name) re
   assert.equal(out.result.status, "ok", out.result.reason);
   assert.deepEqual(where(out, MARK), []);
   assert.match(gnr(out, "tool_probe").reason, /^undeclared external program call in 1 changed file\(s\)/);
+});
+
+test("9.0.28 #263 item 1: probe_scan.py exiting non-zero (the surfaces step failed, its slot null) is not_run, never a stop", async () => {
+  const s = happy();
+  // the other slots relay; only the scan's own program failed
+  s["infra:probe-scan:r1"] = { status: "failed", reason: "probe_scan.py exited 1" };
+  const out = await run(s, ARGS);
+  assert.equal(out.result.status, "ok", out.result.reason);
+  assert.deepEqual(gnr(out, "tool_probe"), { gate: "tool_probe", reason: "the undeclared-tool scan gave no usable result" });
+  // a failed status a non-soft slot leaves null still stops
+  const t = happy();
+  t["infra:hook-surface:r1"] = { status: "failed", reason: "hook_surface.py exited 1" };
+  const o2 = await run(t, ARGS);
+  assert.notEqual(o2.result.status, "ok");
+});
+
+test("9.0.28 #263 item 2: a change that adds or edits .fleet-probe or .fleet-probe.sealed is fix_code with fixed text, before the probe runs", async () => {
+  const s = round2(wraps(probeOut(OK3)));
+  s["hasher:post-coder:r1"] = Object.assign({}, s["hasher:post-coder:r1"], { changed: ["src/x.py", ".fleet-probe/" + MARK, ".fleet-probe.sealed"] });
+  s[PROBE + "2"] = probeOut(OK3);
+  s["infra:probe-compare:r2"] = compareOut("ran", null, MATCH());
+  const out = await run(s, ARGS);
+  assert.equal(out.result.status, "ok", out.result.reason);
+  assert.ok(!out.labels.includes(PROBE + "1"), "no probe agent in round 1");
+  assert.ok(out.logs.includes("code round 1: tool_probe gate: approve -> fix_code (2 reserved path(s))"), out.logs.join(LF));
+  assert.match(call(out, "role:fleet-coder:r2").prompt, /the change adds or edits 2 path\(s\) under \.fleet-probe or \.fleet-probe\.sealed/);
+  assert.deepEqual(where(out, MARK).filter((w) => w !== "hasher:post-coder:r1"), []);
 });
 
 test("9.0.28 #263 item 1: the scan's keys and output are digest-covered; probe_scan is a surfaces slot", () => {
@@ -279,11 +306,16 @@ test("9.0.28 #263 item 2: a compare match adds nothing: one code round, tool_com
   assert.ok(out.labels.includes("infra:probe-compare:r1"));
   assert.ok(out.logs.includes("gate tool_compare: ran (3 of 3 sealed fixture(s) matched)"), out.logs.join(LF));
   assert.equal(gnr(out, "tool_compare"), undefined);
-  // the compare command: the probe's worktree, the plan base, the judged tree, the seal and the probe's env
+  // the compare command: the probe's worktree, the plan base, the judged tree, the seal, the probe round and the
+  // probe's env; the probe's commands carry the same round
   const a = compareArgs(call(out, "infra:probe-compare:r1").prompt);
   assert.equal(a[3], SEAL);
-  assert.equal(a.length, 5);
-  assert.match(JSON.parse(a[4]).HOME, /tool-probe-r1\/HOME$/);
+  assert.equal(a.length, 6);
+  assert.match(a[4], /^[0-9a-f]{32}$/);
+  assert.match(JSON.parse(a[5]).HOME, /tool-probe-r1\/HOME$/);
+  const pi = inputsOf(call(out, PROBE + "1").prompt);
+  assert.ok(pi.scratch_copy_cmd.includes("FLEET_PROBE_ROUND=" + a[4] + " python3 -I "), pi.scratch_copy_cmd);
+  assert.match(pi.seal_cmd, new RegExp("^sha256sum -- .* && FLEET_PROBE_ROUND=" + a[4] + " python3 -I .*scratch_copy\\.py' 'seal' '[^']+' '" + pi.code_tree + "'$"));
 });
 
 test("9.0.28 #263 item 2: no sandbox, a timeout or too few specs is tool_compare not_run in gates_not_run, never a stop", async () => {
@@ -320,7 +352,9 @@ test("9.0.28 #263 item 2: the specs cannot change after the run: a seal off its 
   // the probe's seal relay: off its digest, another worktree, a fixture count off the fixtures list
   for (const bad of [
     (p) => Object.assign(sealOf(p), { count: 3, seal: "6".repeat(64) }),
-    (p) => sealOf(p, { args: ["/elsewhere", "/x/scratch/copy-1"] }),
+    (p) => sealOf(p, { args: ["/elsewhere", inputsOf(p).code_tree, "/x/scratch/copy-1"] }),
+    // a seal of another tree
+    (p) => sealOf(p, { args: [inputsOf(p).worktree, "0".repeat(40), "/x/scratch/copy-1"] }),
     (p) => sealOf(p, { fixtures: 4 }),
   ]) {
     const s = wraps((prompt) => ({ status: "ok", reason: "probed", tool_check: toolCheck(prompt), seal: bad(prompt), fixtures: OK3 }));
@@ -363,16 +397,18 @@ test("9.0.28 #263 item 2 (the sink rule, ADR-1866): a compare finding's expected
   const out = await run(s, ARGS);
   assert.ok(out.labels.includes("infra:replan-worktree"), out.labels.join(", "));
   assert.deepEqual(where(out, MARK), ["role:fleet-coder:r2"]);
-  // the sink keeps the gate ids of the new gate and warning keys in engine form
-  assert.match(SOURCE, /else if \(k === "gates_not_run" && Array\.isArray\(out\.gates_not_run\)\) o\.gates_not_run = out\.gates_not_run\.map\(\(g\) => \(\{ gate: sinkGateId\(g && g\.gate\), reason: SINK_TOKEN \}\)\);/);
-  for (const g of ["tool_compare", "tool_probe"]) assert.ok(/^[a-z][a-z0-9_-]{0,40}$/.test(g), g + " passes sinkGateId");
+  // structural: neither new program runs inside the withheld window (from the re-plan worktree on), so no new text can
+  // enter it; their gate lines and gates_not_run entries go through gate() and sinkOut like every other one
+  const win = out.calls.slice(out.calls.findIndex((c) => c.label === "infra:replan-worktree"));
+  assert.ok(win.length > 1);
+  assert.deepEqual(win.filter((c) => /^infra:probe-compare:/.test(c.label) || /\/probe_scan\.py'/.test(String(c.prompt))).map((c) => c.label), []);
 });
 
 test("9.0.28 #263 item 2: the compare relay is registered (one attempt, sonnet, its own slot); the probe gets seal_cmd; est_agents and roundNeed count 3", () => {
   assert.match(SOURCE, /\n  \["infra:probe-compare:", "sonnet"\],\n/);
   assert.match(SOURCE, /\n  \[\/\^infra:probe-compare:\/, \[\["compare", "scratch_copy"\]\]\],\n/);
   assert.match(SOURCE, /\n  "scratch_copy:seal": \["seal", "fixtures", "count", "args"\],\n  "scratch_copy:compare": \["status", "reason", "seal", "results", "args"\],\n/);
-  assert.match(SOURCE, /seal_cmd: progCmd\("scratch_copy", \["seal", worktree\]\),/);
+  assert.match(SOURCE, /seal_cmd: progCmd\("scratch_copy", \["seal", worktree, inputs\.code_tree\]\)\.replace\(" && python3 -I ", " && FLEET_PROBE_ROUND=" \+ tok \+ " python3 -I "\),/);
   assert.match(SOURCE, /\(wrapsTools && !updRound \? 3 : 0\)/);
   const t = readFileSync(join(ROLES, "fleet-tool-probe.md"), "utf8");
   for (const w of ["seal_cmd", "Seal before the first run", "stdout_contains", "stdout_not_contains", "stderr_empty", "\"zero\"", "\"nonzero\""]) assert.ok(t.includes(w), w);
@@ -383,50 +419,99 @@ test("9.0.28 #263 item 2: the compare relay is registered (one attempt, sonnet, 
 const BWRAP0 = (spawnSync("sh", ["-c", "command -v bwrap"], { encoding: "utf8" }).stdout || "").trim();
 const BWRAP = BWRAP0 && spawnSync(BWRAP0, ["--unshare-all", "--die-with-parent", "--new-session", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--", PY3, "-I", "-S", "-c", ""]).status === 0 ? BWRAP0 : "";
 const sc = (...a) => spawnSync(PY3, ["-I", SC, ...a], { encoding: "utf8" });
+// a run in a probe round (the env the workflow sets)
+const scr = (tok, ...a) => spawnSync(PY3, ["-I", SC, ...a], { encoding: "utf8", env: Object.assign({}, process.env, { FLEET_PROBE_ROUND: tok }) });
+const TOK = (c) => c.repeat(32);
 const b64 = (t) => Buffer.from(t).toString("base64");
 
-function sealedCopy(r, rev, specs, drivers) {
+// a copy of the judged tree (make at rev, the probe's own read-tree), its fixtures put, and its seal in round tok
+function sealedCopy(r, rev, specs, drivers, tok = TOK("a"), tree = r.git("rev-parse", rev + "^{tree}")) {
   const mk = sc("make", r.dir, rev);
   assert.equal(mk.status, 0, mk.stderr);
   const tmp = JSON.parse(mk.stdout).tmp;
   for (const [p, t] of Object.entries(drivers)) assert.equal(sc("put", r.dir, tmp, ".fleet-probe/" + p, b64(t)).status, 0);
-  return { tmp, seal: () => sc("seal", r.dir, tmp, JSON.stringify(specs)) };
+  return { tmp, tree, seal: () => scr(tok, "seal", r.dir, tree, tmp, JSON.stringify(specs)) };
 }
 const DRIVERS = {
   "a/d.py": "print('hello OUT-9028-LEAK')\n",
   "b/d.py": "import sys\nprint('bye OUT-9028-LEAK')\nsys.exit(3)\n",
   "c/d.py": "import sys\nsys.stderr.write('warn OUT-9028-LEAK\\n')\n",
+  "d/d.py": "print('quiet OUT-9028-LEAK')\n",
 };
 const SPECS = (a = ["hello"]) => [
   { argv: [PY3, ".fleet-probe/a/d.py"], expect: { exit: 0, stdout_contains: a } },
   { argv: [PY3, ".fleet-probe/b/d.py"], expect: { exit: "nonzero", stdout_not_contains: ["Traceback"] } },
   { argv: [PY3, ".fleet-probe/c/d.py"], expect: { exit: "zero", stderr_empty: false } },
+  // a silent fixture: the sandbox itself writes nothing to stderr on a clean run
+  { argv: [PY3, ".fleet-probe/d/d.py"], expect: { stderr_empty: true, stdout_contains: ["quiet"] } },
 ];
 
-test("9.0.28 #263 item 2: seal binds the copy: sandbox-run refuses before it, put and a second seal refuse after it; a spec off its schema is refused", () => {
+test("9.0.28 #263 item 2: seal binds the round: run and sandbox-run refuse before it, put, a second seal (any copy) refuse after it; a spec off its schema is refused", () => {
   const r = repo();
   try {
     const head = r.git("rev-parse", "HEAD");
     const c = sealedCopy(r, head, SPECS(), DRIVERS);
-    const before = sc("sandbox-run", r.dir, c.tmp, JSON.stringify([PY3, ".fleet-probe/a/d.py"]), "{}");
-    assert.notEqual(before.status, 0);
-    assert.match(before.stderr, /refusing a probe run before the seal/);
-    const off = sc("seal", r.dir, c.tmp, JSON.stringify([{ argv: [PY3], expect: { exit: "maybe" } }]));
+    for (const m of ["run", "sandbox-run"]) {
+      const before = scr(TOK("a"), m, r.dir, c.tmp, JSON.stringify([PY3, "-V"]), "{}");
+      assert.notEqual(before.status, 0, m);
+      assert.match(before.stderr, /refusing a probe run before the seal/, m);
+    }
+    // no round: a copy that holds fixtures still refuses before its own seal
+    assert.match(sc("sandbox-run", r.dir, c.tmp, JSON.stringify([PY3, "-V"]), "{}").stderr, /refusing a probe run before the seal/);
+    const off = scr(TOK("a"), "seal", r.dir, c.tree, c.tmp, JSON.stringify([{ argv: [PY3], expect: { exit: "maybe" } }]));
     assert.notEqual(off.status, 0);
     assert.match(off.stderr, /spec 1: expect\.exit/);
+    assert.match(scr(TOK("a"), "seal", r.dir, "0".repeat(40), c.tmp, JSON.stringify(SPECS())).stderr, /refusing a seal/, "a tree the copy does not hold");
     const s1 = c.seal();
     assert.equal(s1.status, 0, s1.stderr);
     const o = JSON.parse(s1.stdout);
     assert.deepEqual(Object.keys(o).sort(), ["args", "count", "digest", "fixtures", "program", "seal"]);
     assert.equal(o.digest, sha256(canon({ program: o.program, seal: o.seal, fixtures: o.fixtures, count: o.count, args: o.args })));
-    assert.deepEqual([o.fixtures, o.count, o.args], [3, 3, [r.dir, c.tmp]]);
-    assert.ok(readdirSync(join(r.root, "scratch")).includes("probe-seal-" + o.seal));
+    assert.deepEqual([o.fixtures, o.count, o.args], [4, 4, [r.dir, c.tree, c.tmp]]);
+    const sd = readdirSync(join(r.root, "scratch"));
+    assert.ok(sd.includes("probe-seal-" + o.seal) && sd.includes("probe-sealed") && sd.includes("probe-round-" + TOK("a")));
+    assert.ok(!readdirSync(c.tmp).some((n) => n === ".fleet-probe.sealed"), "no seal state in the copy");
     assert.match(sc("put", r.dir, c.tmp, ".fleet-probe/a/e.py", b64("x")).stderr, /refusing a fixture after the seal/);
-    assert.match(c.seal().stderr, /refusing a second seal of this copy/);
+    assert.match(c.seal().stderr, /refusing a second seal/);
+    // another copy in the same round: its seal refuses (the round's first seal is the one compared)
+    const c2 = sealedCopy(r, head, SPECS(["changed"]), DRIVERS);
+    assert.match(c2.seal().stderr, /refusing a second seal in this probe round/);
+    // after the round's seal a run goes
+    assert.equal(scr(TOK("a"), "run", r.dir, c.tmp, JSON.stringify([PY3, "-V"]), "{}").status, 0);
     sc("remove", r.dir, c.tmp);
+    sc("remove", r.dir, c2.tmp);
   } finally {
     r.done();
   }
+});
+
+test("9.0.28 #263 item 2: the seal state is never in the copy: a judged tree that holds .fleet-probe or .fleet-probe.sealed cannot be sealed or run as sealed", () => {
+  const r = repo();
+  try {
+    const { head, tree } = r.commit({ ".fleet-probe.sealed": "f".repeat(64) + "\n", ".fleet-probe/a/d.py": "print(1)\n" });
+    const mk = sc("make", r.dir, head);
+    const tmp = JSON.parse(mk.stdout).tmp;
+    assert.ok(readdirSync(tmp).includes(".fleet-probe.sealed"));
+    // the tree's marker fakes nothing: sandbox-run and put see no seal state, so the copy runs nothing and put works
+    assert.match(sc("sandbox-run", r.dir, tmp, JSON.stringify([PY3, ".fleet-probe/a/d.py"]), "{}").stderr, /refusing a probe run before the seal/);
+    assert.equal(sc("put", r.dir, tmp, ".fleet-probe/b/d.py", b64("print(2)\n")).status, 0);
+    assert.match(scr(TOK("b"), "seal", r.dir, tree, tmp, JSON.stringify(SPECS())).stderr, /refusing a seal: the judged tree holds \.fleet-probe or \.fleet-probe\.sealed/);
+    sc("remove", r.dir, tmp);
+  } finally {
+    r.done();
+  }
+});
+
+test("9.0.28 #263 item 2: compare restores the sealed files through dir fds (no symlink followed, no file overwritten); the source shape", () => {
+  const t = readFileSync(SC, "utf8");
+  const a = t.indexOf("elif mode == 'compare'");
+  const c = t.slice(a, t.indexOf("\nelse:", a));
+  assert.ok(c.includes("restore_new(tmp, k, v)"));
+  assert.ok(!/makedirs\(os\.path\.dirname\(f\)|open\(f, 'wb'\)/.test(c), "no path-following write in compare (the 9.0.28 first cut had both)");
+  const fn = t.slice(t.indexOf("def restore_new("), t.indexOf("\n", t.indexOf("os.close(x)", t.indexOf("def restore_new("))));
+  for (const w of ["os.O_DIRECTORY | os.O_NOFOLLOW", "os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW", "dir_fd=fd"]) assert.ok(fn.includes(w), w);
+  // the judged tree id is in the seal digest
+  assert.match(t, /def seal_digest\(specs, files, tree\):/);
 });
 
 test("9.0.28 #263 item 2: compare re-runs the sealed fixtures in the sandbox: match, mismatch with the sealed value, never the output; a changed seal is not_run", { skip: !BWRAP && "no usable bwrap" }, () => {
@@ -434,8 +519,8 @@ test("9.0.28 #263 item 2: compare re-runs the sealed fixtures in the sandbox: ma
   try {
     const head = r.git("rev-parse", "HEAD");
     const tree = r.git("rev-parse", "HEAD^{tree}");
-    const cmp = (seal) => {
-      const p = sc("compare", r.dir, head, tree, seal, "{}");
+    const cmp = (seal, tok, t = tree) => {
+      const p = sc("compare", r.dir, head, t, seal, tok, "{}");
       assert.equal(p.status, 0, p.stderr);
       assert.ok(!p.stdout.includes("OUT-9028-LEAK"), "no output of the code under test");
       const o = JSON.parse(p.stdout);
@@ -444,17 +529,21 @@ test("9.0.28 #263 item 2: compare re-runs the sealed fixtures in the sandbox: ma
     };
     const good = sealedCopy(r, head, SPECS(), DRIVERS);
     const g = JSON.parse(good.seal().stdout);
-    const og = cmp(g.seal);
+    const og = cmp(g.seal, TOK("a"));
     assert.equal(og.status, "ran", JSON.stringify(og));
-    assert.deepEqual(og.results.map((x) => x.result), ["match", "match", "match"]);
-    const bad = sealedCopy(r, head, SPECS(["nothere-9028"]), DRIVERS);
+    assert.deepEqual(og.results.map((x) => x.result), ["match", "match", "match", "match"]);
+    // another round's seal, or this round's seal against another tree: not compared
+    assert.deepEqual([cmp(g.seal, TOK("e")).reason], ["the seal is not the seal of the probe round"]);
+    const bad = sealedCopy(r, head, SPECS(["nothere-9028"]), DRIVERS, TOK("b"));
     const b = JSON.parse(bad.seal().stdout);
-    const ob = cmp(b.seal);
+    const other = r.git("hash-object", "-t", "tree", "-w", "/dev/null");
+    assert.deepEqual([cmp(b.seal, TOK("b"), other).reason], ["the seal is missing or changed"]);
+    const ob = cmp(b.seal, TOK("b"));
     assert.equal(ob.status, "ran");
     assert.deepEqual(ob.results[0], { fixture: "f1", result: "mismatch", failed: [{ key: "stdout_contains", index: 0, expected: "nothere-9028" }] });
     // the seal dir changed after the seal: not_run
     writeFileSync(join(r.root, "scratch", "probe-seal-" + b.seal, "files", "a", "d.py"), "print('nothere-9028')\n");
-    const oc = cmp(b.seal);
+    const oc = cmp(b.seal, TOK("b"));
     assert.deepEqual([oc.status, oc.reason], ["not_run", "the seal is missing or changed"]);
     // the compare's own copy is gone
     assert.ok(!r.git("worktree", "list", "--porcelain").split(LF).some((l) => l.startsWith("worktree ") && !l.includes(good.tmp) && !l.includes(bad.tmp) && !l.endsWith("/main")));
@@ -469,15 +558,46 @@ test("9.0.28 #263 item 2: compare with fewer than 3 specs is not_run and runs no
     const head = r.git("rev-parse", "HEAD");
     const specs = SPECS();
     specs[2].expect = null;
+    specs[3].expect = null;
     const c = sealedCopy(r, head, specs, DRIVERS);
     const s = JSON.parse(c.seal().stdout);
     assert.equal(s.count, 2);
-    const p = sc("compare", r.dir, head, r.git("rev-parse", "HEAD^{tree}"), s.seal, "{}");
+    const p = sc("compare", r.dir, head, r.git("rev-parse", "HEAD^{tree}"), s.seal, TOK("a"), "{}");
     assert.equal(p.status, 0, p.stderr);
     const o = JSON.parse(p.stdout);
     assert.deepEqual([o.status, o.reason], ["not_run", "fewer than 3 fixtures have an expected result"]);
-    assert.deepEqual(o.results.map((x) => x.result), ["no_spec", "no_spec", "no_spec"]);
+    assert.deepEqual(o.results.map((x) => x.result), ["no_spec", "no_spec", "no_spec", "no_spec"]);
   } finally {
     r.done();
   }
+});
+
+test("9.0.28 #263 item 2: an output over the cap is a mismatch of that fixture (output_size); the other fixtures' results stay", { skip: !BWRAP && "no usable bwrap" }, () => {
+  const r = repo();
+  try {
+    const head = r.git("rev-parse", "HEAD");
+    const drivers = Object.assign({}, DRIVERS, { "e/d.py": "import sys\nsys.stdout.write('x' * (3 << 20))\n" });
+    const specs = SPECS(["nothere-9028"]).slice(0, 3).concat([{ argv: [PY3, ".fleet-probe/e/d.py"], expect: { exit: 0 } }]);
+    const c = sealedCopy(r, head, specs, drivers);
+    const sl = JSON.parse(c.seal().stdout);
+    const p = sc("compare", r.dir, head, c.tree, sl.seal, TOK("a"), "{}");
+    assert.equal(p.status, 0, p.stderr);
+    assert.ok(p.stdout.length < 20000, "nothing of the output");
+    const o = JSON.parse(p.stdout);
+    assert.equal(o.status, "ran");
+    assert.deepEqual(o.results[0], { fixture: "f1", result: "mismatch", failed: [{ key: "stdout_contains", index: 0, expected: "nothere-9028" }] });
+    assert.deepEqual(o.results[3], { fixture: "f4", result: "mismatch", failed: [{ key: "output_size", index: null, expected: 1 << 20 }] });
+  } finally {
+    r.done();
+  }
+});
+
+test("9.0.28 #263 item 2: the engine's coder text for an output over the cap names the cap, no output", async () => {
+  const s = round2(wraps(probeOut(OK3)));
+  s[PROBE + "2"] = probeOut(OK3);
+  s["infra:probe-compare:r1"] = compareOut("ran", null, [{ fixture: "f1", result: "mismatch", failed: [{ key: "output_size", index: null, expected: 1048576 }] }, ...MATCH(3).slice(1)]);
+  s["infra:probe-compare:r2"] = compareOut("ran", null, MATCH());
+  const out = await run(s, ARGS);
+  assert.equal(out.result.status, "ok", out.result.reason);
+  assert.match(call(out, "role:fleet-coder:r2").prompt, /program compare: fixture f1: the output was over 1048576 bytes/);
 });

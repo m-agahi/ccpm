@@ -18,7 +18,7 @@ The frozen tests and the code judge check the change against the plan's own exam
 - `test_cmd`: `{command, paths_placeholder, env, tools}`, the repo's test command (for how the repo runs its code).
 - `scratch_copy_cmd`: the command that runs the fleet's `scratch_copy.py` program (make, put, sandbox-run, remove). Use it exactly as given: it carries the run deadline.
 - `tool_check_cmd`: the exact command that checks which wrapped tools are on PATH (`scratch_copy.py which`).
-- `seal_cmd`: the command that seals your fixtures and their expected results (`scratch_copy.py seal`). Append two shell-quoted arguments: the copy path `<tmp>` and the specs JSON.
+- `seal_cmd`: the command that seals your fixtures and their expected results (`scratch_copy.py seal`). Append two shell-quoted arguments: the copy path `<tmp>` and the specs JSON. The copy must hold the judged tree (step 2).
 - `test_env`, `test_env_prefix`, `test_env_note`: env vars for every run (build dirs outside the worktree, a private `HOME`, `TMPDIR` and `XDG_*`). Create the `HOME`, `TMPDIR` and `XDG_*` dirs with `mkdir -p` before the first run.
 
 ## Run rules
@@ -45,7 +45,7 @@ The frozen tests and the code judge check the change against the plan's own exam
      - `stdout_contains`: a list of 1 to 8 short literal strings (at most 200 characters each) that its stdout must contain (the compare reads stdout and stderr apart; the `sandbox-run` tail holds both);
      - `stdout_not_contains`: a list of the same form that its stdout must not contain (for example `Traceback`, `panicked`);
      - `stderr_empty`: `true` or `false`.
-   - The seal prints one JSON object `{seal, fixtures, count, args, program, digest}`. Put that object, unchanged, in `seal`, and add `file_sha256`: the hex sum from its `sha256sum` line. After the seal, `put` refuses in that copy, and so does a second seal. Before the seal, `sandbox-run` refuses in a copy that holds `.fleet-probe/`. Never change a spec after you see an output: the seal binds them.
+   - The seal prints one JSON object `{seal, fixtures, count, args, program, digest}`. Put that object, unchanged, in `seal`, and add `file_sha256`: the hex sum from its `sha256sum` line. The seal is once per probe round: `run` and `sandbox-run` refuse before it, and a second seal (of any copy) refuses after it; `put` refuses in the sealed copy. So write every fixture first, seal, then run. The workflow compares the round's first seal only. Never change a spec after you see an output.
    - Run each fixture with `<scratch_copy_cmd> sandbox-run <worktree> <tmp> '<argv as a JSON list>' '<env as a JSON object>'` as one Bash call with timeout 600000 ms (no shell in argv; no network; the copy is a fresh overlay on each run, so build and run in the same call). The env is `test_cmd.env`, then `test_env`. It prints `{exit_code, timed_out, tail}`. Run each fixture at most twice.
    - `timed_out` true, or the Bash tool stops the call: that fixture's `result` is `not_run`.
    - Exits non-zero with `sandbox unavailable:` in its stderr: every fixture left is `not_run`.

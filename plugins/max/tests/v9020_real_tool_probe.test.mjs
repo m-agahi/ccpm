@@ -109,7 +109,8 @@ test("9.0.20 #252: wraps_tools is sealed in plan_facts; the probe runs after the
   assert.equal(c.opts.agentType, "max:judge");
   const i = inputsOf(c.prompt);
   assert.deepEqual(i.wraps_tools, TOOLS);
-  assert.match(i.scratch_copy_cmd, /^FLEET_SCRATCH_RUN_DEADLINE=300 python3 -I '[^']*\/scratch_copy\.py'$/);
+  // 9.0.28 (#263): the probe round (FLEET_PROBE_ROUND, 32 hex) follows the deadline
+  assert.match(i.scratch_copy_cmd, /^FLEET_SCRATCH_RUN_DEADLINE=300 FLEET_PROBE_ROUND=[0-9a-f]{32} python3 -I '[^']*\/scratch_copy\.py'$/);
   assert.match(i.tool_check_cmd, /scratch_copy\.py' 'which' '[^']+' '\["cargo-llvm-cov"\]'$/);
   assert.equal(i.code_tree, "K1");
   assert.ok(out.logs.includes("gate tool_probe: ran (3 of 3 fixture(s) ran: empty, declaration_only, alt_config)"), out.logs.join(LF));

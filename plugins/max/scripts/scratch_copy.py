@@ -128,17 +128,23 @@ import base64, hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile
 #     pin), so a PATH dir the sandbox hides or drops never counts; no sandbox: every tool false. Prints {tools: {name: bool}, args, program, digest}; the digest is the
 #     sha256 of the canonical {program, tools, args}, which the workflow checks.
 #   remove <worktree> <tmp>: worktree remove --force, then prune. Prints {removed, args}.
-#   seal <worktree> <tmp> <specs json>: 9.0.28 (#263), once per copy and before any sandbox-run in it: the copy's
-#     .fleet-probe/ files and one spec per fixture ({argv, expect}, in fixture order: f1..fN) go to a seal dir
-#     <scratch>/probe-seal-<sha256> (hidden in the sandbox). After it, put refuses in that copy; before it, sandbox-run
-#     refuses in a copy that holds .fleet-probe/. Prints {seal, fixtures, count, args, program, digest}: count is the
-#     number of fixtures with an expect (EXPECT_KEYS).
-#   compare <worktree> <rev> <tree> <seal> <env json>: 9.0.28 (#263), the program-compared fixtures: a fresh copy at
-#     <rev> with <tree> read in, the sealed files put back, each fixture with an expect run once through the
-#     sandbox-run checks and launch (COMPARE_EACH s each, COMPARE_ALL s in all), its exit code, stdout and stderr
-#     compared with the expect. The output of the code under test never leaves this program: it prints
-#     {status, reason, seal, results, args, program, digest}, results [{fixture: f<i>, result: match, mismatch,
-#     timeout, refused or no_spec, failed: [{key, index, expected}]}]; expected is the sealed (probe-agent) value.
+#   seal <worktree> <tree> <tmp> <specs json>: 9.0.28 (#263), once per copy and once per probe round (the env
+#     FLEET_PROBE_ROUND, set by the workflow), before any run: the copy (its index at <tree>, which holds no
+#     .fleet-probe or .fleet-probe.sealed) gives its .fleet-probe/ files, and one spec per fixture ({argv, expect}, in
+#     fixture order: f1..fN) goes with them to a seal dir <scratch>/probe-seal-<sha256 over specs, files and tree>. The
+#     seal state lives in the scratch dir (hidden in the sandbox), never in the copy: <scratch>/probe-sealed/<copy name>
+#     and <scratch>/probe-round-<round>/seal name the seal. After it, put refuses in that copy and a second seal in the
+#     round refuses; before it, sandbox-run refuses in a copy that holds .fleet-probe/, and run and sandbox-run refuse
+#     while the round has no seal. Prints {seal, fixtures, count, args, program, digest}: count is the number of
+#     fixtures with an expect (EXPECT_KEYS).
+#   compare <worktree> <rev> <tree> <seal> <round> <env json>: 9.0.28 (#263), the program-compared fixtures: the
+#     round's seal must be <seal> and re-hash (tree included); a fresh copy at <rev> with <tree> read in, the sealed
+#     files put back through dir fds (no symlink followed, no file overwritten), each fixture with an expect run once
+#     through the sandbox-run checks and launch (COMPARE_EACH s each, COMPARE_ALL s in all; its files capped at
+#     FSIZE_CAP, OUT_CAP bytes of each stream read), its exit code, stdout and stderr compared with the expect. The
+#     output of the code under test never leaves this program: it prints {status, reason, seal, results, args, program,
+#     digest}, results [{fixture: f<i>, result: match, mismatch, timeout, refused or no_spec, failed: [{key, index,
+#     expected}]}]; expected is the sealed (probe-agent) value, or OUT_CAP for key output_size.
 # 7.3.0 review (M1): run, patch and remove act only on a <tmp> that is a direct child
 # copy-* of the derived scratch dir AND a worktree <worktree> registers.
 TAIL = 6000
@@ -147,9 +153,14 @@ TAIL = 6000
 PUT_DIR = '.fleet-probe'
 PUT_MAX = 64 * 1024
 PUT_FILES = 32
-# 9.0.28 (#263): the seal marker in a copy, the seal dirs under the scratch dir, and the spec limits
-SEAL_MARK = '.fleet-probe.sealed'
+# 9.0.28 (#263): the probe's reserved paths (never in a judged tree), the seal state and seal dirs under the scratch
+# dir (never in the copy), the spec limits, and the compare's output caps
+RESERVED_PATHS = ('.fleet-probe', '.fleet-probe.sealed')
 SEAL_PREFIX = 'probe-seal-'
+SEAL_STATE = 'probe-sealed'
+ROUND_PREFIX = 'probe-round-'
+OUT_CAP = 1 << 20
+FSIZE_CAP = 64 << 20
 SPEC_MAX = 5
 ARGV_MAX = 64
 ARG_MAX = 4096
@@ -278,9 +289,10 @@ def checked_path(wt, argv, env):
     if exe and os.path.basename(os.path.realpath(exe)) in REFUSED:
         raise Refuse('refusing ' + argv[0] + ': it resolves to ' + os.path.realpath(exe))
     return path
-def launch(sandboxed, wt, tmp, argv, env, path, deadline, split=False):
+def launch(sandboxed, wt, tmp, argv, env, path, deadline, split=False, cap=None):
     # (exit code, None at the deadline; timed out; the output (stdout and stderr, or stdout alone when split); stderr
-    # when split; why the sandbox did not start, or None)
+    # when split; why the sandbox did not start, or None). 9.0.28 (#263): cap: the child (and every file it writes) is
+    # held under FSIZE_CAP, and at most cap + 1 bytes of each stream are read
     # a guard dir goes first: one link per terraform-family name to what the agent PATH
     # resolves it to (the shim), else to false, so a file the child writes into an env PATH
     # dir later (a venv bin) never shadows it
@@ -293,6 +305,10 @@ def launch(sandboxed, wt, tmp, argv, env, path, deadline, split=False):
         # the repo's own commands are not bound by this program's caps
         for k in (_r.RLIMIT_AS, _r.RLIMIT_CPU):
             _r.setrlimit(k, (_r.getrlimit(k)[1],) * 2)
+        if cap is not None:
+            h = _r.getrlimit(_r.RLIMIT_FSIZE)[1]
+            v = FSIZE_CAP if h == _r.RLIM_INFINITY else min(FSIZE_CAP, h)
+            _r.setrlimit(_r.RLIMIT_FSIZE, (v, v))
     late = False
     cmd, why, err = argv, None, ''
     if sandboxed:
@@ -315,9 +331,9 @@ def launch(sandboxed, wt, tmp, argv, env, path, deadline, split=False):
                 pass
             p.wait()
             out.seek(0)
-            text = out.read().decode('utf-8', 'replace')
+            text = (out.read() if cap is None else out.read(cap + 1)).decode('utf-8', 'replace')
             eout.seek(0)
-            err = eout.read().decode('utf-8', 'replace')
+            err = (eout.read() if cap is None else eout.read(cap + 1)).decode('utf-8', 'replace')
         if cmd is not argv and not late:
             try:
                 with open(res) as fh:
@@ -353,9 +369,64 @@ def spec_problem(x):
     if 'stderr_empty' in e and type(e['stderr_empty']) is not bool:
         return 'expect.stderr_empty is a boolean'
     return None
-def seal_digest(specs, files):
-    # files: {relative path under .fleet-probe/: sha256 of its bytes}
-    return hashlib.sha256(json.dumps({'specs': specs, 'files': files}, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
+def seal_digest(specs, files, tree):
+    # files: {relative path under .fleet-probe/: sha256 of its bytes}; tree: the judged tree the fixtures ran on
+    return hashlib.sha256(json.dumps({'specs': specs, 'files': files, 'tree': tree}, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
+def round_tok():
+    # the probe round the workflow names (FLEET_PROBE_ROUND), or None
+    t = os.environ.get('FLEET_PROBE_ROUND') or ''
+    return t if re.fullmatch(r'[0-9a-f]{32}', t) else None
+def state_read(f, scratch):
+    # the seal a state file names: a regular file holding one sha256 whose seal dir exists (not a link); else None
+    try:
+        if os.path.islink(f) or not os.path.isfile(f):
+            return None
+        with open(f) as fh:
+            v = fh.read(80).strip()
+    except OSError:
+        return None
+    d = os.path.join(scratch, SEAL_PREFIX + v)
+    return v if re.fullmatch(r'[0-9a-f]{64}', v) and os.path.isdir(d) and not os.path.islink(d) else None
+def copy_sealed(scratch, tmp):
+    return state_read(os.path.join(scratch, SEAL_STATE, os.path.basename(tmp)), scratch)
+def round_sealed(scratch, tok):
+    return state_read(os.path.join(scratch, ROUND_PREFIX + tok, 'seal'), scratch)
+def state_write(f, seal):
+    # a new state file only (O_EXCL, no link followed); False when it exists
+    try:
+        fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o444)
+    except FileExistsError:
+        return False
+    with os.fdopen(fd, 'w') as fh:
+        fh.write(seal + '\n')
+    return True
+def tree_reserved(wt, tree):
+    # does the judged tree hold a path the probe reserves (fail closed: a git error says yes)
+    r = subprocess.run(G + fleet_git_c(wt) + ['ls-tree', '--name-only', tree, '--'] + list(RESERVED_PATHS), capture_output=True, stdin=subprocess.DEVNULL)
+    return r.returncode != 0 or bool(r.stdout.strip())
+def restore_new(tmp, rel, data):
+    # a NEW file <tmp>/.fleet-probe/<rel>, every dir walked with a dir fd opened O_NOFOLLOW and the file created
+    # O_EXCL|O_NOFOLLOW, as put does: a symlink or an existing file on the way raises OSError
+    segs = [PUT_DIR] + rel.split('/')
+    if any(x in ('', '.', '..') for x in segs):
+        raise OSError('bad path')
+    walk = []
+    try:
+        fd = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        walk.append(fd)
+        for x in segs[:-1]:
+            try:
+                os.mkdir(x, 0o755, dir_fd=fd)
+            except FileExistsError:
+                pass
+            fd = os.open(x, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            walk.append(fd)
+        ffd = os.open(segs[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=fd)
+        with os.fdopen(ffd, 'wb') as fh:
+            fh.write(data)
+    finally:
+        for x in walk:
+            os.close(x)
 def tree_files(top):
     # {relative path: bytes} of the regular files under top (a symlink or anything else: ValueError)
     out = {}
@@ -422,12 +493,16 @@ if mode == 'make' and len(args) in (1, 2):
     emit({'tmp': tmp, 'rev': rev, 'copied': sorted(copied), 'deleted': sorted(deleted), 'args': args})
 elif mode in ('run', 'sandbox-run') and len(args) in (3, 4):
     tmp = copy_of(args[0], args[1])
+    # 9.0.28 (#263): in a probe round nothing runs before the round's seal, and a copy that holds probe fixtures runs
+    # only after its own seal, so the expected results are bound before any output of the code under test exists. The
+    # seal state is in the scratch dir, never in the copy (the judged tree cannot fake it)
+    tok = round_tok()
+    if tok and not round_sealed(scratch_of(args[0]), tok):
+        sys.exit('refusing a probe run before the seal: run seal first')
     if mode == 'sandbox-run':
         if not sandbox_pinned():
             sys.exit('sandbox unavailable: sandbox.py does not hash to its pinned sha256')
-        # 9.0.28 (#263): a copy that holds probe fixtures runs only after its seal, so the expected results are bound
-        # before any output of the code under test exists in that copy
-        if os.path.lexists(os.path.join(tmp, PUT_DIR)) and not os.path.lexists(os.path.join(tmp, SEAL_MARK)):
+        if os.path.lexists(os.path.join(tmp, PUT_DIR)) and not copy_sealed(scratch_of(args[0]), tmp):
             sys.exit('refusing a probe run before the seal: run seal first')
     try:
         argv = json.loads(args[2])
@@ -481,8 +556,8 @@ elif mode == 'remove' and len(args) == 2:
 elif mode == 'put' and len(args) == 4:
     # 9.0.20 (#252): a new fixture file of the real-tool probe, under <tmp>/.fleet-probe/ only
     tmp = copy_of(args[0], args[1])
-    # 9.0.28 (#263): no fixture file changes after the seal
-    if os.path.lexists(os.path.join(tmp, SEAL_MARK)):
+    # 9.0.28 (#263): no fixture file changes after the seal (its state is in the scratch dir)
+    if copy_sealed(scratch_of(args[0]), tmp):
         sys.exit('refusing a fixture after the seal')
     rel = args[2]
     segs = rel.split('/')
@@ -581,11 +656,14 @@ elif mode == 'which' and len(args) == 2:
     out['digest'] = hashlib.sha256(json.dumps({'program': _PROG, 'tools': out['tools'], 'args': args}, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
     print(json.dumps(out, ensure_ascii=False))
     sys.exit(0)
-elif mode == 'seal' and len(args) == 3:
-    tmp = copy_of(args[0], args[1])
-    scratch = scratch_of(args[0])
+elif mode == 'seal' and len(args) == 4:
+    wt, tree = args[0], args[1]
+    tmp = copy_of(wt, args[2])
+    scratch = scratch_of(wt)
+    if not re.fullmatch(r'[0-9a-f]{7,64}', tree):
+        sys.exit('tree must be an object id')
     try:
-        specs = json.loads(args[2])
+        specs = json.loads(args[3])
     except ValueError:
         specs = None
     if not isinstance(specs, list) or not 1 <= len(specs) <= SPEC_MAX:
@@ -594,15 +672,24 @@ elif mode == 'seal' and len(args) == 3:
         why = spec_problem(x)
         if why:
             sys.exit('spec %d: %s' % (i + 1, why))
-    mark = os.path.join(tmp, SEAL_MARK)
-    if os.path.lexists(mark):
+    if tree_reserved(wt, tree):
+        sys.exit('refusing a seal: the judged tree holds ' + ' or '.join(RESERVED_PATHS))
+    if subprocess.run(G + ['-C', tmp, 'diff-index', '--cached', '--quiet', tree], capture_output=True, stdin=subprocess.DEVNULL).returncode != 0:
+        sys.exit('refusing a seal: the copy does not hold the judged tree')
+    if copy_sealed(scratch, tmp):
         sys.exit('refusing a second seal of this copy')
     try:
         files = tree_files(os.path.join(tmp, PUT_DIR))
     except (OSError, ValueError):
         sys.exit('refusing a seal: ' + PUT_DIR + '/ holds something other than regular files')
+    tok = round_tok()
+    if tok:
+        try:
+            os.mkdir(os.path.join(scratch, ROUND_PREFIX + tok), 0o755)
+        except FileExistsError:
+            sys.exit('refusing a second seal in this probe round')
     hashes = {k: hashlib.sha256(v).hexdigest() for k, v in files.items()}
-    seal = seal_digest(specs, hashes)
+    seal = seal_digest(specs, hashes, tree)
     dest = os.path.join(scratch, SEAL_PREFIX + seal)
     if not os.path.isdir(dest):
         stage = tempfile.mkdtemp(prefix='.seal-', dir=scratch)
@@ -612,23 +699,27 @@ elif mode == 'seal' and len(args) == 3:
                 fh.write(v)
         with open(os.path.join(stage, 'specs.json'), 'w') as fh:
             json.dump(specs, fh, sort_keys=True, ensure_ascii=False)
+        with open(os.path.join(stage, 'tree'), 'w') as fh:
+            fh.write(tree + '\n')
         try:
             os.rename(stage, dest)
         except OSError:
             shutil.rmtree(stage, ignore_errors=True)
             if not os.path.isdir(dest):
                 sys.exit('the seal dir could not be written')
-    # the marker last: a copy is sealed only when its seal dir is there
-    fd = os.open(mark, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o444)
-    with os.fdopen(fd, 'w') as fh:
-        fh.write(seal + '\n')
-    out = {'seal': seal, 'fixtures': len(specs), 'count': sum(1 for x in specs if x['expect'] is not None), 'args': args[:2]}
+    # the state last, in the scratch dir: a copy (and a round) is sealed only when its seal dir is there
+    os.makedirs(os.path.join(scratch, SEAL_STATE), exist_ok=True)
+    if not state_write(os.path.join(scratch, SEAL_STATE, os.path.basename(tmp)), seal):
+        sys.exit('refusing a second seal of this copy')
+    if tok and not state_write(os.path.join(scratch, ROUND_PREFIX + tok, 'seal'), seal):
+        sys.exit('refusing a second seal in this probe round')
+    out = {'seal': seal, 'fixtures': len(specs), 'count': sum(1 for x in specs if x['expect'] is not None), 'args': [wt, tree, tmp]}
     out['digest'] = hashlib.sha256(json.dumps(dict(out, program=_PROG), sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
     emit(out)
-elif mode == 'compare' and len(args) == 5:
+elif mode == 'compare' and len(args) == 6:
     # 9.0.28 (#263): the program-compared fixtures. Nothing the code under test writes is printed: only the fixture
     # ids, fixed result words, the expectation key and index that failed, and the sealed expected value
-    wt, rev, tree, seal = args[0], args[1], args[2], args[3]
+    wt, rev, tree, seal, tok = args[0], args[1], args[2], args[3], args[4]
     scratch = scratch_of(wt)
     out = {'status': 'not_run', 'reason': None, 'seal': seal, 'results': [], 'args': args}
     def done(reason=None, status='not_run'):
@@ -636,28 +727,35 @@ elif mode == 'compare' and len(args) == 5:
         out['digest'] = hashlib.sha256(json.dumps({k: out[k] for k in ('status', 'reason', 'seal', 'results', 'args')} | {'program': _PROG}, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
         emit(out)
     try:
-        env = json.loads(args[4])
+        env = json.loads(args[5])
     except ValueError:
         env = None
     if not isinstance(env, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
         sys.exit('env is not a JSON object of strings')
-    if not re.fullmatch(r'[0-9a-f]{64}', seal) or not re.fullmatch(r'[0-9a-f]{7,64}', rev) or not re.fullmatch(r'[0-9a-f]{7,64}', tree):
-        sys.exit('rev, tree and seal must be object ids and a sha256')
+    if not re.fullmatch(r'[0-9a-f]{64}', seal) or not re.fullmatch(r'[0-9a-f]{32}', tok) or not re.fullmatch(r'[0-9a-f]{7,64}', rev) or not re.fullmatch(r'[0-9a-f]{7,64}', tree):
+        sys.exit('rev, tree, seal and round must be object ids, a sha256 and a round id')
+    # the first seal of the probe round is the one compared (a later seal, of any copy, is refused or ignored)
+    if round_sealed(scratch, tok) != seal:
+        done('the seal is not the seal of the probe round')
     sd = os.path.join(scratch, SEAL_PREFIX + seal)
     try:
         if os.path.islink(sd) or not os.path.isdir(sd):
             raise ValueError('no seal')
         with open(os.path.join(sd, 'specs.json'), 'rb') as fh:
             specs = json.loads(fh.read(1 << 20))
+        with open(os.path.join(sd, 'tree'), 'rb') as fh:
+            stree = fh.read(80).decode('ascii', 'replace').strip()
         files = tree_files(os.path.join(sd, 'files'))
-        ok = isinstance(specs, list) and 1 <= len(specs) <= SPEC_MAX and not any(spec_problem(x) for x in specs)
-        if not ok or seal_digest(specs, {k: hashlib.sha256(v).hexdigest() for k, v in files.items()}) != seal:
+        ok = isinstance(specs, list) and 1 <= len(specs) <= SPEC_MAX and not any(spec_problem(x) for x in specs) and stree == tree
+        if not ok or seal_digest(specs, {k: hashlib.sha256(v).hexdigest() for k, v in files.items()}, stree) != seal:
             raise ValueError('changed')
     except (OSError, ValueError):
         done('the seal is missing or changed')
     out['results'] = [{'fixture': 'f%d' % (i + 1), 'result': 'no_spec', 'failed': []} for i in range(len(specs))]
     if sum(1 for x in specs if x['expect'] is not None) < COMPARE_MIN:
         done('fewer than %d fixtures have an expected result' % COMPARE_MIN)
+    if tree_reserved(wt, tree):
+        done('the judged tree holds a reserved probe path')
     if not sandbox_pinned():
         done('sandbox unavailable')
     os.makedirs(scratch, exist_ok=True)
@@ -670,10 +768,7 @@ elif mode == 'compare' and len(args) == 5:
             why_not = 'the copy of the judged tree could not be made'
         else:
             for k, v in files.items():
-                f = os.path.join(tmp, PUT_DIR, k)
-                os.makedirs(os.path.dirname(f), exist_ok=True)
-                with open(f, 'wb') as fh:
-                    fh.write(v)
+                restore_new(tmp, k, v)
             left = COMPARE_ALL
             for i, x in enumerate(specs):
                 e = x['expect']
@@ -691,13 +786,24 @@ elif mode == 'compare' and len(args) == 5:
                     continue
                 import time as _t
                 t0 = _t.monotonic()
-                code, late, text, err, why = launch(True, wt, tmp, list(x['argv']), env1, path, min(COMPARE_EACH, left), split=True)
+                over = {'key': 'output_size', 'index': None, 'expected': OUT_CAP}
+                try:
+                    code, late, text, err, why = launch(True, wt, tmp, list(x['argv']), env1, path, min(COMPARE_EACH, left), split=True, cap=OUT_CAP)
+                except MemoryError:
+                    # an output this program cannot hold is a mismatch of that fixture (never a not_run of the rest)
+                    left -= int(_t.monotonic() - t0) + 1
+                    r['result'], r['failed'] = 'mismatch', [over]
+                    continue
                 left -= int(_t.monotonic() - t0) + 1
                 if why:
                     why_not = 'sandbox unavailable'
                     break
                 if late:
                     r['result'] = 'timeout'
+                    continue
+                # an output over the cap is a mismatch (the compare cannot read it whole)
+                if len(text) > OUT_CAP or len(err) > OUT_CAP:
+                    r['result'], r['failed'] = 'mismatch', [over]
                     continue
                 failed = []
                 if 'exit' in e:
@@ -727,4 +833,4 @@ elif mode == 'compare' and len(args) == 5:
         done('%d of the fixtures with an expected result ran (at least %d must)' % (ran, COMPARE_MIN))
     done(None, 'ran')
 else:
-    sys.exit('usage: make <worktree> [<rev>] | run <worktree> <tmp> <argv json> [<env json>] | patch <worktree> <tmp> <file> <old b64> <new b64> | put <worktree> <tmp> <file> <data b64> | which <worktree> <names json> | remove <worktree> <tmp> | seal <worktree> <tmp> <specs json> | compare <worktree> <rev> <tree> <seal> <env json>')
+    sys.exit('usage: make <worktree> [<rev>] | run <worktree> <tmp> <argv json> [<env json>] | patch <worktree> <tmp> <file> <old b64> <new b64> | put <worktree> <tmp> <file> <data b64> | which <worktree> <names json> | remove <worktree> <tmp> | seal <worktree> <tree> <tmp> <specs json> | compare <worktree> <rev> <tree> <seal> <round> <env json>')

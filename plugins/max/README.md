@@ -2344,8 +2344,12 @@ that call an external program, by a fixed token rule per language, and prints co
 `n/a`; a miss keeps `n/a`. Also since 9.0.28 the probe seals its fixtures and an expected result per fixture
 (`scratch_copy.py seal`: `exit`, `stdout_contains`, `stdout_not_contains`, `stderr_empty`) before its first run, and a
 program compare (`infra:probe-compare:r<m>`, one more capped agent per probe round, `scratch_copy.py compare`) re-runs
-the sealed fixtures in the same sandbox. A mismatch is `fix_code` (gate `tool_compare`); the coder gets the fixture id,
-the expectation key and the sealed expected value, never the output. No seal, fewer than 3 specs, no sandbox or a
+the sealed fixtures in the same sandbox. The seal binds the judged tree, its state lives in the scratch dir (never in
+the copy), and it is once per probe round: nothing runs in the round before it, and the compare reads the round's
+first seal. A change that adds `.fleet-probe` or `.fleet-probe.sealed` is `fix_code`. A mismatch is `fix_code` (gate
+`tool_compare`); the coder gets the fixture id, the expectation key and the sealed expected value, never the output;
+an output over 1 MiB is a mismatch too. Residual: a probe agent that runs the program with raw Bash outside the given
+commands is not bound by the seal. No seal, fewer than 3 specs, no sandbox or a
 timeout is `tool_compare` `not_run`, never a stop. The probe reads output of the code under test,
 as the held-out runner and the code judge do; ADR-1826 binds relay agents. The engine itself puts none of its text
 into a relay prompt, a digest, the gate log, the run result or the PR body: a code finding's text goes to the coder

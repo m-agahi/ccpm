@@ -5316,7 +5316,24 @@ written under .fleet-probe/; per spec with expect: checked_path (Refuse -> refus
 left), split=True); why -> not_run "sandbox unavailable"; late -> timeout; failed entries {key, index, expected}.
 The copy is removed in finally. ran < 3 -> not_run; else ran. Prints {status, reason, seal, results, args, program,
 digest}.
-toolProbe returns {code, plan, ids, seal, env, k} once its agent ran (null on the early not_run returns); seal is
+Reviews of 39ce16c: seal <wt> <tree> <tmp> <specs>: tree_reserved (git ls-tree of .fleet-probe and
+.fleet-probe.sealed) refuses; the copy's index must equal tree (diff-index --cached --quiet); the seal digest binds
+tree (seal_digest(specs, files, tree), a tree file in the seal dir); the state is <scratch>/probe-sealed/<copy name>
+and, with FLEET_PROBE_ROUND (32 hex), <scratch>/probe-round-<tok>/ (mkdir exclusive) /seal, each O_EXCL|O_NOFOLLOW,
+read back only when it names an existing probe-seal dir. run and sandbox-run refuse while the round has no seal;
+sandbox-run refuses a copy with .fleet-probe/ and no copy state; put refuses a sealed copy. compare <wt> <rev> <tree>
+<seal> <round> <env>: round_sealed must equal seal; the seal's tree must equal <tree>; tree_reserved -> not_run;
+restore_new walks dir fds (O_DIRECTORY|O_NOFOLLOW, the file O_CREAT|O_EXCL|O_NOFOLLOW); launch(..., cap=OUT_CAP):
+RLIMIT_FSIZE FSIZE_CAP (soft and hard) in the child, cap + 1 bytes read per stream; over the cap or MemoryError ->
+mismatch {key output_size, index null, expected OUT_CAP}. probe_scan.py reads the blobs through one cat-file --batch
+(a feeder thread, the output parsed as it comes; an oversize blob's first 256 bytes, the rest skipped). surfaces():
+p.soft (probe_scan): got(slot) returns the slot on a not-ok status; got.end() does not stop when only soft slots are
+null. buildFromRef: h.changed paths ^\.fleet-probe(\.sealed)?(/|$) -> tool_probe failed and a fixed fix_code finding
+before toolProbe. toolProbe: tok = sha256Hex(nonce + ":tool-probe:" + rk)[0:32] in scratch_copy_cmd and seal_cmd
+(seal_cmd = progCmd(seal, worktree, code_tree) with the variable before python3); the seal args are [worktree,
+code_tree, tmp]; probeCompare passes tok as the 5th arg. COMPARE_KEYS gains output_size (coder text: "the output was
+over <n> bytes").
+toolProbe returns {code, plan, ids, seal, env, k, tok} once its agent ran (null on the early not_run returns); seal is
 the reply's seal when digest-checked, args[0] the worktree, fixtures == fixtures.length and 0 <= count <= that.
 probeCompare(pr, rk, worktree, planBase, codeTree): no seal or count < 3 -> tool_compare not_run with no agent; else
 infra:probe-compare:r<rk> (reserve 1, agentT, no retry); the relay must match its digest, args, the seal, n results

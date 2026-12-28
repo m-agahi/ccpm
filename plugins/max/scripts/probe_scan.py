@@ -213,37 +213,56 @@ try:
         todo.append((path, f[3].decode()))
     if len(todo) > MAX_FILES:
         raise OSError('too many files')
-    for path, oid in todo:
-        s = subprocess.run(G + ['cat-file', '-s', oid], capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
-        if s.returncode != 0:
-            raise OSError('cat-file')
-        size = int(s.stdout.strip() or b'0')
-        if size <= MAX_BLOB:
-            b = subprocess.run(G + ['cat-file', 'blob', oid], capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
-            if b.returncode != 0:
-                raise OSError('cat-file')
-            data = b.stdout
-        else:
-            # only the head of an oversize blob is read (its kind); the blob is a hit when it is code
-            b = None
-            p = subprocess.Popen(G + ['cat-file', 'blob', oid], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    # one git cat-file --batch for every blob (no process per file); its output is read as it comes, an oversize blob
+    # by its first 256 bytes only
+    import threading
+    p = subprocess.Popen(G + ['cat-file', '--batch'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    def feed():
+        try:
+            p.stdin.write(''.join(oid + '\n' for _, oid in todo).encode())
+        except OSError:
+            pass
+        finally:
             try:
+                p.stdin.close()
+            except OSError:
+                pass
+    t = threading.Thread(target=feed, daemon=True)
+    t.start()
+    try:
+        for path, oid in todo:
+            head = p.stdout.readline().split()
+            if len(head) != 3 or head[0].decode() != oid or head[1] != b'blob':
+                raise OSError('cat-file')
+            size = int(head[2])
+            if size <= MAX_BLOB:
+                data = p.stdout.read(size)
+                if len(data) != size:
+                    raise OSError('cat-file')
+            else:
                 data = p.stdout.read(256)
-            finally:
-                p.kill()
-                p.wait()
-        k = kind(path, data[:256])
-        if k is None:
-            continue
-        out['scanned'] += 1
-        if b is None:
-            out['oversize'] += 1
-            hit = True
-        else:
-            hit = RULES[k].search(data) is not None
-        if hit:
-            out['hits'] += 1
-            out['langs'][k] = out['langs'].get(k, 0) + 1
+                left = size - len(data)
+                while left > 0:
+                    chunk = p.stdout.read(min(left, 1 << 16))
+                    if not chunk:
+                        raise OSError('cat-file')
+                    left -= len(chunk)
+            p.stdout.read(1)
+            k = kind(path, data[:256])
+            if k is None:
+                continue
+            out['scanned'] += 1
+            if size > MAX_BLOB:
+                out['oversize'] += 1
+                hit = True
+            else:
+                hit = RULES[k].search(data) is not None
+            if hit:
+                out['hits'] += 1
+                out['langs'][k] = out['langs'].get(k, 0) + 1
+    finally:
+        p.kill()
+        p.wait()
 except (OSError, ValueError, subprocess.SubprocessError):
     out.update({'hits': 0, 'scanned': 0, 'oversize': 0, 'langs': {}, 'error': 'git could not read the changed files'})
 out['program'] = _PROG
