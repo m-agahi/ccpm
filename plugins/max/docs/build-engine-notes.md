@@ -5248,6 +5248,15 @@ run inside it. agentT returns withheldAgentReply(r) after gitdirStop: with state
 each of GITDIR_MARK, RELAY_CAP_MARK, CALLERS_CAP_MARK, CALLERS_DISK_MARK the raw reason held; status off
 ok/failed/needs_human = "(withheld)"; memory_notes []. verifyPlanCommit relayProblem under ctx.withheld: "returned
 <status or (withheld)>: " + WITHHELD_NOTE.
+Sixth review of #223, the sink rule (shared region, by gate()): SINK_NOTE (WITHHELD_NOTE = SINK_NOTE), SINK_TOKEN
+"(withheld)". gate(msg): under state.withheld msg = sinkLine(msg) (sinkLabel: a leading infra:/role:/hasher: label,
+then ": (withheld)"). autoDecide: reason SINK_TOKEN under state.withheld. main's return (both): sinkOut(out): a
+no-op without state.withheld; else SINK_KEEP keys as built, reason fixed (awaiting: the confirm text; a stop:
+"<label or re-plan>: stopped (<stop_class>, gate <stop_gate>) in a probe re-plan; details withheld (...)"),
+needs_max_section fixed (the failed check only), recover's options each SINK_TOKEN, every other key sinkValue
+(a sha, a status or class word, a number, a boolean or null stays; any other string SINK_TOKEN; object keys outside
+[a-z_][a-z0-9_]{0,40} dropped). replan(): the window stays open on its {out} returns (main redacts) and closes only
+before the {build} hand-off.
 buildFromRef: probeNa = !wrapsTools && "wraps_tools" in pf; then state.gates.tool_probe status PROBE_NA ("n/a",
 not in GATE_STATUS) and gate "gate tool_probe: n/a (...)"; gatesNotRun skips a gate whose round status is n/a.
 fleetSize.est_agents += 2 * (max(0, floor(est_rounds)) + 1) when planFacts.wraps_tools (est_rounds not a number: 1).

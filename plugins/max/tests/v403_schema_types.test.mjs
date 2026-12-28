@@ -332,6 +332,9 @@ const READS = {
   replan: { "x string": "parsed: infra:replan-reset head or superseded_head (an agent claim), checked here", "x string-re": "parsed: infra:replan-reset head or superseded_head (an agent claim), checked here" },
   // 9.0.25 (fourth security review of #223): every agent reply in the withheld window, as agent() returned it
   withheldAgentReply: { "r object": "parsed: an agent reply as agent() returned it", "r array": "parsed: an agent reply as agent() returned it", "r.reason string": "parsed: an agent reply's reason, only searched for the engine's own markers" },
+  // 9.0.25 (sixth security review of #223): the sink rule's redaction of a run result value (any shape)
+  sinkValue: { "v array": "parsed: a run result value", "v boolean": "parsed: a run result value", "v number": "parsed: a run result value", "v object": "parsed: a run result value", "v string-re": ["parsed: a run result value", 2], "v string": "parsed: a run result value" },
+  sinkOut: { "out object": "parsed: the run result (finish, awaiting, autoFailResult)", "out.recover.options array": "parsed: the run result's recover (recoverOf)" },
   withheldText: { "plan.criteria array": SP + "criteria", "x string": "parsed: a plan criterion id, checked here", "x string-re": "parsed: a plan criterion id, checked here" },
   // 9.0.20 (#252): the real-tool probe's answer; tool_check.tools is read only after its digest, pin and args check
   toolProbe: {

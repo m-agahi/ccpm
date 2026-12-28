@@ -26,7 +26,13 @@ weaker (ADR-1822): the probe still only adds loop-backs, and a probe that cannot
   sets a withheld window (`state.withheld`) after the re-plan worktree step and clears it at each return; in it
   `agentT` passes every reply through `withheldAgentReply` after `gitdirStop` (reason the note, engine markers kept,
   an off-list status `(withheld)`, no `memory_notes`). `verifyPlanCommit` quotes neither the verify agent's status
-  nor its reason. Verdicts and stops do not change. The 9.0.20 claim that a plan finding's text
+  nor its reason. Sixth review: the sink rule. While the window is open, `gate()` writes the agent label and
+  `(withheld)` only, `autoDecide` stores its gate and decision only, and `main` returns `sinkOut(out)`: the
+  handles, counts, classes, shas and the plan confirmation fields (tldr, plan_diff, plan_path, plan_ref, the
+  test_cmd commands, the plan doc's sections, the fixed probe fields) as built, a fixed reason naming the stop class
+  and gate, a fixed Needs Max section, and every other field redacted. A `{build}` hand-off closes the window; an
+  `{out}` return or a stop ends the run inside it. The engine reads raw values, so no route, stop class or verdict
+  changes, and outside the window the output is byte-identical. Verdicts and stops do not change. The 9.0.20 claim that a plan finding's text
   reaches "the re-planner and its audit only" was not accurate: the README now names what stays exposed (the
   re-plan's own plan content, which reach the result, the confirm ask and the PR as in any re-plan: `tldr`,
   `plan_diff`, the criteria, the plan doc, `plan_path`, `test_cmd`, the scope paths and the sealed ref; the same class

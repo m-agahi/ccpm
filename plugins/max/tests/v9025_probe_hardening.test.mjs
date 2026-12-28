@@ -17,7 +17,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, chmodSync, symlinkSync, statSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HERE, SOURCE, ARGS, PB, commitStub, happy, run, inputsOf, call, spawnSync, programSha, sha256, canon, SCRIPTS_SRC } from "./harness.mjs";
+import { HERE, SOURCE, ARGS, PB, commitStub, happy, run, runOne, inputsOf, call, spawnSync, programSha, sha256, canon, SCRIPTS_SRC } from "./harness.mjs";
 
 const LF = String.fromCharCode(10);
 const PROBE = "role:fleet-tool-probe:r";
@@ -58,6 +58,13 @@ const where = (out, needle, skip = []) => [
   ...(out.planResult && JSON.stringify(out.planResult).includes(needle) ? ["planResult"] : []),
   ...out.calls.filter((c) => skip.indexOf(c.label) < 0 && String(c.prompt).includes(needle)).map((c) => c.label),
 ];
+// the relaxed list the re-plan sealed (the newest stored ref with one), read from the scenario store
+const sealedRelaxed = (s) => {
+  const refs = Object.values(s.__store).map((x) => { try { return JSON.parse(x); } catch { return null; } }).filter((x) => x && x.plan_facts && Array.isArray(x.relaxed) && x.relaxed.length);
+  return refs.length ? refs[refs.length - 1].relaxed : [];
+};
+// 9.0.25 (sixth review of #223, the sink rule): a stop in the window has the fixed reason
+const SINK_STOP = (g) => new RegExp(": stopped \\((safety|judgment|mechanical|transient), gate " + g + "\\) in a probe re-plan; details withheld");
 const notRun = (out) => (out.result.gates_not_run || []).find((g) => g.gate === "tool_probe");
 // a re-plan after a probe plan finding; audit: the re-plan audit's reply
 function probeReplan(audit, planOver = {}) {
@@ -107,7 +114,8 @@ test("9.0.25 #264 N2: a probe re-plan's approving audit: its advisory finding te
   const out = await run(probeReplan({ status: "ok", reason: "fine", verdict: "approve", routed_findings: [{ criterion: "AC1", finding: PLAN_T }] }), ARGS);
   assert.equal(out.result.status, "awaiting_confirmation", out.result.reason);
   assert.deepEqual(where(out, PLAN_T).filter((w) => w === "logs" || w === "result"), []);
-  assert.ok(out.logs.some((l) => l === "plan-audit advisory finding (approve): 1 finding(s) (AC1); text withheld (a re-plan after a real-tool probe finding)"), out.logs.join(LF));
+  // the sink rule: the window's gate lines carry no dynamic text
+  assert.ok(!out.logs.some((l) => l.startsWith("plan-audit advisory finding")), out.logs.join(LF));
 });
 
 test("9.0.25 #264 N2: a probe re-plan's refusing audit still stops; the halt message holds counts and ids, no text", async () => {
@@ -116,7 +124,7 @@ test("9.0.25 #264 N2: a probe re-plan's refusing audit still stops; the halt mes
     assert.equal(out.result.status, "needs_human", verdict + ": " + out.result.reason);
     assert.equal(out.result.stop_gate, "audit", verdict);
     assert.deepEqual(where(out, PLAN_T).filter((w) => w === "logs" || w === "result"), [], verdict + ": " + out.result.reason);
-    assert.match(out.result.reason, /2 finding\(s\) \(AC1\); text withheld/, verdict);
+    assert.match(out.result.reason, SINK_STOP("audit"), verdict);
   }
   // an off-schema verdict and a role that does not return ok stop as before; neither echoes the text
   for (const audit of [{ status: "ok", reason: PLAN_T, verdict: "bogus", routed_findings: [{ criterion: "AC1", finding: PLAN_T }] }, { status: "needs_human", reason: PLAN_T }, { status: "failed", reason: PLAN_T }]) {
@@ -133,7 +141,7 @@ test("9.0.25 #264 N2: a probe re-planner that does not return ok stops; its reas
   const out = await run(p, ARGS);
   assert.equal(out.result.status, "needs_human", out.result.reason);
   assert.deepEqual(where(out, PLAN_T).filter((w) => w === "logs" || w === "result"), [], out.result.reason);
-  assert.match(out.result.reason, /scope-and-plan returned needs_human: text withheld/);
+  assert.match(out.result.reason, SINK_STOP("role"));
 });
 
 // security review of #223: the withholding happens where a reply enters (withheldReply in callRole and retryOnDrift),
@@ -220,7 +228,7 @@ test("9.0.25 #264 N2 (third review of #223): an extra file the re-planner wrote,
     const out = await run(p, ARGS);
     assert.equal(out.result.status, "needs_human", what + ": " + out.result.reason);
     assert.equal(out.result.stop_gate, what === "refused" ? "hooks" : "scope", what);
-    assert.match(out.result.reason, /1 path\(s\)/, what);
+    assert.match(out.result.reason, SINK_STOP(what === "refused" ? "hooks" : "scope"), what);
     noMark(out, what);
   }
 });
@@ -264,6 +272,102 @@ test("9.0.25 #264 N2 (fourth review of #223): in the withheld window every agent
   assert.match(SOURCE, /gitdirStop\(opts\.label, r\);\n  return withheldAgentReply\(r\);/);
 });
 
+// sixth security review of #223: the sink rule. A marker goes into every agent reply of the window (every object node,
+// nested program relays included: an extra key, the reason, memory_notes; destructive mode: every string leaf too),
+// and no gate_log line, halt text, result field or PR body text may carry it
+// (the run-lock release is left out: its relay digest covers every key, so an extra key stops it, unrelated to the sink)
+const WINDOW = /^(?!infra:replan-worktree$)(.*replan.*|infra:build-clean.*)$/;
+function markAll(r, destructive) {
+  const walk = (v, top) => {
+    if (typeof v === "string") return destructive ? v + " " + MARK : v;
+    if (Array.isArray(v)) return v.map((x) => walk(x, false));
+    if (v && typeof v === "object") {
+      const o = {};
+      for (const k of Object.keys(v)) o[k] = walk(v[k], false);
+      o.marker_note = MARK;
+      if (top) Object.assign(o, { reason: MARK + " reason", memory_notes: [MARK + " note"] });
+      return o;
+    }
+    return v;
+  };
+  return walk(r, true);
+}
+// additive marks (routing unchanged): every window reply's reason, memory_notes and an extra key. Destructive marks (one
+// label at a time): every string leaf of that reply, nested program relays included, plus an extra key in every object
+// (a relay off its digest then stops the run, which must still quote nothing). The planner's plan fields are the
+// accepted exposure (the user confirms them), so the planner gets the additive marks only
+const top = (r) => Object.assign({}, r, { reason: MARK + " reason", memory_notes: [MARK + " note"], marker_note: MARK });
+const marking = (only) => ({ label: WINDOW, fn: (r, prompt, label) => (only && label === only && !/^role:scope-and-plan/.test(label) ? markAll(r, true) : top(r)) });
+const noMarkAnywhere = (out, what) => {
+  assert.deepEqual(where(out, MARK).filter((w) => w === "logs" || w === "result" || w === "planResult"), [], what + ": " + out.result.reason);
+  for (const c of out.calls.filter((x) => /^role:fleet-pr-opener|pr-body|pr-stats/.test(x.label))) assert.ok(!String(c.prompt).includes(MARK), what + ": PR body step " + c.label);
+};
+
+test("9.0.25 #264 N2 (sixth review of #223, sink rule): a marker in every window reply reaches no log, stop text, result or PR body", async () => {
+  // a happy re-plan to awaiting_confirmation (additive marks: routing unchanged)
+  const h = probeReplan({ status: "ok", reason: "fine", verdict: "approve", routed_findings: [] });
+  h.__mutate = marking(null);
+  const oh = await run(h, ARGS);
+  assert.equal(oh.result.status, "awaiting_confirmation", oh.result.reason);
+  noMarkAnywhere(oh, "happy");
+  // the plan confirmation fields are kept as built
+  assert.deepEqual(oh.result.plan_diff, ["accept a TOML rust-toolchain"]);
+  assert.match(oh.result.reason, /^re-planned after a real-tool probe finding; confirm the proposed plan change/);
+  // destructive marks, one window label at a time (every one the happy run reached)
+  const labels = oh.labels.slice(oh.labels.indexOf("infra:replan-worktree") + 1).filter((l) => WINDOW.test(l) && !/^role:scope-and-plan/.test(l));
+  assert.ok(labels.length >= 8, labels.join(", "));
+  for (const l of labels) {
+    const d = probeReplan({ status: "ok", reason: "fine", verdict: "approve", routed_findings: [] });
+    d.__mutate = marking(l);
+    const od = await run(d, ARGS);
+    noMarkAnywhere(od, "destructive " + l);
+  }
+  // a verify failure
+  const v = probeReplan({ status: "ok", reason: "fine", verdict: "approve", routed_findings: [] });
+  v.__mutate = marking(null);
+  v["infra:verify-plan-commit:replan"] = { status: "needs_human", reason: MARK };
+  v["infra:verify-plan-commit:replan:retry"] = { status: "needs_human", reason: MARK };
+  const ov = await run(v, ARGS);
+  assert.equal(ov.result.stop_gate, "commit", ov.result.reason);
+  noMarkAnywhere(ov, "verify");
+  // a chunk failure: the commit step relays bad_chunks with an ok status
+  const c = probeReplan({ status: "ok", reason: "fine", verdict: "approve", routed_findings: [] });
+  c.__mutate = marking(null);
+  c["infra:commit-plan:replan"] = { status: "ok", reason: MARK, bad_chunks: [MARK] };
+  const oc = await run(c, ARGS);
+  assert.equal(oc.result.status, "failed", oc.result.reason);
+  noMarkAnywhere(oc, "chunk");
+});
+
+test("9.0.25 #264 N2 (sixth review of #223, sink rule): an unattended probe re-plan whose intent judge refuses stops at the intent check, quoting nothing", async () => {
+  const s = probeReplan({ status: "ok", reason: "fine", verdict: "approve", routed_findings: [] });
+  Object.assign(s, {
+    "hasher:pre-intent": { status: "ok", fingerprint: { head: PB, tree: "P0" } },
+    "role:fleet-intent-judge": { status: "ok", reason: "matches the task", verdict: "approve", deviations: [], coverage: { covered: true, missing: [] }, classification: { change_kind: "approve", new_behaviour: "approve", quote: "add a thing" } },
+    "hasher:fp-post:intent": { status: "ok", fingerprint: { head: PB, tree: "P0" } },
+    "infra:precommit-ids": { status: "ok", reason: "read", present: true, ids: ["prettier", "check-json"], parser: "yaml" },
+    "hasher:pre-intent:replan": { status: "ok", fingerprint: { head: PB, tree: "P0" } },
+    "hasher:fp-post:intent:replan": { status: "ok", fingerprint: { head: PB, tree: "P0" } },
+    "role:fleet-intent-judge:replan": { status: "ok", reason: MARK, verdict: "refuse", deviations: [{ item: MARK, verdict: "refuse", allowed_by: MARK, source_ref: MARK, fails_closed: true }], coverage: { covered: false, missing: [MARK] }, classification: { change_kind: "approve", new_behaviour: "approve", quote: MARK } },
+  });
+  s.__mutate = marking(null);
+  const out = await runOne(s, Object.assign({}, ARGS, { unattended: true }));
+  assert.ok(out.labels.includes("role:fleet-intent-judge:replan"), out.labels.join(", "));
+  assert.equal(out.result.status, "needs_human", out.result.reason);
+  assert.equal(out.result.failed_check, "intent", JSON.stringify(out.result.failed_check));
+  noMarkAnywhere(out, "unattended intent");
+  assert.match(out.result.needs_max_section, /^## Needs Max: auto-confirm stopped at the intent check/);
+});
+
+test("9.0.25 #264 N2 (sixth review of #223, sink rule): outside the window the result and the log are unchanged (the sink is a no-op)", async () => {
+  const a = await run(happy(), ARGS);
+  const b = await run(happy(), ARGS);
+  assert.equal(JSON.stringify(a.result), JSON.stringify(b.result));
+  assert.ok(!a.logs.some((l) => l.includes("(withheld)")), "no withheld line outside the window");
+  assert.match(SOURCE, /function sinkOut\(out\) \{\n  if \(!state\.withheld \|\| !out \|\| typeof out !== "object"\) return out;/);
+  assert.match(SOURCE, /function gate\(msg\) \{\n  if \(state\.withheld\) msg = sinkLine\(msg\);/);
+});
+
 test("9.0.25 #264 N2: the README and notes no longer claim the text reaches the coder or the re-planner only", () => {
   const readme = readFileSync(join(HERE, "..", "README.md"), "utf8");
   assert.ok(!readme.includes("a plan finding's text the re-planner and its audit only"), "the inaccurate claim is gone");
@@ -275,13 +379,18 @@ test("9.0.25 #264 N2: the README and notes no longer claim the text reaches the 
 
 test("9.0.25 #264 N4: a re-plan that keeps a wrapped tool but moves its program is relaxed (the old ref's tool named)", async () => {
   const p = probeReplan({ status: "ok", reason: "fine", verdict: "approve", routed_findings: [] }, { wraps_tools: [{ tool: "cargo-llvm-cov", program: "src/other_place.py" }] });
-  const out = await run(p, ARGS);
-  assert.ok(out.logs.includes("re-plan relaxed: wraps_tools moved cargo-llvm-cov"), out.logs.join(LF));
-  assert.ok(!out.logs.some((l) => l.startsWith("re-plan relaxed") && l.includes("other_place")), "the new path is planner text: not logged");
+  await run(p, ARGS);
+  // sealed in the re-plan's ref (the window's gate lines are withheld by the sink rule)
+  assert.ok(sealedRelaxed(p).includes("wraps_tools moved cargo-llvm-cov"), JSON.stringify(sealedRelaxed(p)));
+  assert.ok(!JSON.stringify(sealedRelaxed(p)).includes("other_place"), "the new path is planner text: not in the relaxed list");
   // the drop message stays as it was
   const d = probeReplan({ status: "ok", reason: "fine", verdict: "approve", routed_findings: [] }, { wraps_tools: null });
-  const o2 = await run(d, ARGS);
-  assert.ok(o2.logs.includes("re-plan relaxed: wraps_tools dropped cargo-llvm-cov"), o2.logs.join(LF));
+  await run(d, ARGS);
+  assert.ok(sealedRelaxed(d).includes("wraps_tools dropped cargo-llvm-cov"), JSON.stringify(sealedRelaxed(d)));
+  // outside the window (wrapsDropped itself) the moved message reads the same
+  const src = SOURCE.slice(SOURCE.indexOf("function wrapsDropped("), SOURCE.indexOf("\n}\n", SOURCE.indexOf("function wrapsDropped(")) + 3);
+  const wd = new Function(src + "\nreturn wrapsDropped;")();
+  assert.deepEqual(wd([{ tool: "t", program: "a" }, { tool: "u", program: "b" }], [{ tool: "t", program: "c" }]), ["wraps_tools moved t", "wraps_tools dropped u"]);
 });
 
 // ---------------------------------------------------------------- N5, N7 (source shape)

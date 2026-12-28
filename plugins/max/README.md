@@ -2308,7 +2308,15 @@ as the held-out runner and the code judge do; ADR-1826 binds relay agents. The e
 into a relay prompt, a digest, the gate log, the run result or the PR body: a code finding's text goes to the coder
 (the next judge gets fixed text), a plan finding's text into the re-plan brief (the log and the result name the
 fixture and shape). Known exposure (9.0.25): the re-planner, its plan-audit and the plan sweep read that brief and can
-echo it. In a re-plan after a probe finding the engine withholds text from every gate line and halt message. From
+echo it. The sink rule (9.0.25): in a re-plan after a probe finding, logs and stop messages carry no dynamic text,
+so the user sees details only through the plan confirmation fields. While that window is open every gate line is its
+agent label (if any) and `(withheld)`, an auto decision keeps its gate and decision only, and the run result keeps
+only handles, counts, classes, gate ids, shas and the plan confirmation fields (`tldr`, `plan_diff`, `plan_path`,
+the sealed `plan_ref`, the `test_cmd` commands, the plan doc's sections, the engine's fixed `proposed_plan_change`
+and `plan_findings`); its `reason` is fixed text naming the stop class and gate, a Needs Max section names only the
+failed check, and every other field is redacted. The engine's own logic still reads the raw values: no route, stop
+class or verdict changes, and outside the window the output is unchanged. Under the sink rule the engine also
+withholds at the sources. From
 the re-plan worktree on until the re-plan returns (or stops) every agent reply passes one funnel (`agent()`), which
 replaces its `reason` with fixed text (the engine's own routing markers kept), an off-list status with `(withheld)`
 and its `memory_notes` with none. On top of that:

@@ -4375,11 +4375,63 @@ const state = {
   repaired: null,
 };
 
+// 9.0.25 (yaadgaar #264 N2, sixth security review of #223): the sink rule. While a re-plan after a real-tool probe
+// finding runs (state.withheld, the withheld window), every sink emits engine-fixed text only: a gate line keeps its
+// agent label (infra:, role: or hasher:, engine-built) and says "(withheld)"; an auto decision keeps its gate and
+// decision; the run result (sinkOut, in main) keeps the handles, counts, classes and the plan confirmation fields
+// (tldr, plan_diff, plan_path, the sealed ref, test_cmd commands, the plan doc's sections) and a fixed reason. The
+// engine itself still reads the raw values (no route, class or verdict changes). Outside the window nothing changes.
+const SINK_TOKEN = "(withheld)";
+function sinkLabel(msg) {
+  const m = /^((?:infra|role|hasher)(?::[A-Za-z0-9_.-]+)+)/.exec(String(msg));
+  return m ? m[1] : null;
+}
+function sinkLine(msg) {
+  const l = sinkLabel(msg);
+  return (l ? l + ": " : "") + SINK_TOKEN;
+}
+// ONLY_ENGINE_BEGIN
+const SINK_NOTE = "text withheld (a re-plan after a real-tool probe finding)";
+// a value as the run result shows it in the window: a sha, a status word, a number, a boolean or null stays
+const SINK_WORDS = ["ok", "failed", "needs_human", "awaiting_confirmation", "safety", "mechanical", "transient", "judgment"];
+function sinkValue(v) {
+  if (v === null || typeof v === "number" || typeof v === "boolean") return v;
+  if (typeof v === "string") return SHA_RE.test(v) || SHA256_RE.test(v) || SINK_WORDS.indexOf(v) >= 0 ? v : SINK_TOKEN;
+  if (Array.isArray(v)) return v.map(sinkValue);
+  if (typeof v === "object") {
+    const o = {};
+    for (const k of Object.keys(v)) if (/^[a-z_][a-z0-9_]{0,40}$/.test(k)) o[k] = sinkValue(v[k]);
+    return o;
+  }
+  return SINK_TOKEN;
+}
+// the result keys shown as built: handles, counts and classes the engine set, and the plan confirmation fields (the
+// accepted exposure: what the user confirms); gate_log and auto_decisions were redacted when written
+const SINK_KEEP = ["status", "mode", "branch", "pr_url", "pr_number", "path", "rounds", "agents", "capped_agents", "loopbacks", "stop_gate", "stop_class", "role_sha256", "plan_ref", "plan_ref_verified", "freeze_digest", "checkpoint", "relaunch", "unattended", "unattended_source", "tldr", "plan_diff", "fleet_size", "plan_path", "commands", "cumulative", "proposed_plan_change", "plan_findings", "superseded_ref", "superseded_tree_ref", "superseded_head", "ci_test_advisory", "failed_check", "gate_log", "auto_decisions", "open_decisions_count", "open_decisions_unknown", "open_decisions", "non_goals", "sections_truncated"];
+function sinkOut(out) {
+  if (!state.withheld || !out || typeof out !== "object") return out;
+  const o = {};
+  for (const k of Object.keys(out)) {
+    if (SINK_KEEP.indexOf(k) >= 0) o[k] = out[k];
+    else if (k === "reason")
+      o.reason =
+        out.status === "awaiting_confirmation"
+          ? "re-planned after a real-tool probe finding; confirm the proposed plan change, then run mode build with the new plan_ref; details withheld (" + SINK_NOTE + ")"
+          : (sinkLabel(out.reason) || "re-plan") + ": stopped (" + (out.stop_class || "safety") + ", gate " + (out.stop_gate || "none") + ") in a probe re-plan; details withheld (" + SINK_NOTE + ")";
+    else if (k === "needs_max_section") o.needs_max_section = "## Needs Max: auto-confirm stopped at the " + (out.failed_check || "?") + " check\n\nDetails withheld (" + SINK_NOTE + ").";
+    else if (k === "recover") o.recover = out.recover && Array.isArray(out.recover.options) ? Object.assign({}, out.recover, { options: out.recover.options.map(() => SINK_TOKEN) }) : out.recover;
+    else o[k] = sinkValue(out[k]);
+  }
+  return o;
+}
+// ONLY_ENGINE_END
 function gate(msg) {
+  if (state.withheld) msg = sinkLine(msg);
   state.gateLog.push(msg);
   log(msg);
 }
 function autoDecide(g, decision, reason) {
+  if (state.withheld) reason = SINK_TOKEN;
   state.autoDecisions.push({ gate: g, decision, reason });
   gate((state.unattended ? "unattended: " : "auto: ") + g + ": " + decision + " (" + reason + ")");
 }
@@ -5600,7 +5652,8 @@ function finishStop(e) {
   // 9.0.9 (main ruled B'): a plan_ref (with no freeze_digest) that survives a dirty-tree block is a hand step, never an automatic re-run (after
   // update-branch the hand step is not a clean: no text)
   if (out.plan_ref && !out.freeze_digest && !usable && resumeBlock() !== PR_UPDATED_WHY && out.recover && out.recover.action === "none" && out.recover.why) out.recover.why += "; " + BY_HAND;
-  return out;
+  // 9.0.25 (sixth security review of #223): the sink rule (a no-op outside the withheld window); main's return too
+  return sinkOut(out);
 }
 // ONLY_ENGINE_END
 // ONLY_RUN_BEGIN
@@ -7632,7 +7685,7 @@ function afterRounds(ctx) {
 // 9.0.25 (yaadgaar #264 N2): a re-plan after a real-tool probe finding (ctx.withheld): the planner and plan-audit read
 // that finding, which may quote output of the code under test, and can echo it. A gate line or a halt message then
 // gets the count and the plan's own criterion ids only (the verdicts and stops do not change)
-const WITHHELD_NOTE = "text withheld (a re-plan after a real-tool probe finding)";
+const WITHHELD_NOTE = SINK_NOTE;
 function withheldText(findings, plan) {
   const ids = (plan && Array.isArray(plan.criteria) ? plan.criteria : []).map((c) => c && c.id).filter((x) => typeof x === "string" && CRIT_ID_RE.test(x));
   const named = Array.from(new Set(findings.map((f) => f && f.criterion).filter((x) => ids.indexOf(x) >= 0)));
@@ -12457,7 +12510,7 @@ async function replan(ctx) {
   // 9.0.25 (fourth security review of #223): from here, every agent that runs can read the probe finding (the planner,
   // plan-audit, the sweep) or what they wrote (the plan doc, the plan ref, the re-plan worktree): the withheld window
   // (withheldAgentReply on every reply) until replan returns or stops
-  // (a stop ends the run inside the window; every return below closes it first)
+  // (a stop or an {out} return ends the run inside the window; the {build} hand-off closes it)
   if (who === "tool-probe") state.withheld = WITHHELD_NOTE;
   const findingsText = ctx.findings.map((f) => (f.criterion ? f.criterion + ": " : "") + f.finding).join("\n");
   const replanBrief = Object.assign({}, brief, {
@@ -12581,7 +12634,7 @@ async function replan(ctx) {
     reserve(autoGateAgents(p.planFacts.commands), "the re-plan's auto gates");
     if (p.relaxed.length) state.relaxed = p.relaxed;
     const g = await autoGates({ sfx: ":replan", common, mainWt: lay.mainWt, planCommit: newHead, brief, callerRepo: brief.repo, branch: lay.branch, defaultBranch: common.default_branch, criteria: p.criteria, planPath: p.planPath, planDiff: p.planDiff, planFacts: p.planFacts, files: p.testable.reduce((a, c) => a.concat(c.test_files), []), relaxed: p.relaxed });
-    if (!g.ok) state.withheld = null;
+    // (an {out} return leaves the withheld window open: main's sinkOut redacts the run result)
     if (!g.ok) return { out: autoFailResult(g, p.planPath, pc.tiny, pc.sections) };
     // 9.0.4 (review of #201): bodyReviews counts the body-only reviews inside this build's reviews (each build counts
     // from 0), so it resets with them; else review.code took round 0 in the new build. The rest of the body route is
@@ -12595,7 +12648,6 @@ async function replan(ctx) {
     state.withheld = null;
     return { build: [ctx.input, date, pc.tiny, lay, ctx.ws, { rerunGates: false, intent: g.intent, agentsBase: state.agents, full: pc.full, prHead }] };
   }
-  state.withheld = null;
   return { out: awaiting(who + " plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref", p, pc, Object.assign({
     proposed_plan_change: proposed,
     plan_findings: who === "tool-probe" ? ctx.findings.map((f) => ({ target: f.target, criterion: f.criterion, finding: probeText(f) })) : ctx.findings,
@@ -13190,7 +13242,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "6c89ca3bc39a5a5607b6531b0d8462dd4bc1469bdde4f0b4028cc7d8d8f9f4ba";
+const RUN_SHA256 = "574823aa6f2128ce670ac1d831d8305753736f97e863fcb3bc0562a0cbdbb847";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));
@@ -13530,7 +13582,8 @@ async function main(input) {
     // a stop result counts the release agent, as before 8.9.2 (it was made after the release), and now the marker agent too
     if (stopped && out) out.agents = state.agents;
   }
-  return out;
+  // 9.0.25 (sixth security review of #223): the sink rule on the run result (a no-op outside the withheld window)
+  return sinkOut(out);
 }
 // ONLY_ENGINE_END
 

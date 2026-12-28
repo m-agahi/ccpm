@@ -206,8 +206,12 @@ test("9.0.20 #252: a re-plan that drops a wrapped tool is a relaxed re-plan (sea
     "infra:stage-plan:replan": { status: "ok", reason: "staged", plan_sha256: "d".repeat(64) },
     "infra:replan-reset": (p) => ({ status: "ok", reason: "reset", head: PB, superseded_head: inputsOf(p).expected_head }),
   });
-  const out = await run(s, ARGS);
-  assert.ok(out.logs.includes("re-plan relaxed: wraps_tools dropped cargo-llvm-cov"), out.logs.join(LF));
+  // 9.0.25 (#264): the commit step seals the ref, so the test reads the relaxed list from it
+  s["infra:commit-plan:replan"] = commitStub(s.__store, "0123456789ab", "d".repeat(64));
+  await run(s, ARGS);
+  // 9.0.25 (#264, the sink rule): a probe re-plan's gate lines are withheld; the relaxed list is sealed in its ref
+  const refs = Object.values(s.__store).map((x) => { try { return JSON.parse(x); } catch { return null; } }).filter((x) => x && x.plan_facts && Array.isArray(x.relaxed) && x.relaxed.length);
+  assert.ok(refs.length && refs[refs.length - 1].relaxed.includes("wraps_tools dropped cargo-llvm-cov"), JSON.stringify(refs.map((r) => r.relaxed)));
 });
 
 test("9.0.20 #252: an absent tool (by the digest-checked which run) is not_run, even with a wrong fixture; the commit goes on", async () => {

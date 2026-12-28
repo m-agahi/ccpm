@@ -3067,11 +3067,22 @@ safety:null,
 repairSeq:null,
 repaired:null,
 };
+const SINK_TOKEN="(withheld)";
+function sinkLabel(msg){
+const m=/^((?:infra|role|hasher)(?::[A-Za-z0-9_.-]+)+)/.exec(String(msg));
+return m?m[1]:null;
+}
+function sinkLine(msg){
+const l=sinkLabel(msg);
+return(l?l+": ":"")+SINK_TOKEN;
+}
 function gate(msg){
+if(state.withheld)msg=sinkLine(msg);
 state.gateLog.push(msg);
 log(msg);
 }
 function autoDecide(g,decision,reason){
+if(state.withheld)reason=SINK_TOKEN;
 state.autoDecisions.push({gate:g,decision,reason});
 gate((state.unattended?"unattended: ":"auto: ")+g+": "+decision+" ("+reason+")");
 }
@@ -8524,7 +8535,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "6c89ca3bc39a5a5607b6531b0d8462dd4bc1469bdde4f0b4028cc7d8d8f9f4ba";
+const RUN_SHA256 = "574823aa6f2128ce670ac1d831d8305753736f97e863fcb3bc0562a0cbdbb847";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){
