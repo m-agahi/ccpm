@@ -117,7 +117,7 @@ test("9.0.24 #261 (source): the skip compares only program-derived trees, and on
 test("9.0.24 #261 (fail closed, unit): suiteRetrySame is false for a missing, empty, other-round or unbound value", () => {
   const src = /function suiteRetrySame\(held, tree, m\) \{[\s\S]*?\n\}/.exec(SOURCE)[0];
   const same = new Function("return (" + src + ")")();
-  const rec = { tree: "K1", red: true, exit_code: 1 };
+  const rec = { tree: "K1", red: true, exit_code: 1, dep_mounts: 0 };
   const H = (o) => Object.assign({ round: 1, tree: "K1", rec }, o);
   assert.equal(same(H(), "K1", 1), true, "the one match");
   for (const [why, held, tree, m] of [
@@ -134,5 +134,8 @@ test("9.0.24 #261 (fail closed, unit): suiteRetrySame is false for a missing, em
     ["a rec not red", H({ rec: Object.assign({}, rec, { red: false }) }), "K1", 1],
     ["a rec red as a string", H({ rec: Object.assign({}, rec, { red: "true" }) }), "K1", 1],
     ["a rec of another tree", H({ rec: Object.assign({}, rec, { tree: "K0" }) }), "K1", 1],
+    // 9.0.26 (#260): a record with a read-only dep mount, or no known mount count, is re-run
+    ["a rec with a dep mount", H({ rec: Object.assign({}, rec, { dep_mounts: 1 }) }), "K1", 1],
+    ["a rec with no mount count", H({ rec: Object.assign({}, rec, { dep_mounts: null }) }), "K1", 1],
   ]) assert.equal(same(held, tree, m), false, why);
 });

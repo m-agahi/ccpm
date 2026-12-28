@@ -89,6 +89,7 @@ const INFRA_TIER = [
 ["infra:surfaces:", "sonnet"],
 ["infra:gates:", "sonnet"],
 ["infra:suite:", "sonnet"],
+["infra:suite-base", "sonnet"],
 ["infra:uv-warm", "sonnet"],
 ["infra:clippy-lines:", "sonnet"],
 ["infra:replan-", "sonnet"],
@@ -110,7 +111,7 @@ const RELAY_RETRY_MODEL="sonnet";
 const RETRY_UP={haiku:"sonnet",sonnet:"opus",opus:"opus",fable:"fable"};
 const DISPATCH_RE=/DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\))?/;
 const HASH_MAPS=["files","sections","git","symlinks","ignored"];
-const FLEET_VERSION="9.0.25";
+const FLEET_VERSION="9.0.27";
 const PLUGIN_NAME="max";
 const SCRIPTS_DIR_RE=new RegExp("^/[A-Za-z0-9._/-]+/"+PLUGIN_NAME+"/"+FLEET_VERSION.replace(/\./g,"\\.")+"/scripts$");
 const RELOAD_HINT=
@@ -1484,12 +1485,12 @@ const PROGRAM_SHA256 = {
 "runner_cfg": "b93b83358a0b701eb365a3123f1538477eed10e55187cf9f770da12b0a7d5657",
 "runtime_docs": "b92a6e5a65ecfce2bb791ac7c72123fc1fab30241e2e2b3808ffb96c0b052708",
 "sandbox": "4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b",
-"scratch_copy": "d099558553089abfbede6e33215632943e21de091fc38100e32e84587344b008",
+"scratch_copy": "4d4f95200a17df252f7fd4e647f7281d169964ce63a7d0e1ff4fe0bf778d5327",
 "script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
 "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
 "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
 "state_write": "16a7acb9755f646396e0d4d3646a3bb82e65a2d3d6b82da67d540f3298aad637",
-"suite_run": "c3f727b274917fefbc4848cbfde34265cf3aad0c69d76dbfb636a538d7a0c1f9",
+"suite_run": "ca2ae29d6268e51a0ac02e363c9bcc06907c7ed6059fcb7fd2262a0571f48abd",
 "test_db_decl": "ef9f162cdef75a138e7e7b38d72162cac7eaae245d3e1a4c296c6fc9a96696d9",
 "tf_gate": "247b64e4a6232cad1547e5a3e59d3c93239ad95f639d53926ef66191c779c431",
 "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -1619,6 +1620,7 @@ const PROGRAM_SLOTS=[
 [/^infra:surfaces:/,[["hook_surface","hook_surface"],["ruleset_surface","ruleset_surface"],["pr_convention","pr_convention"],["changed_defs","changed_defs"],["plan_dsn","plan_dsn"],["runner_cfg","runner_cfg"]]],
 [/^infra:gates:/,[["coverage","cover_diff"],["mutation","mutants"],["security_scan","sec_scan"]]],
 [/^infra:suite:/,[["suite","suite_run"]]],
+[/^infra:suite-base$/,[["base","suite_run"]]],
 [/^infra:held-out:write/,[[null,"held_out"]]],
 [/^infra:review-paths:/,[[null,"review_paths"]]],
 [/^infra:precommit-ids/,[[null,"precommit_ids"]]],
@@ -1640,7 +1642,8 @@ const PROGRAM_KEYS={
 "mutants":["status","reason","killed","survived","not_run","budget_hit","args"],
 "sec_scan":["status","reason","findings","args"],
 "clippy_check":["status","reason","findings","args"],
-"suite_run":["status","reason","tree","exit_code","timed_out","passed","failed","errors","args"],
+"suite_run":["status","reason","tree","exit_code","timed_out","passed","failed","errors","deps","args"],
+"suite_run:baseline":["status","reason","tree","dirs","skipped","installs","removed","args"],
 "held_out:write":["sha256","count","per_criterion","dropped","args"],
 "held_out:show":["examples","sha256","store_digest","args"],
 "scratch_copy:which":["tools","args"],
@@ -1746,7 +1749,7 @@ digest:STR,
 },
 held_out:{store_digest:STR,sha256:STR_OR_NULL,count:INT,per_criterion:{type:"object",additionalProperties:INT},dropped:{type:"array",items:{type:"object",properties:{criterion:STR_OR_NULL,index:INT,why:STR}}},examples:{type:"array",items:{type:"object",properties:{criterion_id:STR,given:STR,when:STR,then:STR}}},args:STRS,digest:STR},
 cover_diff:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT}}}},args:STRS,digest:STR},
-suite_run:{status:STR,reason:STR,tree:STR_OR_NULL,exit_code:INT_OR_NULL,timed_out:BOOL,passed:INT_OR_NULL,failed:INT_OR_NULL,errors:INT_OR_NULL,args:STRS,digest:STR},
+suite_run:{status:STR,reason:STR,tree:STR_OR_NULL,exit_code:INT_OR_NULL,timed_out:BOOL,passed:INT_OR_NULL,failed:INT_OR_NULL,errors:INT_OR_NULL,deps:{type:["object","null"],properties:{digest:STR_OR_NULL,mounted:{type:"array",items:{type:"object",properties:{path:STR,digest:STR},required:["path","digest"]}},skipped:{type:"array",items:{type:"object",properties:{path:STR,reason:STR},required:["path","reason"]}}}},dirs:{type:"array",items:{type:"object",properties:{path:STR,digest:STR,manifests:{type:"array",items:{type:"object",properties:{path:STR,sha256:STR},required:["path","sha256"]}}},required:["path","digest"]}},skipped:{type:"array",items:{type:"object",properties:{path:STR,reason:STR},required:["path","reason"]}},installs:{type:"array",items:{type:"object",properties:{path:STR,manager:STR,argv:STRS,locks:{type:"array",items:{type:"object",properties:{path:STR,sha256:STR},required:["path","sha256"]}},exit_code:INT_OR_NULL,status:STR},required:["path","manager","status"]}},removed:STRS,args:STRS,digest:STR},
 clippy_check:{status:STR,reason:STR,findings:{type:"array",items:{type:"object",properties:{path:STR,line:INT,lint:STR}}},args:STRS,digest:STR},
 sec_scan:{status:STR,reason:STR_OR_NULL,findings:{type:"array",items:{type:"object",properties:{path:STR,lines:{type:"array",items:INT},rule:STR,kind:STR}}},args:STRS,digest:STR},
 mutants:{status:STR,reason:STR_OR_NULL,killed:INT,survived:{type:"array",items:{type:"object",properties:{id:STR,path:STR,line:INT,op:STR,site:STR}}},not_run:INT,budget_hit:BOOL,args:STRS,digest:STR},
@@ -3131,7 +3134,10 @@ function sinkLabel(msg){
 const m=/^((?:infra|role|hasher)(?::[A-Za-z0-9_.-]+)+)/.exec(String(msg));
 return m?m[1]:null;
 }
+const SINK_RELAXED_RE=/^wraps_tools (dropped|moved) [A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$/;
 function sinkLine(msg){
+const rx=/^re-plan relaxed: (.*)$/.exec(String(msg));
+if(rx&&rx[1].split("; ").every((x)=>SINK_RELAXED_RE.test(x)))return String(msg);
 const l=sinkLabel(msg);
 return(l?l+": ":"")+SINK_TOKEN;
 }
@@ -3148,7 +3154,8 @@ return o;
 }
 return SINK_TOKEN;
 }
-const SINK_KEEP=["status","mode","branch","pr_url","pr_number","path","rounds","agents","capped_agents","loopbacks","stop_gate","stop_class","role_sha256","plan_ref","plan_ref_verified","freeze_digest","checkpoint","relaunch","unattended","unattended_source","tldr","plan_diff","fleet_size","plan_path","commands","cumulative","proposed_plan_change","plan_findings","superseded_ref","superseded_tree_ref","superseded_head","ci_test_advisory","failed_check","gate_log","auto_decisions","open_decisions_count","open_decisions_unknown","open_decisions","non_goals","sections_truncated"];
+const SINK_KEEP=["status","mode","branch","pr_url","pr_number","path","rounds","agents","capped_agents","loopbacks","stop_gate","stop_class","role_sha256","plan_ref","plan_ref_verified","freeze_digest","checkpoint","relaunch","unattended","unattended_source","tldr","plan_diff","fleet_size","plan_path","commands","cumulative","proposed_plan_change","plan_findings","superseded_ref","superseded_tree_ref","superseded_head","ci_test_advisory","failed_check","gate_log","auto_decisions","open_decisions_count","open_decisions_unknown","open_decisions","non_goals","sections_truncated","replan_relaxed","replan_iac_paths"];
+const sinkGateId=(g)=>(typeof g==="string"&&/^[a-z][a-z0-9_-]{0,40}$/.test(g)?g:SINK_TOKEN);
 function sinkOut(out){
 if(!state.withheld||!out||typeof out!=="object")return out;
 const o={};
@@ -3160,6 +3167,9 @@ out.status==="awaiting_confirmation"
 ?"re-planned after a real-tool probe finding; confirm the proposed plan change, then run mode build with the new plan_ref; details withheld ("+SINK_NOTE+")"
 :(sinkLabel(out.reason)||"re-plan")+": stopped ("+(out.stop_class||"safety")+", gate "+(out.stop_gate||"none")+") in a probe re-plan; details withheld ("+SINK_NOTE+")";
 else if(k==="needs_max_section")o.needs_max_section="## Needs Max: auto-confirm stopped at the "+(out.failed_check||"?")+" check\n\nDetails withheld ("+SINK_NOTE+").";
+else if(k==="warnings"&&Array.isArray(out.warnings))
+o.warnings=out.warnings.map((w)=>({gate:sinkGateId(w&&w.gate),criterion:null,round:w&&Number.isInteger(w.round)?w.round:null,reason:w&&w.gate==="re-plan-relaxed"&&typeof w.reason==="string"&&SINK_RELAXED_RE.test(w.reason)?w.reason:SINK_TOKEN}));
+else if(k==="gates_not_run"&&Array.isArray(out.gates_not_run))o.gates_not_run=out.gates_not_run.map((g)=>({gate:sinkGateId(g&&g.gate),reason:SINK_TOKEN}));
 else if(k==="recover")o.recover=out.recover&&Array.isArray(out.recover.options)?Object.assign({},out.recover,{options:out.recover.options.map(()=>SINK_TOKEN)}):out.recover;
 else o[k]=sinkValue(out[k]);
 }
@@ -6794,6 +6804,8 @@ plan_findings:who==="tool-probe"?ctx.findings.map((f)=>({target:f.target,criteri
 superseded_ref:superseded,
 superseded_tree_ref:supersededTree,
 superseded_head:ctx.expectedHead,
+replan_relaxed:{wraps_tools:wdr.slice(),other_count:p.relaxed.filter((x)=>wdr.indexOf(x)<0).length},
+replan_iac_paths:iac.length,
 },ciAdv?{ci_test_advisory:ciAdv}:{}))};
 }
 const DB_IMAGES={
@@ -7078,7 +7090,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "574823aa6f2128ce670ac1d831d8305753736f97e863fcb3bc0562a0cbdbb847";
+const RUN_SHA256 = "d8adcfa8e948951cfd13f18c5f061ba1ed1450f4d90bc17e0d535596dab3a277";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

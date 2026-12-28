@@ -285,9 +285,26 @@ const READS = {
     "x.exit_code integer": "prog:suite_run:exit_code",
     "x.exit_code number-literal": ["prog:suite_run:exit_code", 2],
     "tree string": PARSED_LOCAL,
+    // 9.0.26 (#260): the read-only dep mounts of the run
+    "x.deps object": "prog:suite_run:deps",
+    "x.deps.digest string": "prog:suite_run:deps.digest",
+    "x.deps.mounted array": "prog:suite_run:deps.mounted",
+  },
+  // 9.0.26 (#260): the dep dir baseline relay (digest-, args- and tree-checked before these reads)
+  suiteBaseRelay: {
+    "x.dirs array": "prog:suite_run:dirs",
+    "d.path string": "prog:suite_run:dirs[].path",
+    "d.digest string": "prog:suite_run:dirs[].digest",
+    "d.digest string-re": "prog:suite_run:dirs[].digest",
+    // security review of 951abcd (2): each dir's base manifests
+    "d.manifests array": "prog:suite_run:dirs[].manifests",
+    "e.path string": "prog:suite_run:dirs[].manifests[].path",
+    "e.sha256 string": "prog:suite_run:dirs[].manifests[].sha256",
+    "e.sha256 string-re": "prog:suite_run:dirs[].manifests[].sha256",
   },
   // 9.0.24 (#261): the retry pass's post-coder tree against the held red record's (suiteHeld: script-built)
-  suiteRetrySame: { "tree string": PARSED_LOCAL, "held.tree string": PARSED_LOCAL, "held.rec.red boolean": PARSED_LOCAL },
+  // 9.0.26 (#260): the held record's dep mount count (suiteRecord: script-built)
+  suiteRetrySame: { "tree string": PARSED_LOCAL, "held.tree string": PARSED_LOCAL, "held.rec.red boolean": PARSED_LOCAL, "held.rec.dep_mounts number-literal": PARSED_LOCAL },
   // 9.0.16: the PR test block's command text (testsBlock before)
   testCmdText: { "testCmd.env object": PARSED_REF },
   // 7.3.0 (#50): a required role key, checked here against its STRICT schema one level down
@@ -323,18 +340,21 @@ const READS = {
   // 9.0.20 (#252): the planner's wraps_tools (also the sealed plan_facts copy, the same shape)
   wrapsToolsProblem: { "w array": SP + "wraps_tools", "e object": SP + "wraps_tools[]", "e array": "parsed: a guard that refuses an array entry (the schema types it object)", "e.tool string": SP + "wraps_tools[].tool", "e.tool string-re": SP + "wraps_tools[].tool", "e.program string": SP + "wraps_tools[].program" },
   wrapsToolsOf: { "w array": SP + "wraps_tools" },
-  // 9.0.25 (#264 N4): each old entry by tool, and its program against the kept entry's
+  // 9.0.27 (#264 N4): each old entry by tool, and its program against the kept entry's
   wrapsDropped: { "before array": "parsed: a sealed plan_facts.wraps_tools or a round snapshot (wrapsToolsOf output)", "after array": "parsed: wrapsToolsOf output", "e object": "parsed: wrapsToolsOf output", "e.tool string": "parsed: a sealed plan_facts.wraps_tools or a round snapshot (wrapsToolsOf output)" },
-  // 9.0.25 (#264 N2): the plan's own criterion ids, the only text a withheld stop names
-  // 9.0.25 (security review of #223): a role reply as it arrives, and its role_file / shared_file refs
+  // 9.0.27 (#264 N2): the plan's own criterion ids, the only text a withheld stop names
+  // 9.0.27 (security review of #223): a role reply as it arrives, and its role_file / shared_file refs
   withheldReply: { "r object": "parsed: a role reply as the agent tool returned it", "r array": "parsed: a role reply as the agent tool returned it", "f object": "parsed: the reply's role_file or shared_file", "f array": "parsed: the reply's role_file or shared_file" },
-  // 9.0.25 (third security review of #223): the re-plan reset's claimed heads, quoted only when they are shas
+  // 9.0.27 (third security review of #223): the re-plan reset's claimed heads, quoted only when they are shas
   replan: { "x string": "parsed: infra:replan-reset head or superseded_head (an agent claim), checked here", "x string-re": "parsed: infra:replan-reset head or superseded_head (an agent claim), checked here" },
-  // 9.0.25 (fourth security review of #223): every agent reply in the withheld window, as agent() returned it
+  // 9.0.27 (fourth security review of #223): every agent reply in the withheld window, as agent() returned it
   withheldAgentReply: { "r object": "parsed: an agent reply as agent() returned it", "r array": "parsed: an agent reply as agent() returned it", "r.reason string": "parsed: an agent reply's reason, only searched for the engine's own markers" },
-  // 9.0.25 (sixth security review of #223): the sink rule's redaction of a run result value (any shape)
+  // 9.0.27 (sixth security review of #223): the sink rule's redaction of a run result value (any shape)
   sinkValue: { "v array": "parsed: a run result value", "v boolean": "parsed: a run result value", "v number": "parsed: a run result value", "v object": "parsed: a run result value", "v string-re": ["parsed: a run result value", 2], "v string": "parsed: a run result value" },
-  sinkOut: { "out object": "parsed: the run result (finish, awaiting, autoFailResult)", "out.recover.options array": "parsed: the run result's recover (recoverOf)" },
+  sinkOut: { "out object": "parsed: the run result (finish, awaiting, autoFailResult)", "out.recover.options array": "parsed: the run result's recover (recoverOf)", "out.warnings array": "parsed: the run result's warnings (state.warnings)", "out.gates_not_run array": "parsed: the run result's gates_not_run (gatesNotRun)", "w.reason string": "parsed: a warning's reason, kept only as a wrapsDropped string", "w.reason string-re": "parsed: a warning's reason, kept only as a wrapsDropped string", "w.round integer": "parsed: a warning's round" },
+  // 9.0.27 (review of the sink rule): a gate id kept as an engine word; a relaxed gate line kept as wrapsDropped strings
+  sinkGateId: { "g string": "parsed: a gate id of a warning or a gates_not_run entry" },
+  sinkLine: { "x string-re": "parsed: one item of a re-plan relaxed gate line" },
   withheldText: { "plan.criteria array": SP + "criteria", "x string": "parsed: a plan criterion id, checked here", "x string-re": "parsed: a plan criterion id, checked here" },
   // 9.0.20 (#252): the real-tool probe's answer; tool_check.tools is read only after its digest, pin and args check
   toolProbe: {
@@ -916,7 +936,7 @@ const READS = {
     "plan.fleet_estimate object": SP + "fleet_estimate",
     "est.criteria number": SP + "fleet_estimate.criteria",
     "est.agents number": SP + "fleet_estimate.agents",
-    // 9.0.25 (#264 N8): also the probe's agents per code round
+    // 9.0.27 (#264 N8): also the probe's agents per code round
     "est.rounds number": [SP + "fleet_estimate.rounds", 2],
   },
   isShortPath: { "pf.est_diff_lines number": SP + "est_diff_lines", "pf.new_behaviour boolean": SP + "new_behaviour" },
@@ -1719,7 +1739,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.25\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.25\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.27\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.27\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);

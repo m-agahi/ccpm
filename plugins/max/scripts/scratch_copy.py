@@ -124,7 +124,7 @@ import base64, hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile
 #     (no dot segment, no symlink or file on the way, never an existing file, at most 64 KiB, at most 32 files).
 #     Prints {put, args}. The real-tool probe's fixtures.
 #   which <worktree> <names json>: 9.0.20 (#252), for 1 to 4 plain tool names, whether each resolves on the PATH a
-#     sandbox-run child starts with (no env PATH); 9.0.25 (#264 N3): resolved inside that sandbox (sandbox.py at its
+#     sandbox-run child starts with (no env PATH); 9.0.27 (#264 N3): resolved inside that sandbox (sandbox.py at its
 #     pin), so a PATH dir the sandbox hides or drops never counts; no sandbox: every tool false. Prints {tools: {name: bool}, args, program, digest}; the digest is the
 #     sha256 of the canonical {program, tools, args}, which the workflow checks.
 #   remove <worktree> <tmp>: worktree remove --force, then prune. Prints {removed, args}.
@@ -406,7 +406,7 @@ elif mode == 'put' and len(args) == 4:
         sys.exit('data must be base64')
     if len(data) > PUT_MAX:
         sys.exit('refusing a fixture over %d bytes: %s' % (PUT_MAX, rel))
-    # 9.0.25 (#264 N7): every check and every mkdir goes through a dir fd opened with O_NOFOLLOW, from <tmp> down, so no
+    # 9.0.27 (#264 N7): every check and every mkdir goes through a dir fd opened with O_NOFOLLOW, from <tmp> down, so no
     # dir is made or entered before it is checked, and a symlink swapped in on the way is refused (no TOCTOU window)
     walk = []
     try:
@@ -454,7 +454,7 @@ elif mode == 'which' and len(args) == 2:
         want = None
     if not isinstance(want, list) or not 1 <= len(want) <= 4 or not all(isinstance(x, str) and re.match(r'^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$', x) for x in want):
         sys.exit('names must be a JSON list of 1 to 4 plain tool names')
-    # 9.0.25 (#264 N3): resolved INSIDE the sandbox a sandbox-run child gets (sandbox.py at its pin, the same spec fields,
+    # 9.0.27 (#264 N3): resolved INSIDE the sandbox a sandbox-run child gets (sandbox.py at its pin, the same spec fields,
     # PATH = this program's PATH), so a dir sandbox.py hides or drops never counts. sandbox.py off its pin, no bwrap, a
     # failed self-check, a timeout or any answer off its shape: every tool is false (fail closed: the probe is not_run)
     out = {'tools': {n: False for n in want}, 'args': args, 'program': _PROG}

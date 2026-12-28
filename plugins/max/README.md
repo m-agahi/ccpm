@@ -2025,8 +2025,8 @@ real auto-mode probe (`/max:build-task probe`) on 9.0.15 shows the hook line in 
 update in any case:
 
 ```
-Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.25/scripts/gate_tools.py')
-Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.25/scripts/gate_tools.py' *)
+Bash(sha256sum -- '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.27/scripts/gate_tools.py')
+Bash(python3 -I '/home/<user>/.claude/plugins/cache/maxagahi-marketplace/max/9.0.27/scripts/gate_tools.py' *)
 ```
 
 - Never put a wildcard in such a path (for example `cache/*/max/*/scripts`). A `*` there can
@@ -2285,9 +2285,43 @@ is converted to `fix_code`; an approve on a run of the judge's own that would cl
 pre-existing failures only) stops at `needs_human`. A run that did not start in the copy (exit 126
 or 127, or a missing-module line from a direct `node --test` or `pytest` run that printed no summary) is `not_run`
 with a fixed reason; any runner summary in the output keeps the run a red record, and a wrapped command (`npm test`,
-make) is `not_run` only on exit 126 or 127. Known cost: the copy holds tracked files only, and a real `node --test`,
-`npm test` or pytest run prints its summary even when a test file cannot load a module. So a repo whose tests need
-ignored `node_modules` or `.venv` gets a RED record from the copy, not `not_run` (the fail-closed trade-off, ADR-1822).
+make) is `not_run` only on exit 126 or 127. A real `node --test`, `npm test` or pytest run prints its summary even
+when a test file cannot load a module, so a module the copy lacks gives a RED record, not `not_run` (the fail-closed
+trade-off, ADR-1822).
+
+**Read-only dep mounts (9.0.26, yaadgaar #260).** The copy holds tracked files only. So that a repo whose tests need
+ignored `node_modules` or `.venv` gets a true record, the dep dirs come from a trusted install step, and the copy reads
+them read-only. At the start of every build (first build, relaunch, resume or re-plan), before any role agent of the
+build, the relay `infra:suite-base` runs `suite_run.py baseline <worktree> <plan base>`:
+
+- it deletes every ignored `node_modules`, `.venv` or `venv` at the repo root and in each package root of the base tree
+  (a dir with a `package.json` or `pyproject.toml`), since an agent may have written it;
+- it installs them again from the lockfiles as they are in the plan base (git objects in a private work dir, never the
+  worktree files): `package-lock.json` gives `npm ci --ignore-scripts`, `uv.lock` gives
+  `uv sync --frozen --no-install-project --no-build` (counted only when uv's log shows the work dir as its root,
+  ADR-1433). npm runs with `--workspaces=false --prefix <work dir>` and counts only when `npm prefix` prints the work
+  dir; the work dir is a fresh dir under `/tmp`, and a project file in any ancestor refuses the install. Yarn, pnpm,
+  bun, poetry and pipenv lockfiles are `unsupported`. No lifecycle script or build backend runs. Each install runs in
+  the suite run's namespace (own user, PID and mount namespace, capabilities dropped, network shared: the bwrap
+  sandbox has none) with an env built from nothing, inside a 420 s deadline;
+- it prints, digest-covered, each install's dir, manager, argv, base lockfile sha256 values, exit code and status, and
+  the full-content digest of each dir installed ok (a sorted walk: path, mode bits, file bytes or symlink target; no
+  mtime). A symlink must resolve, component by component as the kernel does, inside the dir or only through paths
+  this uid cannot change (root-owned paths, `/nix/store`), else the dir is refused (`external_link`). A failed,
+  timed-out or unsupported install leaves no dir and no baseline entry; the build never stops for it.
+
+The suite relay passes `{path: digest}` as the 5th arg, so the record binds to it. In the run's own namespace each dir
+is copied onto a tmpfs, remounted read-only, digested again by re-reading the copy and compared with the baseline;
+only a matching copy is bound read-only into the copy and over the worktree path, so a test cannot write into it. A
+changed dir is skipped as `changed_since_baseline`, one with no entry as `no_baseline`, one whose package root's
+manifest or lockfile differs in the judged tree as `lock_changed`, and the run is as before 9.0.26. Every `__pycache__`
+dir, and a `node_modules` dir's own `.cache` and `.vite`, are left out of both the digest and the copy: an import or a
+tool cache after the baseline changes nothing, the copy holds no `.pyc`, and `.cache` and `.vite` are a small
+writable tmpfs in the run. The baseline deletes a dep dir only right before an install that runs. The record prints `deps`: `{digest, mounted: [{path, digest}], skipped: [{path, reason}]}`, inside the record
+digest, and a held red record with a mounted dir never takes the 9.0.24 unchanged-tree skip. Measured: `npm ci` of a
+433-package lockfile (jest, typescript, eslint, vite, @babel/core; 117 MiB) with an empty cache, plus its digest, in
+2.3 to 2.8 s; the in-namespace copy and digest in about 0.25 s. Limit: a dependency the PR itself adds is not in the
+base lockfile, so it is not installed and a test that imports it stays red, as before 9.0.26.
 
 **Real-tool probe (9.0.20, yaadgaar #252).** A plan may declare `wraps_tools: [{tool, program}]` (at most 4): the
 external tools its changed program runs. The plan ref seals it in `plan_facts`; dropping a tool in a re-plan is a
@@ -2297,23 +2331,25 @@ program with the real tools on 3 to 5 scratch fixtures of ordinary shapes the cr
 `declaration_only`, `alt_config`, `large`, `other`). It writes them with `scratch_copy.py put` (under `.fleet-probe/`
 of a scratch copy only, at most 64 KiB and 32 files) and runs them with `scratch_copy.py sandbox-run` under a 300 s
 deadline the workflow sets. Tool presence comes from `scratch_copy.py which`, digest-checked by the workflow, never
-from the agent; since 9.0.25 `which` resolves each tool inside the same sandbox (`sandbox.py` at its pin), so a tool
+from the agent; since 9.0.27 `which` resolves each tool inside the same sandbox (`sandbox.py` at its pin), so a tool
 that only a PATH dir the sandbox hides holds is absent, and with no working sandbox every tool is absent. The engine
 numbers the fixtures `f1`..`fN` by index; the agent's own fixture ids are never logged or returned. A `wrong` fixture with target `plan` is `plan_wrong` (the re-plan path); with target `code` it is
 `fix_code` (gate `tool_probe`, edge `code.fix`, the code round cap). An absent tool, a terraform-family tool (nothing
 runs), fewer than 3 fixtures that ran (a timed-out fixture did not run), a ref sealed before 9.0.20, or a round after
 update-branch is `not_run` in `gates_not_run`, and the commit goes on. A plan with no `wraps_tools` records the probe
-as `n/a` (9.0.25): not applicable, not in `gates_not_run`. The probe reads output of the code under test,
+as `n/a` (9.0.27): not applicable, not in `gates_not_run`. The probe reads output of the code under test,
 as the held-out runner and the code judge do; ADR-1826 binds relay agents. The engine itself puts none of its text
 into a relay prompt, a digest, the gate log, the run result or the PR body: a code finding's text goes to the coder
 (the next judge gets fixed text), a plan finding's text into the re-plan brief (the log and the result name the
-fixture and shape). Known exposure (9.0.25): the re-planner, its plan-audit and the plan sweep read that brief and can
-echo it. The sink rule (9.0.25): in a re-plan after a probe finding, logs and stop messages carry no dynamic text,
+fixture and shape). Known exposure (9.0.27): the re-planner, its plan-audit and the plan sweep read that brief and can
+echo it. The sink rule (9.0.27): in a re-plan after a probe finding, logs and stop messages carry no dynamic text,
 so the user sees details only through the plan confirmation fields. While that window is open every gate line is its
 agent label (if any) and `(withheld)`, an auto decision keeps its gate and decision only, and the run result keeps
 only handles, counts, classes, gate ids, shas and the plan confirmation fields (`tldr`, `plan_diff`, `plan_path`,
 the sealed `plan_ref`, the `test_cmd` commands, the plan doc's sections, the engine's fixed `proposed_plan_change`
-and `plan_findings`); its `reason` is fixed text naming the stop class and gate, a Needs Max section names only the
+and `plan_findings`) and the engine-built safety signals: `replan_relaxed` (the `wraps_tools dropped|moved <tool>`
+items, with the old sealed ref's tool names, and a count of other relaxed items), `replan_iac_paths` (a count), each
+warning's gate id (a relaxed warning keeps its `wraps_tools` text) and each `gates_not_run` gate id; its `reason` is fixed text naming the stop class and gate, a Needs Max section names only the
 failed check, and every other field is redacted. The engine's own logic still reads the raw values: no route, stop
 class or verdict changes, and outside the window the output is unchanged. Under the sink rule the engine also
 withholds at the sources. From

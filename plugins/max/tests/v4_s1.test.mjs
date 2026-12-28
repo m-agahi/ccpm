@@ -134,7 +134,7 @@ test("4.0.0 1993: gen.mjs --check passes on the shipped files and fails on a cha
 test("4.0.0 1993: FLEET_VERSION is a semver string and the scripts_dir shape names it", () => {
   const m = /^const FLEET_VERSION = "(\d+\.\d+\.\d+)";$/m.exec(SOURCE);
   assert.ok(m, "FLEET_VERSION constant");
-  assert.equal(m[1], "9.0.25");
+  assert.equal(m[1], "9.0.27");
   assert.match(SCRIPTS_DIR, new RegExp("/max/" + m[1].replace(/\./g, "\\.") + "/scripts$"));
 });
 
@@ -341,6 +341,12 @@ test("4.0.0 1993: a wrong program at every program-running step stops the run (t
       assert.ok(out.logs.some((l) => /^suite record r1: .* -> the code judge runs the suite$/.test(l)), label);
       continue;
     }
+    if (/^infra:suite-base$/.test(label) && path === "base") {
+      // 9.0.26 (#260): the dep dir baseline is soft: no digest-checked relay is an empty baseline (no dir is mounted)
+      assert.ok(okish, label + ": " + out.result.reason);
+      assert.ok(out.logs.includes("infra:suite-base: 0 dep dir(s) installed in the baseline"), label);
+      continue;
+    }
     if (/^infra:load-parked$/.test(label)) {
       // 4.0.0 (1986, S4): the parked-run read is soft: its data is ignored, never used
       assert.ok(out.logs.some((l) => /parked draft ignored \(did not run the shipped program parked/.test(l)), label);
@@ -382,24 +388,24 @@ function precommitScript() {
 test("4.0.0 1993 AC-4: a scripts_dir outside the plugin cache halts at the first agent with stop_gate contract", async () => {
   const bad = [
     ["/tmp/x", ["/tmp/x"]],
-    ["fleet/9.0.25/scripts", ["fleet/9.0.25/scripts"]],
+    ["fleet/9.0.27/scripts", ["fleet/9.0.27/scripts"]],
     ["/home/u/.claude/plugins/cache/m/fleet/3.1.3/scripts", ["/home/u/.claude/plugins/cache/m/fleet/3.1.3/scripts"]],
     ["/home/u/.claude/plugins/cache/m/max/3.1.3/scripts", ["/home/u/.claude/plugins/cache/m/max/3.1.3/scripts"]],
-    ["/home/u/../x/max/9.0.25/scripts", ["/home/u/../x/max/9.0.25/scripts"]],
-    ["/home/u//max/9.0.25/scripts", ["/home/u//max/9.0.25/scripts"]],
-    ["/home/u/a b/max/9.0.25/scripts", ["/home/u/a b/max/9.0.25/scripts"]],
+    ["/home/u/../x/max/9.0.27/scripts", ["/home/u/../x/max/9.0.27/scripts"]],
+    ["/home/u//max/9.0.27/scripts", ["/home/u//max/9.0.27/scripts"]],
+    ["/home/u/a b/max/9.0.27/scripts", ["/home/u/a b/max/9.0.27/scripts"]],
     // security review: exactly $HOME/.claude/plugins/cache/<marketplace>/max/<version>/scripts
-    ["/home/u/x/max/9.0.25/scripts", ["/home/u/x/max/9.0.25/scripts"]],
-    ["/home/v/.claude/plugins/cache/m/max/9.0.25/scripts", ["/home/v/.claude/plugins/cache/m/max/9.0.25/scripts"]],
-    ["/home/u/.claude/plugins/cache/a/b/max/9.0.25/scripts", ["/home/u/.claude/plugins/cache/a/b/max/9.0.25/scripts"]],
-    ["/home/u/.claude/plugins/cache/../max/9.0.25/scripts", ["/home/u/.claude/plugins/cache/../max/9.0.25/scripts"]],
-    ["/home/u/.claude/plugins/cache/.x/max/9.0.25/scripts", ["/home/u/.claude/plugins/cache/.x/max/9.0.25/scripts"]],
+    ["/home/u/x/max/9.0.27/scripts", ["/home/u/x/max/9.0.27/scripts"]],
+    ["/home/v/.claude/plugins/cache/m/max/9.0.27/scripts", ["/home/v/.claude/plugins/cache/m/max/9.0.27/scripts"]],
+    ["/home/u/.claude/plugins/cache/a/b/max/9.0.27/scripts", ["/home/u/.claude/plugins/cache/a/b/max/9.0.27/scripts"]],
+    ["/home/u/.claude/plugins/cache/../max/9.0.27/scripts", ["/home/u/.claude/plugins/cache/../max/9.0.27/scripts"]],
+    ["/home/u/.claude/plugins/cache/.x/max/9.0.27/scripts", ["/home/u/.claude/plugins/cache/.x/max/9.0.27/scripts"]],
     // two hits: never guess
-    [SCRIPTS_DIR, [SCRIPTS_DIR, "/home/v/.claude/plugins/cache/n/max/9.0.25/scripts"]],
+    [SCRIPTS_DIR, [SCRIPTS_DIR, "/home/v/.claude/plugins/cache/n/max/9.0.27/scripts"]],
     // no hit
     [null, []],
     // the directory used is not the hit
-    ["/home/v/.claude/plugins/cache/n/max/9.0.25/scripts", [SCRIPTS_DIR]],
+    ["/home/v/.claude/plugins/cache/n/max/9.0.27/scripts", [SCRIPTS_DIR]],
   ];
   for (const [dir, hits] of bad) {
     const s = happy();
@@ -420,7 +426,7 @@ test("4.0.0 1993 AC-4: every run resolves scripts_dir in its own first agent; no
   assert.equal(second.result.status, "awaiting_confirmation", second.result.reason);
   for (const o of [first, second]) {
     assert.equal(o.labels[0], "preflight");
-    assert.ok(o.calls[0].prompt.includes('for d in "$HOME"/.claude/plugins/cache/*/max/9.0.25/scripts;'));
+    assert.ok(o.calls[0].prompt.includes('for d in "$HOME"/.claude/plugins/cache/*/max/9.0.27/scripts;'));
     assert.ok(o.calls[0].prompt.includes("sha256sum -- <scripts_dir>/path_check.py && python3 -I <scripts_dir>/path_check.py"));
   }
   const ref = s.__store[PC];
@@ -429,7 +435,7 @@ test("4.0.0 1993 AC-4: every run resolves scripts_dir in its own first agent; no
   // build mode resolves it again in its own first agent
   const b = await run(happy(), ARGS);
   assert.equal(b.build.labels[0], "preflight");
-  assert.match(b.build.calls[0].prompt, /max\/9\.0\.25\/scripts/);
+  assert.match(b.build.calls[0].prompt, /max\/9\.0\.27\/scripts/);
 });
 
 test("4.0.0 1993 AC-4: a path_check run from another directory (wrong self-hash) halts at preflight", async () => {
@@ -740,7 +746,7 @@ test("4.0.0 security 1: scripts_dir must be its own realpath and no symlink; the
 test("4.0.0 security 1: the probe command, run for real, reports a symlinked scripts dir and the program hashes", { skip: !HAVE_PY }, async () => {
   const home = mkdtempSync(join(tmpdir(), "fleet-probe-"));
   try {
-    const real = join(home, ".claude", "plugins", "cache", "mkt", "max", "9.0.25", "scripts");
+    const real = join(home, ".claude", "plugins", "cache", "mkt", "max", "9.0.27", "scripts");
     mkdirSync(real, { recursive: true });
     for (const [n] of PROGRAMS) cpSync(join(SCRIPTS_SRC, n + ".py"), join(real, n + ".py"));
     const cmd = await PREFLIGHT_PROBE();
@@ -754,9 +760,9 @@ test("4.0.0 security 1: the probe command, run for real, reports a symlinked scr
     for (const [n] of PROGRAMS) assert.ok(lines.includes(programSha(n) + "  " + real + "/" + n + ".py"), n);
     // the version dir replaced by a symlink to a copy elsewhere
     const other = join(home, "other");
-    cpSync(join(home, ".claude", "plugins", "cache", "mkt", "max", "9.0.25"), other, { recursive: true });
-    rmSync(join(home, ".claude", "plugins", "cache", "mkt", "max", "9.0.25"), { recursive: true });
-    symlinkSync(other, join(home, ".claude", "plugins", "cache", "mkt", "max", "9.0.25"));
+    cpSync(join(home, ".claude", "plugins", "cache", "mkt", "max", "9.0.27"), other, { recursive: true });
+    rmSync(join(home, ".claude", "plugins", "cache", "mkt", "max", "9.0.27"), { recursive: true });
+    symlinkSync(other, join(home, ".claude", "plugins", "cache", "mkt", "max", "9.0.27"));
     lines = run1();
     assert.ok(lines.includes("real=" + join(other, "scripts")), lines.join("\n"));
   } finally {

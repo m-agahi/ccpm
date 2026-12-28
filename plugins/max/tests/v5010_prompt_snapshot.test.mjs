@@ -204,13 +204,22 @@ const SCENARIOS = {
 // PROGRAM_KEYS "plan_hash:sections" and the plan_hash schema, every scenario gives the 9.0.22 pins. Third review:
 // version_bump_only_eligible, version_bump_from and version_bump_to join both; the three plan/build pins move again
 // (checked the same way: without the three keys, the pins of the second review come back)
-// 9.0.25 (yaadgaar #264 N6): tool_probe is n/a with no wraps_tools, so the PR opener's gates_not_run lost that entry.
+// 9.0.26 (#260): suite_run prints deps; the suite relay's printed keys and its schema grow by it. Same call counts:
+// the three plan/build pins move, probe unchanged (checked the same way: without deps in PROGRAM_KEYS "suite_run" and
+// PROGRAM_OUT, every scenario gives the 9.0.24 pins). Security review of that commit: the dep dir baseline relay
+// (infra:suite-base) runs once before the first test writer, and the suite relay gets its result as a 5th arg: one
+// more call in each of the three plan/build scenarios (its schema requires file_sha256 at the base slot, PROGRAM_SLOTS),
+// and the three pins move again; probe unchanged. The trusted install step (Max's approval): the relay moves to right
+// after the build's policy step, its prompt says the program installs, and installs and removed join its keys: same
+// call counts, the three pins move again; probe unchanged. Security review of 951abcd: the baseline's dirs entries
+// gain manifests (its schema): the three pins move again, same call counts; probe unchanged
+// 9.0.27 (yaadgaar #264 N6): tool_probe is n/a with no wraps_tools, so the PR opener's gates_not_run lost that entry.
 // Same call counts: the three plan/build pins move, probe unchanged. Checked in a scratch copy: with probeNa false
-// (every other 9.0.25 change kept, scratch_copy.py included), every scenario gives the 9.0.24 pins.
+// (every other 9.0.27 change kept, scratch_copy.py included), every scenario gives the 9.0.26 pins.
 const PINS = {
-  "plan then build (confirm ask)": { calls: 94, sha256: "19b93ad208938fe97762ae59f828d7b699d20718b981893f789095816f800980" },
-  "confirm auto (gates, then build in one run)": { calls: 93, sha256: "fbfcf01af88a47da305c0da5c1a3ffb4692c3bbea00c7e9123c555ca9283a078" },
-  "short path (one test writer)": { calls: 93, sha256: "878058857ee9432ff0d28802603c6883b4a49e58dad1b759c0c762592af3c9f2" },
+  "plan then build (confirm ask)": { calls: 95, sha256: "9c8e7197a1fe4589f5a868700de6e48c7babe64761263ff7e5cadca5eff0cd4d" },
+  "confirm auto (gates, then build in one run)": { calls: 94, sha256: "4bf8e7c150a7c8c16c8cd36797764b7802e935d34e098db4e4ebbc44aadc00a0" },
+  "short path (one test writer)": { calls: 94, sha256: "eb597da4d845f1cc58c4341f24a05b5a12ba828d0ab73c4f6ed5d5e25c6079ac" },
   "probe": { calls: 3, sha256: "f83cb896b9e18f141129dca80c61a22bae6351910e410a9b1757227316868249" },
 };
 

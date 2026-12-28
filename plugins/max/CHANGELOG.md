@@ -1,6 +1,6 @@
 # Changelog
 
-## [9.0.25] - 2026-12-27
+## [9.0.27] - 2026-12-28
 
 ### Fixed
 
@@ -32,7 +32,11 @@ weaker (ADR-1822): the probe still only adds loop-backs, and a probe that cannot
   test_cmd commands, the plan doc's sections, the fixed probe fields) as built, a fixed reason naming the stop class
   and gate, a fixed Needs Max section, and every other field redacted. A `{build}` hand-off closes the window; an
   `{out}` return or a stop ends the run inside it. The engine reads raw values, so no route, stop class or verdict
-  changes, and outside the window the output is byte-identical. Verdicts and stops do not change. The 9.0.20 claim that a plan finding's text
+  changes, and outside the window the output is byte-identical. Review of the sink rule: the re-plan's awaiting
+  result gains `replan_relaxed` (`{wraps_tools: [wrapsDropped strings], other_count}`) and `replan_iac_paths` (a
+  count), both kept by the sink; a relaxed warning and the "re-plan relaxed" gate line keep their wrapsDropped text;
+  warnings and `gates_not_run` keep their gate ids. The build-task skill shows `replan_relaxed` before the Build
+  question. Verdicts and stops do not change. The 9.0.20 claim that a plan finding's text
   reaches "the re-planner and its audit only" was not accurate: the README now names what stays exposed (the
   re-plan's own plan content, which reach the result, the confirm ask and the PR as in any re-plan: `tldr`,
   `plan_diff`, the criteria, the plan doc, `plan_path`, `test_cmd`, the scope paths and the sealed ref; the same class
@@ -56,6 +60,37 @@ weaker (ADR-1822): the probe still only adds loop-backs, and a probe that cannot
   `wraps_tools` is set.
 - The root README counts thirteen role prompts (it said eleven); the plugin README's preflight text says thirteen
   role files (it said twelve). A historical note in the plugin README names 9.0.22 again.
+
+## [9.0.26] - 2026-12-27
+
+### Fixed
+
+- The suite record of a code round gets read-only access to the worktree's ignored dependency dirs (yaadgaar `#260`,
+  Max's ruling "(b) Read-only dep mount"). `scripts/suite_run.py` ran the full test command in a copy that holds
+  tracked files only, so a `node --test` file that imports a package from an ignored `node_modules` gave a red
+  record (tests 1, pass 0, fail 1) while the suite is green in the worktree.
+- A trusted install step (Max approved it after the security reviews of the first 9.0.26 commits): at the start of
+  every build, before any role agent of the build, the new relay `infra:suite-base` runs
+  `suite_run.py baseline <worktree> <plan base>`. It deletes the ignored `node_modules`, `.venv` and `venv` dirs at
+  the repo root and in each package root, installs them from the plan base's lockfiles (`npm ci --ignore-scripts`;
+  `uv sync --frozen --no-install-project --no-build`; other managers `unsupported`) in the suite run's namespace,
+  and prints the full-content digest of each dir installed ok with its root's manifest and lockfile sha256 values
+  (new digest keys `suite_run:baseline`). An install failure gives no baseline entry and never stops the build. npm
+  runs with `--workspaces=false --prefix <work dir>` in a fresh `/tmp` work dir; a project file in any ancestor, or an
+  `npm prefix` that is not the work dir, refuses the install. A package root with a name outside the strict path form
+  is never named in the output (`bad_root_name`). A dep dir is deleted only right before an install that runs; a
+  delete error is recorded (`delete_failed`), never a crash.
+- The suite relay passes `{path: digest}` as the 5th arg. In the run's own namespace each dir is copied onto a tmpfs,
+  remounted read-only, digested again and compared with the baseline; only a matching copy is bound read-only into
+  the copy and over the worktree path, and only when the judged tree holds the same manifests and lockfiles as the base
+  (else `lock_changed`). Every `__pycache__` dir, and a `node_modules` dir's `.cache` and `.vite`, are left out of
+  both the digest and the copy (the copy holds no `.pyc`; `.cache` and `.vite` get a small writable tmpfs in the
+  run). A symlink that leaves the dir (resolved component by component) is refused as
+  `external_link` unless its whole path is one this uid cannot change.
+- The program prints `deps` (`digest`, `mounted`, `skipped`), a new digest key of `suite_run`. The engine's suite
+  record carries `deps.digest` and the mount count, and the 9.0.24 unchanged-tree skip applies only to a held red
+  record with no mounted dir. Red and green semantics and ADR-1838 are unchanged; no gate is weakened (ADR-1822).
+  Limit: a dependency the PR adds is not in the base lockfile, so a test that imports it stays red.
 
 ## [9.0.24] - 2026-12-27
 

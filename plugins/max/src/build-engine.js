@@ -141,6 +141,8 @@ const INFRA_TIER = [
   ["infra:gates:", "sonnet"],
   // 9.0.16 (#256): a code round's suite record (suite_run.py), its own relay
   ["infra:suite:", "sonnet"],
+  // 9.0.26 (#260): the dep dir baseline (suite_run.py baseline), before the first test writer of the run
+  ["infra:suite-base", "sonnet"],
   // 8.10.7 (#190): a frozen resume's gate uv cache warm (the test_cmd once, as the test judge runs it)
   ["infra:uv-warm", "sonnet"],
   // 8.9.22 (#150): the narrow-edit check of a clippy round
@@ -172,7 +174,7 @@ const DISPATCH_RE = /DISPATCH:\s*model=([a-z]+)(?:\s*\(fallback=([a-z]+)\b[^)]*\
 // ONLY_ENGINE_END
 const HASH_MAPS = ["files", "sections", "git", "symlinks", "ignored"];
 // The plugin version this script ships with
-const FLEET_VERSION = "9.0.25";
+const FLEET_VERSION = "9.0.27";
 // 8.0.0 car R (#38): the plugin's name (was fleet); its install dir is cache/<marketplace>/<name>/<version>
 const PLUGIN_NAME = "max";
 // ONLY_ENGINE_BEGIN
@@ -414,7 +416,7 @@ const SCRIPT_FINDINGS_GATES = { status: "not_run", reason: "fleet v2: the top le
 const TOOL_PROBE_NOT_RUN = { status: "not_run", reason: "the plan declares no wrapped tool" };
 const GATE_DEFAULTS = [["mutation", SCRIPT_FINDINGS_NOT_RUN], ["coverage", SCRIPT_FINDINGS_NOT_RUN], ["security_scan", SCRIPT_FINDINGS_NOT_RUN], ["held_out", HELD_OUT_NOT_RUN], ["tool_probe", TOOL_PROBE_NOT_RUN]];
 const GATE_STATUS = ["ran", "partial", "not_run"];
-// 9.0.25 (yaadgaar #264 N6): the engine's own status of a gate that does not apply (never a program's: not in GATE_STATUS)
+// 9.0.27 (yaadgaar #264 N6): the engine's own status of a gate that does not apply (never a program's: not in GATE_STATUS)
 const PROBE_NA = "n/a";
 const GATES3 = ["coverage", "mutation", "security_scan"];
 // ONLY_RUN_END
@@ -1184,7 +1186,7 @@ function stripHeldOut(v) {
 // 8.0.0 (G1): derived from state.gates; a partial or not_run result of this round gives its own reason
 function gatesNotRun(judgeList) {
   const now = (g) => (state.gates[g] && state.gates[g].round === state.rounds.code ? state.gates[g] : null);
-  // 9.0.25 (yaadgaar #264 N6): a gate this round records as n/a (engine-only status) is not applicable: not listed
+  // 9.0.27 (yaadgaar #264 N6): a gate this round records as n/a (engine-only status) is not applicable: not listed
   const defaults = GATE_DEFAULTS.filter(([g]) => !now(g) || (now(g).status !== "ran" && now(g).status !== PROBE_NA)).map(([g, d]) => ({ gate: g, reason: now(g) ? now(g).reason : d.reason }));
   // the union
   const list = Array.isArray(judgeList) ? judgeList.filter((g) => g && typeof g === "object") : [];
@@ -1591,7 +1593,7 @@ function wrapsToolsOf(w) {
   return Array.isArray(w) && w.length && !wrapsToolsProblem(w) ? w.map((e) => ({ tool: e.tool, program: e.program })) : null;
 }
 // ONLY_ENGINE_BEGIN
-// the wrapped tools a later plan drops (each a relaxed re-plan). 9.0.25 (yaadgaar #264 N4): a kept tool whose program
+// the wrapped tools a later plan drops (each a relaxed re-plan). 9.0.27 (yaadgaar #264 N4): a kept tool whose program
 // moves is relaxed too ("wraps_tools moved <tool>"); only the old sealed tool name is named, never the new path (planner text)
 function wrapsDropped(before, after) {
   const now = (Array.isArray(after) ? after : []).filter((e) => e && typeof e === "object");
@@ -2063,12 +2065,12 @@ const PROGRAM_SHA256 = {
   "runner_cfg": "b93b83358a0b701eb365a3123f1538477eed10e55187cf9f770da12b0a7d5657",
   "runtime_docs": "b92a6e5a65ecfce2bb791ac7c72123fc1fab30241e2e2b3808ffb96c0b052708",
   "sandbox": "4482a811650c97dd3f20f486329e2397893054324110fcdf75ac4a4c064d223b",
-  "scratch_copy": "d099558553089abfbede6e33215632943e21de091fc38100e32e84587344b008",
+  "scratch_copy": "4d4f95200a17df252f7fd4e647f7281d169964ce63a7d0e1ff4fe0bf778d5327",
   "script_check": "fcb8a72d52a3c68084052b33ebd39f05843ab71d3490568e471b112eb09c6227",
   "sec_scan": "6efd651a683650357c51ba32be76fbfa44069e77d97a8e960754fad40d363808",
   "session_project": "e7717c909c388674396ac6e81692866ce78b031fc9c403b2f71a5dc092d67534",
   "state_write": "16a7acb9755f646396e0d4d3646a3bb82e65a2d3d6b82da67d540f3298aad637",
-  "suite_run": "c3f727b274917fefbc4848cbfde34265cf3aad0c69d76dbfb636a538d7a0c1f9",
+  "suite_run": "ca2ae29d6268e51a0ac02e363c9bcc06907c7ed6059fcb7fd2262a0571f48abd",
   "test_db_decl": "ef9f162cdef75a138e7e7b38d72162cac7eaae245d3e1a4c296c6fc9a96696d9",
   "tf_gate": "247b64e4a6232cad1547e5a3e59d3c93239ad95f639d53926ef66191c779c431",
   "uv_lock_check": "755194affa110386e872b14e3e0d4793b50c5f9fd0839d50b5bb9a0973f7de38",
@@ -2216,6 +2218,8 @@ const PROGRAM_SLOTS = [
   [/^infra:gates:/, [["coverage", "cover_diff"], ["mutation", "mutants"], ["security_scan", "sec_scan"]]],
   // 9.0.16 (#256): the suite record of the judged tree, its own relay (never the gates step's)
   [/^infra:suite:/, [["suite", "suite_run"]]],
+  // 9.0.26 (#260): the dep dir baseline of the run, its own relay
+  [/^infra:suite-base$/, [["base", "suite_run"]]],
   // 8.0.0 (G3): a write step (no digest retry)
   [/^infra:held-out:write/, [[null, "held_out"]]],
   [/^infra:review-paths:/, [[null, "review_paths"]]],
@@ -2249,8 +2253,10 @@ const PROGRAM_KEYS = {
   "sec_scan": ["status", "reason", "findings", "args"],
   // 8.9.22 (#150)
   "clippy_check": ["status", "reason", "findings", "args"],
-  // 9.0.16 (#256)
-  "suite_run": ["status", "reason", "tree", "exit_code", "timed_out", "passed", "failed", "errors", "args"],
+  // 9.0.16 (#256); 9.0.26 (#260): deps, the read-only dep mounts of the run (digest-bound)
+  "suite_run": ["status", "reason", "tree", "exit_code", "timed_out", "passed", "failed", "errors", "deps", "args"],
+  // 9.0.26 (#260): the full digest of each eligible dep dir, before any test writer of the run
+  "suite_run:baseline": ["status", "reason", "tree", "dirs", "skipped", "installs", "removed", "args"],
   // 8.0.0 (G3): show runs in G4's runner role
   "held_out:write": ["sha256", "count", "per_criterion", "dropped", "args"],
   "held_out:show": ["examples", "sha256", "store_digest", "args"],
@@ -2382,7 +2388,7 @@ const PROGRAM_OUT = {
   },
   held_out: { store_digest: STR, sha256: STR_OR_NULL, count: INT, per_criterion: { type: "object", additionalProperties: INT }, dropped: { type: "array", items: { type: "object", properties: { criterion: STR_OR_NULL, index: INT, why: STR } } }, examples: { type: "array", items: { type: "object", properties: { criterion_id: STR, given: STR, when: STR, then: STR } } }, args: STRS, digest: STR },
   cover_diff: { status: STR, reason: STR_OR_NULL, findings: { type: "array", items: { type: "object", properties: { path: STR, lines: { type: "array", items: INT } } } }, args: STRS, digest: STR },
-  suite_run: { status: STR, reason: STR, tree: STR_OR_NULL, exit_code: INT_OR_NULL, timed_out: BOOL, passed: INT_OR_NULL, failed: INT_OR_NULL, errors: INT_OR_NULL, args: STRS, digest: STR },
+  suite_run: { status: STR, reason: STR, tree: STR_OR_NULL, exit_code: INT_OR_NULL, timed_out: BOOL, passed: INT_OR_NULL, failed: INT_OR_NULL, errors: INT_OR_NULL, deps: { type: ["object", "null"], properties: { digest: STR_OR_NULL, mounted: { type: "array", items: { type: "object", properties: { path: STR, digest: STR }, required: ["path", "digest"] } }, skipped: { type: "array", items: { type: "object", properties: { path: STR, reason: STR }, required: ["path", "reason"] } } } }, dirs: { type: "array", items: { type: "object", properties: { path: STR, digest: STR, manifests: { type: "array", items: { type: "object", properties: { path: STR, sha256: STR }, required: ["path", "sha256"] } } }, required: ["path", "digest"] } }, skipped: { type: "array", items: { type: "object", properties: { path: STR, reason: STR }, required: ["path", "reason"] } }, installs: { type: "array", items: { type: "object", properties: { path: STR, manager: STR, argv: STRS, locks: { type: "array", items: { type: "object", properties: { path: STR, sha256: STR }, required: ["path", "sha256"] } }, exit_code: INT_OR_NULL, status: STR }, required: ["path", "manager", "status"] } }, removed: STRS, args: STRS, digest: STR },
   clippy_check: { status: STR, reason: STR, findings: { type: "array", items: { type: "object", properties: { path: STR, line: INT, lint: STR } } }, args: STRS, digest: STR },
   sec_scan: { status: STR, reason: STR_OR_NULL, findings: { type: "array", items: { type: "object", properties: { path: STR, lines: { type: "array", items: INT }, rule: STR, kind: STR } } }, args: STRS, digest: STR },
   mutants: { status: STR, reason: STR_OR_NULL, killed: INT, survived: { type: "array", items: { type: "object", properties: { id: STR, path: STR, line: INT, op: STR, site: STR } } }, not_run: INT, budget_hit: BOOL, args: STRS, digest: STR },
@@ -4375,7 +4381,7 @@ const state = {
   repaired: null,
 };
 
-// 9.0.25 (yaadgaar #264 N2, sixth security review of #223): the sink rule. While a re-plan after a real-tool probe
+// 9.0.27 (yaadgaar #264 N2, sixth security review of #223): the sink rule. While a re-plan after a real-tool probe
 // finding runs (state.withheld, the withheld window), every sink emits engine-fixed text only: a gate line keeps its
 // agent label (infra:, role: or hasher:, engine-built) and says "(withheld)"; an auto decision keeps its gate and
 // decision; the run result (sinkOut, in main) keeps the handles, counts, classes and the plan confirmation fields
@@ -4386,7 +4392,12 @@ function sinkLabel(msg) {
   const m = /^((?:infra|role|hasher)(?::[A-Za-z0-9_.-]+)+)/.exec(String(msg));
   return m ? m[1] : null;
 }
+// 9.0.27 (review of the sink rule): the engine's own relaxed signal (a wrapsDropped string: the old sealed ref's tool
+// name, WRAPS_TOOL_RE-checked) keeps its text, in the gate line "re-plan relaxed: ..." and in warnings
+const SINK_RELAXED_RE = /^wraps_tools (dropped|moved) [A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$/;
 function sinkLine(msg) {
+  const rx = /^re-plan relaxed: (.*)$/.exec(String(msg));
+  if (rx && rx[1].split("; ").every((x) => SINK_RELAXED_RE.test(x))) return String(msg);
   const l = sinkLabel(msg);
   return (l ? l + ": " : "") + SINK_TOKEN;
 }
@@ -4407,7 +4418,8 @@ function sinkValue(v) {
 }
 // the result keys shown as built: handles, counts and classes the engine set, and the plan confirmation fields (the
 // accepted exposure: what the user confirms); gate_log and auto_decisions were redacted when written
-const SINK_KEEP = ["status", "mode", "branch", "pr_url", "pr_number", "path", "rounds", "agents", "capped_agents", "loopbacks", "stop_gate", "stop_class", "role_sha256", "plan_ref", "plan_ref_verified", "freeze_digest", "checkpoint", "relaunch", "unattended", "unattended_source", "tldr", "plan_diff", "fleet_size", "plan_path", "commands", "cumulative", "proposed_plan_change", "plan_findings", "superseded_ref", "superseded_tree_ref", "superseded_head", "ci_test_advisory", "failed_check", "gate_log", "auto_decisions", "open_decisions_count", "open_decisions_unknown", "open_decisions", "non_goals", "sections_truncated"];
+const SINK_KEEP = ["status", "mode", "branch", "pr_url", "pr_number", "path", "rounds", "agents", "capped_agents", "loopbacks", "stop_gate", "stop_class", "role_sha256", "plan_ref", "plan_ref_verified", "freeze_digest", "checkpoint", "relaunch", "unattended", "unattended_source", "tldr", "plan_diff", "fleet_size", "plan_path", "commands", "cumulative", "proposed_plan_change", "plan_findings", "superseded_ref", "superseded_tree_ref", "superseded_head", "ci_test_advisory", "failed_check", "gate_log", "auto_decisions", "open_decisions_count", "open_decisions_unknown", "open_decisions", "non_goals", "sections_truncated", "replan_relaxed", "replan_iac_paths"];
+const sinkGateId = (g) => (typeof g === "string" && /^[a-z][a-z0-9_-]{0,40}$/.test(g) ? g : SINK_TOKEN);
 function sinkOut(out) {
   if (!state.withheld || !out || typeof out !== "object") return out;
   const o = {};
@@ -4419,6 +4431,11 @@ function sinkOut(out) {
           ? "re-planned after a real-tool probe finding; confirm the proposed plan change, then run mode build with the new plan_ref; details withheld (" + SINK_NOTE + ")"
           : (sinkLabel(out.reason) || "re-plan") + ": stopped (" + (out.stop_class || "safety") + ", gate " + (out.stop_gate || "none") + ") in a probe re-plan; details withheld (" + SINK_NOTE + ")";
     else if (k === "needs_max_section") o.needs_max_section = "## Needs Max: auto-confirm stopped at the " + (out.failed_check || "?") + " check\n\nDetails withheld (" + SINK_NOTE + ").";
+    // the safety signals the confirmation needs, in engine-built form: each warning's gate id and round, a relaxed
+    // warning's wrapsDropped text; each gates_not_run entry's gate id (reasons withheld)
+    else if (k === "warnings" && Array.isArray(out.warnings))
+      o.warnings = out.warnings.map((w) => ({ gate: sinkGateId(w && w.gate), criterion: null, round: w && Number.isInteger(w.round) ? w.round : null, reason: w && w.gate === "re-plan-relaxed" && typeof w.reason === "string" && SINK_RELAXED_RE.test(w.reason) ? w.reason : SINK_TOKEN }));
+    else if (k === "gates_not_run" && Array.isArray(out.gates_not_run)) o.gates_not_run = out.gates_not_run.map((g) => ({ gate: sinkGateId(g && g.gate), reason: SINK_TOKEN }));
     else if (k === "recover") o.recover = out.recover && Array.isArray(out.recover.options) ? Object.assign({}, out.recover, { options: out.recover.options.map(() => SINK_TOKEN) }) : out.recover;
     else o[k] = sinkValue(out[k]);
   }
@@ -4861,7 +4878,7 @@ async function agentT(prompt, opts) {
   gitdirStop(opts.label, r);
   return withheldAgentReply(r);
 }
-// 9.0.25 (yaadgaar #264 N2, fourth security review of #223): the withheld window of a re-plan after a real-tool probe
+// 9.0.27 (yaadgaar #264 N2, fourth security review of #223): the withheld window of a re-plan after a real-tool probe
 // finding (state.withheld: the note, set by replan()). Every agent reply of the window passes here, the one funnel of
 // the agent tool (after gitdirStop, which reads the raw reason): its reason becomes the note (an engine marker it held is kept,
 // so a cap or gitdir branch still routes), a status off ok/failed/needs_human becomes "(withheld)", memory_notes [].
@@ -5085,7 +5102,7 @@ function followUpsOf(r) {
     .map((x) => ({ summary: x.summary, path: typeof x.path === "string" ? x.path : null }));
 }
 // ONLY_RUN_END
-// 9.0.25 (yaadgaar #264 N2, security review of #223): a reply in a withheld re-plan, as the engine sees it from the moment
+// 9.0.27 (yaadgaar #264 N2, security review of #223): a reply in a withheld re-plan, as the engine sees it from the moment
 // it arrives: reason is the note, and a status, verdict, enum value or role/shared file ref off its list becomes a fixed
 // token. Every check runs on this copy, so a contract stop or a halt fires as before and quotes no role-supplied value
 const WITHHELD_TOKEN = "(withheld)";
@@ -5107,7 +5124,7 @@ function withheldReply(role, r, note) {
   return o;
 }
 // 9.0.17 (yaadgaar #258): schema, a fix round's planner delta schema in place of SCHEMAS[role] (plannerOut)
-// 9.0.25 (yaadgaar #264 N2): note, a withheld re-plan's note (withheldReply on every reply before any check)
+// 9.0.27 (yaadgaar #264 N2): note, a withheld re-plan's note (withheldReply on every reply before any check)
 async function callRole(role, label, inputs, phaseName, agentType, deferCheck, noRetry, buildKeys, schema, note) {
   const opts = { schema: schema || SCHEMAS[role], phase: phaseName };
   if (agentType) opts.agentType = agentType;
@@ -5246,7 +5263,7 @@ function schemaMiss(sc, v, at) {
   return null;
 }
 
-// 9.0.25 (yaadgaar #264 N2): note, when given, stands in for the role's own reason (a withheld re-plan)
+// 9.0.27 (yaadgaar #264 N2): note, when given, stands in for the role's own reason (a withheld re-plan)
 function requireOk(who, r, note) {
   if (r.status === "ok") return r;
   halt("s", r.status === "failed" ? "failed" : "needs_human", who + " returned " + r.status + ": " + (note || r.reason || "no reason"), "role");
@@ -5459,7 +5476,7 @@ function keyNames(keys) {
 
 // digest: the read-only program's PROGRAM_KEYS id
 // 7.4.0 (#66): route = a program id for the error branch only, with no digest retry (a write step)
-// 9.0.25 (second security review of #223): note, when given, stands in for the agent's reason in the halt (a withheld re-plan)
+// 9.0.27 (second security review of #223): note, when given, stands in for the agent's reason in the halt (a withheld re-plan)
 async function infra(label, prompt, phaseName, agentType, digest, args, route, note) {
   const opts = { schema: INFRA_SCHEMA, phase: phaseName };
   if (agentType) opts.agentType = agentType;
@@ -5652,7 +5669,7 @@ function finishStop(e) {
   // 9.0.9 (main ruled B'): a plan_ref (with no freeze_digest) that survives a dirty-tree block is a hand step, never an automatic re-run (after
   // update-branch the hand step is not a clean: no text)
   if (out.plan_ref && !out.freeze_digest && !usable && resumeBlock() !== PR_UPDATED_WHY && out.recover && out.recover.action === "none" && out.recover.why) out.recover.why += "; " + BY_HAND;
-  // 9.0.25 (sixth security review of #223): the sink rule (a no-op outside the withheld window); main's return too
+  // 9.0.27 (sixth security review of #223): the sink rule (a no-op outside the withheld window); main's return too
   return sinkOut(out);
 }
 // ONLY_ENGINE_END
@@ -5934,6 +5951,37 @@ async function suiteRelay(label, args, phase) {
   const x = r && r.status === "ok" ? r.suite : null;
   return x && relayDigestOk(x, progKeys("suite_run"), "suite_run") && canonical(x.args) === canonical(args) && GATE_STATUS.indexOf(x.status) >= 0 ? x : null;
 }
+// 9.0.26 (#260, security reviews of the 9.0.26 commits): the baseline of the read-only dep mounts. suite_run.py
+// baseline deletes the worktree's ignored dep dirs, installs them from the plan base's lockfiles and prints the full
+// digest of each; it runs at the start of every build, before any role agent of the build (INSTALL_BEGIN). The suite relay passes the result,
+// {path: digest}, as suite_run's 5th arg (digest-bound in args); suite_run mounts a dir only when its digest at suite
+// time equals it. Read only; one attempt; a null, failed, mismatched or not ok relay is an empty baseline (no dir is
+// mounted: the run is as before 9.0.26), never a stop. Outside the agent cap (state.suites)
+async function suiteBaseRelay(label, args, phase) {
+  const ic = infraCall(
+    label,
+    INFRA_STEP + "run the fleet suite program once in its baseline mode, as one Bash call with timeout 600000 ms, never in the background. The program itself deletes and reinstalls the worktree's ignored dependency dirs; you change no file. Run nothing else.\n" +
+      inputsLine({ program: "suite_run" }) +
+      RUN_EXACT + progCmd("suite_run", args) + "\n" + PRINTS_ONE + printsKeys("suite_run:baseline") + ": " + relayAs("base") + ". Non-zero exit -> base null.\n" +
+      "Return {status: \"ok\", reason, base}.",
+    { schema: INFRA_SCHEMA, agentType: JUDGE_AGENT, phase },
+  );
+  state.agents++;
+  state.suites++;
+  const r = await agentT(ic.prompt, agentOpts(ic.opts, label, relayModel(label)));
+  const x = r && r.status === "ok" ? r.base : null;
+  if (!x || !relayDigestOk(x, progKeys("suite_run:baseline"), "suite_run") || canonical(x.args) !== canonical(args) || x.status !== "ok" || x.tree !== args[2] || !Array.isArray(x.dirs)) return {};
+  const o = {};
+  // security review of 951abcd (2): each dir's base manifests and lockfiles ({path: sha256}) go with its digest; the
+  // run mounts it only when the judged tree holds the same blobs (else lock_changed). A malformed entry is dropped
+  for (const d of x.dirs) {
+    if (!d || typeof d.path !== "string" || typeof d.digest !== "string" || !SHA256_RE.test(d.digest) || !Array.isArray(d.manifests)) continue;
+    const m = {};
+    if (d.manifests.some((e) => !e || typeof e.path !== "string" || typeof e.sha256 !== "string" || !SHA256_RE.test(e.sha256) || (m[e.path] = e.sha256) === undefined)) continue;
+    o[d.path] = { digest: d.digest, manifests: m };
+  }
+  return o;
+}
 // 9.0.16 (#256): the suite record the code judge reads instead of its own full run: only a suite_run result (digest
 // and args checked by runGate) that ran green, in time, on exactly the judged tree; anything else is null (the judge
 // runs the suite, as before). Never the coder's suite_result: an agent's claim is no record. Security review of the
@@ -5943,14 +5991,18 @@ async function suiteRelay(label, args, phase) {
 // exit code, integer passed and failed counts (errors an integer or null), and exit != 0, failed > 0 or errors > 0.
 // Null or ambiguous counts are still no record. A red record can only lead to a fail: script code sets the judge's
 // suite_result from it (judged()) and turns an approve on it into fix_code (the suite gate)
+// 9.0.26 (#260): the record carries deps.digest (deps) and the number of read-only dep mounts (dep_mounts; null when
+// deps is not a well-formed object); suiteRetrySame re-runs any held record that is not known to have no mount
 function suiteRecord(x, args, tree) {
   if (!x || x.status !== "ran" || x.timed_out !== false || !Number.isInteger(x.exit_code)) return null;
   if (typeof tree !== "string" || x.tree !== tree || args[1] !== tree || canonical(x.args) !== canonical(args)) return null;
   const ints = Number.isInteger(x.passed) && x.passed >= 0 && Number.isInteger(x.failed) && x.failed >= 0 && (x.errors === null || (Number.isInteger(x.errors) && x.errors >= 0));
   // review of #217 (B1, fail-closed): a non-zero exit with counts that did not parse (a summary printed twice, no
   // summary) is a red record with null counts, never no record
-  if (!ints) return x.exit_code !== 0 ? { tree, exit_code: x.exit_code, passed: null, failed: null, errors: null, command: args[2], source: "suite_run", red: true } : null;
-  const rec = { tree, exit_code: x.exit_code, passed: x.passed, failed: x.failed, errors: x.errors, command: args[2], source: "suite_run" };
+  const d = x.deps && typeof x.deps === "object" && typeof x.deps.digest === "string" && Array.isArray(x.deps.mounted) ? x.deps : null;
+  const dep = { deps: d ? d.digest : null, dep_mounts: d ? d.mounted.length : null };
+  if (!ints) return x.exit_code !== 0 ? Object.assign({ tree, exit_code: x.exit_code, passed: null, failed: null, errors: null, command: args[2], source: "suite_run", red: true }, dep) : null;
+  const rec = Object.assign({ tree, exit_code: x.exit_code, passed: x.passed, failed: x.failed, errors: x.errors, command: args[2], source: "suite_run" }, dep);
   if (x.exit_code !== 0 || x.failed > 0 || x.errors > 0) return Object.assign(rec, { red: true });
   return x.passed > 0 ? Object.assign(rec, { red: false }) : null;
 }
@@ -5969,7 +6021,8 @@ function suiteRedText(r) {
 // either side, or a record not bound to the held tree or not red is false (the gates and the suite run again)
 function suiteRetrySame(held, tree, m) {
   if (!held || held.round !== m || typeof held.tree !== "string" || !held.tree || typeof tree !== "string" || !tree) return false;
-  return !!held.rec && held.rec.tree === held.tree && held.rec.red === true && tree === held.tree;
+  // 9.0.26 (#260): only a record with no dep mount; a dep change (npm install) leaves the tree unchanged
+  return !!held.rec && held.rec.tree === held.tree && held.rec.red === true && held.rec.dep_mounts === 0 && tree === held.tree;
 }
 // 8.0.0 (G1, ADR-1316): the findings no ruling covers; a ruling names the finding's id and gives a reason
 function unruled(findings, rulings) {
@@ -6173,7 +6226,7 @@ async function toolProbe(tools, rk, inputs, pre, worktree, files) {
     !!tc.tools && typeof tc.tools === "object" && !Array.isArray(tc.tools) && canonical(Object.keys(tc.tools).sort()) === canonical(names) && names.every((n) => typeof tc.tools[n] === "boolean");
   if (!tcOk) bad("no digest-checked tool check (scratch_copy.py which on " + names.join(", ") + ")");
   const absent = names.filter((n) => tc.tools[n] !== true);
-  // 9.0.25 (yaadgaar #264 N3): which resolves each tool inside the sandbox sandbox-run uses (all false when it cannot)
+  // 9.0.27 (yaadgaar #264 N3): which resolves each tool inside the sandbox sandbox-run uses (all false when it cannot)
   if (absent.length) return set("not_run", "tool absent or not visible in the sandbox: " + absent.join(", "));
   const fx = r.fixtures;
   if (!Array.isArray(fx) || fx.length > PROBE_MAX_FIXTURES) bad("fixtures must be a list of at most " + PROBE_MAX_FIXTURES);
@@ -6185,7 +6238,7 @@ async function toolProbe(tools, rk, inputs, pre, worktree, files) {
     if (!ok) bad("fixture " + i + " is off the schema");
     ids.push(f.id);
   });
-  // 9.0.25 (yaadgaar #264 N1): the engine numbers the fixtures f1..fN by index; the agent's own id (checked above) is
+  // 9.0.27 (yaadgaar #264 N1): the engine numbers the fixtures f1..fN by index; the agent's own id (checked above) is
   // never logged, returned or put into another prompt
   const eid = (f) => "f" + (fx.indexOf(f) + 1);
   const wrong = fx.filter((f) => f.result === "wrong");
@@ -6822,7 +6875,7 @@ function applyPlannerDelta(base, r) {
 async function plannerOut(ctx, plannerIn, sfx) {
   const role = "scope-and-plan";
   const label = "role:" + role + sfx;
-  // 9.0.25 (yaadgaar #264 N2): a withheld re-plan's planner reason is never put into the halt message
+  // 9.0.27 (yaadgaar #264 N2): a withheld re-plan's planner reason is never put into the halt message
   const hide = ctx.withheld ? WITHHELD_NOTE : undefined;
   if (!plannerIn.output_mode) return requireOk(role, await callRole(role, label, plannerIn, "Plan", null, false, false, null, null, hide), hide);
   const r = await callRole(role, label, plannerIn, "Plan", null, true, true, null, PLANNER_DELTA_SCHEMA, hide);
@@ -7561,7 +7614,7 @@ function isHookPath(p, surface) {
   return false;
 }
 // 6.0.0 (2041): rs is the ruleset surface; its sources say why a path is surface and what was read
-// 9.0.25 (second security review of #223): counts, the other paths (planner text in a withheld re-plan) by count only;
+// 9.0.27 (second security review of #223): counts, the other paths (planner text in a withheld re-plan) by count only;
 // a hook path is a hook-surface entry and is named
 function hookGate(what, paths, surface, rs, counts) {
   const all = surface.concat(rs ? rs.surface : []);
@@ -7682,7 +7735,7 @@ function afterRounds(ctx) {
 // every plan-findings round ends here: a re-plan round, or a stop with options when a finding is
 // human_only (set by its script producer), the round repeats the one before, or the rounds are spent
 // 9.0.2 (#126 car 3): eid "plan.secret" for the secret-path round (ctx.secretRound stays set in later rounds)
-// 9.0.25 (yaadgaar #264 N2): a re-plan after a real-tool probe finding (ctx.withheld): the planner and plan-audit read
+// 9.0.27 (yaadgaar #264 N2): a re-plan after a real-tool probe finding (ctx.withheld): the planner and plan-audit read
 // that finding, which may quote output of the code under test, and can echo it. A gate line or a halt message then
 // gets the count and the plan's own criterion ids only (the verdicts and stops do not change)
 const WITHHELD_NOTE = SINK_NOTE;
@@ -7765,7 +7818,7 @@ async function planAndAudit(ctx0) {
   const outSnap = rs ? null : jclone(plan);
   if (typeof plan.plan_path !== "string" || !normPath(plan.plan_path) || !Array.isArray(plan.criteria))
     halt("s", "failed", "scope-and-plan returned no plan_path/criteria");
-  // 9.0.25 (second security review of #223): in a withheld re-plan the planner-authored values below are not quoted
+  // 9.0.27 (second security review of #223): in a withheld re-plan the planner-authored values below are not quoted
   // in a gate line or a halt (wh: the note, or null)
   const wh = ctx.withheld ? WITHHELD_NOTE : null;
   const ppBad = planPathProblem(plan.plan_path);
@@ -7910,7 +7963,7 @@ async function planAndAudit(ctx0) {
   const planHs = await hookSurface(surfL + " hook_surface", ctx.common.worktree, "HEAD", planT, "Plan", planGot);
   const planRs = await rulesetSurface(surfL + " ruleset_surface", ctx.common.worktree, ctx.remoteSlug, ctx.common.default_branch, "Plan", planGot);
   ctx.planRs = planRs;
-  // 9.0.25 (second security review of #223): the paths are the planner's: a withheld re-plan names their count only
+  // 9.0.27 (second security review of #223): the paths are the planner's: a withheld re-plan names their count only
   hookGate("the plan scope", planScopePaths(planFacts, criteria), planHs.surface, planRs, !!wh);
   // 8.5.5 (#108 step 2): the DSN check on the planner's draft, after the hooks stop and before the caller and format agents (the post-format check stays)
   const ed = planGot("plan_dsn");
@@ -8079,7 +8132,7 @@ async function planAndAudit(ctx0) {
     tldr: plan.tldr.trim(),
     fleetSize: {
       criteria: testable.length,
-      // 9.0.25 (yaadgaar #264 N8): + the real-tool probe and its fp-post hasher (2) per code round (est_rounds fix
+      // 9.0.27 (yaadgaar #264 N8): + the real-tool probe and its fp-post hasher (2) per code round (est_rounds fix
       // rounds: est_rounds + 1 code rounds, 1 when not given) when wraps_tools is set
       est_agents: typeof est.agents === "number" ? est.agents + (planFacts.wraps_tools ? 2 * ((typeof est.rounds === "number" && est.rounds >= 0 ? Math.floor(est.rounds) : 0) + 1) : 0) : null,
       est_rounds: typeof est.rounds === "number" ? est.rounds : null,
@@ -8181,7 +8234,7 @@ async function verifyPlanCommit(ctx, sfx, w, full, stagedSha, msgSha, tiny) {
   const label = "infra:verify-plan-commit" + sfx;
   const refName = tiny.plan_ref;
   const relayProblem = (v) => {
-    // 9.0.25 (fourth security review of #223): a withheld re-plan quotes neither the verify agent's status nor its reason
+    // 9.0.27 (fourth security review of #223): a withheld re-plan quotes neither the verify agent's status nor its reason
     if (v && v.status !== "ok" && ctx.withheld) return "returned " + (["ok", "failed", "needs_human"].indexOf(v.status) >= 0 ? v.status : "(withheld)") + ": " + WITHHELD_NOTE;
     if (!v || v.status !== "ok") return "returned " + (v ? v.status : "nothing") + ": " + ((v && v.reason) || "no reason");
     const pf = v.plan_files;
@@ -9831,7 +9884,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   if (wrapsToolsProblem(pf.wraps_tools)) halt("s", "needs_human", "plan ref wraps_tools refused: " + wrapsToolsProblem(pf.wraps_tools), "commands");
   const wrapsTools = wrapsToolsOf(pf.wraps_tools);
   const probeOff = wrapsTools ? null : "wraps_tools" in pf ? TOOL_PROBE_NOT_RUN.reason : "a plan ref sealed with no wraps_tools key (before the probe)";
-  // 9.0.25 (yaadgaar #264 N6): a plan that declares no wrapped tool (plan-audit checked it): the probe is not applicable,
+  // 9.0.27 (yaadgaar #264 N6): a plan that declares no wrapped tool (plan-audit checked it): the probe is not applicable,
   // n/a, never in gates_not_run. A ref sealed before 9.0.20 (no key, nothing checked) stays not_run (fail closed)
   const probeNa = !wrapsTools && "wraps_tools" in pf;
   const shortPath = isShortPath(planFacts);
@@ -9927,6 +9980,12 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   const policy = (state.policy = ref.policy ? stricterPolicy(await policyStep(ws.remoteHost, remoteSlug, resume && resume.policy), ref.policy, resume ? "the run-state's" : "the current file") : await policyStep(ws.remoteHost, remoteSlug, resume && resume.policy));
   const prDraft = () => mergeAfter !== null || !policy.caps.pr_ready;
   unattendedOn(policy, input);
+  // 9.0.26 (#260, Max approved the trusted install step): at one fixed point of every build (first, relaunch, resume,
+  // re-plan alike), before any role agent of the build: suite_run.py baseline deletes the worktree's ignored dep dirs,
+  // installs them from the plan base's lockfiles and prints the full digest of each ({path: digest}, the suite
+  // run's 5th arg). A failed, missing or mismatched relay is {}: no dir is mounted (the run is as before 9.0.26)
+  const depBase = await suiteBaseRelay("infra:suite-base", ["baseline", mainWt, planBase], "Verify");
+  gate("infra:suite-base: " + Object.keys(depBase).length + " dep dir(s) installed in the baseline" + (Object.keys(depBase).length ? " (" + Object.keys(depBase).sort().join(", ") + ")" : ""));
   // 8.7.0: this run's own decisions so far (a transient retry) follow the resumed ones
   if (resume && Array.isArray(resume.auto_decisions)) state.autoDecisions = resume.auto_decisions.concat(state.autoDecisions);
 
@@ -11769,7 +11828,7 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
   let preNamed = false;
   // the capped agents a code round reserves (the retry pass checks it). It is the sum of the reserve() call below as the
   // build starts; 9.0.20 (yaadgaar #252): + the real-tool probe and its fp-post hasher (2) when wraps_tools is set.
-  // 9.0.25 (yaadgaar #264 N5): it is computed once, so after update-branch (updRound, no probe) it is 2 high: the retry
+  // 9.0.27 (yaadgaar #264 N5): it is computed once, so after update-branch (updRound, no probe) it is 2 high: the retry
   // check then asks for more headroom than the round reserves (conservative, never less)
   const roundNeed = 11 + (planFacts.changed_symbols ? 1 : 0) + (scriptPathsOf(planFacts.repo_obligations).length ? 1 : 0) + (wrapsTools && !updRound ? 2 : 0);
   try {
@@ -11973,7 +12032,8 @@ async function buildFromRef(input, date, tiny, lay, ws, opt) {
         // writes never reaches the gates relay; its worst case is a forged record, the judge's own exposure before 9.0.16):
         // the full test_cmd once on the judged tree, with the code judge's own env (test_cmd.env, then its test_env: the
         // judge's build dir, reset before the judge)
-        const sa = [mainWt, h.fingerprint.tree, String(tc0.command), JSON.stringify(Object.assign({}, tc0.env, testEnvFor("cjudge", "cjudge-r" + rk)))];
+        // 9.0.26 (#260): the 5th arg, the dep dir baseline taken before the first test writer ({} when none)
+        const sa = [mainWt, h.fingerprint.tree, String(tc0.command), JSON.stringify(Object.assign({}, tc0.env, testEnvFor("cjudge", "cjudge-r" + rk))), JSON.stringify(depBase || {})];
         sx = await suiteRelay("infra:suite:r" + rk, sa, "Code");
         sRec = suiteRecord(sx, sa, h.fingerprint.tree);
       }
@@ -12484,7 +12544,7 @@ async function replan(ctx) {
   if (!ctx.findings.length) halt("s", "needs_human", who + " verdict plan_wrong without a plan finding");
   // 9.0.20 (yaadgaar #252, security review): a real-tool probe finding may quote output of the code under test: the
   // gate log and the result get fixed text (engine fixture id, shape) here. The full text goes into the re-plan brief,
-  // so the planner and plan-audit read it and can echo it: 9.0.25 (yaadgaar #264 N2) withholds their text from gate
+  // so the planner and plan-audit read it and can echo it: 9.0.27 (yaadgaar #264 N2) withholds their text from gate
   // lines and halt messages (withheld); tldr, plan_diff, the criteria and the plan doc still reach the result and the PR
   const probeText = (f) => "real-tool probe: fixture " + f.fixture + " (" + f.shape + "): finding text withheld (it may quote output of the code under test); the re-plan's plan_diff says what changed";
   const proposed = who === "tool-probe" ? ctx.findings.map(probeText) : proposedChanges(ctx.findings, gate);
@@ -12507,7 +12567,7 @@ async function replan(ctx) {
     INFRA_AGENT,
   );
   if (rw.head !== ref.plan_commit) halt("s", "failed", "infra:replan-worktree is at " + rw.head + ", not " + ref.plan_commit);
-  // 9.0.25 (fourth security review of #223): from here, every agent that runs can read the probe finding (the planner,
+  // 9.0.27 (fourth security review of #223): from here, every agent that runs can read the probe finding (the planner,
   // plan-audit, the sweep) or what they wrote (the plan doc, the plan ref, the re-plan worktree): the withheld window
   // (withheldAgentReply on every reply) until replan returns or stops
   // (a stop or an {out} return ends the run inside the window; the {build} hand-off closes it)
@@ -12527,7 +12587,7 @@ async function replan(ctx) {
     // 8.9.14 (yaadgaar #119): the build's runtime-doc list (read at verify, before any role)
     runtimeDocs,
     suffix: ":replan",
-    // 9.0.25 (yaadgaar #264 N2): no probe finding text echoed into a gate line or a halt message
+    // 9.0.27 (yaadgaar #264 N2): no probe finding text echoed into a gate line or a halt message
     withheld: who === "tool-probe",
     maxRounds: 0,
   });
@@ -12544,7 +12604,7 @@ async function replan(ctx) {
     branch: null,
     phaseName: "Re-plan",
     suffix: ":replan",
-    // 9.0.25 (second security review of #223): its stage and commit stops quote no agent reason after a probe re-plan
+    // 9.0.27 (second security review of #223): its stage and commit stops quote no agent reason after a probe re-plan
     withheld: who === "tool-probe",
     after: 2,
     onRefs: ctx.onPlanRefs,
@@ -12600,7 +12660,7 @@ async function replan(ctx) {
     undefined,
     undefined,
     undefined,
-    // 9.0.25 (third security review of #223): the reset agent runs git in the re-plan worktree (files the re-planner
+    // 9.0.27 (third security review of #223): the reset agent runs git in the re-plan worktree (files the re-planner
     // named): its reason and claimed heads are not quoted after a probe re-plan
     who === "tool-probe" ? WITHHELD_NOTE : undefined,
   );
@@ -12654,6 +12714,11 @@ async function replan(ctx) {
     superseded_ref: superseded,
     superseded_tree_ref: supersededTree,
     superseded_head: ctx.expectedHead,
+    // 9.0.27 (yaadgaar #264, review of the sink rule): how this re-plan relaxed the plan, built from engine-trusted values
+    // only (wrapsDropped: the old sealed ref's tool names, WRAPS_TOOL_RE-checked; a count of the other relaxed items),
+    // and the count of IaC paths the plan touches; both survive the sink rule, for the human who confirms it
+    replan_relaxed: { wraps_tools: wdr.slice(), other_count: p.relaxed.filter((x) => wdr.indexOf(x) < 0).length },
+    replan_iac_paths: iac.length,
   }, ciAdv ? { ci_test_advisory: ciAdv } : {})) };
 }
 // ONLY_ENGINE_END
@@ -13242,7 +13307,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "574823aa6f2128ce670ac1d831d8305753736f97e863fcb3bc0562a0cbdbb847";
+const RUN_SHA256 = "d8adcfa8e948951cfd13f18c5f061ba1ed1450f4d90bc17e0d535596dab3a277";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));
@@ -13582,7 +13647,7 @@ async function main(input) {
     // a stop result counts the release agent, as before 8.9.2 (it was made after the release), and now the marker agent too
     if (stopped && out) out.agents = state.agents;
   }
-  // 9.0.25 (sixth security review of #223): the sink rule on the run result (a no-op outside the withheld window)
+  // 9.0.27 (sixth security review of #223): the sink rule on the run result (a no-op outside the withheld window)
   return sinkOut(out);
 }
 // ONLY_ENGINE_END

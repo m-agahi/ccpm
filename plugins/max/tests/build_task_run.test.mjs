@@ -212,7 +212,7 @@ test("5.0.0 R1 (was preflight unreachable yadgar): a missing roles dir stops in 
   s.preflight = { scripts_probe: scriptsProbe({ hits: [{ hit: SCRIPTS_DIR, roles_real: "" }] }), scripts_dir: SCRIPTS_DIR };
   const out = await run(s, ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /roles dir .* resolves to "".*install max 9\.0\.25 from the marketplace/);
+  assert.match(out.result.reason, /roles dir .* resolves to "".*install max 9\.0\.27 from the marketplace/);
   assert.deepEqual(out.labels, ["preflight"]);
 });
 
@@ -930,7 +930,7 @@ test("approve without a gates_not_run list: script builds it for the PR and the 
   noUnscripted(out);
   const pr = inputsOf(call(out, "role:fleet-pr-opener").prompt);
   const gates = pr.gates_not_run.map((g) => g.gate).sort();
-  // 9.0.20 (#252): + tool_probe; 9.0.25 (#264 N6): n/a with no wraps_tools, not listed
+  // 9.0.20 (#252): + tool_probe; 9.0.27 (#264 N6): n/a with no wraps_tools, not listed
   assert.deepEqual(gates, ["coverage", "held_out", "mutation", "security_scan"]);
   // 8.0.0 (G2): coverage carries its gate's own not_run reason (the harness default: no coverage tool)
   // 8.0.0 (G4): held_out carries the runner's own not_run reason (the harness default: no store file)
@@ -963,7 +963,7 @@ test("approve with a gates_not_run list: the code-judge list plus every script d
     { gate: "mutation", reason: inputsOf(call(out, "role:fleet-code-judge:r1").prompt).script_findings.mutation.reason },
     // 8.0.0 (G7): the security gate's own reason (the harness default: partial, no runtime)
     { gate: "security_scan", reason: inputsOf(call(out, "role:fleet-code-judge:r1").prompt).script_findings.security.reason },
-    // 9.0.20 (#252): the real-tool probe; 9.0.25 (#264 N6): n/a with no wraps_tools in the plan, not listed
+    // 9.0.20 (#252): the real-tool probe; 9.0.27 (#264 N6): n/a with no wraps_tools in the plan, not listed
   ]);
   assert.deepEqual(inputsOf(call(out, "role:fleet-pr-opener").prompt).gates_not_run, want);
   assert.deepEqual(out.result.gates_not_run, want);
@@ -5662,6 +5662,9 @@ function schemaAt(by, spec) {
 // undeclared field came back as the string "[]").
 const PARSED_SEALED_TYPES = "parsed: the sealed plan ref (sha256-checked tag message), re-filtered to plain words";
 const ARRAY_SITES = {
+  // 9.0.26 (#260): the dep dir baseline's dirs (typed in PROGRAM_OUT suite_run), read only after the digest, args and tree checks
+  "d.manifests @ suiteBaseRelay": "parsed: suite_run baseline dirs[].manifests, after the relay's digest, args and tree checks; a non-array drops the entry",
+  "x.dirs @ suiteBaseRelay": "parsed: suite_run baseline dirs, digest-checked against PROGRAM_KEYS suite_run:baseline first; a non-array is an empty baseline",
   // 9.0.20 (#252): the probe's tool_check (an untyped object, scratch_copy.py which output): a guard that refuses an array
   "tc.tools @ toolProbe": "parsed: a guard (tool_check.tools is read only after its digest, pin and args check; an array is refused)",
   // 9.0.19 (#259 item 1): an optional key of the judge's suite_result; a non-array is no claim
@@ -5731,8 +5734,11 @@ const ARRAY_SITES = {
   "sw.errors @ testDbStep": "parsed: a db_sweep program output",
   // 4.0.0 (1983): the script's own round record, or a parked findings.json (digest-checked)
   "plan.criteria @ roundSnapshot": "role:scope-and-plan:criteria",
-  // 9.0.25 (#264 N2)
+  // 9.0.27 (#264 N2)
   "plan.criteria @ withheldText": "role:scope-and-plan:criteria",
+  // 9.0.27 (review of the sink rule): the run result's own lists, redacted in the withheld window
+  "out.warnings @ sinkOut": "parsed: the run result's warnings (state.warnings, engine-built)",
+  "out.gates_not_run @ sinkOut": "parsed: the run result's gates_not_run (gatesNotRun, engine-built)",
   "r0.criteria @ relaxedReasons": "parsed: the round-0 snapshot (the script's own, or a parked findings.json)",
   "prior.findings @ relaxedReasons": "parsed: the script's round record (or a parked findings.json)",
   "prior.symbols @ replanWithFindings": "parsed: the script's round record (or a parked findings.json)",
@@ -6402,7 +6408,7 @@ test("5.0.0 R1 (was 2.1.5 contract mismatch reload hint): an unusable scripts or
   const out = await runOne(s, ARGS);
   assert.equal(out.result.status, "needs_human");
   assert.match(out.result.reason, /roles dir .* resolves to ""/);
-  assert.match(out.result.reason, /this workflow is max 9\.0\.25; if the plugin was updated after this session started, run \/reload-plugins or start a new session/);
+  assert.match(out.result.reason, /this workflow is max 9\.0\.27; if the plugin was updated after this session started, run \/reload-plugins or start a new session/);
 });
 
 // 2.1.4 trial bug #7: a criterion about NBSP was written with a raw or
@@ -7115,7 +7121,7 @@ test("2.1.6 review: a symbol over the cap stays flagged; narrower symbols only i
 test("5.0.0 R1 (was 2.1.6 page below pin): a role file off its pin names the file, the hashes and the install", async () => {
   const out = await runOne(offPin(happy(), "scope-and-plan"), ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /the shipped fleet role files were changed: \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.25\/roles\/scope-and-plan\.md hashes 1{64}, not [0-9a-f]{64}; install max 9\.0\.25 from the marketplace/);
+  assert.match(out.result.reason, /the shipped fleet role files were changed: \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.27\/roles\/scope-and-plan\.md hashes 1{64}, not [0-9a-f]{64}; install max 9\.0\.27 from the marketplace/);
 });
 
 test("2.1.6 review: a ref sealed before 2.1.6 still builds, and the run says it has no caller coverage", async () => {
@@ -8830,7 +8836,7 @@ test("5.0.0 R1 (was 4.0.0 pins): ROLE_SHA256 holds the sha256 of every shipped r
 test("5.0.0 R1 (was 4.0.0 pins deploy order): a role file off its pin names the install, not a deploy order", async () => {
   const out = await runOne(offPin(happy(), "fleet-code-judge"), ARGS);
   assert.equal(out.result.status, "needs_human");
-  assert.match(out.result.reason, /fleet-code-judge\.md hashes .*install max 9\.0\.25/);
+  assert.match(out.result.reason, /fleet-code-judge\.md hashes .*install max 9\.0\.27/);
   assert.doesNotMatch(out.result.reason, /deploy order|agent_prompt_get/);
 });
 

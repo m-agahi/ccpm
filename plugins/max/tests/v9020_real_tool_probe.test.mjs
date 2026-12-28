@@ -87,7 +87,7 @@ test("9.0.20 #252 part 2: plan-audit gates an over-refusal and a missing wraps_t
 
 // ---------------------------------------------------------------- the workflow
 
-// 9.0.25 (yaadgaar #264 N6): n/a, no longer in gates_not_run
+// 9.0.27 (yaadgaar #264 N6): n/a, no longer in gates_not_run
 test("9.0.20 #252: a plan with no wraps_tools: no probe agent, tool_probe n/a (not in gates_not_run), the commit goes on", async () => {
   const out = await run(happy(), ARGS);
   assert.equal(out.result.status, "ok", out.result.reason);
@@ -206,10 +206,10 @@ test("9.0.20 #252: a re-plan that drops a wrapped tool is a relaxed re-plan (sea
     "infra:stage-plan:replan": { status: "ok", reason: "staged", plan_sha256: "d".repeat(64) },
     "infra:replan-reset": (p) => ({ status: "ok", reason: "reset", head: PB, superseded_head: inputsOf(p).expected_head }),
   });
-  // 9.0.25 (#264): the commit step seals the ref, so the test reads the relaxed list from it
+  // 9.0.27 (#264): the commit step seals the ref, so the test reads the relaxed list from it
   s["infra:commit-plan:replan"] = commitStub(s.__store, "0123456789ab", "d".repeat(64));
   await run(s, ARGS);
-  // 9.0.25 (#264, the sink rule): a probe re-plan's gate lines are withheld; the relaxed list is sealed in its ref
+  // 9.0.27 (#264, the sink rule): a probe re-plan's gate lines are withheld; the relaxed list is sealed in its ref
   const refs = Object.values(s.__store).map((x) => { try { return JSON.parse(x); } catch { return null; } }).filter((x) => x && x.plan_facts && Array.isArray(x.relaxed) && x.relaxed.length);
   assert.ok(refs.length && refs[refs.length - 1].relaxed.includes("wraps_tools dropped cargo-llvm-cov"), JSON.stringify(refs.map((r) => r.relaxed)));
 });
@@ -331,7 +331,7 @@ test("9.0.20 #252: scratch_copy put writes a new fixture under .fleet-probe/ of 
     refused(".fleet-probe/ln/x", b64("x"), /symlink/);
     refused(".fleet-probe/big", Buffer.alloc(64 * 1024 + 1).toString("base64"), /over 65536 bytes/);
     refused(".fleet-probe/bad", "!!!", /base64/);
-    // which: a name visible in the sandbox is true, an unknown one false; a bad list is refused. 9.0.25 (#264 N3): it
+    // which: a name visible in the sandbox is true, an unknown one false; a bad list is refused. 9.0.27 (#264 N3): it
     // resolves inside the sandbox, so with no bwrap (CI) every tool is false
     const w = py("which", repo, JSON.stringify(["git", "no-such-tool-9020"]));
     assert.equal(w.status, 0, w.stderr);

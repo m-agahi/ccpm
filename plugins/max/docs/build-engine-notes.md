@@ -5206,7 +5206,88 @@ The held record's env (its args[3]) names the judge build dir of r<m> (cjudge-r<
 record whose env differs from the retry pass's only in that build dir name; tree, command and program sha are equal.
 ```
 
-### 9.0.25 (yaadgaar #264)
+### 9.0.26 (yaadgaar #260)
+
+```text
+suite_run.py has three parts for #260 (comments DEPS_BEGIN, DEP_WALK_BEGIN, INSTALL_BEGIN):
+dep_roots(wt, tree): tracked paths (with their dirs) and package roots ({''} plus the dir of each package.json or
+pyproject.toml with no DEP_NAMES or .git component); more than 64 roots: none.
+dep_walk(src, dst=None, links=True): (sha256, None) or (None, reason); sorted os.walk, no link followed; a JSON line
+[dir rel, name, st_mode, sha256 of bytes (O_NOFOLLOW read, fstat mode) | readlink text | null] per entry; with dst it
+writes each entry there from the same bytes and mode (dir modes last). links: dep_link_ok resolves each link one
+component at a time from its dir ('..' from the physical dir, each link met expanded, at most 40 hops); every visited
+path is inside the root or dep_locked (exists; a link: not owned by this uid; else not owned by it, no o+w, no g+w
+for one of its groups or 65534); else external_link. fifo/socket/device: special; > 200000 entries: too_large; any
+OSError: unreadable.
+Baseline mode `baseline <wt> <plan base>`: fleet_gitdir; base^{tree} else not_run. 1. for each root and DEP_NAME: an
+existing, untracked, ignored (check-ignore <rel>/) path with no symlinked parent is deleted (rmtree; a link or file
+unlinked): removed. 2. per root: an UNSUPPORTED lockfile in the base tree -> an installs entry `unsupported`;
+package-lock.json + package.json (npm-shrinkwrap.json too) -> npm; uv.lock + pyproject.toml -> uv. Target checks:
+DEP_PATH_RE, no symlinked parent, parent dir exists, target absent (else target); check-ignore <rel>/ (else
+not_ignored); unshare and the tool on the trusted PATH (else no_tool). The base blobs go to <scratch>/inst-*/p
+(their sha256 in locks); the tool runs there through WRAP (the suite namespace, network shared, caps dropped,
+/run/user tmpfs), preexec lift, its own group killed after, env {PATH, HOME, TMPDIR, LANG} plus npm_config_cache,
+userconfig, globalconfig (files in the work dir), ignore_scripts, update_notifier, fund, audit, or UV_CACHE_DIR,
+UV_PROJECT_ENVIRONMENT=<wt>/<root>/.venv, UV_NO_CONFIG=1, UV_PYTHON_DOWNLOADS=never. NPM_ARGV `npm ci
+--ignore-scripts --no-audit --no-fund --no-update-notifier`; UV_ARGV `uv sync --frozen --no-install-project --no-build
+--all-extras --all-groups --verbose --project <work dir>` (printed with <work dir>), refused unless uv_root_refusal
+(cover_diff's ws_refusal) passes. npm: <work>/p/node_modules renamed into the worktree (copytree on EXDEV). Status
+ok|failed|timeout|refused|unsupported|not_ignored|target|no_tool|delete_failed; the delete runs only right before an
+install that runs (after the target, ignore, tool, ancestor and npm prefix checks), and what a run that failed left is
+deleted again; a delete error is delete_failed, never a crash (review of 951abcd, nits 2 and 3). Deadline 420 s for
+the step (FLEET_SUITE_INSTALL_DEADLINE may lower it). 3. dep_dirs(wt, btree, None): dirs = the ones installed ok with
+a digest; every other eligible dir is skipped not_installed and deleted. Prints {status, reason, tree (the arg), dirs,
+skipped, installs, removed, args, program, digest}; PROGRAM_KEYS "suite_run:baseline".
+Run mode, 5th arg {path: digest} (DEP_PATH_RE keys, 64-hex values; none is {}): host checks (tracked, symlink,
+not_dir, not_ignored/unclear, no_baseline), then dep_targets makes each mount point (0700, real parents); LAUNCH argv
+<report fd> <JSON [[src, dst, digest], ...]> <argv>: per pick the paths are re-checked (die 125), a tmpfs (nosuid,
+nodev, 0700) on dst (else mount_failed), dep_walk(src, dst, False) copies, chmod dst, remount MS_RDONLY (die on
+failure), dep_walk(dst, None, False) re-reads; equal to the baseline: bind dst over src, remount that bind read-only
+with the locked flags kept (die on failure); else umount2(dst, MNT_DETACH) and the reason. The report {i: [ok,
+reason]} goes on the fd, closed before capset and exec; the parent requires exactly the pick indexes, each [true,
+null] or [false, <DEP_REASONS>], else not_run "a read-only dep mount failed in the run". deps = dep_record(mounted,
+skipped).
+Engine: suiteBaseRelay("infra:suite-base", ["baseline", mainWt, planBase], "Verify") right after the policy step of
+buildFromRef (unattendedOn), before the frozen resume read, ship() and the test loop: every build, before any role
+agent of the build. Outside the agent cap (state.agents++, state.suites++). The result is {} unless the relay is ok,
+digest-checked against PROGRAM_KEYS "suite_run:baseline", its args equal, status ok, tree = args[2] and dirs an array;
+each entry with a string path and a 64-hex digest is kept. The suite relay's args gain JSON.stringify(depBase || {}).
+deps is in PROGRAM_KEYS.suite_run and typed in PROGRAM_OUT (dirs, skipped, installs, removed too). suiteRecord adds
+deps (x.deps.digest) and dep_mounts (x.deps.mounted.length), both null unless x.deps is an object with a string digest
+and a mounted array. suiteRetrySame also needs held.rec.dep_mounts === 0. The judge's suite_record input is unchanged.
+Measured 2026-12-28: the baseline step with npm ci of a 433-package lockfile (jest, typescript, eslint, vite,
+@babel/core; 117 MiB) and an empty npm cache: 2.25 to 2.79 s wall; is-number alone about 0.4 s. In the namespace: copy
+plus digest 0.23 to 0.25 s for 6000 to 8700 entries. A synced uv .venv mounted read-only: uv run pytest, uv run
+--frozen pytest and .venv/bin/pytest pass.
+Security review of 951abcd: (1) a root whose node_modules path fails DEP_PATH_RE is skipped before anything is
+appended (one skipped {".", bad_root_name}); (2) each dirs entry carries manifests [{path, sha256}] of MANIFESTS
+(package.json, package-lock.json, npm-shrinkwrap.json, pyproject.toml, uv.lock) present at its root in the base; the
+engine passes {path: {digest, manifests: {path: sha256}}}; the run recomputes them from the judged tree
+(manifests_of) and skips lock_changed on any difference; the arg's keys must be <root>/<MANIFESTS name>; (3) NPM_ARGV
+ends --workspaces=false --prefix <work dir>; the work dir is tempfile.mkdtemp(prefix='max-inst-', dir='/tmp')
+(FLEET_SUITE_INSTALL_TMP, tests: another absolute parent); any ancestor holding a ROOT_MARKS entry (package.json,
+package-lock.json, npm-shrinkwrap.json, node_modules, .npmrc, pyproject.toml, uv.lock, uv.toml) refuses; npm first runs
+NPM_PREFIX_ARGV (npm prefix --workspaces=false) under the same env and counts only when it prints the work dir
+(refused, exit_code null). Measured again: 2.43 to 2.61 s for the 433-package lockfile (the move is a copy across the
+/tmp boundary when it is another file system).
+Review of 951abcd (functional): dep_walk leaves every __pycache__ dir, and a node_modules dir's top-level .cache and
+.vite (NODE_CACHES), out of both the digest and the copy, so an import's .pyc or a tool cache written after the
+baseline does not change it, and the read-only copy holds no .pyc (a planted one is never copied; a sourceless .pyc
+outside __pycache__ stays in the digest). LAUNCH makes empty .cache and .vite dirs in a node_modules copy before the
+read-only remount and mounts a writable tmpfs (64 MiB) on each, by both paths, after the binds. Which suites use the
+worktree .venv: none of the uv ones. The suite env (testEnvFor("cjudge")) sets UV_PROJECT_ENVIRONMENT and
+PYTHONPYCACHEPREFIX to the judge's build dir, so `uv run pytest` syncs its own venv and writes no pyc into the worktree,
+and a bare pytest comes from the trusted PATH, which has no worktree entry. The .venv mount matters only when a
+wrapper (make test, an npm script) calls .venv/bin itself. Agents run with the same prefix, so their uv run installs
+the project into their own build-dir venv, not the worktree .venv; a project install into the worktree .venv (its
+dist-info, .pth and editable finder) is not excluded and fails closed (changed_since_baseline).
+Limit: a dependency the PR adds is not in the base lockfile, so it is not installed; a test that imports it stays red.
+Residuals: the install itself trusts the registry and the base lockfile's integrity hashes (npm ci checks them); the
+namespace's owner uid can enter it (nsenter) while a run is live; the baseline program deletes what an agent or a
+person left in the ignored dirs.
+```
+
+### 9.0.27 (yaadgaar #264)
 
 ```text
 toolProbe: eid(f) = "f" + (index + 1); set("failed"), routed (finding prefix and fixture) and ids use it; the agent id
@@ -5257,6 +5338,11 @@ needs_max_section fixed (the failed check only), recover's options each SINK_TOK
 (a sha, a status or class word, a number, a boolean or null stays; any other string SINK_TOKEN; object keys outside
 [a-z_][a-z0-9_]{0,40} dropped). replan(): the window stays open on its {out} returns (main redacts) and closes only
 before the {build} hand-off.
+Review of the sink rule: replan()'s awaiting extra adds replan_relaxed {wraps_tools: wdr, other_count: p.relaxed
+items not in wdr} and replan_iac_paths (iac.length), both in SINK_KEEP. SINK_RELAXED_RE (shared):
+"wraps_tools (dropped|moved) <WRAPS_TOOL_RE name>"; sinkLine keeps a "re-plan relaxed: " line whose items all match
+it; sinkOut maps warnings to {gate: sinkGateId, criterion: null, round, reason: the text if a re-plan-relaxed warning
+matches SINK_RELAXED_RE, else SINK_TOKEN} and gates_not_run to {gate: sinkGateId, reason: SINK_TOKEN}.
 buildFromRef: probeNa = !wrapsTools && "wraps_tools" in pf; then state.gates.tool_probe status PROBE_NA ("n/a",
 not in GATE_STATUS) and gate "gate tool_probe: n/a (...)"; gatesNotRun skips a gate whose round status is n/a.
 fleetSize.est_agents += 2 * (max(0, floor(est_rounds)) + 1) when planFacts.wraps_tools (est_rounds not a number: 1).
