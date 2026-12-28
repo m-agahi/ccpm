@@ -4807,7 +4807,21 @@ async function agentT(prompt, opts) {
   }
   spend(t);
   gitdirStop(opts.label, r);
-  return r;
+  return withheldAgentReply(r);
+}
+// 9.0.25 (yaadgaar #264 N2, fourth security review of #223): the withheld window of a re-plan after a real-tool probe
+// finding (state.withheld: the note, set by replan()). Every agent reply of the window passes here, the one funnel of
+// the agent tool (after gitdirStop, which reads the raw reason): its reason becomes the note (an engine marker it held is kept,
+// so a cap or gitdir branch still routes), a status off ok/failed/needs_human becomes "(withheld)", memory_notes [].
+// Role-specific values (verdict, enums, role and shared file refs) are tokenised in withheldReply (callRole)
+function withheldAgentReply(r) {
+  const note = state.withheld;
+  if (!note || !r || typeof r !== "object" || Array.isArray(r)) return r;
+  const o = Object.assign({}, r);
+  if ("reason" in r) o.reason = note + [GITDIR_MARK, RELAY_CAP_MARK, CALLERS_CAP_MARK, CALLERS_DISK_MARK].filter((m) => typeof r.reason === "string" && r.reason.indexOf(m) >= 0).map((m) => " " + m).join("");
+  if ("status" in r && ["ok", "failed", "needs_human"].indexOf(r.status) < 0) o.status = "(withheld)";
+  if ("memory_notes" in r) o.memory_notes = [];
+  return o;
 }
 // 9.0.18 (yaadgaar #257): the agent type of this call: RELAY_AGENT for a SLIM_LABELS label of a judge or infra-writer
 // step while slim relays are on; else null (the call's own type)
@@ -8114,6 +8128,8 @@ async function verifyPlanCommit(ctx, sfx, w, full, stagedSha, msgSha, tiny) {
   const label = "infra:verify-plan-commit" + sfx;
   const refName = tiny.plan_ref;
   const relayProblem = (v) => {
+    // 9.0.25 (fourth security review of #223): a withheld re-plan quotes neither the verify agent's status nor its reason
+    if (v && v.status !== "ok" && ctx.withheld) return "returned " + (["ok", "failed", "needs_human"].indexOf(v.status) >= 0 ? v.status : "(withheld)") + ": " + WITHHELD_NOTE;
     if (!v || v.status !== "ok") return "returned " + (v ? v.status : "nothing") + ": " + ((v && v.reason) || "no reason");
     const pf = v.plan_files;
     const ph = v.plan_hash;
@@ -12438,6 +12454,11 @@ async function replan(ctx) {
     INFRA_AGENT,
   );
   if (rw.head !== ref.plan_commit) halt("s", "failed", "infra:replan-worktree is at " + rw.head + ", not " + ref.plan_commit);
+  // 9.0.25 (fourth security review of #223): from here, every agent that runs can read the probe finding (the planner,
+  // plan-audit, the sweep) or what they wrote (the plan doc, the plan ref, the re-plan worktree): the withheld window
+  // (withheldAgentReply on every reply) until replan returns or stops
+  // (a stop ends the run inside the window; every return below closes it first)
+  if (who === "tool-probe") state.withheld = WITHHELD_NOTE;
   const findingsText = ctx.findings.map((f) => (f.criterion ? f.criterion + ": " : "") + f.finding).join("\n");
   const replanBrief = Object.assign({}, brief, {
     plan_path: ref.plan_path,
@@ -12560,6 +12581,7 @@ async function replan(ctx) {
     reserve(autoGateAgents(p.planFacts.commands), "the re-plan's auto gates");
     if (p.relaxed.length) state.relaxed = p.relaxed;
     const g = await autoGates({ sfx: ":replan", common, mainWt: lay.mainWt, planCommit: newHead, brief, callerRepo: brief.repo, branch: lay.branch, defaultBranch: common.default_branch, criteria: p.criteria, planPath: p.planPath, planDiff: p.planDiff, planFacts: p.planFacts, files: p.testable.reduce((a, c) => a.concat(c.test_files), []), relaxed: p.relaxed });
+    if (!g.ok) state.withheld = null;
     if (!g.ok) return { out: autoFailResult(g, p.planPath, pc.tiny, pc.sections) };
     // 9.0.4 (review of #201): bodyReviews counts the body-only reviews inside this build's reviews (each build counts
     // from 0), so it resets with them; else review.code took round 0 in the new build. The rest of the body route is
@@ -12570,8 +12592,10 @@ async function replan(ctx) {
     // branch at plan_base and the worktree clean, and the rebuilt build has written no run-state. #243: so are its
     // re-freezes (refreezeBase: the rebuilt build's first freeze is no re-freeze)
     Object.assign(state, { rounds: { tests: 0, code: 0 }, seen: {}, freezeDigest: null, gatesNotRun: null, advisories: null, gates: {}, review: null, bodyReviews: 0, milestone: null, dirty: null, refreezeBase: state.refreezeLog.length });
+    state.withheld = null;
     return { build: [ctx.input, date, pc.tiny, lay, ctx.ws, { rerunGates: false, intent: g.intent, agentsBase: state.agents, full: pc.full, prHead }] };
   }
+  state.withheld = null;
   return { out: awaiting(who + " plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref", p, pc, Object.assign({
     proposed_plan_change: proposed,
     plan_findings: who === "tool-probe" ? ctx.findings.map((f) => ({ target: f.target, criterion: f.criterion, finding: probeText(f) })) : ctx.findings,
@@ -13166,7 +13190,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "3ae315c5ade23ea8f388492bab7d77417c8103311effadb4a22051db243dca79";
+const RUN_SHA256 = "6c89ca3bc39a5a5607b6531b0d8462dd4bc1469bdde4f0b4028cc7d8d8f9f4ba";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

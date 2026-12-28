@@ -5242,6 +5242,12 @@ reason, the dirty paths and the sealed line's plan_path. replan()'s IaC autoDeci
 Third review of #223: fmtOther and ff.refused give "<n> path(s)" under wh; infra:replan-reset gets the note, and its
 head / superseded_head are quoted only when they match SHA_RE (else "(withheld)") in a tool-probe re-plan; the
 commit-plan digest-mismatch halt quotes WITHHELD_TOKEN for r.plan_commit under ctx.withheld.
+Fourth review of #223: replan() sets state.withheld = WITHHELD_NOTE (who tool-probe) right after the replan-worktree
+check and sets it null before each return (autoGates failure, the build hand-off, the awaiting ask); a stop ends the
+run inside it. agentT returns withheldAgentReply(r) after gitdirStop: with state.withheld, reason = the note plus
+each of GITDIR_MARK, RELAY_CAP_MARK, CALLERS_CAP_MARK, CALLERS_DISK_MARK the raw reason held; status off
+ok/failed/needs_human = "(withheld)"; memory_notes []. verifyPlanCommit relayProblem under ctx.withheld: "returned
+<status or (withheld)>: " + WITHHELD_NOTE.
 buildFromRef: probeNa = !wrapsTools && "wraps_tools" in pf; then state.gates.tool_probe status PROBE_NA ("n/a",
 not in GATE_STATUS) and gate "gate tool_probe: n/a (...)"; gatesNotRun skips a gate whose round status is n/a.
 fleetSize.est_agents += 2 * (max(0, floor(est_rounds)) + 1) when planFacts.wraps_tools (est_rounds not a number: 1).

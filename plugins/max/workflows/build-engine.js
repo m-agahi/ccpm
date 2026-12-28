@@ -3387,7 +3387,16 @@ tokAt=s;
 }
 spend(t);
 gitdirStop(opts.label,r);
-return r;
+return withheldAgentReply(r);
+}
+function withheldAgentReply(r){
+const note=state.withheld;
+if(!note||!r||typeof r!=="object"||Array.isArray(r))return r;
+const o=Object.assign({},r);
+if("reason"in r)o.reason=note+[GITDIR_MARK,RELAY_CAP_MARK,CALLERS_CAP_MARK,CALLERS_DISK_MARK].filter((m)=>typeof r.reason==="string"&&r.reason.indexOf(m)>=0).map((m)=>" "+m).join("");
+if("status"in r&&["ok","failed","needs_human"].indexOf(r.status)<0)o.status="(withheld)";
+if("memory_notes"in r)o.memory_notes=[];
+return o;
 }
 function slimType(opts){
 if(!SLIM_RELAYS||state.slimOff||!opts||(opts.agentType!==JUDGE_AGENT&&opts.agentType!==INFRA_AGENT))return null;
@@ -5703,6 +5712,7 @@ async function verifyPlanCommit(ctx,sfx,w,full,stagedSha,msgSha,tiny){
 const label="infra:verify-plan-commit"+sfx;
 const refName=tiny.plan_ref;
 const relayProblem=(v)=>{
+if(v&&v.status!=="ok"&&ctx.withheld)return"returned "+(["ok","failed","needs_human"].indexOf(v.status)>=0?v.status:"(withheld)")+": "+WITHHELD_NOTE;
 if(!v||v.status!=="ok")return"returned "+(v?v.status:"nothing")+": "+((v&&v.reason)||"no reason");
 const pf=v.plan_files;
 const ph=v.plan_hash;
@@ -6632,6 +6642,7 @@ settings_local_json:settingsFor(replanWt),
 INFRA_AGENT,
 );
 if(rw.head!==ref.plan_commit)halt("s","failed","infra:replan-worktree is at "+rw.head+", not "+ref.plan_commit);
+if(who==="tool-probe")state.withheld=WITHHELD_NOTE;
 const findingsText=ctx.findings.map((f)=>(f.criterion?f.criterion+": ":"")+f.finding).join("\n");
 const replanBrief=Object.assign({},brief,{
 plan_path:ref.plan_path,
@@ -6731,10 +6742,13 @@ autoDecide("plan_wrong","build",who+" re-plan "+n+": the auto gates, then the bu
 reserve(autoGateAgents(p.planFacts.commands),"the re-plan's auto gates");
 if(p.relaxed.length)state.relaxed=p.relaxed;
 const g=await autoGates({sfx:":replan",common,mainWt:lay.mainWt,planCommit:newHead,brief,callerRepo:brief.repo,branch:lay.branch,defaultBranch:common.default_branch,criteria:p.criteria,planPath:p.planPath,planDiff:p.planDiff,planFacts:p.planFacts,files:p.testable.reduce((a,c)=>a.concat(c.test_files),[]),relaxed:p.relaxed});
+if(!g.ok)state.withheld=null;
 if(!g.ok)return{out:autoFailResult(g,p.planPath,pc.tiny,pc.sections)};
 Object.assign(state,{rounds:{tests:0,code:0},seen:{},freezeDigest:null,gatesNotRun:null,advisories:null,gates:{},review:null,bodyReviews:0,milestone:null,dirty:null,refreezeBase:state.refreezeLog.length});
+state.withheld=null;
 return{build:[ctx.input,date,pc.tiny,lay,ctx.ws,{rerunGates:false,intent:g.intent,agentsBase:state.agents,full:pc.full,prHead}]};
 }
+state.withheld=null;
 return{out:awaiting(who+" plan_wrong: re-planned; confirm the proposed plan change, then run mode build with the new plan_ref",p,pc,Object.assign({
 proposed_plan_change:proposed,
 plan_findings:who==="tool-probe"?ctx.findings.map((f)=>({target:f.target,criterion:f.criterion,finding:probeText(f)})):ctx.findings,
@@ -7025,7 +7039,7 @@ probe:{fleet_version:FLEET_VERSION,scripts_dir:state.scriptsDir,roles_dir:state.
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "3ae315c5ade23ea8f388492bab7d77417c8103311effadb4a22051db243dca79";
+const RUN_SHA256 = "6c89ca3bc39a5a5607b6531b0d8462dd4bc1469bdde4f0b4028cc7d8d8f9f4ba";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

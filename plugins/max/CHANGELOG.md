@@ -22,7 +22,11 @@ weaker (ADR-1822): the probe still only adds loop-backs, and a probe that cannot
   values the engine quoted in gate lines and stops (`test_cmd`, `plan_path`, scope, IaC and hook-gate paths,
   `component`, symbols, test args, the raw estimates) give counts or fixed text. Third review: the format step's
   changed and refused path lists give a count, and the re-plan reset's reason and claimed heads (and the commit
-  step's claimed plan commit) are withheld. Verdicts and stops do not change. The 9.0.20 claim that a plan finding's text
+  step's claimed plan commit) are withheld. Fourth review: the class is closed at the one agent funnel. `replan()`
+  sets a withheld window (`state.withheld`) after the re-plan worktree step and clears it at each return; in it
+  `agentT` passes every reply through `withheldAgentReply` after `gitdirStop` (reason the note, engine markers kept,
+  an off-list status `(withheld)`, no `memory_notes`). `verifyPlanCommit` quotes neither the verify agent's status
+  nor its reason. Verdicts and stops do not change. The 9.0.20 claim that a plan finding's text
   reaches "the re-planner and its audit only" was not accurate: the README now names what stays exposed (the
   re-plan's own plan content, which reach the result, the confirm ask and the PR as in any re-plan: `tldr`,
   `plan_diff`, the criteria, the plan doc, `plan_path`, `test_cmd`, the scope paths and the sealed ref; the same class

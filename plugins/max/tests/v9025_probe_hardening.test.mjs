@@ -235,6 +235,35 @@ test("9.0.25 #264 N2 (third review of #223): the re-plan reset's reason and clai
   }
 });
 
+// fourth security review of #223: verify-plan-commit, and the withheld window over every agent reply
+test("9.0.25 #264 N2 (fourth review of #223): verify-plan-commit not ok in a probe re-plan stops at commit, quoting no marker", async () => {
+  for (const reply of [{ status: "needs_human", reason: MARK }, { status: MARK, reason: MARK }]) {
+    const p = probeReplan({ status: "ok", reason: "fine", verdict: "approve", routed_findings: [] });
+    p["infra:verify-plan-commit:replan"] = reply;
+    p["infra:verify-plan-commit:replan:retry"] = reply;
+    const out = await run(p, ARGS);
+    assert.equal(out.result.status, "failed", JSON.stringify(reply) + ": " + out.result.reason);
+    assert.equal(out.result.stop_gate, "commit", out.result.reason);
+    assert.ok(out.labels.includes("infra:verify-plan-commit:replan"), out.labels.join(", "));
+    noMark(out, "verify " + JSON.stringify(reply));
+  }
+});
+
+test("9.0.25 #264 N2 (fourth review of #223): in the withheld window every agent reply's reason is the note, even on ok", async () => {
+  const p = probeReplan({ status: "ok", reason: MARK, verdict: "approve", routed_findings: [] }, { reason: MARK });
+  for (const k of ["infra:stage-plan:replan", "infra:commit-plan:replan"]) {
+    const orig = p[k];
+    p[k] = typeof orig === "function" ? (pr) => Object.assign({}, orig(pr), { reason: MARK }) : Object.assign({}, orig, { reason: MARK });
+  }
+  p["infra:replan-reset"] = (pr) => ({ status: "ok", reason: MARK, head: PB, superseded_head: inputsOf(pr).expected_head });
+  const out = await run(p, ARGS);
+  assert.equal(out.result.status, "awaiting_confirmation", out.result.reason);
+  noMark(out, "ok replies");
+  // the window closes when replan returns: the source sets it after the re-plan worktree and clears it at each return
+  assert.match(SOURCE, /if \(who === "tool-probe"\) state\.withheld = WITHHELD_NOTE;/);
+  assert.match(SOURCE, /gitdirStop\(opts\.label, r\);\n  return withheldAgentReply\(r\);/);
+});
+
 test("9.0.25 #264 N2: the README and notes no longer claim the text reaches the coder or the re-planner only", () => {
   const readme = readFileSync(join(HERE, "..", "README.md"), "utf8");
   assert.ok(!readme.includes("a plan finding's text the re-planner and its audit only"), "the inaccurate claim is gone");

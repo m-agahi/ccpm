@@ -3336,7 +3336,16 @@ tokAt=s;
 }
 spend(t);
 gitdirStop(opts.label,r);
-return r;
+return withheldAgentReply(r);
+}
+function withheldAgentReply(r){
+const note=state.withheld;
+if(!note||!r||typeof r!=="object"||Array.isArray(r))return r;
+const o=Object.assign({},r);
+if("reason"in r)o.reason=note+[GITDIR_MARK,RELAY_CAP_MARK,CALLERS_CAP_MARK,CALLERS_DISK_MARK].filter((m)=>typeof r.reason==="string"&&r.reason.indexOf(m)>=0).map((m)=>" "+m).join("");
+if("status"in r&&["ok","failed","needs_human"].indexOf(r.status)<0)o.status="(withheld)";
+if("memory_notes"in r)o.memory_notes=[];
+return o;
 }
 function slimType(opts){
 if(!SLIM_RELAYS||state.slimOff||!opts||(opts.agentType!==JUDGE_AGENT&&opts.agentType!==INFRA_AGENT))return null;
@@ -8515,7 +8524,7 @@ gate("test database "+name+" up on 127.0.0.1:"+u.port+" ("+image+"), expiry "+ex
 }
 const RUN_WORKFLOW="max:build-run";
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "3ae315c5ade23ea8f388492bab7d77417c8103311effadb4a22051db243dca79";
+const RUN_SHA256 = "6c89ca3bc39a5a5607b6531b0d8462dd4bc1469bdde4f0b4028cc7d8d8f9f4ba";
 // RUN_SHA256_END
 const PINS_DIGEST=sha256Hex(JSON.stringify([PROGRAM_SHA256,ROLE_SHA256,SHARED_SHA256,RUN_SHA256]));
 function seamPut(o,k,v){

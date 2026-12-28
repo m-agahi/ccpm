@@ -2308,7 +2308,10 @@ as the held-out runner and the code judge do; ADR-1826 binds relay agents. The e
 into a relay prompt, a digest, the gate log, the run result or the PR body: a code finding's text goes to the coder
 (the next judge gets fixed text), a plan finding's text into the re-plan brief (the log and the result name the
 fixture and shape). Known exposure (9.0.25): the re-planner, its plan-audit and the plan sweep read that brief and can
-echo it. In a re-plan after a probe finding the engine withholds text from every gate line and halt message:
+echo it. In a re-plan after a probe finding the engine withholds text from every gate line and halt message. From
+the re-plan worktree on until the re-plan returns (or stops) every agent reply passes one funnel (`agent()`), which
+replaces its `reason` with fixed text (the engine's own routing markers kept), an off-list status with `(withheld)`
+and its `memory_notes` with none. On top of that:
 each planner, plan-audit and plan-sweep reply is rewritten as it arrives (its `reason` and `memory_notes` dropped, an
 off-list status, verdict, enum value or role file ref replaced by `(withheld)`); finding text gives counts and the
 plan's own criterion ids only; planner values the engine used to quote (`test_cmd`, `plan_path`, scope and IaC paths,
