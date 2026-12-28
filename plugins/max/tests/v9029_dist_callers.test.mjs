@@ -3,7 +3,7 @@
 // 1. A NEW src definition outside the region markers lands in both dists. The compare reports it at each dist as an
 //    added definition, and the plan cannot map an addition. Max's ruling ("Allowlist"): such a finding is cleared
 //    only when BOTH hold: (1) its name has no word occurrence anywhere in the src at base; (2) the plan's
-//    allowed_additions.symbols names it. The program cannot see the plan: it still reports the definition and also
+//    allowed_additions.symbols names it (the whole entry). The program cannot see the plan: it still reports the definition and also
 //    lists it in src_new ({name, at}) when (1) holds; buildCallerFindings clears it when (2) holds. Anything else
 //    still stops: a name the base uses (a shadowed global, a second declaration on a base line), a name the plan
 //    does not list (a side-effect const), a move between dists, a new same-named pair.
@@ -224,6 +224,40 @@ test("9.0.29 #273 pin: a definition removed from a dist stays a finding there, a
   assert.deepEqual(at(o, "eng", E).map((d) => d.at), [E + ":" + bl], JSON.stringify(o.defs));
 });
 
+// re-review R1: src_new marks a gained segment only when it provably binds its one name. A segment can bind more
+// names (a declarator list, an indented declaration that joins it): then it is reported and never marked, so even an
+// allowlisted name stops
+const PI_BASE = SRC0.replace("  return a;\n", '  return parseInt(a);\n');
+const R1_FORMS = {
+  "a declarator list on one line": "const fresh = 1, parseInt = (s) => 0;\n",
+  "a declarator list over two lines": "const fresh = 1,\n  parseInt = (s) => 0;\n",
+  "an indented declaration that joins the segment": "const fresh = 1;\n  function parseInt(s) { return 0; }\n",
+  "an indented assignment after a line with no semicolon (ASI)": "const fresh = 1\n  parseInt = (s) => 0\n",
+  "a second statement after a semicolon": "const fresh = 1; parseInt = (s) => 0;\n",
+  "a regex or division the scan cannot decide": "const fresh = 4 / 2;\n",
+};
+for (const [what, code] of Object.entries(R1_FORMS)) {
+  test("9.0.29 #273 re-review R1: " + what + " is reported and never marked", { skip: !HAVE_PY }, () => {
+    const o = scan(PI_BASE, PI_BASE.replace("const TOP = 1;\n", code + "const TOP = 1;\n"));
+    assert.ok(at(o, "fresh", E).length + at(o, "fresh", R).length >= 1 || o.unproven.length >= 1, JSON.stringify(o));
+    assert.deepEqual(o.src_new, [], JSON.stringify(o.defs));
+  });
+}
+
+test("9.0.29 #273 re-review R1: a single-binding segment with strings, a template and comments is marked", { skip: !HAVE_PY }, () => {
+  const code = 'const fresh = (k) => {\n  const t = `a ${k + "}"} b, c`; // let x, y\n  return [t, \'{\', "const z"]; /* , */\n};\n';
+  const o = scan(SRC0, SRC0.replace("const TOP = 1;\n", code + "const TOP = 1;\n"));
+  assert.deepEqual(marked(o), reported(o, "fresh"), JSON.stringify(o));
+  assert.equal(marked(o).length, 2);
+});
+
+test("9.0.29 #273 re-review: a base that holds the name only as a non-call reference keeps it unmarked", { skip: !HAVE_PY }, () => {
+  const base = SRC0.replace("const TOP = 1;\n", "const f = fresh;\nconst TOP = 1;\n");
+  const o = scan(base, base.replace("const TOP = 1;\n", NEW_FN + "const TOP = 1;\n"));
+  assert.equal(at(o, "fresh", E).length, 1, JSON.stringify(o.defs));
+  assert.deepEqual(o.src_new, []);
+});
+
 // the workflow side: buildCallerCheck clears a src_new entry only when allowed_additions.symbols names it
 function planned(symbols, defs, srcNew) {
   const s = happy();
@@ -244,10 +278,15 @@ test("9.0.29 #273: a src_new dist definition NOT in allowed_additions.symbols st
   assert.match(out.result.reason, /fx \(plugins\/max\/workflows\/build-run\.js:9\)/);
 });
 
-test("9.0.29 #273: a src_new dist definition in allowed_additions.symbols (whole or dotted part) clears", async () => {
-  for (const syms of [["fx"], ["mod.fx"]]) {
+test("9.0.29 #273: a src_new dist definition whose name is a whole allowed_additions.symbols entry clears", async () => {
+  const out = await run(planned(["fx"], FX, FX_NEW), ARGS);
+  assert.equal(out.result.status, "ok", out.result.reason);
+});
+
+test("9.0.29 #273 re-review: a dotted allowed_additions.symbols entry does not clear its last part", async () => {
+  for (const syms of [["TABLE.fx"], ["fx.y"]]) {
     const out = await run(planned(syms, FX, FX_NEW), ARGS);
-    assert.equal(out.result.status, "ok", syms + ": " + out.result.reason);
+    assert.equal(out.result.stop_gate, "callers", syms + ": " + out.result.reason);
   }
 });
 

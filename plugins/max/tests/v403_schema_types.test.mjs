@@ -843,11 +843,11 @@ const READS = {
     "h string": ["prog:callers:auto_dont_care.*[]", 2],
   },
   buildCallerFindings: { "d.end number": "prog:changed_defs:defs[].end", "d.name string-re": "prog:changed_defs:defs[].name" },
-  // 9.0.29 (#273): the src_new entries the plan's allowed_additions.symbols names (as keptSymbols)
+  // 9.0.29 (#273): the src_new entries a whole allowed_additions.symbols entry names
   srcNewCleared: {
     "allowed array": SP + "allowed_additions.symbols",
     "e string": "~" + SP + "allowed_additions.symbols[]",
-    "p string-re": PARSED_TOKEN,
+    "e string-re": "~" + SP + "allowed_additions.symbols[]",
     "relayed.src_new array": "prog:changed_defs:src_new",
   },
   buildCallerCheck: {

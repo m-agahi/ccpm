@@ -2033,7 +2033,7 @@ const PROGRAM_SHA256 = {
   "branch_scan": "29d00c3e5e9b932a7f4e576dd1684d35b5dc86cc406fea30ed30e76c3a6a4697",
   "build_dir": "ed37b63a41c2cebb3821cabf723330464da4ccf6711bbc83e833c509309a4f6a",
   "callers": "efd6cff376b81dcb30e31ca827d9b5972d244d5bada72fc73ab5a58d1ddaf83b",
-  "changed_defs": "d53e460464b429a6354b9afecdc666d04680210c3354397bb8da2e5da4df1d0e",
+  "changed_defs": "06e4ccf44f6865c146cf2acdfae59f0c2b93930154b118ff7ea35a0a570a0ff9",
   "ci_watch": "23838fa468ec93a14c1ef094f9ab82388780ca903cab26c826faf4cd5663ac1b",
   "clippy_check": "c97b84796656b69c930474539297fc5320a3163ee77f9910ed4f4a93506ebb91",
   "cover_diff": "39c4786c462b4ecefcb6beb8e4a5a9a5a21dc2a0529024caa91b41f3511a11b5",
@@ -7562,10 +7562,11 @@ async function callerCheck(label, symbols, worktree, planPath, rd) {
 // The build-time caller check
 const UNPROVEN_SHOWN = 20;
 // 9.0.29 (yaadgaar #273, Max's ruling "Allowlist"): a defs entry the program also lists in src_new (a definition a
-// dist gains whose name has no word occurrence in the src at base) is cleared only when the plan's
-// allowed_additions.symbols names it (whole entry or dotted part, as keptSymbols); every other entry stands
+// dist gains whose name has no word occurrence in the src at base, in a segment that binds only that name) is cleared
+// only when the name is a whole entry of the plan's allowed_additions.symbols (a dotted entry clears nothing); every
+// other entry stands
 function srcNewCleared(relayed, allowed) {
-  const iface = [].concat(...(Array.isArray(allowed) ? allowed : []).map((e) => (typeof e === "string" && e.split(".").every((p) => SYMBOL_RE.test(p)) ? e.split(".") : [])));
+  const iface = (Array.isArray(allowed) ? allowed : []).filter((e) => typeof e === "string" && SYMBOL_RE.test(e));
   const out = {};
   for (const n of Array.isArray(relayed.src_new) ? relayed.src_new : []) if (iface.indexOf(n.name) >= 0) out[n.name + "\n" + n.at] = true;
   return out;
@@ -13499,7 +13500,7 @@ const RUN_WORKFLOW = "max:build-run";
 // writes it), so a child of this fleet version built from other code is refused too. It proves build skew only:
 // a workflow file that shadows max:build-run can echo it (preflight's workflow_shadow check, #187)
 // RUN_SHA256_BEGIN
-const RUN_SHA256 = "be337b8c213def38442c3f7c8e86b721d4a52046c61d8e8b1c2d21afd3fd8d55";
+const RUN_SHA256 = "3c5da07790484cbbde1fd699b253e92acd9d97aa2a1b6167ae2aeab5d8196f24";
 // RUN_SHA256_END
 // the pin tables of this file and the child code digest: both files must carry the same ones
 const PINS_DIGEST = sha256Hex(JSON.stringify([PROGRAM_SHA256, ROLE_SHA256, SHARED_SHA256, RUN_SHA256]));

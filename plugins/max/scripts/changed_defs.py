@@ -4594,8 +4594,8 @@ for status, path, newpath in entries:
 # changed statement that declares nothing is unattributed at the dist; a view that does not build is unproven
 # (fail closed, ADR-1575)
 # 9.0.29 (yaadgaar #273): a definition a dist gains whose name has no word occurrence anywhere in the src at base
-# (not a declaration, not a use, not a comment) is still reported, and is also listed in src_new ({name, at}, the
-# same at as its defs entry). The workflow clears such a finding only when the plan's allowed_additions.symbols
+# (not a declaration, not a use, not a comment), and whose segment provably binds that one name (gen_one_binding),
+# is still reported, and is also listed in src_new ({name, at}, the same at as its defs entry). The workflow clears such a finding only when the plan's allowed_additions.symbols
 # names it (Max's ruling on #273); the program cannot see the plan. Every other gained definition is reported
 # without a mark (a move between dists, a name the base uses: a shadowed global, a second declaration on a line).
 # A dist finding is placed at its base line when the dist holds the definition at base (the line the src scan and
@@ -4624,6 +4624,102 @@ _gen_base_txt = None if _gen_base_src is None else _gen_base_src.decode('utf-8',
 def gen_base_free(x):
     # no occurrence of x in the base src as a whole word (JS identifier chars: letters, digits, _ and $)
     return _gen_base_txt is not None and x != 'meta' and re.search(r'(?<![A-Za-z0-9_$])' + re.escape(x) + r'(?![A-Za-z0-9_$])', _gen_base_txt) is None
+_GEN_DECL_KW = ('var', 'let', 'const', 'function', 'class')
+def gen_one_binding(text, x):
+    # 9.0.29 (re-review R1 of #273): True only when the gained segment provably binds x and nothing else. The head is
+    # [export] [async] function[*] x / class x / var|let|const x. Then, outside strings, templates and comments, at
+    # bracket depth 0: no ',', no var/let/const/function/class, nothing after the statement ends (a ';', or the '}'
+    # that closes a function or class body), and no line that starts at depth 0 (an indented line that joins the
+    # segment, ASI). A bare '/' (regex or division), a newline in a quote string, or a segment that does not close
+    # is undecidable: False (fail closed, never marked)
+    m = re.match(r'(?:export\s+)?(?:(?:async\s+)?function\s*\*?\s*|class\s+|(var|let|const)\s+)' + re.escape(x) + r'(?![A-Za-z0-9_$])', text)
+    if not m:
+        return False
+    body = not m.group(1)
+    i, n, depth, ended, opened = m.end(), len(text), 0, False, False
+    tpl = []  # one entry per open ${...}: the depth its } returns to
+    line_start = False
+    while i < n:
+        c = text[i]
+        if c == '\n':
+            line_start = True
+            i += 1
+            continue
+        if c in ' \t\r':
+            i += 1
+            continue
+        if text.startswith('//', i):
+            j = text.find('\n', i)
+            i = n if j < 0 else j
+            continue
+        if text.startswith('/*', i):
+            j = text.find('*/', i + 2)
+            if j < 0:
+                return False
+            i = j + 2
+            continue
+        if line_start:
+            line_start = False
+            if depth == 0:
+                return False
+        if c == '/':
+            return False
+        if ended:
+            return False
+        if c in '\'"':
+            j = i + 1
+            while j < n and text[j] != c:
+                if text[j] == '\n':
+                    return False
+                j += 2 if text[j] == '\\' else 1
+            if j >= n:
+                return False
+            i = j + 1
+            continue
+        if c == '`' or (c == '}' and tpl and tpl[-1] == depth):
+            # a template literal, or the rest of one after its ${...}
+            if c == '}':
+                tpl.pop()
+            j = i + 1
+            while j < n and text[j] != '`' and not text.startswith('${', j):
+                j += 2 if text[j] == '\\' else 1
+            if j >= n:
+                return False
+            if text[j] == '`':
+                i = j + 1
+            else:
+                tpl.append(depth)
+                i = j + 2
+            continue
+        if c in '([{':
+            depth += 1
+            opened = opened or c == '{'
+            i += 1
+            continue
+        if c in ')]}':
+            depth -= 1
+            if depth < 0:
+                return False
+            if depth == 0 and c == '}' and body and not tpl:
+                ended = True
+            i += 1
+            continue
+        if depth == 0 and not tpl and c == ',':
+            return False
+        if depth == 0 and not tpl and c == ';':
+            ended = True
+            i += 1
+            continue
+        if c.isalpha() or c in '_$':
+            j = i
+            while j < n and (text[j].isalnum() or text[j] in '_$'):
+                j += 1
+            if depth == 0 and not tpl and text[i:j] in _GEN_DECL_KW:
+                return False
+            i = j
+            continue
+        i += 1
+    return depth == 0 and not tpl and (ended or not body)
 src_new = []
 for path in gen_skipped:
     name = GEN_DISTS[path][0]
@@ -4641,7 +4737,7 @@ for path in gen_skipped:
             continue
         _, first, last = nb.get(x) or nt[x]
         defs[(x, esc(path) + ':' + str(first))] = last
-        if x in nt and x not in nb and gen_base_free(x):
+        if x in nt and x not in nb and gen_base_free(x) and gen_one_binding(nt[x][0], x):
             src_new.append({'name': x, 'at': esc(path) + ':' + str(first)})
     tb, tt = [t for t, _ in ab], [t for t, _ in at_]
     for t, first in at_:
