@@ -18,15 +18,22 @@ accounted for (yaadgaar `#273`). Both fixes touch the dist compare of `changed_d
   - `changed_defs.py` cannot see the plan. It keeps the `defs` entry and also lists it in a new output key,
     `src_new` (`{name, at}`), when (1) holds and the gained segment provably binds that one name: outside strings,
     templates and comments, at bracket depth 0, no `,`, no `var`/`let`/`const`/`function`/`class`, nothing after the
-    statement ends, and no continuation line that starts at depth 0. A bare `/` (regex or division) or a segment
-    the scan cannot parse is never marked (fail closed). `src_new` is in `PROGRAM_KEYS`, `PROGRAM_OUT`, `INFRA_SCHEMA` and the printed keys,
+    statement ends, and no continuation line that starts at depth 0 (a block comment that holds a newline starts a
+    line). A bare `/` (regex or division), a bare CR, U+2028 or U+2029 (as the src scan), or a segment the scan
+    cannot parse is never marked (fail closed).
+  - Max's ruling "Block it" (review N1): anywhere in the segment, at any depth, a bare identifier (no `.` before
+    it) that is assigned (`=` but not `==`/`===`/`=>`, a compound assignment such as `+=` or `??=`, prefix or
+    postfix `++`/`--`) and occurs as a word in the src at the base means no mark. A false stop on a local shadow is
+    accepted. An identifier right after `var`/`let`/`const` is a declaration of a new local, not an assignment
+    (those keywords at depth 0 already mean no mark). `src_new` is in `PROGRAM_KEYS`, `PROGRAM_OUT`, `INFRA_SCHEMA` and the printed keys,
     and the digest covers it; a relay without it fails.
   - `buildCallerCheck` clears a `defs` entry only when `src_new` lists the same name and `at`, and the sealed plan
     facts' `allowed_additions.symbols` names it. The gate log names each cleared entry.
   - These still stop: a name the base src holds (a shadowed global such as `parseInt`, a second declaration on a
     base line, a plain reference such as `const f = name;`), a new name the plan does not list (a side-effect
     `const`), a gained segment that binds more names (`const fresh = 1, parseInt = ...`, also over two lines, or an
-    indented declaration that joins it), a move between dists, a new same-named pair, a swapped seam-stub pair, a removal, and a dist-only edit or hand-added dist definition (the dist is no
+    indented declaration that joins it), a gained segment that assigns a base name (`const fresh = parseInt = ...`,
+    `const fresh = (shared = ...)`), a move between dists, a new same-named pair, a swapped seam-stub pair, a removal, and a dist-only edit or hand-added dist definition (the dist is no
     longer fresh, so it is scanned as a normal file).
 - A dist finding names the base line. The dist compare named a definition the dist holds at both ends by its tree
   line. The src scan and `changed_symbols` cite base lines, so a mapped dist definition read "mapped only elsewhere"

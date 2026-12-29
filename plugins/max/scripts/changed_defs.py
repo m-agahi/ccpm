@@ -4625,20 +4625,57 @@ def gen_base_free(x):
     # no occurrence of x in the base src as a whole word (JS identifier chars: letters, digits, _ and $)
     return _gen_base_txt is not None and x != 'meta' and re.search(r'(?<![A-Za-z0-9_$])' + re.escape(x) + r'(?![A-Za-z0-9_$])', _gen_base_txt) is None
 _GEN_DECL_KW = ('var', 'let', 'const', 'function', 'class')
+_GEN_ASSIGN_OPS = ('>>>=', '**=', '<<=', '>>=', '&&=', '||=', '??=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '++', '--')
+def gen_base_word(x):
+    # x occurs as a whole word in the base src
+    return _gen_base_txt is not None and re.search(r'(?<![A-Za-z0-9_$])' + re.escape(x) + r'(?![A-Za-z0-9_$])', _gen_base_txt) is not None
 def gen_one_binding(text, x):
     # 9.0.29 (re-review R1 of #273): True only when the gained segment provably binds x and nothing else. The head is
     # [export] [async] function[*] x / class x / var|let|const x. Then, outside strings, templates and comments, at
     # bracket depth 0: no ',', no var/let/const/function/class, nothing after the statement ends (a ';', or the '}'
-    # that closes a function or class body), and no line that starts at depth 0 (an indented line that joins the
-    # segment, ASI). A bare '/' (regex or division), a newline in a quote string, or a segment that does not close
-    # is undecidable: False (fail closed, never marked)
+    # that closes a function or class body), and no line that starts at depth 0 (an indented line, or a line after a
+    # block comment that holds a newline, that joins the segment; ASI). A bare '/' (regex or division), a newline in
+    # a quote string, a bare CR, U+2028 or U+2029 (line ends to JS, as the src scan), or a segment that does not close
+    # is undecidable: False (fail closed, never marked).
+    # 9.0.29 (N1, Max's ruling "Block it"): at any depth, a bare identifier (no '.' before it) that is assigned (=, a
+    # compound assignment, prefix or postfix ++ / --) and occurs as a word in the base src: False (a false stop on a
+    # local shadow is accepted). An identifier right after var, let or const is declared, not assigned: a declaration
+    # binds a new local (at depth 0 those keywords are refused above), so it never writes a name of the base
+    if '\r' in text.replace('\r\n', '\n') or ' ' in text or ' ' in text:
+        return False
     m = re.match(r'(?:export\s+)?(?:(?:async\s+)?function\s*\*?\s*|class\s+|(var|let|const)\s+)' + re.escape(x) + r'(?![A-Za-z0-9_$])', text)
     if not m:
         return False
     body = not m.group(1)
-    i, n, depth, ended, opened = m.end(), len(text), 0, False, False
+    i, n, depth, ended = m.end(), len(text), 0, False
     tpl = []  # one entry per open ${...}: the depth its } returns to
     line_start = False
+    prev = ' '  # the last two significant characters before i (outside strings, templates and comments)
+    decl = False  # the token before i is var, let or const: the identifier at i is declared there, not assigned
+    def skip(k):
+        # past whitespace and comments; None when a block comment does not close
+        while k < n:
+            if text[k] in ' \t\r\n':
+                k += 1
+            elif text.startswith('//', k):
+                e = text.find('\n', k)
+                k = n if e < 0 else e
+            elif text.startswith('/*', k):
+                e = text.find('*/', k + 2)
+                if e < 0:
+                    return None
+                k = e + 2
+            else:
+                break
+        return k
+    def assigned(k):
+        # the code at k (after an identifier) assigns it
+        k = skip(k)
+        if k is None:
+            return True
+        if any(text.startswith(op, k) for op in _GEN_ASSIGN_OPS):
+            return True
+        return text.startswith('=', k) and not text.startswith('==', k) and not text.startswith('=>', k)
     while i < n:
         c = text[i]
         if c == '\n':
@@ -4656,6 +4693,8 @@ def gen_one_binding(text, x):
             j = text.find('*/', i + 2)
             if j < 0:
                 return False
+            if '\n' in text[i:j]:
+                line_start = True
             i = j + 2
             continue
         if line_start:
@@ -4675,6 +4714,8 @@ def gen_one_binding(text, x):
             if j >= n:
                 return False
             i = j + 1
+            prev = (prev + c)[-2:]
+            decl = False
             continue
         if c == '`' or (c == '}' and tpl and tpl[-1] == depth):
             # a template literal, or the rest of one after its ${...}
@@ -4685,16 +4726,20 @@ def gen_one_binding(text, x):
                 j += 2 if text[j] == '\\' else 1
             if j >= n:
                 return False
+            decl = False
             if text[j] == '`':
                 i = j + 1
+                prev = (prev + '`')[-2:]
             else:
                 tpl.append(depth)
                 i = j + 2
+                prev = (prev + '{')[-2:]
             continue
         if c in '([{':
             depth += 1
-            opened = opened or c == '{'
             i += 1
+            prev = (prev + c)[-2:]
+            decl = False
             continue
         if c in ')]}':
             depth -= 1
@@ -4703,22 +4748,33 @@ def gen_one_binding(text, x):
             if depth == 0 and c == '}' and body and not tpl:
                 ended = True
             i += 1
+            prev = (prev + c)[-2:]
+            decl = False
             continue
         if depth == 0 and not tpl and c == ',':
             return False
         if depth == 0 and not tpl and c == ';':
             ended = True
             i += 1
+            prev = (prev + c)[-2:]
+            decl = False
             continue
         if c.isalpha() or c in '_$':
             j = i
             while j < n and (text[j].isalnum() or text[j] in '_$'):
                 j += 1
-            if depth == 0 and not tpl and text[i:j] in _GEN_DECL_KW:
+            w = text[i:j]
+            if depth == 0 and not tpl and w in _GEN_DECL_KW:
                 return False
+            if not decl and prev[-1] != '.' and (prev in ('++', '--') or assigned(j)) and gen_base_word(w):
+                return False
+            decl = w in ('var', 'let', 'const')
             i = j
+            prev = (prev + 'a')[-2:]
             continue
+        decl = False
         i += 1
+        prev = (prev + c)[-2:]
     return depth == 0 and not tpl and (ended or not body)
 src_new = []
 for path in gen_skipped:

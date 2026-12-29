@@ -244,6 +244,67 @@ for (const [what, code] of Object.entries(R1_FORMS)) {
   });
 }
 
+// re-review N1 (Max's ruling "Block it"): an assignment anywhere in the gained segment to a bare identifier the base
+// src holds is never marked (a false stop on a local shadow is accepted); a block comment with a newline starts a
+// line; a bare CR, U+2028 or U+2029 is undecidable (as the src scan)
+const N1_FORMS = {
+  "N1: a chained assignment in the initializer": "const fresh = parseInt = (s) => 0;\n",
+  "N1: an assignment to a base function in parentheses": "const fresh = (shared = (a) => 0);\n",
+  "N1: an assignment to a base name in parentheses": 'const fresh = (parseInt = "unsafe");\n',
+  "N1: a compound assignment inside a body": "const fresh = () => {\n  parseInt ??= 1;\n};\n",
+  "N1: a postfix increment inside a body": "function fresh() {\n  parseInt++;\n}\n",
+  "N1: a prefix decrement inside a template": "const fresh = `${--parseInt}`;\n",
+  "a block comment with a newline before a depth-0 line": "const fresh = 1 /*\n  */ parseInt = (s) => 0;\n",
+};
+for (const [what, code] of Object.entries(N1_FORMS)) {
+  test("9.0.29 #273 re-review " + what + " is never marked", { skip: !HAVE_PY }, () => {
+    const o = scan(PI_BASE, PI_BASE.replace("const TOP = 1;\n", code + "const TOP = 1;\n"));
+    assert.ok(at(o, "fresh", E).length + at(o, "fresh", R).length >= 1, JSON.stringify(o));
+    assert.deepEqual(o.src_new, [], JSON.stringify(o.defs));
+  });
+}
+
+test("9.0.29 #273 re-review N1: a member assignment and a local declaration of a base name are no assignment to it", { skip: !HAVE_PY }, () => {
+  const code = "function fresh(o) {\n  const parseInt = 1;\n  o.shared = parseInt;\n  return o;\n}\n";
+  const o = scan(PI_BASE, PI_BASE.replace("const TOP = 1;\n", code + "const TOP = 1;\n"));
+  assert.deepEqual(marked(o), reported(o, "fresh"), JSON.stringify(o));
+  assert.equal(marked(o).length, 2);
+});
+
+test("9.0.29 #273 re-review: a bare CR, U+2028 or U+2029 in the gained segment is never marked", { skip: !HAVE_PY }, () => {
+  for (const le of ["\r", "\u2028", "\u2029"]) {
+    const code = "const fresh = 1; // c" + le + "function other(s){return 0}\n";
+    const tree = SRC0.replace("const TOP = 1;\n", code + "const TOP = 1;\n");
+    let o;
+    try {
+      o = scan(SRC0, tree);
+    } catch (e) {
+      // the build may refuse the src: nothing to scan, nothing marked
+      continue;
+    }
+    assert.deepEqual(o.src_new, [], JSON.stringify(le) + ": " + JSON.stringify(o));
+  }
+});
+
+test("9.0.29 #273 re-review: a depth-0 declaration keyword after a block comment is never marked", { skip: !HAVE_PY }, () => {
+  for (const kw of ["function other(s) { return 0; }", "let other = 0"]) {
+    const o = scan(SRC0, SRC0.replace("const TOP = 1;\n", "const fresh = 1 /* c */ " + kw + "\nconst TOP = 1;\n"));
+    assert.ok(at(o, "fresh", E).length >= 1, kw + ": " + JSON.stringify(o));
+    assert.deepEqual(o.src_new, [], kw + ": " + JSON.stringify(o.defs));
+  }
+});
+
+test("9.0.29 #273 re-review: a block comment with a newline starts a line (ASI): a depth-0 line after it is never marked", { skip: !HAVE_PY }, () => {
+  const o = scan(SRC0, SRC0.replace("const TOP = 1;\n", "const fresh = 1 /*\n  */ other = 0;\nconst TOP = 1;\n"));
+  assert.ok(at(o, "fresh", E).length >= 1, JSON.stringify(o));
+  assert.deepEqual(o.src_new, [], JSON.stringify(o.defs));
+});
+
+test("9.0.29 #273 re-review: a segment that does not balance its brackets is never marked", { skip: !HAVE_PY }, () => {
+  const o = scan(SRC0, SRC0.replace("const TOP = 1;\n", "const fresh = (\n  1;\nconst TOP = 1;\n"));
+  assert.deepEqual(o.src_new, [], JSON.stringify(o));
+});
+
 test("9.0.29 #273 re-review R1: a single-binding segment with strings, a template and comments is marked", { skip: !HAVE_PY }, () => {
   const code = 'const fresh = (k) => {\n  const t = `a ${k + "}"} b, c`; // let x, y\n  return [t, \'{\', "const z"]; /* , */\n};\n';
   const o = scan(SRC0, SRC0.replace("const TOP = 1;\n", code + "const TOP = 1;\n"));

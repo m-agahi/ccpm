@@ -5427,7 +5427,11 @@ src blob at base (x != "meta"; no src blob: none) and gen_one_binding(nt[x] text
 (at, name). gen_one_binding: head [export] [async] function[*] x | class x | var|let|const x; then, skipping quote
 strings (a newline in one: False), templates (${...} nested by depth) and comments: a bare '/' False; at depth 0 a
 ',' or a var/let/const/function/class token False; ';' (any head) or the depth-0 '}' of a function/class body ends
-the statement, any later token False; a token that starts a line at depth 0 False; unclosed False. PROGRAM_KEYS,
+the statement, any later token False; a token that starts a line at depth 0 False (a block comment holding a newline
+starts a line); unclosed False; a bare CR (not of CRLF), U+2028 or U+2029 anywhere False. N1 ("Block it"): at any
+depth outside strings/templates/comments, an identifier not after '.', not right after var/let/const, followed
+(past whitespace and comments) by = (not ==, =>), >>>= **= <<= >>= &&= ||= ??= += -= *= /= %= &= |= ^= ++ --, or
+right after ++/--, that occurs as a word in the base src: False. PROGRAM_KEYS,
 PROGRAM_OUT and INFRA_SCHEMA gain src_new; buildCallerCheck halts failed when src_new is not an array of {name: string, at: string}.
 srcNewCleared(relayed, allowed): the src_new entries whose name is a whole allowed_additions.symbols entry (SYMBOL_RE;
 a dotted entry clears nothing). buildCallerFindings skips a defs entry with no mapped hit only when name and at match a
