@@ -4593,6 +4593,13 @@ for status, path, newpath in entries:
 # or removed from a dist is always reported); a
 # changed statement that declares nothing is unattributed at the dist; a view that does not build is unproven
 # (fail closed, ADR-1575)
+# 9.0.29 (yaadgaar #273): a definition a dist gains whose name has no word occurrence anywhere in the src at base
+# (not a declaration, not a use, not a comment), and whose segment provably binds that one name (gen_one_binding),
+# is still reported, and is also listed in src_new ({name, at}, the same at as its defs entry). The workflow clears such a finding only when the plan's allowed_additions.symbols
+# names it (Max's ruling on #273); the program cannot see the plan. Every other gained definition is reported
+# without a mark (a move between dists, a name the base uses: a shadowed global, a second declaration on a line).
+# A dist finding is placed at its base line when the dist holds the definition at base (the line the src scan and
+# changed_symbols cite), else at its tree line
 src_names = {n for (n, at) in defs if at.startswith(esc(GEN_SRC) + ':')}
 def gen_decl_counts(rev):
     # 8.10.2 (yaadgaar #113 PR4, review of the split): {name: count} of the column-0 declarations of the src at rev
@@ -4611,6 +4618,80 @@ def gen_decl_counts(rev):
 # (the seam stubs) can be swapped between the dists, so their dist findings always stand (fail closed)
 gen_counts = [gen_decl_counts(base), gen_decl_counts(tree)] if gen_skipped else []
 src_unique = {x for x in src_names if all(c is not None and c.get(x) == 1 for c in gen_counts)}
+# 9.0.29 (#273): the src text at base, for the word check of a gained name; None (no src): no name is marked
+_gen_base_src = gen_blob(base, GEN_SRC) if gen_skipped else None
+_gen_base_txt = None if _gen_base_src is None else _gen_base_src.decode('utf-8', 'surrogateescape')
+def gen_base_free(x):
+    # no occurrence of x in the base src as a whole word (JS identifier chars: letters, digits, _ and $)
+    return _gen_base_txt is not None and x != 'meta' and re.search(r'(?<![A-Za-z0-9_$])' + re.escape(x) + r'(?![A-Za-z0-9_$])', _gen_base_txt) is None
+# 9.0.29 (yaadgaar #273, Max's ruling "Strict allowlist"): a gained segment is marked src_new only when it passes a
+# positive token grammar (gen_one_binding). Anything the grammar does not name means no mark (fail closed)
+_GEN_DECL_KW = ('var', 'let', 'const', 'function', 'class')
+_GEN_BAD_OPS = ('++', '--', '+=', '-=', '*=', '%=', '&=', '|=', '^=', '**', '<<', '>>', '&&=', '||=', '??=')
+_GEN_BAD_IDS = {'for', 'while', 'do', 'var', 'eval', 'Function', 'constructor', 'globalThis', 'global', 'self', 'window',
+                'Reflect', 'import', 'require', 'with', '__proto__', 'prototype', 'defineProperty', 'defineProperties',
+                'setPrototypeOf', 'assign', 'arguments', 'delete'}
+_GEN_TOKEN = re.compile(r"[ \t\n]+|(?P<id>[A-Za-z_$][A-Za-z0-9_$]*)|(?P<num>[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)|(?P<str>'[^'\n]*'|\"[^\"\n]*\")"
+                        r"|(?P<p>===|!==|==|!=|=>|<=|>=|&&|\|\||\?\?|\?\.|[()\[\]{};,.?:!<>+\-*%=])")
+def gen_one_binding(text, x):
+    # True only when the gained segment provably binds x and writes nothing:
+    # 1. every char is printable ASCII, LF or tab; no backslash, '/' (no comment, regex or division) or backtick;
+    # 2. none of _GEN_BAD_OPS occurs;
+    # 3. the text tokenizes fully into identifiers, strict numbers (digits, an optional fraction and exponent; an
+    #    identifier char or '.' right after one refuses), one-line quote strings and the punctuators of _GEN_TOKEN;
+    #    a '[' right before a string refuses (a computed key such as ['constructor']);
+    # 4. a lone '=' only right after `const NAME` (the keyword not right after '.' or '?.') or `let NAME` (the keyword
+    #    first, or right after ';', '{' or '}': `let` is an identifier elsewhere in sloppy code, `if (0) let\n x = 1`);
+    # 5. no identifier of _GEN_BAD_IDS;
+    # 6. the head is [export] [async] function[*] x / class x / let|const x, and at bracket depth 0 after it: no ',', no
+    #    var/let/const/function/class, nothing after the statement ends (';', or the '}' that closes a function or
+    #    class body), no token that starts a line (an indented line that joins the segment, ASI); brackets balance
+    if any(not (' ' <= c <= '~' or c in '\n\t') or c in '\\/`' for c in text) or any(o in text for o in _GEN_BAD_OPS):
+        return False
+    toks, k, nl = [], 0, False  # (kind, text, first on its line)
+    while k < len(text):
+        m = _GEN_TOKEN.match(text, k)
+        if not m:
+            return False
+        k = m.end()
+        if m.lastgroup == 'num' and k < len(text) and (text[k].isalnum() or text[k] in '_$.'):
+            return False
+        if m.lastgroup is None:
+            nl = nl or '\n' in m.group(0)
+            continue
+        toks.append((m.lastgroup, m.group(0), nl))
+        nl = False
+    for q, (kind, t, _) in enumerate(toks):
+        if kind == 'id' and t in _GEN_BAD_IDS:
+            return False
+        if t == '[' and q + 1 < len(toks) and toks[q + 1][0] == 'str':
+            return False
+        if t == '=' and not (q >= 2 and toks[q - 1][0] == 'id' and (
+                (toks[q - 2][1] == 'const' and (q < 3 or toks[q - 3][1] not in ('.', '?.'))) or
+                (toks[q - 2][1] == 'let' and (q < 3 or toks[q - 3][1] in (';', '{', '}'))))):
+            return False
+    m = re.match(r'(?:export\s+)?(?:(?:async\s+)?function\s*\*?\s*|class\s+|(let|const)\s+)' + re.escape(x) + r'(?![A-Za-z0-9_$])', text)
+    if not m:
+        return False
+    body = not m.group(1)
+    head = sum(1 for g in _GEN_TOKEN.finditer(m.group(0)) if g.lastgroup)
+    depth, ended = 0, False
+    for kind, t, first in toks[head:]:
+        if ended or (first and depth == 0):
+            return False
+        if t in ('(', '[', '{'):
+            depth += 1
+        elif t in (')', ']', '}'):
+            depth -= 1
+            if depth < 0:
+                return False
+            ended = depth == 0 and t == '}' and body
+        elif depth == 0 and (t == ',' or (kind == 'id' and t in _GEN_DECL_KW)):
+            return False
+        elif depth == 0 and t == ';':
+            ended = True
+    return depth == 0 and (ended or not body)
+src_new = []
 for path in gen_skipped:
     name = GEN_DISTS[path][0]
     seg = []
@@ -4625,8 +4706,10 @@ for path in gen_skipped:
     for x in sorted(set(nb) | set(nt)):
         if nb.get(x, (None,))[0] == nt.get(x, (None,))[0] or (x in src_unique and x in nb and x in nt):
             continue
-        _, first, last = nt.get(x) or nb[x]
+        _, first, last = nb.get(x) or nt[x]
         defs[(x, esc(path) + ':' + str(first))] = last
+        if x in nt and x not in nb and gen_base_free(x) and gen_one_binding(nt[x][0], x):
+            src_new.append({'name': x, 'at': esc(path) + ':' + str(first)})
     tb, tt = [t for t, _ in ab], [t for t, _ in at_]
     for t, first in at_:
         if tb.count(t) < tt.count(t):
@@ -4640,6 +4723,7 @@ o = {
     'unclassified': paged('unclassified', sorted(unclassified)),
     'unattributed': paged('unattributed', sorted(unattributed)),
     'unproven': paged('unproven', sorted(unproven)),
+    'src_new': sorted(src_new, key=lambda d: (d['at'], d['name'])),
 }
 o['generated'] = paged('generated', sorted(generated))
 o['program'] = _PROG

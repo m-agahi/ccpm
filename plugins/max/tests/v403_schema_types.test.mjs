@@ -843,6 +843,13 @@ const READS = {
     "h string": ["prog:callers:auto_dont_care.*[]", 2],
   },
   buildCallerFindings: { "d.end number": "prog:changed_defs:defs[].end", "d.name string-re": "prog:changed_defs:defs[].name" },
+  // 9.0.29 (#273): the src_new entries a whole allowed_additions.symbols entry names
+  srcNewCleared: {
+    "allowed array": SP + "allowed_additions.symbols",
+    "e string": "~" + SP + "allowed_additions.symbols[]",
+    "e string-re": "~" + SP + "allowed_additions.symbols[]",
+    "relayed.src_new array": "prog:changed_defs:src_new",
+  },
   buildCallerCheck: {
     "r.defs array": "prog:changed_defs:defs",
     "x string": "prog:changed_defs:excluded[]",
@@ -851,6 +858,9 @@ const READS = {
     "d.name string": "prog:changed_defs:defs[].name",
     "d.at string": "prog:changed_defs:defs[].at",
     "d.end number": "prog:changed_defs:defs[].end",
+    "r.src_new array": "prog:changed_defs:src_new",
+    "n.name string": "prog:changed_defs:src_new[].name",
+    "n.at string": "prog:changed_defs:src_new[].at",
     "r.digest string": "prog:changed_defs:digest",
   },
   hookSurface: { "r.surface array": "prog:hook_surface:surface" },
@@ -1755,7 +1765,7 @@ test("4.0.3 1998: every result the happy run's agents return fits the schema the
 test("5.0.0 R1 (was 4.0.3 1998 preflight prompt): the role prompt asks for role_file copied from the sha256sum line; preflight asks for no role table", async () => {
   const out = await run(happy(), ARGS);
   const p = out.calls.find((c) => c.label === "role:plan-audit").prompt;
-  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.28\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.28\/roles\/plan-audit\.md with the Read tool/);
+  assert.match(p, /as one Bash call: sha256sum -- '\/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.29\/roles\/plan-audit\.md'\n2\. Read \/home\/u\/\.claude\/plugins\/cache\/mkt\/max\/9\.0\.29\/roles\/plan-audit\.md with the Read tool/);
   assert.match(p, /role_file: \{name: "plan-audit", sha256: <the hex sha256sum printed in step 1>\}, copied exactly/);
   const pre = out.calls.find((c) => c.label === "preflight").prompt;
   assert.doesNotMatch(pre, /versions|contract|agent_prompt_get/);

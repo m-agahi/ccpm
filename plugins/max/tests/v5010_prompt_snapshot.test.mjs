@@ -221,10 +221,12 @@ const SCENARIOS = {
 // and the version move (masked). Same call counts: the three plan/build pins move, probe unchanged. Checked in place:
 // with scanA null and the plain 9.0.27 n/a branch restored (every other 9.0.28 change kept), every scenario gives the
 // 9.0.27 pins.
+// 9.0.29 (yaadgaar #273): changed_defs prints src_new; its printed keys, its schema slot and INFRA_SCHEMA grow by it. Same call
+// counts: the three plan/build pins move, probe unchanged.
 const PINS = {
-  "plan then build (confirm ask)": { calls: 95, sha256: "a50fac11429b992f95bb32ea0be11f874f07d1ab7cdf71bf932eac6847b6c511" },
-  "confirm auto (gates, then build in one run)": { calls: 94, sha256: "a587de96fc192f9fa58d082f4967cad3f9b21ad4a5f4731e9e9b22190e7ac00a" },
-  "short path (one test writer)": { calls: 94, sha256: "48692bc0423c6699bd1e008ff024d2cbcd31103a308390d4ac22ad318b8bc8ce" },
+  "plan then build (confirm ask)": { calls: 95, sha256: "f159fb7657f5cd31970c29b7690c21a715af365fdf533251fd4386fcece7502d" },
+  "confirm auto (gates, then build in one run)": { calls: 94, sha256: "6fef7564bfdbc11dce8f166d6987d294d95adb8861450a0fbfb1e364ed0bcc6f" },
+  "short path (one test writer)": { calls: 94, sha256: "0e6a49ba63caf730092aa40cac6bd80ac0de344f616b6b3de362b581fbd72acb" },
   "probe": { calls: 3, sha256: "f83cb896b9e18f141129dca80c61a22bae6351910e410a9b1757227316868249" },
 };
 

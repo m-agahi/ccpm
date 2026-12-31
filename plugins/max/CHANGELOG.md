@@ -1,5 +1,66 @@
 # Changelog
 
+## [9.0.29] - 2026-12-28
+
+### Fixed
+
+The build caller check stopped a build as `callers` after the code judge approved it, on dist findings the plan had
+accounted for (yaadgaar `#273`). Both fixes touch the dist compare of `changed_defs.py` (8.10.0, 8.10.2, yaadgaar
+`#113`). No finding is dropped by the program, and a finding clears only by Max's ruling below (ADR-1822).
+
+- A new src definition in a dist clears only by the plan's allowlist (Max's ruling "Allowlist"). A new column-0
+  definition in `plugins/max/src/build-engine.js` is an addition, so the src scan does not report it. Its copy in each
+  dist is still reported as a definition the dist gains. A plan cannot map an addition. The finding clears only when
+  BOTH hold:
+  1. its name has no word occurrence anywhere in the src at the base (no declaration, use or comment);
+  2. its name is a whole entry of the plan's `allowed_additions.symbols` (a dotted entry such as `TABLE.fx` clears
+     nothing).
+  - `changed_defs.py` cannot see the plan. It keeps the `defs` entry and also lists it in a new output key,
+    `src_new` (`{name, at}`), when (1) holds and the gained segment passes a positive token grammar (Max's ruling
+    "Strict allowlist"). Anything the grammar does not name means no mark (fail closed):
+    1. every char is printable ASCII (0x20-0x7E), LF or tab; no `\`, no `/` (so no comments, regex or division) and
+       no backtick (no template);
+    2. none of `++ -- += -= *= %= &= |= ^= ** << >> &&= ||= ??=` occurs;
+    3. the text tokenizes fully into identifiers, strict numbers, one-line quote strings (`'...'` or `"..."`) and
+       the punctuators `=== !== == != => <= >= && || ?? ?. ( ) [ ] { } ; , . ? : ! < > + - * % =`. A number is
+       `[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?`, and an identifier char or `.` right after it means no mark (so
+       `0..constructor` and `0x1f` never mark). A `[` whose next token is a string means no mark (a computed key
+       such as `['constructor']` or `[]['constr' + 'uctor']`);
+    4. a lone `=` appears only right after `const NAME` or `let NAME`. No `.` or `?.` may stand right before
+       `const`. A `let` must be the first token or stand right after `;`, `{` or `}`: elsewhere, sloppy code reads
+       `let` as an identifier, and `if (0) let` followed by a new line `shared = ...` writes `shared` (ASI);
+    5. none of these identifiers occurs: `for`, `while`, `do`, `var`, `eval`, `Function`, `constructor`,
+       `globalThis`, `global`, `self`, `window`, `Reflect`, `import`, `require`, `with`, `__proto__`, `prototype`,
+       `defineProperty`, `defineProperties`, `setPrototypeOf`, `assign`, `arguments`, `delete`;
+    6. the head is `[export] [async] function[*] NAME`, `class NAME` or `let|const NAME`; after it, at bracket depth
+       0: no `,`, no `var`/`let`/`const`/`function`/`class`, nothing after the statement ends (`;`, or the `}` that
+       closes a function or class body), and no token that starts a line; the brackets balance.
+  - So the segment makes no assignment at all except `const`/`let` declarations of new locals: module bindings
+    are covered. Writes to properties of the global object are closed best-effort only, by the identifier list of
+    rule 5. Calls and method calls on base objects still clear, such as `TABLE.list.push(x)` or `shared(x)`:
+    module state can change through properties and calls, never through a binding write. The rules replace the
+    denylist scans of review rounds R1 and N1.
+  - `src_new` is in `PROGRAM_KEYS`, `PROGRAM_OUT`, `INFRA_SCHEMA` and the printed keys, and the digest covers it; a
+    relay without it fails.
+  - `buildCallerCheck` clears a `defs` entry only when `src_new` lists the same name and `at`, and the sealed plan
+    facts' `allowed_additions.symbols` names it. The gate log names each cleared entry.
+  - These still stop: a name the base src holds (a shadowed global such as `parseInt`, a second declaration on a
+    base line, a plain reference such as `const f = name;`), a new name the plan does not list (a side-effect
+    `const`), a gained segment that binds more names (`const fresh = 1, parseInt = ...`, also over two lines, or an
+    indented declaration that joins it), a gained segment with any assignment or update
+    (`const fresh = parseInt = ...`, destructuring, `for ... of`/`in`, `(x)++`, `o.p = ...`, `let a = 1; a = 2;`), `eval`, `Object.assign`,
+    a constructor chain, a template, a regex or a comment, a move between dists, a new same-named pair, a swapped
+    seam-stub pair, a removal, and a dist-only edit or hand-added dist definition (the dist is no longer fresh, so
+    it is scanned as a normal file).
+- A dist finding names the base line. The dist compare named a definition the dist holds at both ends by its tree
+  line. The src scan and `changed_symbols` cite base lines, so a mapped dist definition read "mapped only elsewhere"
+  once an addition above it moved its lines. This hit the seam stub `buildFromRef`: it has two src declarations, so
+  its dist finding stands by the 8.10.2 rule, and the plan mapped it at its base line. The finding now names the base
+  line; a definition the dist gains keeps its tree line. The finding still fires; it is now mappable.
+- Not changed: a Python module-level block replaced after a one-line assignment still names that assignment
+  (8.9.33, yaadgaar `#174`). The real stop of `#273` keeps `mode (plugins/max/scripts/plan_hash.py:111)` for this
+  reason: the plan changed the `if` block under `mode` and did not map `mode` (follow-up yaadgaar `#274`).
+
 ## [9.0.28] - 2026-12-28
 
 ### Added

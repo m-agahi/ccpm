@@ -5416,3 +5416,29 @@ buildFromRef: probeNa = !wrapsTools && "wraps_tools" in pf; then state.gates.too
 not in GATE_STATUS) and gate "gate tool_probe: n/a (...)"; gatesNotRun skips a gate whose round status is n/a.
 fleetSize.est_agents += 2 * (max(0, floor(est_rounds)) + 1) when planFacts.wraps_tools (est_rounds not a number: 1).
 ```
+
+### 9.0.29 (yaadgaar #273)
+
+```text
+changed_defs.py dist compare (gen_skipped): every rule of 8.10.0/8.10.2 unchanged (a gained or removed dist name is
+always a defs entry). A finding's (first, last): nb.get(x) or nt[x] (was nt.get(x) or nb[x]). New key src_new:
+[{name, at}] for each gained name (x in nt, not in nb) with no match of (?<![A-Za-z0-9_$])x(?![A-Za-z0-9_$]) in the
+src blob at base (x != "meta"; no src blob: none) and gen_one_binding(nt[x] text, x), at = its defs at; sorted by
+(at, name). gen_one_binding (Max's ruling "Strict allowlist"; replaces the R1/N1 denylist scans): False unless
+(1) every char is 0x20-0x7E, LF or tab, and none is \ / or backtick; (2) none of ++ -- += -= *= %= &= |= ^= ** << >>
+&&= ||= ??= occurs; (3) _GEN_TOKEN tokenizes the whole text: whitespace [ \t\n], identifiers, numbers
+[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)? (an identifier char or '.' right after one: False), '...' / "..." on one line,
+punctuators === !== == != => <= >= && || ?? ?. ( ) [ ] { } ; , . ? : ! < > + - * % =; a '[' token whose next token
+is a string: False; (4) each '=' token has an identifier right before it and, before that, const (the token before
+const not . or ?.) or let (let the first token, or the token before let one of ; { }); (5) no identifier of
+_GEN_BAD_IDS (for while do var eval Function constructor globalThis global self window Reflect import require with
+__proto__ prototype defineProperty defineProperties setPrototypeOf assign arguments delete);
+(6) the head regex matches ([export] [async] function[*] x | class x | let|const x), and over the tokens after the
+head: a token after the statement ended (';' at depth 0, or the depth-0 '}' of a function/class body), or the first
+token of a line at depth 0, is False; at depth 0 ',' or var/let/const/function/class is False; depth < 0 False;
+the end needs depth 0 (and an end for a function/class head). Module bindings are covered; global-object property
+writes are closed best-effort only (rule 5). Calls and method calls on base objects still clear.
+srcNewCleared(relayed, allowed): the src_new entries whose name is a whole allowed_additions.symbols entry (SYMBOL_RE;
+a dotted entry clears nothing). buildCallerFindings skips a defs entry with no mapped hit only when name and at match a
+cleared entry; buildCallerCheck logs each. Call site: allowed = planFacts.allowed_additions.symbols (sealed facts).
+```

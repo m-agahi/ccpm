@@ -412,7 +412,7 @@ test("8.9.33 (#174): the unproven key is printed, typed and digested in the chan
   const out = await run(happy(), ARGS);
   assert.equal(out.result.status, "ok", out.result.reason);
   const c = call(out, "infra:surfaces:r1");
-  assert.match(c.prompt, /\{defs, excluded, unclassified, unattributed, unproven, generated, program, digest\}/);
+  assert.match(c.prompt, /\{defs, excluded, unclassified, unattributed, unproven, generated, src_new, program, digest\}/);
   const schema = JSON.stringify(c.opts.schema);
   assert.match(schema, /"unproven":\{"type":"array"/);
   // a relay that drops the key halts; one that drops an entry fails the digest
