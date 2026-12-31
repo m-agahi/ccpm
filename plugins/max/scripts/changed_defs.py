@@ -4630,15 +4630,18 @@ _GEN_DECL_KW = ('var', 'let', 'const', 'function', 'class')
 _GEN_BAD_OPS = ('++', '--', '+=', '-=', '*=', '%=', '&=', '|=', '^=', '**', '<<', '>>', '&&=', '||=', '??=')
 _GEN_BAD_IDS = {'for', 'while', 'do', 'var', 'eval', 'Function', 'constructor', 'globalThis', 'global', 'self', 'window',
                 'Reflect', 'import', 'require', 'with', '__proto__', 'prototype', 'defineProperty', 'defineProperties',
-                'setPrototypeOf', 'assign', 'arguments'}
-_GEN_TOKEN = re.compile(r"[ \t\n]+|(?P<id>[A-Za-z_$][A-Za-z0-9_$]*)|(?P<num>[0-9][A-Za-z0-9_.]*)|(?P<str>'[^'\n]*'|\"[^\"\n]*\")"
+                'setPrototypeOf', 'assign', 'arguments', 'delete'}
+_GEN_TOKEN = re.compile(r"[ \t\n]+|(?P<id>[A-Za-z_$][A-Za-z0-9_$]*)|(?P<num>[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)|(?P<str>'[^'\n]*'|\"[^\"\n]*\")"
                         r"|(?P<p>===|!==|==|!=|=>|<=|>=|&&|\|\||\?\?|\?\.|[()\[\]{};,.?:!<>+\-*%=])")
 def gen_one_binding(text, x):
     # True only when the gained segment provably binds x and writes nothing:
     # 1. every char is printable ASCII, LF or tab; no backslash, '/' (no comment, regex or division) or backtick;
     # 2. none of _GEN_BAD_OPS occurs;
-    # 3. the text tokenizes fully into identifiers, numbers, one-line quote strings and the punctuators of _GEN_TOKEN;
-    # 4. a lone '=' only right after `const NAME` or `let NAME`, the keyword not right after '.' or '?.';
+    # 3. the text tokenizes fully into identifiers, strict numbers (digits, an optional fraction and exponent; an
+    #    identifier char or '.' right after one refuses), one-line quote strings and the punctuators of _GEN_TOKEN;
+    #    a '[' right before a string refuses (a computed key such as ['constructor']);
+    # 4. a lone '=' only right after `const NAME` (the keyword not right after '.' or '?.') or `let NAME` (the keyword
+    #    first, or right after ';', '{' or '}': `let` is an identifier elsewhere in sloppy code, `if (0) let\n x = 1`);
     # 5. no identifier of _GEN_BAD_IDS;
     # 6. the head is [export] [async] function[*] x / class x / let|const x, and at bracket depth 0 after it: no ',', no
     #    var/let/const/function/class, nothing after the statement ends (';', or the '}' that closes a function or
@@ -4651,6 +4654,8 @@ def gen_one_binding(text, x):
         if not m:
             return False
         k = m.end()
+        if m.lastgroup == 'num' and k < len(text) and (text[k].isalnum() or text[k] in '_$.'):
+            return False
         if m.lastgroup is None:
             nl = nl or '\n' in m.group(0)
             continue
@@ -4659,7 +4664,11 @@ def gen_one_binding(text, x):
     for q, (kind, t, _) in enumerate(toks):
         if kind == 'id' and t in _GEN_BAD_IDS:
             return False
-        if t == '=' and not (q >= 2 and toks[q - 2][1] in ('const', 'let') and toks[q - 1][0] == 'id' and (q < 3 or toks[q - 3][1] not in ('.', '?.'))):
+        if t == '[' and q + 1 < len(toks) and toks[q + 1][0] == 'str':
+            return False
+        if t == '=' and not (q >= 2 and toks[q - 1][0] == 'id' and (
+                (toks[q - 2][1] == 'const' and (q < 3 or toks[q - 3][1] not in ('.', '?.'))) or
+                (toks[q - 2][1] == 'let' and (q < 3 or toks[q - 3][1] in (';', '{', '}'))))):
             return False
     m = re.match(r'(?:export\s+)?(?:(?:async\s+)?function\s*\*?\s*|class\s+|(let|const)\s+)' + re.escape(x) + r'(?![A-Za-z0-9_$])', text)
     if not m:

@@ -372,6 +372,14 @@ const GRAMMAR_FORMS = {
   "rule 6: a call after the statement ends": "const fresh = 1; parseInt(2);\n",
   "rule 6: a call on a joined line (ASI)": "const fresh = 1\n  parseInt(2)\n",
   "rule 6: a bracket that closes before it opens": "const fresh = xs) + (xs;\n",
+  // round 6
+  "S1: `let` as an identifier after if, then ASI": "const fresh = (() => {\n  if (0) let\n  shared = (a) => 0;\n  return 1;\n})();\n",
+  "S1: `let` as an identifier after else, then ASI": "const fresh = (() => {\n  if (1) {} else let\n  shared = (a) => 0;\n  return 1;\n})();\n",
+  "S2: a number that swallows a member chain": fn('0..constructor.constructor("return 1")();'),
+  "S2: a number followed by an identifier char": fn("const v = 0x1f;"),
+  "a computed string key": fn("const v = [][\"constr\" + \"uctor\"];"),
+  "a computed string key in an array literal": fn("const v = o[\'constructor\'];"),
+  "delete": fn("delete o.p;"),
 };
 for (const [what, code] of Object.entries(GRAMMAR_FORMS)) {
   test("9.0.29 #273 strict allowlist: " + what + " is never marked", { skip: !HAVE_PY }, () => {
@@ -389,6 +397,13 @@ for (const [what, code] of Object.entries(GRAMMAR_FORMS)) {
 
 test("9.0.29 #273 strict allowlist: a simple new function with only const locals is marked at both dists", { skip: !HAVE_PY }, () => {
   const code = 'function fresh(xs) {\n  const n = xs.length;\n  const ok = n === 1 && typeof xs[0] === "string";\n  return ok ? xs[0] : "";\n}\n';
+  const o = scan(W_BASE, W_BASE.replace("const TOP = 1;\n", code + "const TOP = 1;\n"));
+  assert.deepEqual(marked(o), reported(o, "fresh"), JSON.stringify(o));
+  assert.equal(marked(o).length, 2);
+});
+
+test("9.0.29 #273 strict allowlist: a let local after '{' or ';' and a decimal number are marked", { skip: !HAVE_PY }, () => {
+  const code = "function fresh(xs) {\n  let n = xs.length + 1.5e2;\n  let m = n; return [m, 0.5];\n}\n";
   const o = scan(W_BASE, W_BASE.replace("const TOP = 1;\n", code + "const TOP = 1;\n"));
   assert.deepEqual(marked(o), reported(o, "fresh"), JSON.stringify(o));
   assert.equal(marked(o).length, 2);

@@ -21,19 +21,25 @@ accounted for (yaadgaar `#273`). Both fixes touch the dist compare of `changed_d
     1. every char is printable ASCII (0x20-0x7E), LF or tab; no `\`, no `/` (so no comments, regex or division) and
        no backtick (no template);
     2. none of `++ -- += -= *= %= &= |= ^= ** << >> &&= ||= ??=` occurs;
-    3. the text tokenizes fully into identifiers, numbers, one-line quote strings (`'...'` or `"..."`) and the
-       punctuators `=== !== == != => <= >= && || ?? ?. ( ) [ ] { } ; , . ? : ! < > + - * % =`;
-    4. a lone `=` appears only right after `const NAME` or `let NAME`, with no `.` or `?.` right before the keyword;
+    3. the text tokenizes fully into identifiers, strict numbers, one-line quote strings (`'...'` or `"..."`) and
+       the punctuators `=== !== == != => <= >= && || ?? ?. ( ) [ ] { } ; , . ? : ! < > + - * % =`. A number is
+       `[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?`, and an identifier char or `.` right after it means no mark (so
+       `0..constructor` and `0x1f` never mark). A `[` whose next token is a string means no mark (a computed key
+       such as `['constructor']` or `[]['constr' + 'uctor']`);
+    4. a lone `=` appears only right after `const NAME` or `let NAME`. No `.` or `?.` may stand right before
+       `const`. A `let` must be the first token or stand right after `;`, `{` or `}`: elsewhere, sloppy code reads
+       `let` as an identifier, and `if (0) let` followed by a new line `shared = ...` writes `shared` (ASI);
     5. none of these identifiers occurs: `for`, `while`, `do`, `var`, `eval`, `Function`, `constructor`,
        `globalThis`, `global`, `self`, `window`, `Reflect`, `import`, `require`, `with`, `__proto__`, `prototype`,
-       `defineProperty`, `defineProperties`, `setPrototypeOf`, `assign`, `arguments`;
+       `defineProperty`, `defineProperties`, `setPrototypeOf`, `assign`, `arguments`, `delete`;
     6. the head is `[export] [async] function[*] NAME`, `class NAME` or `let|const NAME`; after it, at bracket depth
        0: no `,`, no `var`/`let`/`const`/`function`/`class`, nothing after the statement ends (`;`, or the `}` that
        closes a function or class body), and no token that starts a line; the brackets balance.
   - So the segment makes no assignment at all except `const`/`let` declarations of new locals: module bindings
     are covered. Writes to properties of the global object are closed best-effort only, by the identifier list of
-    rule 5 (a method call on a base object, such as `TABLE.list.push(x)`, is not a write the grammar sees). The
-    rules replace the denylist scans of review rounds R1 and N1.
+    rule 5. Calls and method calls on base objects still clear, such as `TABLE.list.push(x)` or `shared(x)`:
+    module state can change through properties and calls, never through a binding write. The rules replace the
+    denylist scans of review rounds R1 and N1.
   - `src_new` is in `PROGRAM_KEYS`, `PROGRAM_OUT`, `INFRA_SCHEMA` and the printed keys, and the digest covers it; a
     relay without it fails.
   - `buildCallerCheck` clears a `defs` entry only when `src_new` lists the same name and `at`, and the sealed plan
