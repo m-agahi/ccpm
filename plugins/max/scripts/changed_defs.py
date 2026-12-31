@@ -4624,158 +4624,64 @@ _gen_base_txt = None if _gen_base_src is None else _gen_base_src.decode('utf-8',
 def gen_base_free(x):
     # no occurrence of x in the base src as a whole word (JS identifier chars: letters, digits, _ and $)
     return _gen_base_txt is not None and x != 'meta' and re.search(r'(?<![A-Za-z0-9_$])' + re.escape(x) + r'(?![A-Za-z0-9_$])', _gen_base_txt) is None
+# 9.0.29 (yaadgaar #273, Max's ruling "Strict allowlist"): a gained segment is marked src_new only when it passes a
+# positive token grammar (gen_one_binding). Anything the grammar does not name means no mark (fail closed)
 _GEN_DECL_KW = ('var', 'let', 'const', 'function', 'class')
-_GEN_ASSIGN_OPS = ('>>>=', '**=', '<<=', '>>=', '&&=', '||=', '??=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '++', '--')
-def gen_base_word(x):
-    # x occurs as a whole word in the base src
-    return _gen_base_txt is not None and re.search(r'(?<![A-Za-z0-9_$])' + re.escape(x) + r'(?![A-Za-z0-9_$])', _gen_base_txt) is not None
+_GEN_BAD_OPS = ('++', '--', '+=', '-=', '*=', '%=', '&=', '|=', '^=', '**', '<<', '>>', '&&=', '||=', '??=')
+_GEN_BAD_IDS = {'for', 'while', 'do', 'var', 'eval', 'Function', 'constructor', 'globalThis', 'global', 'self', 'window',
+                'Reflect', 'import', 'require', 'with', '__proto__', 'prototype', 'defineProperty', 'defineProperties',
+                'setPrototypeOf', 'assign', 'arguments'}
+_GEN_TOKEN = re.compile(r"[ \t\n]+|(?P<id>[A-Za-z_$][A-Za-z0-9_$]*)|(?P<num>[0-9][A-Za-z0-9_.]*)|(?P<str>'[^'\n]*'|\"[^\"\n]*\")"
+                        r"|(?P<p>===|!==|==|!=|=>|<=|>=|&&|\|\||\?\?|\?\.|[()\[\]{};,.?:!<>+\-*%=])")
 def gen_one_binding(text, x):
-    # 9.0.29 (re-review R1 of #273): True only when the gained segment provably binds x and nothing else. The head is
-    # [export] [async] function[*] x / class x / var|let|const x. Then, outside strings, templates and comments, at
-    # bracket depth 0: no ',', no var/let/const/function/class, nothing after the statement ends (a ';', or the '}'
-    # that closes a function or class body), and no line that starts at depth 0 (an indented line, or a line after a
-    # block comment that holds a newline, that joins the segment; ASI). A bare '/' (regex or division), a newline in
-    # a quote string, a bare CR, U+2028 or U+2029 (line ends to JS, as the src scan), or a segment that does not close
-    # is undecidable: False (fail closed, never marked).
-    # 9.0.29 (N1, Max's ruling "Block it"): at any depth, a bare identifier (no '.' before it) that is assigned (=, a
-    # compound assignment, prefix or postfix ++ / --) and occurs as a word in the base src: False (a false stop on a
-    # local shadow is accepted). An identifier right after var, let or const is declared, not assigned: a declaration
-    # binds a new local (at depth 0 those keywords are refused above), so it never writes a name of the base
-    if '\r' in text.replace('\r\n', '\n') or ' ' in text or ' ' in text:
+    # True only when the gained segment provably binds x and writes nothing:
+    # 1. every char is printable ASCII, LF or tab; no backslash, '/' (no comment, regex or division) or backtick;
+    # 2. none of _GEN_BAD_OPS occurs;
+    # 3. the text tokenizes fully into identifiers, numbers, one-line quote strings and the punctuators of _GEN_TOKEN;
+    # 4. a lone '=' only right after `const NAME` or `let NAME`, the keyword not right after '.' or '?.';
+    # 5. no identifier of _GEN_BAD_IDS;
+    # 6. the head is [export] [async] function[*] x / class x / let|const x, and at bracket depth 0 after it: no ',', no
+    #    var/let/const/function/class, nothing after the statement ends (';', or the '}' that closes a function or
+    #    class body), no token that starts a line (an indented line that joins the segment, ASI); brackets balance
+    if any(not (' ' <= c <= '~' or c in '\n\t') or c in '\\/`' for c in text) or any(o in text for o in _GEN_BAD_OPS):
         return False
-    m = re.match(r'(?:export\s+)?(?:(?:async\s+)?function\s*\*?\s*|class\s+|(var|let|const)\s+)' + re.escape(x) + r'(?![A-Za-z0-9_$])', text)
+    toks, k, nl = [], 0, False  # (kind, text, first on its line)
+    while k < len(text):
+        m = _GEN_TOKEN.match(text, k)
+        if not m:
+            return False
+        k = m.end()
+        if m.lastgroup is None:
+            nl = nl or '\n' in m.group(0)
+            continue
+        toks.append((m.lastgroup, m.group(0), nl))
+        nl = False
+    for q, (kind, t, _) in enumerate(toks):
+        if kind == 'id' and t in _GEN_BAD_IDS:
+            return False
+        if t == '=' and not (q >= 2 and toks[q - 2][1] in ('const', 'let') and toks[q - 1][0] == 'id' and (q < 3 or toks[q - 3][1] not in ('.', '?.'))):
+            return False
+    m = re.match(r'(?:export\s+)?(?:(?:async\s+)?function\s*\*?\s*|class\s+|(let|const)\s+)' + re.escape(x) + r'(?![A-Za-z0-9_$])', text)
     if not m:
         return False
     body = not m.group(1)
-    i, n, depth, ended = m.end(), len(text), 0, False
-    tpl = []  # one entry per open ${...}: the depth its } returns to
-    line_start = False
-    prev = ' '  # the last two significant characters before i (outside strings, templates and comments)
-    decl = False  # the token before i is var, let or const: the identifier at i is declared there, not assigned
-    def skip(k):
-        # past whitespace and comments; None when a block comment does not close
-        while k < n:
-            if text[k] in ' \t\r\n':
-                k += 1
-            elif text.startswith('//', k):
-                e = text.find('\n', k)
-                k = n if e < 0 else e
-            elif text.startswith('/*', k):
-                e = text.find('*/', k + 2)
-                if e < 0:
-                    return None
-                k = e + 2
-            else:
-                break
-        return k
-    def assigned(k):
-        # the code at k (after an identifier) assigns it
-        k = skip(k)
-        if k is None:
-            return True
-        if any(text.startswith(op, k) for op in _GEN_ASSIGN_OPS):
-            return True
-        return text.startswith('=', k) and not text.startswith('==', k) and not text.startswith('=>', k)
-    while i < n:
-        c = text[i]
-        if c == '\n':
-            line_start = True
-            i += 1
-            continue
-        if c in ' \t\r':
-            i += 1
-            continue
-        if text.startswith('//', i):
-            j = text.find('\n', i)
-            i = n if j < 0 else j
-            continue
-        if text.startswith('/*', i):
-            j = text.find('*/', i + 2)
-            if j < 0:
-                return False
-            if '\n' in text[i:j]:
-                line_start = True
-            i = j + 2
-            continue
-        if line_start:
-            line_start = False
-            if depth == 0:
-                return False
-        if c == '/':
+    head = sum(1 for g in _GEN_TOKEN.finditer(m.group(0)) if g.lastgroup)
+    depth, ended = 0, False
+    for kind, t, first in toks[head:]:
+        if ended or (first and depth == 0):
             return False
-        if ended:
-            return False
-        if c in '\'"':
-            j = i + 1
-            while j < n and text[j] != c:
-                if text[j] == '\n':
-                    return False
-                j += 2 if text[j] == '\\' else 1
-            if j >= n:
-                return False
-            i = j + 1
-            prev = (prev + c)[-2:]
-            decl = False
-            continue
-        if c == '`' or (c == '}' and tpl and tpl[-1] == depth):
-            # a template literal, or the rest of one after its ${...}
-            if c == '}':
-                tpl.pop()
-            j = i + 1
-            while j < n and text[j] != '`' and not text.startswith('${', j):
-                j += 2 if text[j] == '\\' else 1
-            if j >= n:
-                return False
-            decl = False
-            if text[j] == '`':
-                i = j + 1
-                prev = (prev + '`')[-2:]
-            else:
-                tpl.append(depth)
-                i = j + 2
-                prev = (prev + '{')[-2:]
-            continue
-        if c in '([{':
+        if t in ('(', '[', '{'):
             depth += 1
-            i += 1
-            prev = (prev + c)[-2:]
-            decl = False
-            continue
-        if c in ')]}':
+        elif t in (')', ']', '}'):
             depth -= 1
             if depth < 0:
                 return False
-            if depth == 0 and c == '}' and body and not tpl:
-                ended = True
-            i += 1
-            prev = (prev + c)[-2:]
-            decl = False
-            continue
-        if depth == 0 and not tpl and c == ',':
+            ended = depth == 0 and t == '}' and body
+        elif depth == 0 and (t == ',' or (kind == 'id' and t in _GEN_DECL_KW)):
             return False
-        if depth == 0 and not tpl and c == ';':
+        elif depth == 0 and t == ';':
             ended = True
-            i += 1
-            prev = (prev + c)[-2:]
-            decl = False
-            continue
-        if c.isalpha() or c in '_$':
-            j = i
-            while j < n and (text[j].isalnum() or text[j] in '_$'):
-                j += 1
-            w = text[i:j]
-            if depth == 0 and not tpl and w in _GEN_DECL_KW:
-                return False
-            if not decl and prev[-1] != '.' and (prev in ('++', '--') or assigned(j)) and gen_base_word(w):
-                return False
-            decl = w in ('var', 'let', 'const')
-            i = j
-            prev = (prev + 'a')[-2:]
-            continue
-        decl = False
-        i += 1
-        prev = (prev + c)[-2:]
-    return depth == 0 and not tpl and (ended or not body)
+    return depth == 0 and (ended or not body)
 src_new = []
 for path in gen_skipped:
     name = GEN_DISTS[path][0]

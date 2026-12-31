@@ -5424,15 +5424,18 @@ changed_defs.py dist compare (gen_skipped): every rule of 8.10.0/8.10.2 unchange
 always a defs entry). A finding's (first, last): nb.get(x) or nt[x] (was nt.get(x) or nb[x]). New key src_new:
 [{name, at}] for each gained name (x in nt, not in nb) with no match of (?<![A-Za-z0-9_$])x(?![A-Za-z0-9_$]) in the
 src blob at base (x != "meta"; no src blob: none) and gen_one_binding(nt[x] text, x), at = its defs at; sorted by
-(at, name). gen_one_binding: head [export] [async] function[*] x | class x | var|let|const x; then, skipping quote
-strings (a newline in one: False), templates (${...} nested by depth) and comments: a bare '/' False; at depth 0 a
-',' or a var/let/const/function/class token False; ';' (any head) or the depth-0 '}' of a function/class body ends
-the statement, any later token False; a token that starts a line at depth 0 False (a block comment holding a newline
-starts a line); unclosed False; a bare CR (not of CRLF), U+2028 or U+2029 anywhere False. N1 ("Block it"): at any
-depth outside strings/templates/comments, an identifier not after '.', not right after var/let/const, followed
-(past whitespace and comments) by = (not ==, =>), >>>= **= <<= >>= &&= ||= ??= += -= *= /= %= &= |= ^= ++ --, or
-right after ++/--, that occurs as a word in the base src: False. PROGRAM_KEYS,
-PROGRAM_OUT and INFRA_SCHEMA gain src_new; buildCallerCheck halts failed when src_new is not an array of {name: string, at: string}.
+(at, name). gen_one_binding (Max's ruling "Strict allowlist"; replaces the R1/N1 denylist scans): False unless
+(1) every char is 0x20-0x7E, LF or tab, and none is \ / or backtick; (2) none of ++ -- += -= *= %= &= |= ^= ** << >>
+&&= ||= ??= occurs; (3) _GEN_TOKEN tokenizes the whole text: whitespace [ \t\n], identifiers, numbers [0-9][\w.]*,
+'...' / "..." on one line, punctuators === !== == != => <= >= && || ?? ?. ( ) [ ] { } ; , . ? : ! < > + - * % =;
+(4) each '=' token has const|let, then an identifier, right before it, and the token before the keyword is not . or
+?.; (5) no identifier of _GEN_BAD_IDS (for while do var eval Function constructor globalThis global self window
+Reflect import require with __proto__ prototype defineProperty defineProperties setPrototypeOf assign arguments);
+(6) the head regex matches ([export] [async] function[*] x | class x | let|const x), and over the tokens after the
+head: a token after the statement ended (';' at depth 0, or the depth-0 '}' of a function/class body), or the first
+token of a line at depth 0, is False; at depth 0 ',' or var/let/const/function/class is False; depth < 0 False;
+the end needs depth 0 (and an end for a function/class head). Module bindings are covered; global-object property
+writes are closed best-effort only (rule 5).
 srcNewCleared(relayed, allowed): the src_new entries whose name is a whole allowed_additions.symbols entry (SYMBOL_RE;
 a dotted entry clears nothing). buildCallerFindings skips a defs entry with no mapped hit only when name and at match a
 cleared entry; buildCallerCheck logs each. Call site: allowed = planFacts.allowed_additions.symbols (sealed facts).

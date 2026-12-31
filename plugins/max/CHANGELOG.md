@@ -16,25 +16,36 @@ accounted for (yaadgaar `#273`). Both fixes touch the dist compare of `changed_d
   2. its name is a whole entry of the plan's `allowed_additions.symbols` (a dotted entry such as `TABLE.fx` clears
      nothing).
   - `changed_defs.py` cannot see the plan. It keeps the `defs` entry and also lists it in a new output key,
-    `src_new` (`{name, at}`), when (1) holds and the gained segment provably binds that one name: outside strings,
-    templates and comments, at bracket depth 0, no `,`, no `var`/`let`/`const`/`function`/`class`, nothing after the
-    statement ends, and no continuation line that starts at depth 0 (a block comment that holds a newline starts a
-    line). A bare `/` (regex or division), a bare CR, U+2028 or U+2029 (as the src scan), or a segment the scan
-    cannot parse is never marked (fail closed).
-  - Max's ruling "Block it" (review N1): anywhere in the segment, at any depth, a bare identifier (no `.` before
-    it) that is assigned (`=` but not `==`/`===`/`=>`, a compound assignment such as `+=` or `??=`, prefix or
-    postfix `++`/`--`) and occurs as a word in the src at the base means no mark. A false stop on a local shadow is
-    accepted. An identifier right after `var`/`let`/`const` is a declaration of a new local, not an assignment
-    (those keywords at depth 0 already mean no mark). `src_new` is in `PROGRAM_KEYS`, `PROGRAM_OUT`, `INFRA_SCHEMA` and the printed keys,
-    and the digest covers it; a relay without it fails.
+    `src_new` (`{name, at}`), when (1) holds and the gained segment passes a positive token grammar (Max's ruling
+    "Strict allowlist"). Anything the grammar does not name means no mark (fail closed):
+    1. every char is printable ASCII (0x20-0x7E), LF or tab; no `\`, no `/` (so no comments, regex or division) and
+       no backtick (no template);
+    2. none of `++ -- += -= *= %= &= |= ^= ** << >> &&= ||= ??=` occurs;
+    3. the text tokenizes fully into identifiers, numbers, one-line quote strings (`'...'` or `"..."`) and the
+       punctuators `=== !== == != => <= >= && || ?? ?. ( ) [ ] { } ; , . ? : ! < > + - * % =`;
+    4. a lone `=` appears only right after `const NAME` or `let NAME`, with no `.` or `?.` right before the keyword;
+    5. none of these identifiers occurs: `for`, `while`, `do`, `var`, `eval`, `Function`, `constructor`,
+       `globalThis`, `global`, `self`, `window`, `Reflect`, `import`, `require`, `with`, `__proto__`, `prototype`,
+       `defineProperty`, `defineProperties`, `setPrototypeOf`, `assign`, `arguments`;
+    6. the head is `[export] [async] function[*] NAME`, `class NAME` or `let|const NAME`; after it, at bracket depth
+       0: no `,`, no `var`/`let`/`const`/`function`/`class`, nothing after the statement ends (`;`, or the `}` that
+       closes a function or class body), and no token that starts a line; the brackets balance.
+  - So the segment makes no assignment at all except `const`/`let` declarations of new locals: module bindings
+    are covered. Writes to properties of the global object are closed best-effort only, by the identifier list of
+    rule 5 (a method call on a base object, such as `TABLE.list.push(x)`, is not a write the grammar sees). The
+    rules replace the denylist scans of review rounds R1 and N1.
+  - `src_new` is in `PROGRAM_KEYS`, `PROGRAM_OUT`, `INFRA_SCHEMA` and the printed keys, and the digest covers it; a
+    relay without it fails.
   - `buildCallerCheck` clears a `defs` entry only when `src_new` lists the same name and `at`, and the sealed plan
     facts' `allowed_additions.symbols` names it. The gate log names each cleared entry.
   - These still stop: a name the base src holds (a shadowed global such as `parseInt`, a second declaration on a
     base line, a plain reference such as `const f = name;`), a new name the plan does not list (a side-effect
     `const`), a gained segment that binds more names (`const fresh = 1, parseInt = ...`, also over two lines, or an
-    indented declaration that joins it), a gained segment that assigns a base name (`const fresh = parseInt = ...`,
-    `const fresh = (shared = ...)`), a move between dists, a new same-named pair, a swapped seam-stub pair, a removal, and a dist-only edit or hand-added dist definition (the dist is no
-    longer fresh, so it is scanned as a normal file).
+    indented declaration that joins it), a gained segment with any assignment or update
+    (`const fresh = parseInt = ...`, destructuring, `for ... of`/`in`, `(x)++`, `o.p = ...`, `let a = 1; a = 2;`), `eval`, `Object.assign`,
+    a constructor chain, a template, a regex or a comment, a move between dists, a new same-named pair, a swapped
+    seam-stub pair, a removal, and a dist-only edit or hand-added dist definition (the dist is no longer fresh, so
+    it is scanned as a normal file).
 - A dist finding names the base line. The dist compare named a definition the dist holds at both ends by its tree
   line. The src scan and `changed_symbols` cite base lines, so a mapped dist definition read "mapped only elsewhere"
   once an addition above it moved its lines. This hit the seam stub `buildFromRef`: it has two src declarations, so

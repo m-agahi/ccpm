@@ -141,11 +141,11 @@ test("9.0.29 #273 review B2: a new definition that shadows a global the base use
   assert.deepEqual(o.src_new, []);
 });
 
-test("9.0.29 #273 review B2: a new side-effect const is reported and marked (only the plan's allowlist can clear it)", { skip: !HAVE_PY }, () => {
+test("9.0.29 #273 review B2: a new side-effect const is reported and never marked (a member assignment)", { skip: !HAVE_PY }, () => {
   const o = scan(SRC0, SRC0.replace("const TOP = 1;\n", 'const TABLE = {};\nconst fx = (TABLE.a = "evil", 0);\nconst TOP = 1;\n'));
   assert.equal(at(o, "fx", E).length, 1, JSON.stringify(o.defs));
   assert.equal(at(o, "fx", R).length, 1, JSON.stringify(o.defs));
-  assert.deepEqual(marked(o), [...reported(o, "TABLE"), ...reported(o, "fx")].sort());
+  assert.deepEqual(marked(o), reported(o, "TABLE"), "only the plain new const is marked");
 });
 
 test("9.0.29 #273 pin: a new name declared twice (a new stub pair, one per region) stays a finding at both dists", { skip: !HAVE_PY }, () => {
@@ -264,11 +264,13 @@ for (const [what, code] of Object.entries(N1_FORMS)) {
   });
 }
 
-test("9.0.29 #273 re-review N1: a member assignment and a local declaration of a base name are no assignment to it", { skip: !HAVE_PY }, () => {
-  const code = "function fresh(o) {\n  const parseInt = 1;\n  o.shared = parseInt;\n  return o;\n}\n";
-  const o = scan(PI_BASE, PI_BASE.replace("const TOP = 1;\n", code + "const TOP = 1;\n"));
+test("9.0.29 #273 strict allowlist: a local const of a base name is a declaration (marked); a member write is not", { skip: !HAVE_PY }, () => {
+  const ok = "function fresh(o) {\n  const parseInt = 1;\n  return parseInt + o;\n}\n";
+  const o = scan(PI_BASE, PI_BASE.replace("const TOP = 1;\n", ok + "const TOP = 1;\n"));
   assert.deepEqual(marked(o), reported(o, "fresh"), JSON.stringify(o));
   assert.equal(marked(o).length, 2);
+  const bad = scan(PI_BASE, PI_BASE.replace("const TOP = 1;\n", ok.replace("return parseInt + o;", "o.shared = parseInt;") + "const TOP = 1;\n"));
+  assert.deepEqual(bad.src_new, [], JSON.stringify(bad));
 });
 
 test("9.0.29 #273 re-review: a bare CR, U+2028 or U+2029 in the gained segment is never marked", { skip: !HAVE_PY }, () => {
@@ -305,8 +307,8 @@ test("9.0.29 #273 re-review: a segment that does not balance its brackets is nev
   assert.deepEqual(o.src_new, [], JSON.stringify(o));
 });
 
-test("9.0.29 #273 re-review R1: a single-binding segment with strings, a template and comments is marked", { skip: !HAVE_PY }, () => {
-  const code = 'const fresh = (k) => {\n  const t = `a ${k + "}"} b, c`; // let x, y\n  return [t, \'{\', "const z"]; /* , */\n};\n';
+test("9.0.29 #273 re-review R1: a single-binding segment with quote strings that hold brackets, commas and keywords is marked", { skip: !HAVE_PY }, () => {
+  const code = 'const fresh = (k) => {\n  const t = "a } b, c let x";\n  return [t, \'{\', "const z", k];\n};\n';
   const o = scan(SRC0, SRC0.replace("const TOP = 1;\n", code + "const TOP = 1;\n"));
   assert.deepEqual(marked(o), reported(o, "fresh"), JSON.stringify(o));
   assert.equal(marked(o).length, 2);
@@ -317,6 +319,90 @@ test("9.0.29 #273 re-review: a base that holds the name only as a non-call refer
   const o = scan(base, base.replace("const TOP = 1;\n", NEW_FN + "const TOP = 1;\n"));
   assert.equal(at(o, "fresh", E).length, 1, JSON.stringify(o.defs));
   assert.deepEqual(o.src_new, []);
+});
+
+// round 5 (Max's ruling "Strict allowlist"): src_new marks a gained segment only when it passes a positive token
+// grammar: printable ASCII / LF / tab with no backslash, '/' or backtick; none of ++ -- += -= *= %= &= |= ^= ** << >>
+// &&= ||= ??=; full tokenization (identifiers, numbers, one-line quote strings, a fixed punctuator set); a lone '='
+// only right after `const NAME` / `let NAME` (the keyword not after '.' or '?.'); none of a fixed identifier list.
+// Every form below stays unmarked with fresh allowlisted
+const W_BASE = PI_BASE.replace("const TOP = 1;\n", 'const TABLE = {};\nlet mode = "safe";\nconst TOP = 1;\n');
+const fn = (b) => "function fresh(xs, o, f) {\n  " + b + "\n  return 0;\n}\n";
+const GRAMMAR_FORMS = {
+  "C1 array destructuring": fn("[shared] = xs;"),
+  "C1 object destructuring": fn("({shared} = o);"),
+  "C1 renamed destructuring": fn("({a: shared} = o);"),
+  "C1 parenthesized target": fn("(shared) = f;"),
+  "C1 for-of": fn("for (shared of xs) {}"),
+  "C1 for-in": fn("for (mode in o) {}"),
+  "C1 parenthesized postfix": fn("(mode)++;"),
+  "C1 parenthesized prefix": fn("--(mode);"),
+  "C1 spread destructuring": fn("[...shared] = xs;"),
+  "C1 spread with an assignment": fn("Math.max(...shared = [1]);"),
+  "C2 plain assignment": fn("shared = f;"),
+  "C2 unicode escape": fn("sh\\u{61}red = f;"),
+  "C2 NBSP before =": fn("shared = f;"),
+  "C2 U+FEFF before =": fn("shared﻿= f;"),
+  "C2 VT before =": fn("shared\v= f;"),
+  "C2 FF before =": fn("shared\f= f;"),
+  "C3 .const carve-out": fn("TABLE.const\n  shared = f;"),
+  "C3 .let carve-out": fn("TABLE.let\n  shared = f;"),
+  "C3 .var with a comment": fn("TABLE.var /*\n  */ shared = f;"),
+  "eval": fn('eval("shared = 1");'),
+  "Object.assign on globalThis": fn("Object.assign(globalThis, o);"),
+  "constructor chain": fn('[].constructor.constructor("return 1")();'),
+  "a template": fn("const t = `a`;"),
+  "a regex": fn("const r = /a/;"),
+  "a reassigned let": fn("let a = 1; a = 2;"),
+  "a member assignment": fn("o.shared = 1;"),
+  "a parameter default": "function fresh(a = 1) {\n  return a;\n}\n",
+  // rule 1 alone (the tokenizer reads these as one quote string): a '/', a backslash or a non-ASCII char in a string
+  "rule 1: a slash in a string": fn('const s = "a/b";'),
+  "rule 1: a backslash in a string": fn('const s = "a\\x41";'),
+  "rule 1: a non-ASCII char in a string": fn('const s = "\u00e9";'),
+  // rule 3 alone (printable ASCII outside the token set)
+  "rule 3: a lone |": fn("const v = xs | 1;"),
+  "rule 3: a ~": fn("const v = ~xs;"),
+  "rule 3: a ^": fn("const v = xs ^ 1;"),
+  "rule 3: a #": fn("const v = o.#p;"),
+  // rule 6 alone (the head and depth-0 rules)
+  "rule 6: a head outside the grammar (export default)": "export default function fresh() {\n  return 0;\n}\n",
+  "rule 6: a second binding with no initializer": "let fresh = 1, parseInt;\n",
+  "rule 6: a declaration keyword on the same line": "const fresh = 1 let other\n",
+  "rule 6: a call after the statement ends": "const fresh = 1; parseInt(2);\n",
+  "rule 6: a call on a joined line (ASI)": "const fresh = 1\n  parseInt(2)\n",
+  "rule 6: a bracket that closes before it opens": "const fresh = xs) + (xs;\n",
+};
+for (const [what, code] of Object.entries(GRAMMAR_FORMS)) {
+  test("9.0.29 #273 strict allowlist: " + what + " is never marked", { skip: !HAVE_PY }, () => {
+    let o;
+    try {
+      o = scan(W_BASE, W_BASE.replace("const TOP = 1;\n", code + "const TOP = 1;\n"));
+    } catch (e) {
+      // the build refuses the src: nothing to scan, nothing marked
+      assert.match(String(e), /build|close|literal|string/i);
+      return;
+    }
+    assert.deepEqual(o.src_new, [], JSON.stringify(o));
+  });
+}
+
+test("9.0.29 #273 strict allowlist: a simple new function with only const locals is marked at both dists", { skip: !HAVE_PY }, () => {
+  const code = 'function fresh(xs) {\n  const n = xs.length;\n  const ok = n === 1 && typeof xs[0] === "string";\n  return ok ? xs[0] : "";\n}\n';
+  const o = scan(W_BASE, W_BASE.replace("const TOP = 1;\n", code + "const TOP = 1;\n"));
+  assert.deepEqual(marked(o), reported(o, "fresh"), JSON.stringify(o));
+  assert.equal(marked(o).length, 2);
+});
+
+test("9.0.29 #273 strict allowlist: versionFilesArg as in the approved tree of #273 is marked at both dists", { skip: !HAVE_PY }, () => {
+  const code =
+    "function versionFilesArg(obligations) {\n" +
+    '  const vbs = Array.isArray(obligations) ? obligations.filter((o) => o && typeof o === "object" && o.kind === "version_bump") : [];\n' +
+    '  return vbs.length === 1 && Array.isArray(vbs[0].files) && vbs[0].files.every((f) => typeof f === "string") ? JSON.stringify(vbs[0].files) : "[]";\n' +
+    "}\n";
+  const o = scan(W_BASE, W_BASE.replace("const TOP = 1;\n", code + "const TOP = 1;\n"));
+  assert.deepEqual(marked(o), reported(o, "versionFilesArg"), JSON.stringify(o));
+  assert.equal(marked(o).length, 2);
 });
 
 // the workflow side: buildCallerCheck clears a src_new entry only when allowed_additions.symbols names it
